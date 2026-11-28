@@ -294,6 +294,9 @@ fragments:
             $include: ../common/scripts.yaml#/azl4-enable-trident-service
         - interpreter: /bin/bash
           content:
+            $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
+        - interpreter: /bin/bash
+          content:
             $include: ../common/scripts.yaml#/azl4-rebuild-initrd
         - interpreter: /bin/bash
           content:
@@ -400,6 +403,9 @@ fragments:
         - interpreter: /bin/bash
           content:
             $include: ../common/scripts.yaml#/verity-create-web-directory
+        - interpreter: /bin/bash
+          content:
+            $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
         - interpreter: /bin/bash
           content:
             $include: ../common/scripts.yaml#/azl4-rebuild-initrd

@@ -115,3 +115,8 @@ The AZL4 GRUB root-verity model uses a separate /boot filesystem, so its BLS
 kernel/initrd paths are normalized to that filesystem's root. The runtime
 SELinux module permits replacing Fedora's machineid_t file only on AZL4;
 the refpolicy branch's permissions remain unchanged.
+
+AZL4 root-verity images include an early dracut hook for Trident's rd.overlayfs
+tuples. It mounts the selected overlay partition and exposes the updated /etc
+before switch-root, so PID1 reads the installed filesystem identifiers.
+The stock AZL4 live-root overlay module uses a different argument and is unchanged.
