@@ -135,6 +135,15 @@ fragments:
   params:
     usrPartitionSize: 1G
 - match:
+    distro: azl4
+  config:
+    output:
+      artifacts:
+        items:
+          $set:
+          - ukis
+          - bootloader
+- match:
     runtime: host
     distro: azl3
   config:
@@ -254,6 +263,9 @@ fragments:
           $include: ../common/scripts.yaml#/azl4-enable-trident-service
       - interpreter: /bin/bash
         content:
+          $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
+      - interpreter: /bin/bash
+        content:
           $include: ../common/scripts.yaml#/azl4-rebuild-initrd
       - interpreter: /bin/bash
         content:
@@ -329,6 +341,9 @@ fragments:
       - preview-distro-version
     scripts:
       postCustomization:
+      - interpreter: /bin/bash
+        content:
+          $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
       - interpreter: /bin/bash
         content:
           $include: ../common/scripts.yaml#/azl4-rebuild-initrd

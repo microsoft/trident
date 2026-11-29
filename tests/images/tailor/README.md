@@ -138,3 +138,6 @@ Legacy /usr consumers and unsigned root producers remain unchanged.
 The AZL4 container /usr partition is 1200M, measured against its package
 transaction; the other cells retain 1G. Leaf certificate common names are
 bounded without changing complete per-cell key paths or native signing flow.
+AZL4 /usr recipes retain shim and replace its GRUB target with systemd-boot,
+using the shared native setup helper. They export and sign that EFI manager
+alongside UKIs; AZL3 recipes retain their existing UKI-only artifact contract.
