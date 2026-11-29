@@ -125,3 +125,4 @@ Both AZL4 root cells install the hostname command used by existing VM fixtures.
 The Fedora policy branch permits reading and updating native bootloader_etc_t
 GRUB defaults without changing the AZL3 policy branch.
 GRUB overlay updates preserve the existing config label during copy-up.
+The native verity generator is accessible to dracut's executable/bundling checks.
