@@ -255,6 +255,7 @@ fragments:
           - attr
           - sudo
           - openssh-clients
+          - hostname
           - systemd-networkd
           - systemd-resolved
           - netplan-default-backend-networkd
@@ -373,6 +374,7 @@ fragments:
           - attr
           - sudo
           - openssh-clients
+          - hostname
           - systemd-networkd
           - systemd-resolved
           - netplan-default-backend-networkd

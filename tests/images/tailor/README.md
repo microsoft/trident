@@ -120,3 +120,7 @@ AZL4 root-verity images include an early dracut hook for Trident's rd.overlayfs
 tuples. It mounts the selected overlay partition and exposes the updated /etc
 before switch-root, so PID1 reads the installed filesystem identifiers.
 The stock AZL4 live-root overlay module uses a different argument and is unchanged.
+
+Both AZL4 root cells install the hostname command used by existing VM fixtures.
+The Fedora policy branch permits reading and updating native bootloader_etc_t
+GRUB defaults without changing the AZL3 policy branch.
