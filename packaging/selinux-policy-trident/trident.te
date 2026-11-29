@@ -474,9 +474,11 @@ ifdef(`raid_manage_mdadm_runtime_files',`',`
     allow trident_t hostname_etc_t:file read_file_perms;
     # Root-verity overlays copy up GRUB defaults while preserving their label.
     allow trident_t bootloader_etc_t:file { manage_file_perms relabelfrom relabelto };
-    # Dracut checks executable access before bundling systemd generators.
-    allow trident_t systemd_veritysetup_generator_exec_t:file { execute getattr map open read };
-    allow trident_t systemd_fstab_generator_exec_t:file { execute getattr map open read };
+    # Dracut preserves generator metadata before installing their aliases.
+    allow trident_t {
+        systemd_veritysetup_generator_exec_t
+        systemd_fstab_generator_exec_t
+    }:file { execute getattr map open read relabelto setattr unlink write };
 ')
 allow trident_t faillog_t:file relabelto;
 allow trident_t fs_t:filesystem { mount unmount };

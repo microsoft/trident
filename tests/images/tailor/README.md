@@ -128,3 +128,5 @@ GRUB overlay updates preserve the existing config label during copy-up.
 The native verity generator is accessible to dracut's executable/bundling checks.
 The native FSTab generator has equivalent bundling access. Trident's injected
 verity hook uses shell parameter expansion instead of requiring basename.
+Native generator metadata permissions match the existing generic generator role
+so dracut can preserve target labels before installing the sysroot-check alias.
