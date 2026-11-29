@@ -37,7 +37,7 @@ config:
         size: 2G
       - id: usr-data
         label: usr
-        size: 1G
+        size: ${usrPartitionSize}
       - id: usr-hash
         label: usr-hash
         size: 128M
@@ -127,6 +127,13 @@ config:
   - uki
   - output-artifacts
 fragments:
+- match:
+    not:
+      all:
+      - runtime: container
+      - distro: azl4
+  params:
+    usrPartitionSize: 1G
 - match:
     runtime: host
     distro: azl3
@@ -259,6 +266,8 @@ fragments:
 - match:
     runtime: container
     distro: azl4
+  params:
+    usrPartitionSize: 1200M
   config:
     os:
       packages:

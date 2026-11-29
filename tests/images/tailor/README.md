@@ -135,3 +135,6 @@ The separate trident-usrverity-testimage model builds signed AZL3/AZL4 host and
 container COSIs with the existing local-test-ca signer. Comparison producers
 publish native two-clone outputs and ca_cert.pem under tailor-prefixed artifacts.
 Legacy /usr consumers and unsigned root producers remain unchanged.
+The AZL4 container /usr partition is 1200M, measured against its package
+transaction; the other cells retain 1G. Leaf certificate common names are
+bounded without changing complete per-cell key paths or native signing flow.
