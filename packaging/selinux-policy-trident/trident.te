@@ -470,7 +470,8 @@ ifdef(`raid_manage_mdadm_runtime_files',`',`
     ')
     allow trident_t machineid_t:file unlink;
     allow trident_t hostname_etc_t:file read_file_perms;
-    allow trident_t bootloader_etc_t:file { rw_file_perms setattr };
+    # Root-verity overlays copy up GRUB defaults while preserving their label.
+    allow trident_t bootloader_etc_t:file { manage_file_perms relabelfrom relabelto };
 ')
 allow trident_t faillog_t:file relabelto;
 allow trident_t fs_t:filesystem { mount unmount };
