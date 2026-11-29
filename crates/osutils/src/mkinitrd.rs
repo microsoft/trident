@@ -22,7 +22,7 @@ OVERRIDE_ROOT=/etc/systemd/system
 
 if [ -f $SERVICE_FILE ]; then
     echo "File $SERVICE_FILE exists. Injecting verity workaround..."
-    SERVICE_NAME=$(basename $SERVICE_FILE)
+    SERVICE_NAME="${SERVICE_FILE##*/}"
     echo "Service name: $SERVICE_NAME"
     PARTITIONS=$(cat $SERVICE_FILE | sed -n 's/BindsTo=//p')
     for PARTITION in $PARTITIONS; do
@@ -103,6 +103,52 @@ fn run_dracut(debug: bool) -> Result<(), Error> {
         .arg("/lib/dracut/hooks/cmdline/10-verity-workaround.sh")
         .run_and_check()
         .context("Failed to run dracut")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, os::unix::fs::symlink, process::Command};
+
+    use super::VERITY_RACE_CONDITION_WORKAROUND;
+
+    #[test]
+    fn test_verity_workaround_without_basename() {
+        let temp = tempfile::tempdir().unwrap();
+        let service = temp.path().join("systemd-veritysetup@root.service");
+        let overrides = temp.path().join("overrides");
+        let bin = temp.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        fs::write(&service, "BindsTo=dev-root.device dev-root-hash.device\n").unwrap();
+        for (name, target) in [
+            ("cat", "/bin/cat"),
+            ("sed", "/bin/sed"),
+            ("mkdir", "/bin/mkdir"),
+            ("systemctl", "/bin/true"),
+        ] {
+            symlink(target, bin.join(name)).unwrap();
+        }
+        let script = VERITY_RACE_CONDITION_WORKAROUND
+            .replace(
+                r"SERVICE_FILE=/run/systemd/generator/systemd-veritysetup\@root.service",
+                &format!("SERVICE_FILE={}", service.display()),
+            )
+            .replace(
+                "OVERRIDE_ROOT=/etc/systemd/system",
+                &format!("OVERRIDE_ROOT={}", overrides.display()),
+            );
+        let output = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .env("PATH", &bin)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        for partition in ["dev-root.device", "dev-root-hash.device"] {
+            assert_eq!(
+                fs::read_to_string(overrides.join(format!("{partition}.d/override.conf"))).unwrap(),
+                "[Unit]\nUpholds=systemd-veritysetup@root.service\n"
+            );
+        }
+    }
 }
 
 #[cfg(feature = "functional-test")]
