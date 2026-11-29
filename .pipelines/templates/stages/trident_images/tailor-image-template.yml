@@ -8,6 +8,9 @@ parameters:
   - name: tailorImage
     type: string
     default: vm
+  - name: publishSigningCertificate
+    type: boolean
+    default: false
   - name: stageSshKeys
     type: boolean
     default: true
@@ -53,7 +56,12 @@ steps:
       set -euo pipefail
       sudo apt-get update
       sudo apt-get install -y createrepo-c jq xz-utils curl
+      if [[ "${PUBLISH_SIGNING_CERTIFICATE,,}" == true ]]; then
+        sudo apt-get install -y openssl sbsigntool
+      fi
       sudo systemctl start docker
+    env:
+      PUBLISH_SIGNING_CERTIFICATE: ${{ parameters.publishSigningCertificate }}
     displayName: Install native Tailor prerequisites
 
   - task: DownloadPipelineArtifact@2
@@ -222,6 +230,12 @@ steps:
             "$OUTPUT_DIRECTORY/${IMAGE_NAME}_${clone}.$format"
         done
       fi
+      if [[ "${PUBLISH_SIGNING_CERTIFICATE,,}" == true ]]; then
+        certificate="$build_output/$slug.ca_cert.pem"
+        [[ -s "$certificate" ]]
+        openssl x509 -in "$certificate" -noout
+        cp -- "$certificate" "$OUTPUT_DIRECTORY/ca_cert.pem"
+      fi
     env:
       SOURCE_DIRECTORY: ${{ parameters.tridentSourceDirectory }}
       OUTPUT_DIRECTORY: ${{ parameters.outputDirectory }}
@@ -234,6 +248,7 @@ steps:
       DISTRO: ${{ parameters.distro }}
       SCENARIO: ${{ parameters.scenario }}
       CLONES: ${{ parameters.clones }}
+      PUBLISH_SIGNING_CERTIFICATE: ${{ parameters.publishSigningCertificate }}
       MIC_BUILD_TYPE: ${{ parameters.micBuildType }}
     workingDirectory: ${{ parameters.tridentSourceDirectory }}
     displayName: Build Tailor cell and preserve legacy filenames

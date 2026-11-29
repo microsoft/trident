@@ -130,3 +130,8 @@ The native FSTab generator has equivalent bundling access. Trident's injected
 verity hook uses shell parameter expansion instead of requiring basename.
 Native generator metadata permissions match the existing generic generator role
 so dracut can preserve target labels before installing the sysroot-check alias.
+
+The separate trident-usrverity-testimage model builds signed AZL3/AZL4 host and
+container COSIs with the existing local-test-ca signer. Comparison producers
+publish native two-clone outputs and ca_cert.pem under tailor-prefixed artifacts.
+Legacy /usr consumers and unsigned root producers remain unchanged.
