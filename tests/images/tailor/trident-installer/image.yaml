@@ -4,6 +4,7 @@ matrix:
   - amd64
   scenario:
   - base
+  - split
   runtime:
   - host
   - container
@@ -329,3 +330,90 @@ fragments:
   base:
     $set:
       path: ../../../../artifacts/azl4_minimal_os.vhdx
+- match:
+    scenario: split
+  config:
+    os:
+      packages:
+        install:
+          $set:
+          - curl
+          - device-mapper
+          - dnf
+          - dosfstools
+          - efibootmgr
+          - iproute
+          - iptables
+          - lsof
+          - mdadm
+          - netplan
+          - ntfs-3g
+          - ntfsprogs
+          - openssh-server
+          - squashfs-tools
+          - tar
+          - tpm2-tools
+          - trident
+          - vim
+          - veritysetup
+      additionalFiles:
+        $set:
+        - source: ../common/files/live-getty@.service
+          destination: /usr/lib/systemd/system/getty@.service
+        - source: ../common/files/live-serial-getty@.service
+          destination: /usr/lib/systemd/system/serial-getty@.service
+        - source: ../common/files/installer-host-root.profile
+          destination: /root/.profile
+        - source: ../common/files/installer-host-split-install.service
+          destination: /usr/lib/systemd/system/trident-install.service
+- match:
+    scenario: split
+    distro: azl4
+  config:
+    os:
+      packages:
+        install:
+          $set:
+          - curl
+          - device-mapper
+          - dnf5
+          - dosfstools
+          - efibootmgr
+          - iproute
+          - iptables-nft
+          - lsof
+          - mdadm
+          - netplan
+          - ntfs-3g
+          - ntfsprogs
+          - openssh-server
+          - squashfs-tools
+          - tar
+          - tpm2-tools
+          - trident
+          - vim
+          - veritysetup
+          - dracut-live
+          - efivar
+          - selinux-policy
+          - selinux-policy-devel
+          - audit
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-default-backend-networkd
+      additionalFiles:
+        $set:
+        - source: ../common/files/live-getty@.service
+          destination: /usr/lib/systemd/system/getty@.service
+        - source: ../common/files/live-serial-getty@.service
+          destination: /usr/lib/systemd/system/serial-getty@.service
+        - source: ../common/files/installer-host-root.profile
+          destination: /root/.profile
+        - source: ../common/files/installer-host-split-install.service
+          destination: /usr/lib/systemd/system/trident-install.service
+        - source: ../common/files/10-live-ethernet-dhcp.network
+          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+selectors:
+  exclude:
+  - scenario: split
+    runtime: container
