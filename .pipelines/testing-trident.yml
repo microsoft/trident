@@ -32,7 +32,7 @@ parameters:
 
   - name: runDeploymentVMHost
     type: boolean
-    default: true
+    default: false
     displayName: E2E tests Virtual Machines Host
 
   - name: runDeploymentVMContainer
@@ -62,7 +62,7 @@ parameters:
 
   - name: runStormE2E
     type: boolean
-    default: false
+    default: true
     displayName: Storm E2E tests (VM host and container)
 
   - name: stormTestRing
