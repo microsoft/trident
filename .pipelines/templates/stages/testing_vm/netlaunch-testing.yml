@@ -42,6 +42,8 @@ parameters:
 stages:
   - stage: DefineTests_VM_${{ parameters.runtimeEnv }}
     displayName: Test List for VM:${{ parameters.runtimeEnv }}
+    # Covered by the E2E VM testing stages.
+    condition: false
     jobs:
       - template: ../testing_common/get-tests.yml
         parameters:
@@ -52,6 +54,8 @@ stages:
 
   - stage: DeploymentTesting_${{ parameters.runtimeEnv }}
     displayName: Deployment VM ${{ parameters.runtimeEnv }} Testing
+    # Covered by the E2E VM testing stages.
+    condition: false
     dependsOn:
       - DefineTests_VM_${{ parameters.runtimeEnv }}
       - ${{ if eq(parameters.testingRun, true) }}:
