@@ -141,3 +141,7 @@ bounded without changing complete per-cell key paths or native signing flow.
 AZL4 /usr recipes retain shim and replace its GRUB target with systemd-boot,
 using the shared native setup helper. They export and sign that EFI manager
 alongside UKIs; AZL3 recipes retain their existing UKI-only artifact contract.
+
+Validated native /usr producers now publish under the existing stage/artifact
+names for current AZL3 consumers. Image definitions and VM scenarios are unchanged;
+new AZL4 UKI lifecycle activation remains a separate gate.

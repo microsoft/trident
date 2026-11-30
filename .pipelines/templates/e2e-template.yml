@@ -170,14 +170,14 @@ stages:
       dependsOnStage: ${{ parameters.baseImageArtifactStage }}
       dependsOnTrident: ${{ ne(parameters.tridentBuildOptions, 'prebuilt') }}
 
-  # Compare signed native /usr producers before switching existing consumers.
+  # Adopt validated signed native /usr artifacts under existing test contracts.
   - template: stages/trident_images/tailor-root-verity-images.yml
     parameters:
       tailorImage: trident-usrverity-testimage
       imageKind: usr-verity
       publishSigningCertificate: true
-      stagePrefix: BuildTailorUsrVerity
-      artifactPrefix: tailor-
+      stagePrefix: TridentTestImg
+      artifactPrefix: ""
       images:
         - { name: trident-usrverity-testimage, runtime: host, distro: azl3 }
         - { name: trident-container-usrverity-testimage, runtime: container, distro: azl3 }
@@ -233,23 +233,6 @@ stages:
   - template: stages/build_image/build-image.yml
     parameters:
       imageName: trident-container-testimage
-      runtimeEnv: "container"
-      micBuildType: ${{ parameters.micBuildType }}
-      micVersion: ${{ parameters.micVersion }}
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
-
-  # Build Trident test image for usr-verity (host)
-  - template: stages/build_image/build-image.yml
-    parameters:
-      imageName: trident-usrverity-testimage
-      micBuildType: ${{ parameters.micBuildType }}
-      micVersion: ${{ parameters.micVersion }}
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
-
-  # Build Trident test image for usr-verity (container)
-  - template: stages/build_image/build-image.yml
-    parameters:
-      imageName: trident-container-usrverity-testimage
       runtimeEnv: "container"
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
