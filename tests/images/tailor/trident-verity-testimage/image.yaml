@@ -139,6 +139,13 @@ config:
         $include: ../common/scripts.yaml#/verity-create-web-directory
 fragments:
 - match:
+    distro: azl4
+  config:
+    os:
+      selinux:
+        mode:
+          $set: permissive
+- match:
     runtime: host
     distro: azl3
   config:
@@ -302,9 +309,6 @@ fragments:
         - interpreter: /bin/bash
           content:
             $include: ../common/scripts.yaml#/azl4-separate-boot-bls
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-label-verity-files
     previewFeatures:
     - preview-distro-version
   rpmSources:
@@ -414,9 +418,6 @@ fragments:
         - interpreter: /bin/bash
           content:
             $include: ../common/scripts.yaml#/azl4-separate-boot-bls
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-label-verity-files
     previewFeatures:
     - preview-distro-version
   base:

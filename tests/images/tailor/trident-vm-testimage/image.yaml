@@ -298,9 +298,6 @@ fragments:
         - interpreter: /bin/bash
           content:
             $include: ../common/scripts.yaml#/azl4-rebuild-initrd
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-strip-selinux-xattrs
     previewFeatures:
     - preview-distro-version
   base:
@@ -351,9 +348,6 @@ fragments:
         - interpreter: /bin/bash
           content:
             $include: ../common/scripts.yaml#/azl4-rebuild-initrd
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-strip-selinux-xattrs
     previewFeatures:
     - preview-distro-version
   outputs:

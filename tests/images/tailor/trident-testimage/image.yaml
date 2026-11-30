@@ -121,9 +121,6 @@ config:
     - interpreter: /bin/bash
       content:
         $include: ../common/scripts.yaml#/azl4-rebuild-initrd
-    - interpreter: /bin/bash
-      content:
-        $include: ../common/scripts.yaml#/azl4-strip-selinux-xattrs
 extraDependencies:
 - image.yaml
 - ../common/scripts.yaml

@@ -98,8 +98,10 @@ machine-ID-aware version. /usr-verity and its UKI signing/output contract will
 extend this same manifest in a separate producer/adoption step.
 AZL3 retains dracut-overlayfs; AZL4's dracut package owns its overlayfs and
 systemd-veritysetup modules, with no separate overlayfs subpackage.
-The AZL4 host installs selinux-policy so bootloader reset can read its config;
-the image profile still disables SELinux.
+AZL4 verity images use native Image Customizer SELinux configuration:
+root-verity is permissive and /usr-verity is enforcing, matching their
+existing runtime Host Configurations. IC labels all composed writable
+filesystems before verity hashing; no label/strip scripts are needed.
 
 The AZL4 container installer uses Docker's legacy VFS store on its temporary
 live filesystem, where the overlay snapshotter cannot create OCI whiteouts.
@@ -150,8 +152,9 @@ The signed AZL4 /usr host/container VM scenarios consume matched COSIs, public
 CAs and AZL4 installers. They retain the legacy enforcing Host Configuration
 and default-enabled Secure Boot; unsupported AZL4 UKI profiles and bare metal
 remain rejected.
-Their pre-hash labeling explicitly includes the separate /usr mount so immutable
-executables retain native SELinux transition labels. Root-verity callers pass
-no extra mounts and retain their existing labeling behavior.
+Native IC labeling includes the separate /usr filesystem before hashing,
+so immutable executables retain native SELinux transition labels.
+Ordinary and VM images retain their disabled SELinux mode without stripping
+xattrs; AZL4 installation uses distro-matched installers.
 The AZL4 host installer and /usr target explicitly install efivar, which Trident
 uses to select systemd-boot entries during installation and subsequent updates.
