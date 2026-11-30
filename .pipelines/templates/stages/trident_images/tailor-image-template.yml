@@ -30,6 +30,7 @@ parameters:
   values:
   - base
   - update
+  - split
 - name: clones
   type: number
   default: 1
