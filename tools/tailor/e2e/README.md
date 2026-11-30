@@ -1,46 +1,51 @@
-# tailor end-to-end fixture
+# Tailor end-to-end fixture
 
-A small, real workspace the **E2E workflow** (`.github/workflows/e2e.yml`) builds with the actual
-`tailor` binary and Image Customizer — to prove the full product works, end to end. The images are
-built but **not booted**.
+The [Tailor workflow](../../../.github/workflows/tailor.yml) builds this real workspace with
+Image Customizer. Images are built and checked, not booted.
 
-It is intentionally a real (not synthetic) build, so it exercises the slow/privileged path the unit
-and integration tests can't: pulling the IC image and an Azure Linux base from MCR and running a
-privileged `customize` that produces real `.cosi` artifacts.
+## CI flow
 
-## What it covers
+The static binary is built once and shared as an artifact. A planning job runs the pure verbs,
+validates/renders the offline `iso` input example, then generates a GitHub matrix for
+`appliance` and `derived`.
 
-One image, `appliance`, built into two cells, touching a broad slice of tailor in a single build:
+The planner asserts exact cell coverage without duplicates and two independent components:
 
-- an **`azureLinux` (MCR) base** — digest-pinned by tailor and downloaded by IC (this needs the
-  `input-image-oci` preview feature, declared in the image's `config:`; tailor is config-opaque so
-  the opt-in lives there);
-- a **matrix axis** (`flavor: [min, net]`) → two cells / two artifacts;
-- **per-axis fragments** (`by-flavor/`) that set a parameter and, for `net`, append a kernel
-  command-line argument via list merge;
-- **parameter interpolation** (`${hostname}`) into the IC config;
-- **`$include`** to splice a shared storage layout into every cell;
-- the built-in **defaults** for `runtime.imageCacheDir` and `runtime.janitorImage` (the workspace
-  sets neither), and the **sudo-free janitor** (the workflow asserts the outputs are runner-owned,
-  not root-owned).
+| Matrix job | Real builds and assertions |
+| --- | --- |
+| `appliance` | `min` raw+zstd and `net` COSI; nonempty, runner-owned artifacts, removed raw original, zstd magic and frame integrity. |
+| `base-os` + `derived` | Raw producer followed by its COSI consumer; both artifacts nonempty and runner-owned, consumer not older than producer. |
 
-The workflow also runs the pure verbs (`list`, `matrix`, `validate`, `explain`, `render`),
-which exercise the config/render layer without an engine.
+It also verifies that `--max-jobs 1` combines those components into one equivalent work order.
+The uncapped matrix is published through `$GITHUB_OUTPUT`; two independent runners receive
+`TAILOR_WORK_ORDER`, preview it, then build it. Each applies the scoped Ubuntu 26.04 lsblk
+AppArmor workaround. Cells stay serial within each job.
 
-## Run it locally
+The aggregate `e2e (sample image builds)` status succeeds only when planning and every worker
+succeed. This exercises GitHub's actual dynamic-matrix hand-off, not just local JSON conversion.
+It does not prove ADO service-level fan-out.
 
-Requires Docker (the build runs a privileged IC container):
+The workspace additionally covers Azure Linux/MCR inputs, fragment overlays, parameter
+interpolation, `$include`, inter-image base pairing, artifact compression and janitor ownership.
+`iso` remains an offline input/pinning example; it is not selected for real builds.
 
-```bash
-cd e2e
-tailor build          # builds artifacts/appliance_{min,net}_amd64_cosi.cosi
+## Run locally
+
+Inventory and preview need no engine:
+
+```text
+tailor matrix appliance derived --format github
+tailor build appliance derived --plan
 ```
 
-## Extend it
+To run actual builds, use a dedicated image-build environment with a suitable engine:
 
-- **Add a cell**: add a value to the `flavor` axis (and a `by-flavor/<value>.yaml` fragment), or add
-  another matrix axis. Each cell is one real IC build, so keep the count modest to bound CI time.
-- **Add an image**: drop in another `<name>/image.yaml`. The workflow's assertion loop lists the
-  expected artifact slugs — add the new ones there.
-- **Exercise more IC features**: extend the `config:` (e.g. packages, scripts, users). Package
-  installs reach the network inside the build, so prefer them only when worth the extra time.
+```text
+tailor build appliance derived
+```
+
+## Extend coverage
+
+Keep real-build counts small. When adding an image or cell, update the planner's expected coverage
+and each component's artifact assertions in the workflow. Preserve independent components if the
+test is intended to keep exercising multi-runner fan-out.

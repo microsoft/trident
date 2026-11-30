@@ -91,6 +91,8 @@ change to JSON/slug inventory output.
 
 Pin the same Tailor version in generation and execution, and migrate both pipeline
 steps together using [Build work orders](docs/how-to/build-work-orders.md).
+The shared work-order job contract is also used by `matrix --format github`;
+only its platform envelope and workflow output transport differ.
 Validate actual ADO fan-out before deployment; GitHub image CI does not prove
 the ADO service-level contract.
 

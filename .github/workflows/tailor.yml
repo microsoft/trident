@@ -174,60 +174,28 @@ jobs:
           path: tools/tailor/dist/*
           if-no-files-found: error
 
-  e2e:
-    name: e2e (sample image builds)
+  e2e-plan:
+    name: e2e (plan)
+    needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
     env:
-      # Absolute path to the binary built below; the e2e steps run from the e2e
-      # workspace, so a repo-relative path would not resolve.
-      TAILOR_BIN: ${{ github.workspace }}/tools/tailor/target/release/tailor
+      TAILOR_BIN: ${{ github.workspace }}/tools/tailor/dist/tailor-x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Force public crates.io for tailor
-        run: |
-          # See the `check` job — strip the monorepo's inherited crates-io ->
-          # BMP_PublicPackages replacement so tailor builds from public crates.io.
-          set -eux
-          cfg=.cargo/config.toml
-          [ -f "$cfg" ] || cfg=.cargo/config
-          if [ -f "$cfg" ]; then
-            awk '
-              /^\[source\.crates-io\]/ { skip=1; next }
-              /^\[/                    { skip=0 }
-              !skip                    { print }
-            ' "$cfg" > "$cfg.tailor.tmp"
-            mv "$cfg.tailor.tmp" "$cfg"
-            echo "----- neutralized crates-io replacement in $cfg -----"
-            cat "$cfg"
-          else
-            echo "no root cargo config found; nothing to neutralize"
-          fi
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          toolchain: "1.98.1"
-          cache-workspaces: tools/tailor
-      # https://github.com/microsoft/azure-linux-image-tools/issues/953
-      - name: Allow lsblk to inspect loop devices
+          name: tailor-x86_64-unknown-linux-musl
+          path: tools/tailor/dist
+      - name: Make the downloaded binary executable
         shell: python3 {0}
         run: |
-          import subprocess
+          import os
+          from pathlib import Path
 
-          subprocess.run(
-              ["sudo", "tee", "-a", "/etc/apparmor.d/local/lsblk"],
-              input="/dev/loop@{int} rk,\n/dev/loop@{int}p@{int} rk,\n",
-              text=True,
-              check=True,
-          )
-          subprocess.run(
-              ["sudo", "apparmor_parser", "-r", "/etc/apparmor.d/lsblk"],
-              check=True,
-          )
-      - name: Confirm Docker is available
-        run: docker version
-      - name: Build the tailor binary
-        working-directory: tools/tailor
-        run: cargo build --release --locked -p tailor
+          Path(os.environ["TAILOR_BIN"]).chmod(0o755)
 
       - name: Pure verbs (no engine needed)
         working-directory: tools/tailor/e2e
@@ -257,7 +225,8 @@ jobs:
           fi
           echo "ok: iso embeds appliance_net_amd64_cosi.cosi (resolved offline)"
 
-      - name: Build the images (real Image Customizer run)
+      - name: Generate jobs and verify schedule coverage
+        id: plan
         working-directory: tools/tailor/e2e
         shell: python3 {0}
         run: |
@@ -266,80 +235,161 @@ jobs:
           import subprocess
 
           binary = os.environ["TAILOR_BIN"]
-          matrix = json.loads(subprocess.check_output(
-              [binary, "matrix", "--format", "ado", "--max-jobs", "1"],
+          command = [binary, "matrix", "appliance", "derived", "--format", "github"]
+          expected = {
+              "appliance_min_amd64_raw",
+              "appliance_net_amd64_cosi",
+              "base-os_amd64_raw",
+              "derived_amd64_cosi",
+          }
+          expected_groups = {
+              frozenset({"appliance"}),
+              frozenset({"base-os", "derived"}),
+          }
+
+          def coverage(matrix):
+              scheduled = set()
+              groups = set()
+              for row in matrix["include"]:
+                  plan = json.loads(subprocess.check_output(
+                      [binary, "build", "--work-order-env", "TAILOR_WORK_ORDER",
+                       "--plan", "--format", "json"],
+                      env=os.environ | {"TAILOR_WORK_ORDER": row["TAILOR_WORK_ORDER"]},
+                      text=True,
+                  ))
+                  slugs = {cell["slug"] for cell in plan["cells"]}
+                  if len(slugs) != len(plan["cells"]) or scheduled & slugs:
+                      raise RuntimeError("generated jobs duplicate scheduled cells")
+                  scheduled |= slugs
+                  groups.add(frozenset(cell["image"] for cell in plan["cells"]))
+              if scheduled != expected:
+                  raise RuntimeError(f"unexpected schedule coverage: {scheduled}")
+              return groups
+
+          matrix = json.loads(subprocess.check_output(command, text=True))
+          if len(matrix["include"]) != 2 or coverage(matrix) != expected_groups:
+              raise RuntimeError("expected two independent dependency components")
+          packed = json.loads(subprocess.check_output(
+              command + ["--max-jobs", "1"], text=True,
+          ))
+          if len(packed["include"]) != 1 or coverage(packed) != {
+              frozenset({"appliance", "base-os", "derived"})
+          }:
+              raise RuntimeError("expected one equivalent packed work order")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("matrix=" + json.dumps(matrix, separators=(",", ":")) + "\n")
+
+  e2e:
+    name: e2e (${{ matrix.job }})
+    needs: e2e-plan
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.e2e-plan.outputs.matrix) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      TAILOR_BIN: ${{ github.workspace }}/tools/tailor/dist/tailor-x86_64-unknown-linux-musl
+      TAILOR_WORK_ORDER: ${{ matrix.TAILOR_WORK_ORDER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: tailor-x86_64-unknown-linux-musl
+          path: tools/tailor/dist
+      - name: Make the downloaded binary executable
+        shell: python3 {0}
+        run: |
+          import os
+          from pathlib import Path
+
+          Path(os.environ["TAILOR_BIN"]).chmod(0o755)
+      # https://github.com/microsoft/azure-linux-image-tools/issues/953
+      - name: Allow lsblk to inspect loop devices
+        shell: python3 {0}
+        run: |
+          import subprocess
+
+          subprocess.run(
+              ["sudo", "tee", "-a", "/etc/apparmor.d/local/lsblk"],
+              input="/dev/loop@{int} rk,\n/dev/loop@{int}p@{int} rk,\n",
+              text=True,
+              check=True,
+          )
+          subprocess.run(
+              ["sudo", "apparmor_parser", "-r", "/etc/apparmor.d/lsblk"],
+              check=True,
+          )
+      - name: Confirm Docker is available
+        run: docker version
+      - name: Build the generated work order (real Image Customizer run)
+        working-directory: tools/tailor/e2e
+        shell: python3 {0}
+        run: |
+          import os
+          import subprocess
+
+          command = [os.environ["TAILOR_BIN"], "build",
+                     "--work-order-env", "TAILOR_WORK_ORDER"]
+          subprocess.run(command + ["--plan"], check=True)
+          subprocess.run(command, check=True)
+
+      - name: Verify the job's artifacts, ownership, compression and dependency order
+        working-directory: tools/tailor/e2e
+        shell: python3 {0}
+        run: |
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          plan = json.loads(subprocess.check_output(
+              [os.environ["TAILOR_BIN"], "build", "--work-order-env", "TAILOR_WORK_ORDER",
+               "--plan", "--format", "json"],
               text=True,
           ))
-          if len(matrix) != 1:
-              raise RuntimeError("expected one packed work-order job")
-          order = next(iter(matrix.values()))["TAILOR_WORK_ORDER"]
-          environment = os.environ | {"TAILOR_WORK_ORDER": order}
-          command = [binary, "build", "--work-order-env", "TAILOR_WORK_ORDER"]
-          subprocess.run(command + ["--plan"], env=environment, check=True)
-          subprocess.run(command, env=environment, check=True)
+          images = {cell["image"] for cell in plan["cells"]}
+          if images == {"appliance"}:
+              expected = {"appliance_net_amd64_cosi.cosi", "appliance_min_amd64_raw.raw.zst"}
+          elif images == {"base-os", "derived"}:
+              expected = {"base-os_amd64_raw.raw", "derived_amd64_cosi.cosi"}
+          else:
+              raise RuntimeError(f"unexpected job images: {images}")
+          outputs = {Path(step["output"]) for step in plan["steps"]}
+          if {path.name for path in outputs} != expected:
+              raise RuntimeError(f"unexpected planned artifacts: {outputs}")
+          for path in outputs:
+              info = path.stat()
+              if info.st_size == 0 or info.st_uid != os.getuid():
+                  raise RuntimeError(f"artifact missing content or runner ownership: {path}")
+              print(f"ok: {path.name} ({info.st_size} bytes)")
+          if images == {"appliance"}:
+              compressed = Path("artifacts/appliance_min_amd64_raw.raw.zst")
+              if compressed.with_suffix("").exists():
+                  raise RuntimeError("uncompressed original was not removed")
+              with compressed.open("rb") as stream:
+                  if stream.read(4) != bytes.fromhex("28b52ffd"):
+                      raise RuntimeError("compressed artifact is not a zstd stream")
+              subprocess.run(["zstd", "-t", str(compressed)], check=True)
+          else:
+              producer = Path("artifacts/base-os_amd64_raw.raw")
+              consumer = Path("artifacts/derived_amd64_cosi.cosi")
+              if consumer.stat().st_mtime_ns < producer.stat().st_mtime_ns:
+                  raise RuntimeError("consumer predates its prerequisite")
 
-      - name: Assert the artifacts were produced and owned by the runner (janitor worked)
-        working-directory: tools/tailor/e2e
+  e2e-complete:
+    name: e2e (sample image builds)
+    if: ${{ always() }}
+    needs: [e2e-plan, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful planning and every matrix job
+        shell: python3 {0}
+        env:
+          PLAN_RESULT: ${{ needs.e2e-plan.result }}
+          BUILD_RESULT: ${{ needs.e2e.result }}
         run: |
-          set -euxo pipefail
-          # `net` keeps the default cosi output; `min` produces a zstd-compressed raw.
-          cosi="artifacts/appliance_net_amd64_cosi.cosi"
-          test -s "$cosi" || { echo "missing or empty artifact: $cosi" >&2; exit 1; }
-          owner=$(stat -c '%U' "$cosi")
-          if [ "$owner" = "root" ]; then
-            echo "artifact $cosi is still root-owned (janitor did not run)" >&2
-            exit 1
-          fi
-          echo "ok: $cosi ($(stat -c '%s' "$cosi") bytes, owner $owner)"
+          import os
 
-          # The compressed artifact: tailor must publish `<slug>.raw.zst` and remove the raw original.
-          zst="artifacts/appliance_min_amd64_raw.raw.zst"
-          raw="artifacts/appliance_min_amd64_raw.raw"
-          test -s "$zst" || { echo "missing or empty compressed artifact: $zst" >&2; exit 1; }
-          if [ -e "$raw" ]; then
-            echo "uncompressed original $raw was not removed after compression" >&2
-            exit 1
-          fi
-          owner=$(stat -c '%U' "$zst")
-          if [ "$owner" = "root" ]; then
-            echo "compressed artifact $zst is still root-owned (janitor did not run)" >&2
-            exit 1
-          fi
-          # It must be a real zstd stream: check the magic number, then verify frame integrity.
-          magic=$(head -c 4 "$zst" | od -An -tx1 | tr -d ' \n')
-          if [ "$magic" != "28b52ffd" ]; then
-            echo "compressed artifact $zst is not a zstd stream (magic=$magic)" >&2
-            exit 1
-          fi
-          zstd -t "$zst"
-          echo "ok: $zst ($(stat -c '%s' "$zst") bytes, owner $owner, zstd frame verified)"
-
-      - name: Build the inter-image base-of chain (base-os → derived)
-        working-directory: tools/tailor/e2e
-        run: |
-          set -euxo pipefail
-          # `derived` bases on `base-os` (`base: { image: base-os }`). Both are `skip: true`, so the
-          # bulk build above ignored them; naming `derived` builds `base-os` first (topological
-          # order), then customizes its raw into a COSI.
-          "$TAILOR_BIN" build derived
-
-      - name: Assert the base-of chain produced both artifacts (producer built before consumer)
-        working-directory: tools/tailor/e2e
-        run: |
-          set -euxo pipefail
-          producer="artifacts/base-os_amd64_raw.raw"
-          consumer="artifacts/derived_amd64_cosi.cosi"
-          for a in "$producer" "$consumer"; do
-            test -s "$a" || { echo "missing or empty artifact: $a" >&2; exit 1; }
-            owner=$(stat -c '%U' "$a")
-            if [ "$owner" = "root" ]; then
-              echo "artifact $a is still root-owned (janitor did not run)" >&2
-              exit 1
-            fi
-            echo "ok: $a ($(stat -c '%s' "$a") bytes, owner $owner)"
-          done
-          # The consumer must be newer than the producer it was built on.
-          if [ "$consumer" -ot "$producer" ]; then
-            echo "consumer $consumer is older than producer $producer — wrong build order" >&2
-            exit 1
-          fi
+          if os.environ["PLAN_RESULT"] != "success" or os.environ["BUILD_RESULT"] != "success":
+              raise RuntimeError("e2e planning or matrix image builds did not succeed")

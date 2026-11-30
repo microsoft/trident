@@ -91,7 +91,7 @@ See [Convert an image format](../how-to/convert-an-image-format.md).
 
 Render every selected cell without building. Catches tailor-owned config and merge errors. Accepts `-s/--select` and `--cell`.
 
-## `tailor matrix [images...] [--format json|slugs|ado]`
+## `tailor matrix [images...] [--format json|slugs|ado|github]`
 
 Emit selected matrix cells. Default format is `json`.
 
@@ -103,11 +103,14 @@ JSON entries contain `image`, `slug`, `axes`, and `format`, plus `baseImage` whe
 | `--format json` | JSON array of cell objects (default). |
 | `--format slugs` | One cell slug per line — feeds `tailor build <slug>` directly. |
 | `--format ado` | Dependency-safe jobs carrying scalar JSON `TAILOR_WORK_ORDER` values; grouped automatically. |
+| `--format github` | GitHub Actions `{"include":[{"job":"…","TAILOR_WORK_ORDER":"…"}]}` matrix using the same grouped work orders. |
 | `--ado VAR_NAME` | Emit the ADO matrix wrapped in a `##vso[task.setvariable]` logging command that sets `VAR_NAME` (e.g. `BUILD_MATRIX`). Implies `--format ado` and conflicts with `--format`. An empty selection exits non-zero. |
-| `--max-jobs N` | Positive ADO job-count cap: packs whole components largest-first by scheduled-cell count. Requires `--ado` or `--format ado`. |
+| `--max-jobs N` | Positive job-count cap: packs whole components largest-first by scheduled-cell count. Requires `--ado` or `--format ado\|github`. |
 
 JSON/slugs remain cell inventories. Migrate old per-cell ADO consumers to
 [work orders](../how-to/build-work-orders.md).
+GitHub output fails if the generated matrix exceeds 256 jobs; cap it with `--max-jobs`.
+The command prints JSON only; publishing through `$GITHUB_OUTPUT` is the workflow's responsibility.
 
 ## `tailor slugs [images...]`
 
