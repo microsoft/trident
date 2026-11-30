@@ -13,7 +13,7 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-func TestDiscoverAzl4GrubVmScenarios(t *testing.T) {
+func TestDiscoverAzl4VmScenarios(t *testing.T) {
 	scenarios, err := DiscoverTridentScenarios(logrus.New())
 	if err != nil {
 		t.Fatal(err)
@@ -22,6 +22,8 @@ func TestDiscoverAzl4GrubVmScenarios(t *testing.T) {
 		"base-azl4_vm-host":             trident.RuntimeTypeHost,
 		"root-verity-azl4_vm-host":      trident.RuntimeTypeHost,
 		"root-verity-azl4_vm-container": trident.RuntimeTypeContainer,
+		"usr-verity-azl4_vm-host":       trident.RuntimeTypeHost,
+		"usr-verity-azl4_vm-container":  trident.RuntimeTypeContainer,
 	}
 	for _, s := range scenarios {
 		if s.Distro() != "azl4" {
@@ -85,17 +87,18 @@ func TestMatrixSelectionDoesNotMixDistros(t *testing.T) {
 	azl4 := GetScenariosByHardwareAndRuntime(suite, scenario.HardwareTypeVM,
 		trident.RuntimeTypeHost, testrings.TestRingPrE2e, "azl4")
 	slices.Sort(azl4)
-	if !slices.Equal(azl4, []string{"base-azl4_vm-host", "root-verity-azl4_vm-host"}) {
+	if !slices.Equal(azl4, []string{"base-azl4_vm-host", "root-verity-azl4_vm-host", "usr-verity-azl4_vm-host"}) {
 		t.Fatalf("AZL4 matrix contains wrong scenarios: %v", azl4)
 	}
 	azl3 := GetScenariosByHardwareAndRuntime(suite, scenario.HardwareTypeVM,
 		trident.RuntimeTypeHost, testrings.TestRingPrE2e, "azl3")
-	if !slices.Contains(azl3, "base_vm-host") || slices.Contains(azl3, "base-azl4_vm-host") || slices.Contains(azl3, "root-verity-azl4_vm-host") {
+	if !slices.Contains(azl3, "base_vm-host") || slices.Contains(azl3, "base-azl4_vm-host") || slices.Contains(azl3, "root-verity-azl4_vm-host") || slices.Contains(azl3, "usr-verity-azl4_vm-host") {
 		t.Fatalf("legacy AZL3 matrix changed: %v", azl3)
 	}
 	unsupported := GetScenariosByHardwareAndRuntime(suite, scenario.HardwareTypeVM,
 		trident.RuntimeTypeContainer, testrings.TestRingPrE2e, "azl4")
-	if !slices.Equal(unsupported, []string{"root-verity-azl4_vm-container"}) {
+	slices.Sort(unsupported)
+	if !slices.Equal(unsupported, []string{"root-verity-azl4_vm-container", "usr-verity-azl4_vm-container"}) {
 		t.Fatalf("incorrect AZL4 container scenarios selected: %v", unsupported)
 	}
 }

@@ -90,7 +90,7 @@ stages:
                 - TridentTestImg_trident_usrverity_testimage
           - ${{ if eq(parameters.distro, 'azl4') }}:
             - ${{ if eq(parameters.runtimeEnv, 'container') }}:
-                # Regular and /usr container profiles remain unchanged; root uses AZL4.
+                # Root and /usr container profiles use matched AZL4 artifacts.
                 - BuildTridentContainerImage
                 - ${{ if parameters.useDistroInstaller }}:
                     - TridentTestImg_trident_container_azl4_installer
@@ -98,17 +98,17 @@ stages:
                     - TridentTestImg_trident_container_installer
                 - TridentTestImg_trident_container_testimage
                 - TridentTestImg_trident_container_verity_testimage_azl4
-                - TridentTestImg_trident_container_usrverity_testimage
+                - TridentTestImg_trident_container_usrverity_testimage_azl4
             - ${{ else }}:
                 - ${{ if parameters.useDistroInstaller }}:
                     - TridentTestImg_trident_azl4_installer
                 - ${{ else }}:
                     - TridentTestImg_trident_installer
                 - TridentTestImg_trident_azl4_testimage
-                # Split and /usr profiles retain their existing producers.
+                # Split retains its existing producer; verity profiles use AZL4.
                 - TridentTestImg_trident_split_installer
                 - TridentTestImg_trident_verity_testimage_azl4
-                - TridentTestImg_trident_usrverity_testimage
+                - TridentTestImg_trident_usrverity_testimage_azl4
 
     jobs:
       - job: Testing
@@ -154,7 +154,7 @@ stages:
                   value: false
           - ${{ if eq(parameters.distro, 'azl4') }}:
             - ${{ if eq(parameters.runtimeEnv, 'container') }}:
-                # Only root-verity container scenarios are enabled for AZL4.
+                # Root and /usr-verity container scenarios are enabled for AZL4.
                 - name: installerISOName
                   ${{ if parameters.useDistroInstaller }}:
                     value: trident-container-azl4-installer
@@ -165,7 +165,7 @@ stages:
                 - name: verityTestImageName
                   value: trident-container-verity-testimage-azl4
                 - name: usrVerityTestImageName
-                  value: trident-container-usrverity-testimage
+                  value: trident-container-usrverity-testimage-azl4
                 - name: downloadTridentContainer
                   value: true
             - ${{ else }}:
@@ -176,11 +176,11 @@ stages:
                     value: trident-installer
                 - name: testImageName
                   value: trident-azl4-testimage
-                # /usr-verity activation follows its signing-preserving producer.
+                # Signed /usr-verity uses its validated AZL4 producer.
                 - name: verityTestImageName
                   value: trident-verity-testimage-azl4
                 - name: usrVerityTestImageName
-                  value: trident-usrverity-testimage
+                  value: trident-usrverity-testimage-azl4
                 - name: downloadTridentContainer
                   value: false
 

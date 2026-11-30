@@ -107,6 +107,12 @@ usr-verity:
     host: pr-e2e
     container: pr-e2e
   isUki: true
+usr-verity-azl4:
+  vm:
+    host: pr-e2e
+    container: pr-e2e
+  distro: azl4
+  isUki: true
 usr-verity-raid:
   vm:
     host: pr-e2e

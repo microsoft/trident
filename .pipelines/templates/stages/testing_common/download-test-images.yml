@@ -48,6 +48,8 @@ parameters:
     values:
       - trident-usrverity-testimage
       - trident-container-usrverity-testimage
+      - trident-usrverity-testimage-azl4
+      - trident-container-usrverity-testimage-azl4
       - skip
 
   - name: downloadTridentContainer

@@ -36,7 +36,7 @@ header = """\
 """
 
 # Configurations enabled for the storm-based E2E flow. AZL4 covers regular
-# GRUB VM host and root-verity GRUB VM host/container scenarios.
+# GRUB VM scenarios and signed /usr-verity UKI VM host/container scenarios.
 #
 # Runtime note: the encryption+UKI configs (combined, memory-constraint-combined,
 # rerun) seal to PCR 7, which Trident forbids under a containerized runtime. On
@@ -67,6 +67,7 @@ ALLOWED_CONFIGS = [
     "root-verity-azl4",
     "health-checks-install",
     "usr-verity",
+    "usr-verity-azl4",
     "usr-verity-raid",
     "combined",
     "memory-constraint-combined",
@@ -78,6 +79,7 @@ ALLOWED_RUNTIMES = ["host", "container"]
 
 # Special settings to merge into specific configurations
 SPECIAL_SETTINGS = {
+    "usr-verity-azl4": {"distro": "azl4"},
     "root-verity-azl4": {"distro": "azl4", "secureBoot": False},
     "base-azl4": {
         "distro": "azl4",

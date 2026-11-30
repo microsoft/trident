@@ -145,3 +145,8 @@ alongside UKIs; AZL3 recipes retain their existing UKI-only artifact contract.
 Validated native /usr producers now publish under the existing stage/artifact
 names for current AZL3 consumers. Image definitions and VM scenarios are unchanged;
 new AZL4 UKI lifecycle activation remains a separate gate.
+
+The signed AZL4 /usr host/container VM scenarios consume matched COSIs, public
+CAs and AZL4 installers. They retain the legacy enforcing Host Configuration
+and default-enabled Secure Boot; unsupported AZL4 UKI profiles and bare metal
+remain rejected.

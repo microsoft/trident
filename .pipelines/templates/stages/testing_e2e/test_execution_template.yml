@@ -55,6 +55,7 @@ stages:
                       - TridentTestImg_trident_container_installer
                   - TridentTestImg_trident_container_testimage
                   - TridentTestImg_trident_container_verity_testimage_azl4
+                  - TridentTestImg_trident_container_usrverity_testimage_azl4
               - ${{ else }}:
                   - ${{ if parameters.useDistroInstaller }}:
                       - TridentTestImg_trident_azl4_installer
@@ -62,6 +63,7 @@ stages:
                       - TridentTestImg_trident_installer
                   - TridentTestImg_trident_azl4_testimage
                   - TridentTestImg_trident_verity_testimage_azl4
+                  - TridentTestImg_trident_usrverity_testimage_azl4
           - ${{ elseif eq(parameters.runtimeType, 'CONTAINER') }}:
               - BuildTridentContainerImage
               - TridentTestImg_trident_container_installer
@@ -126,6 +128,8 @@ stages:
                     value: trident-container-testimage
                   - name: verityTestImageName
                     value: trident-container-verity-testimage-azl4
+                  - name: usrVerityTestImageName
+                    value: trident-container-usrverity-testimage-azl4
                   - name: downloadTridentContainer
                     value: true
               - ${{ else }}:
@@ -133,10 +137,10 @@ stages:
                     value: trident-azl4-testimage
                   - name: verityTestImageName
                     value: trident-verity-testimage-azl4
+                  - name: usrVerityTestImageName
+                    value: trident-usrverity-testimage-azl4
                   - name: downloadTridentContainer
                     value: false
-              - name: usrVerityTestImageName
-                value: skip
           - ${{ elseif eq(parameters.runtimeType, 'CONTAINER') }}:
               - name: testImageName
                 value: trident-container-testimage

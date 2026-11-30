@@ -77,3 +77,21 @@ func TestAzl4GrubVmContainerAccepted(t *testing.T) {
 		t.Fatal("incorrect AZL4 GRUB container defaults")
 	}
 }
+
+func TestAzl4UsrVerityUkiVmRuntimesAccepted(t *testing.T) {
+	hc, err := hostconfig.NewHostConfigFromYaml([]byte("storage: {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, runtime := range []trident.RuntimeType{trident.RuntimeTypeHost, trident.RuntimeTypeContainer} {
+		s, err := NewTridentE2EScenario("usr-verity-azl4_vm-"+runtime.ToString(), nil, hc,
+			TridentE2EHostConfigParams{Distro: "azl4", IsUki: true},
+			HardwareTypeVM, runtime, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Distro() != "azl4" || s.RuntimeType() != runtime || !s.secureBootEnabled() {
+			t.Fatal("incorrect scoped AZL4 UKI runtime or Secure Boot")
+		}
+	}
+}
