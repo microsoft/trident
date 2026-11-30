@@ -35,3 +35,7 @@ The `vm` family builds AMD64 AZL3/AZL4 GRUB base QCOW2 images and update
 COSIs. Base images retain one output; update images retain two clones.
 Its producer stages shared test SSH keys only for VM jobs. Native Image
 Customizer service enablement owns the shipped first-boot key unit.
+
+The `trident-testimage` family builds the AMD64 AZL4 GRUB host COSI as two
+clones under the existing `trident-azl4-testimage` artifact contract. Host
+configuration supplies the test users; the producer does not stage VM keys.
