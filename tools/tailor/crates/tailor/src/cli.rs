@@ -305,6 +305,8 @@ pub(crate) enum MatrixFormat {
     Slugs,
     /// Experimental ADO jobs carrying work orders; see `--ado` to wrap the matrix.
     Ado,
+    /// GitHub Actions include matrix carrying the same dependency-safe work orders.
+    Github,
 }
 
 /// Args for `tailor matrix`.
@@ -325,7 +327,7 @@ pub(crate) struct MatrixArgs {
     #[arg(long, value_name = "VAR_NAME", conflicts_with = "format")]
     pub(crate) ado: Option<String>,
 
-    /// Pack whole dependency components into at most N jobs (ADO output only).
+    /// Pack whole dependency components into at most N jobs (ADO or GitHub output).
     #[arg(long, value_name = "N")]
     pub(crate) max_jobs: Option<NonZeroUsize>,
 }

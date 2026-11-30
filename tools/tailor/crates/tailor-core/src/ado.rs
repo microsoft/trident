@@ -7,21 +7,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest, Sha256};
 
-use crate::Cell;
-
-mod work_orders;
-
-pub use work_orders::{WorkOrderJob, work_order_jobs};
+use crate::{
+    Cell,
+    jobs::{MAX_LEG_KEY_LEN, sanitize_leg_key, truncate},
+};
 
 /// Axis variables are prefixed so they can never collide with a reserved field; flat because ADO
 /// rejects nested matrix values (`meta/docs/2026-06-29-ado-matrix.md` §4).
 const AXIS_VAR_PREFIX: &str = "axis_";
-/// ADO leg names allow only `[A-Za-z0-9_]` and must start with a letter; cap at 100 chars.
-const MAX_LEG_KEY_LEN: usize = 100;
 /// Lowercase-hex hash length appended to break sanitisation collisions.
 const COLLISION_HASH_LEN: usize = 6;
-/// Letter prepended when a sanitised key would not start with one (ADO requires a leading letter).
-const LEG_KEY_LEAD: char = 'g';
 
 /// A single ADO leg's variables: the slug-as-leg-key mapped to flat string variables.
 type LegVars = BTreeMap<String, String>;
@@ -82,28 +77,6 @@ fn unique_leg_key(slug: &str, used: &mut BTreeSet<String>) -> String {
     let key = format!("{trimmed}_{suffix}");
     used.insert(key.clone());
     key
-}
-
-/// Replace every non-`[A-Za-z0-9_]` char with `_`, guarantee a leading letter, and cap the length.
-fn sanitize_leg_key(slug: &str) -> String {
-    let mut key: String = slug
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if !key.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
-        key.insert(0, LEG_KEY_LEAD);
-    }
-    truncate(&key, MAX_LEG_KEY_LEN)
-}
-
-fn truncate(value: &str, max: usize) -> String {
-    value.chars().take(max).collect()
 }
 
 fn short_hash(value: &str) -> String {

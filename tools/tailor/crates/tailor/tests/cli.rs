@@ -552,6 +552,110 @@ fn ado_job_cap_packs_whole_components_and_round_trips_without_duplicate_cells() 
 }
 
 #[test]
+fn github_jobs_match_ado_orders_and_round_trip_capped_selections() {
+    let ws = order_only_workspace();
+    fs::create_dir(ws.path().join("independent")).unwrap();
+    fs::write(
+        ws.path().join("independent/image.yaml"),
+        "name: independent\nbase: {path: ./base.img}\nconfig: {}\n",
+    )
+    .unwrap();
+    let mut expected = BTreeSet::new();
+    for (extra, count) in [(vec![], 2), (vec!["--max-jobs", "1"], 1)] {
+        let ado = tailor()
+            .current_dir(ws.path())
+            .args(["matrix", "--format", "ado"])
+            .args(&extra)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let github = tailor()
+            .current_dir(ws.path())
+            .env("GITHUB_OUTPUT", ws.path().join("should-not-exist"))
+            .args(["matrix", "--format", "github"])
+            .args(&extra)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        assert_eq!(String::from_utf8_lossy(&github).lines().count(), 1);
+        assert!(!ws.path().join("should-not-exist").exists());
+        let ado: JsonValue = serde_json::from_slice(&ado).unwrap();
+        let github: JsonValue = serde_json::from_slice(&github).unwrap();
+        assert_eq!(github.as_object().unwrap().len(), 1);
+        let rows = github["include"].as_array().unwrap();
+        assert_eq!(rows.len(), count);
+        let mut scheduled = BTreeSet::new();
+        for row in rows {
+            assert_eq!(row.as_object().unwrap().len(), 2);
+            let key = row["job"].as_str().unwrap();
+            let order = row["TAILOR_WORK_ORDER"].as_str().unwrap();
+            assert_eq!(ado[key]["TAILOR_WORK_ORDER"], order);
+            let plan = work_order_plan_in(ws.path(), order);
+            for cell in plan["cells"].as_array().unwrap() {
+                assert!(scheduled.insert(cell["slug"].as_str().unwrap().to_owned()));
+            }
+        }
+        if extra.is_empty() {
+            expected = scheduled;
+        } else {
+            assert_eq!(scheduled, expected);
+        }
+    }
+    tailor()
+        .current_dir(ws.path())
+        .args(["matrix", "--format", "github", "-s", "unknown=value"])
+        .assert()
+        .failure()
+        .stdout(predicate::str::diff(""));
+    tailor()
+        .current_dir(ws.path())
+        .args(["matrix", "--ado", "MATRIX", "--format", "github"])
+        .assert()
+        .code(2);
+}
+
+#[test]
+fn github_matrix_rejects_excess_jobs_without_output_and_accepts_a_cap() {
+    let ws = TempDir::new().unwrap();
+    fs::write(
+        ws.path().join("tailor.yaml"),
+        "schemaVersion: 1\ntoolchains:\n  default: ic\n  entries:\n    - name: ic\n      container: registry.example/ic\n",
+    )
+    .unwrap();
+    for index in 0..257 {
+        let name = format!("image{index}");
+        let dir = ws.path().join(&name);
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("image.yaml"),
+            format!("name: {name}\nbase: {{path: ./unread.img}}\nconfig: {{}}\n"),
+        )
+        .unwrap();
+    }
+    tailor()
+        .current_dir(ws.path())
+        .args(["matrix", "--format", "github"])
+        .assert()
+        .code(2)
+        .stdout(predicate::str::diff(""))
+        .stderr(predicate::str::contains("limit is 256"));
+    let output = tailor()
+        .current_dir(ws.path())
+        .args(["matrix", "--format", "github", "--max-jobs", "256"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let matrix: JsonValue = serde_json::from_slice(&output).unwrap();
+    assert_eq!(matrix["include"].as_array().unwrap().len(), 256);
+}
+
+#[test]
 fn depends_on_builds_transitive_prerequisites_before_a_selected_consumer_once() {
     let ws = order_only_workspace();
     for args in [

@@ -21,12 +21,13 @@ use tailor_config::{
     render_image, write_golden,
 };
 use tailor_core::{
-    BaseResolver, BuildOptions, BuildProgress, BuildSelection, Cell, CellSlug, ContainerRuntime,
-    CoreError, ExecutionContext, Executor, LocalImage, LockedBase, LockedContainer, LockedRuntime,
-    Lockfile, MissingPrerequisite, Orchestrator, ResolveError, ResolvedBase, ResolvedToolchain,
-    ResolvedToolsDirSource, Selector, SignError, Signer, SigningRequirement, SlotSource,
-    SlotSummary, Target, ado, cells, cells_selected, download, imagedep, runtime_config, schedule,
-    summarize, toolchain_for, toolchain_key, tools_dir_key, verify,
+    self as core, BaseResolver, BuildOptions, BuildProgress, BuildSelection, Cell, CellSlug,
+    ContainerRuntime, CoreError, ExecutionContext, Executor, LocalImage, LockedBase,
+    LockedContainer, LockedRuntime, Lockfile, MissingPrerequisite, Orchestrator, ResolveError,
+    ResolvedBase, ResolvedToolchain, ResolvedToolsDirSource, Selector, SignError, Signer,
+    SigningRequirement, SlotSource, SlotSummary, Target, WorkOrderJob, ado, cells, cells_selected,
+    download, imagedep, runtime_config, schedule, summarize, toolchain_for, toolchain_key,
+    tools_dir_key, verify,
 };
 use tailor_exec::{
     BollardRuntime, IcExecutor, NoopRuntime, ResolveInputs, WorktreeLock, ca_cert_name, resolve,
@@ -603,7 +604,7 @@ fn matrix(
     } else {
         format
     };
-    if matches!(format, MatrixFormat::Ado) {
+    if matches!(format, MatrixFormat::Ado | MatrixFormat::Github) {
         if let Some(var) = ado_var
             && !ado::is_valid_var_name(var)
         {
@@ -631,18 +632,26 @@ fn matrix(
             ));
         }
         let schedule = schedule::schedule(&roots, &members)?;
-        let jobs = ado::work_order_jobs(&schedule, &members, max_jobs)?;
-        let mut matrix = BTreeMap::new();
-        for job in &jobs {
-            matrix.insert(
-                job.key(),
-                BTreeMap::from([(
-                    "TAILOR_WORK_ORDER",
-                    serde_json::to_string(job.work_order())?,
-                )]),
-            );
-        }
-        let json = serde_json::to_string(&matrix)?;
+        let jobs = core::work_order_jobs(&schedule, &members, max_jobs)?;
+        let json = match format {
+            MatrixFormat::Github => github_matrix(&jobs)?,
+            MatrixFormat::Ado => {
+                let mut matrix = BTreeMap::new();
+                for job in &jobs {
+                    matrix.insert(
+                        job.key(),
+                        BTreeMap::from([(
+                            "TAILOR_WORK_ORDER",
+                            serde_json::to_string(job.work_order())?,
+                        )]),
+                    );
+                }
+                serde_json::to_string(&matrix)?
+            }
+            MatrixFormat::Json | MatrixFormat::Slugs => {
+                unreachable!("cell inventories handled separately")
+            }
+        };
         if let Some(var) = ado_var {
             println!(
                 "{ADO_SETVAR_PREFIX}{var}{ADO_SETVAR_SUFFIX}{}",
@@ -664,17 +673,12 @@ fn matrix(
     }
     if max_jobs.is_some() {
         return Err(AppError::Request(
-            "--max-jobs requires --ado or --format ado".to_owned(),
+            "--max-jobs requires --ado or --format ado|github".to_owned(),
         ));
     }
     let mut cells = Vec::new();
     for target in build_targets(workspace, names)? {
-        match cells_selected(&target, selector) {
-            Ok(mut selected) => cells.append(&mut selected),
-            // ADO tolerates an empty slice: `--format ado` prints `{}`, `--ado` fails clearly below.
-            Err(CoreError::NoCellsSelected { .. }) if matches!(format, MatrixFormat::Ado) => {}
-            Err(e) => return Err(e.into()),
-        }
+        cells.append(&mut cells_selected(&target, selector)?);
     }
     match format {
         MatrixFormat::Json => {
@@ -695,9 +699,45 @@ fn matrix(
                 println!("{}", cell.slug);
             }
         }
-        MatrixFormat::Ado => unreachable!("job output handled before cell inventories"),
+        MatrixFormat::Ado | MatrixFormat::Github => {
+            unreachable!("job output handled before cell inventories")
+        }
     }
     Ok(())
+}
+
+const GITHUB_MAX_MATRIX_JOBS: usize = 256;
+
+#[derive(Serialize)]
+struct GithubMatrix<'a> {
+    include: Vec<GithubJob<'a>>,
+}
+
+#[derive(Serialize)]
+struct GithubJob<'a> {
+    job: &'a str,
+    #[serde(rename = "TAILOR_WORK_ORDER")]
+    work_order: String,
+}
+
+fn github_matrix(jobs: &[WorkOrderJob]) -> Result<String, AppError> {
+    if jobs.len() > GITHUB_MAX_MATRIX_JOBS {
+        return Err(AppError::Request(format!(
+            "GitHub matrix has {} jobs; the limit is {GITHUB_MAX_MATRIX_JOBS}; \
+             use --max-jobs to pack components",
+            jobs.len()
+        )));
+    }
+    let include = jobs
+        .iter()
+        .map(|job| {
+            Ok(GithubJob {
+                job: job.key(),
+                work_order: serde_json::to_string(job.work_order())?,
+            })
+        })
+        .collect::<Result<_, AppError>>()?;
+    Ok(serde_json::to_string(&GithubMatrix { include })?)
 }
 
 // ───────────────────────────── base-image catalogue verbs ─────────────────────────────

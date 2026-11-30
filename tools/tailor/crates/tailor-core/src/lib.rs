@@ -21,13 +21,16 @@ pub mod signing;
 pub mod stamp;
 pub mod testing;
 
-pub use ado::{WorkOrderJob, ado_matrix, escape_logging_value, is_valid_var_name, work_order_jobs};
+mod jobs;
+
+pub use ado::{ado_matrix, escape_logging_value, is_valid_var_name};
 pub use catalogue::{
     SlotOutcome, SlotReport, SlotSource, SlotSummary, download, summarize, verify,
 };
 pub use domain::{BuildPlan, Cell, CellSlug, Fingerprint, PlannedCell, Target};
 pub use error::{CoreError, ExecError, ResolveError};
 pub use hashcache::{FileHash, hash_file_cached};
+pub use jobs::{WorkOrderJob, work_order_jobs};
 pub use lockfile::{LockedBase, LockedContainer, LockedRuntime, Lockfile};
 pub use orchestrator::{
     BuildOptions, BuildProgress, BuildSelection, Orchestrator, ResolvedToolchain,

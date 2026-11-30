@@ -17,11 +17,11 @@ use crate::{
     BuildSchedule, Cell, CoreError, DependencyEdge, Selector, Target, orchestrator, schedule,
 };
 
-use super::{MAX_LEG_KEY_LEN, sanitize_leg_key, truncate};
-
 const JOB_HASH_LEN: usize = 16;
+pub(super) const MAX_LEG_KEY_LEN: usize = 100;
+const LEG_KEY_LEAD: char = 'g';
 
-/// One ADO job owns whole components and requests only their roots, not implicit producers.
+/// One job owns whole components and requests only their roots, not implicit producers.
 #[derive(Debug, Clone)]
 pub struct WorkOrderJob {
     key: String,
@@ -190,6 +190,27 @@ fn pack(mut components: Vec<Component>, cap: Option<NonZeroUsize>) -> Vec<Compon
         loads.push(Reverse((load + weight, index)));
     }
     jobs
+}
+
+pub(super) fn sanitize_leg_key(slug: &str) -> String {
+    let mut key: String = slug
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if !key.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+        key.insert(0, LEG_KEY_LEAD);
+    }
+    truncate(&key, MAX_LEG_KEY_LEN)
+}
+
+pub(super) fn truncate(value: &str, max: usize) -> String {
+    value.chars().take(max).collect()
 }
 
 fn job_key(images: &[String]) -> Result<String, CoreError> {

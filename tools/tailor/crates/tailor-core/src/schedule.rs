@@ -531,7 +531,7 @@ mod tests {
         );
         let root = select("images: [app]", &members).unwrap();
         let plan = schedule(&root, &members).unwrap();
-        for job in crate::ado::work_order_jobs(&plan, &members, None).unwrap() {
+        for job in crate::jobs::work_order_jobs(&plan, &members, None).unwrap() {
             let selected = select_work_order(job.work_order(), &members).unwrap();
             assert_eq!(selected[0].target.name(), "app");
         }
