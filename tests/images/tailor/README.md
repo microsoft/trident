@@ -153,3 +153,5 @@ remain rejected.
 Their pre-hash labeling explicitly includes the separate /usr mount so immutable
 executables retain native SELinux transition labels. Root-verity callers pass
 no extra mounts and retain their existing labeling behavior.
+The AZL4 host installer and /usr target explicitly install efivar, which Trident
+uses to select systemd-boot entries during installation and subsequent updates.

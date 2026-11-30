@@ -192,6 +192,7 @@ fragments:
           - dracut-live
           - dosfstools
           - efibootmgr
+          - efivar
           - iproute
           - iptables-nft
           - lsof

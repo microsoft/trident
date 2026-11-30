@@ -206,6 +206,7 @@ fragments:
           - curl
           - device-mapper
           - efibootmgr
+          - efivar
           - iproute
           - iptables-nft
           - lvm2
