@@ -150,3 +150,6 @@ The signed AZL4 /usr host/container VM scenarios consume matched COSIs, public
 CAs and AZL4 installers. They retain the legacy enforcing Host Configuration
 and default-enabled Secure Boot; unsupported AZL4 UKI profiles and bare metal
 remain rejected.
+Their pre-hash labeling explicitly includes the separate /usr mount so immutable
+executables retain native SELinux transition labels. Root-verity callers pass
+no extra mounts and retain their existing labeling behavior.
