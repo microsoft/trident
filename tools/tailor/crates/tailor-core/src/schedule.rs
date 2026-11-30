@@ -40,19 +40,6 @@ impl BuildSchedule {
     pub fn edges(&self) -> &[DependencyEdge] {
         &self.edges
     }
-
-    /// Exact selection of every scheduled cell, including dependency-required skip overrides.
-    pub fn selector(&self) -> Result<Selector, CoreError> {
-        Selector::parse(
-            &[],
-            &self
-                .cells
-                .iter()
-                .map(|cell| cell.slug.to_string())
-                .collect::<Vec<_>>(),
-            &[],
-        )
-    }
 }
 
 pub fn select_work_order(
@@ -662,8 +649,7 @@ mod tests {
                 .count(),
             1
         );
-        let selector = plan.selector().unwrap();
-        let selection = BuildSelection::from_selector(&selector);
+        let selection = BuildSelection::from_schedule(&plan);
         let executed: Vec<Cell> = plan
             .targets()
             .iter()
@@ -768,15 +754,11 @@ mod tests {
             ])
         );
         assert_eq!(plan.requested(), &slugs(&roots));
-        let selector = plan.selector().unwrap();
+        let selection = BuildSelection::from_schedule(&plan);
         let executed: Vec<Cell> = plan
             .targets()
             .iter()
-            .flat_map(|target| {
-                BuildSelection::from_selector(&selector)
-                    .cells_for(target)
-                    .unwrap()
-            })
+            .flat_map(|target| selection.cells_for(target).unwrap())
             .collect();
         assert_eq!(
             executed

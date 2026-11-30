@@ -1533,8 +1533,7 @@ async fn build(
     };
     let schedule = schedule::schedule(&roots, &all_members)?;
     let ordered = schedule.targets().to_vec();
-    let selection = schedule.selector()?;
-    let build_selection = BuildSelection::from_selector(&selection);
+    let build_selection = BuildSelection::from_schedule(&schedule);
     let output_dir = tailor_config::absolutize(
         args.output_dir
             .clone()
@@ -3145,17 +3144,9 @@ toolsDirSources:
         .await
         .unwrap();
 
-        let producer = ordered.iter().find(|t| t.name() == "producer").unwrap();
-        let producer_slug = cells(producer).unwrap()[0].slug.as_ref().to_owned();
-        let selector = Selector::parse(&[], &[], &[]).unwrap();
-        let selection = BuildSelection {
-            selector: &selector,
-            requested: BTreeSet::from(["consumer".to_owned()]),
-            required: BTreeMap::from([(
-                "producer".to_owned(),
-                BTreeSet::from([producer_slug.clone()]),
-            )]),
-        };
+        let roots = cells(&selected[0]).unwrap();
+        let schedule = schedule::schedule(&roots, &all_members).unwrap();
+        let selection = BuildSelection::from_schedule(&schedule);
 
         let err = preflight_toolchain_arches(&ordered, &tool, &toolchains, &selection).unwrap_err();
 

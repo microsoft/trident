@@ -446,6 +446,52 @@ fn work_order_slug_collisions_fail_before_emitting_jobs_or_builds() {
 }
 
 #[test]
+fn work_order_execution_cannot_add_unscheduled_cross_image_slug_aliases() {
+    let ws = TempDir::new().unwrap();
+    fs::write(
+        ws.path().join("tailor.yaml"),
+        "schemaVersion: 1\ntoolchains:\n  default: ic\n  entries:\n    - name: ic\n      container: registry.example/ic\n",
+    )
+    .unwrap();
+    for (name, matrix) in [("app", "matrix: {variant: [x, y]}\n"), ("app_x", "")] {
+        let directory = ws.path().join(name);
+        fs::create_dir(&directory).unwrap();
+        fs::write(
+            directory.join("image.yaml"),
+            format!("name: {name}\n{matrix}base: {{path: ./unread.img}}\nconfig: {{}}\n"),
+        )
+        .unwrap();
+    }
+    let order = "schemaVersion: 1\nselections:\n  - images: [app]\n    select: {variant: [y]}\n  - images: [app_x]\n";
+    let plan = work_order_plan_in(ws.path(), order);
+    assert_eq!(plan["cells"].as_array().unwrap().len(), 2);
+    let output = tailor()
+        .current_dir(ws.path())
+        .env("TAILOR_WORK_ORDER", order)
+        .args([
+            "build",
+            "--work-order-env",
+            "TAILOR_WORK_ORDER",
+            "--dry-run",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let output = String::from_utf8(output).unwrap();
+    assert_eq!(output.matches("docker run").count(), 2, "{output}");
+    for cell in plan["cells"].as_array().unwrap() {
+        let slug = cell["slug"].as_str().unwrap();
+        assert_eq!(
+            output.matches(&format!("# {slug}\n")).count(),
+            1,
+            "{output}"
+        );
+    }
+}
+
+#[test]
 fn work_order_empty_bulk_selection_preserves_legacy_dry_run_behavior() {
     let ws = order_only_workspace();
     for name in ["prepare", "consumer"] {
