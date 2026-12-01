@@ -565,9 +565,9 @@ pub struct ImageDefinition {
     #[serde(default)]
     pub selectors: Option<Selectors>,
     #[serde(default)]
-    pub outputs: Option<Vec<OutputSpec>>,
+    pub outputs: Option<Value>,
     #[serde(default)]
-    pub base: Option<BaseSource>,
+    pub base: Option<Value>,
     #[serde(default)]
     pub features: Vec<String>,
     #[serde(default)]
@@ -575,8 +575,14 @@ pub struct ImageDefinition {
     /// In-file fragments apply in declaration order after the base, before `by-*` files.
     #[serde(default)]
     pub fragments: Vec<Value>,
+    /// Explicit, image-relative library namespaces.
     #[serde(default)]
-    pub rpm_sources: Vec<PathBuf>,
+    pub imports: IndexMap<String, PathBuf>,
+    /// Named typed values; only reachable table entries and projections are expanded.
+    #[serde(default)]
+    pub variants: IndexMap<String, Value>,
+    #[serde(default, deserialize_with = "crate::values::present_value")]
+    pub rpm_sources: Option<Value>,
     #[serde(default)]
     pub operation: Option<Operation>,
     /// Per-image override of the `output.artifacts` staging policy

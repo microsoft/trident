@@ -39,8 +39,8 @@ pub(crate) struct Fragment {
     pub(crate) outputs: Option<Value>,
     #[serde(default)]
     pub(crate) params: IndexMap<String, ParamValue>,
-    #[serde(default)]
-    pub(crate) rpm_sources: Vec<PathBuf>,
+    #[serde(default, deserialize_with = "crate::values::present_value")]
+    pub(crate) rpm_sources: Option<Value>,
     /// Extra IC command-line flags this fragment contributes; concatenated across matched fragments
     /// (base → most-specific), mirroring `rpmSources`.
     #[serde(default)]
@@ -169,7 +169,7 @@ impl Order {
 }
 
 /// A fragment with its source label and resolved predicate, ready to test against each cell.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct LoadedFragment {
     pub(crate) label: String,
     predicate: Predicate,

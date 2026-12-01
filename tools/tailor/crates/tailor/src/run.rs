@@ -273,7 +273,15 @@ fn show(workspace: &Workspace, name: &str, field: Option<&str>) -> Result<(), Ap
         let value = match field {
             "name" => definition.name.clone(),
             "dir" => image.dir.display().to_string(),
-            "outputs" => format!("{:?}", definition.outputs),
+            "outputs" => match definition
+                .outputs
+                .as_ref()
+                .map(|value| serde_yaml_ng::from_value::<Vec<OutputSpec>>(value.clone()))
+                .transpose()
+            {
+                Ok(outputs) => format!("{outputs:?}"),
+                Err(_) => format!("per-cell: {:?}", definition.outputs),
+            },
             "features" => definition.features.join(", "),
             other => return Err(AppError::Message(format!("unknown field `{other}`"))),
         };
@@ -302,12 +310,20 @@ fn show(workspace: &Workspace, name: &str, field: Option<&str>) -> Result<(), Ap
     }
     let outputs: Vec<&str> = definition
         .outputs
-        .iter()
+        .as_ref()
+        .and_then(serde_yaml_ng::Value::as_sequence)
+        .into_iter()
         .flatten()
-        .map(|o| o.format.as_str())
+        .filter_map(|o| o.get("format").and_then(serde_yaml_ng::Value::as_str))
         .collect();
     if !outputs.is_empty() {
         println!("outputs: {}", outputs.join(", "));
+    } else if definition
+        .outputs
+        .as_ref()
+        .is_some_and(|value| serde_yaml_ng::from_value::<Vec<OutputSpec>>(value.clone()).is_err())
+    {
+        println!("outputs: per-cell selection");
     }
     if !definition.features.is_empty() {
         println!("features: {}", definition.features.join(", "));
@@ -560,6 +576,15 @@ fn explain(
             );
             for include in &step.includes {
                 println!("        └─ $include {include}");
+            }
+            for selection in &step.selections {
+                println!(
+                    "        $select {} at {} -> {}#{}",
+                    selection.reference,
+                    selection.use_site,
+                    selection.file.display(),
+                    selection.pointer
+                );
             }
         }
         if with_config {
@@ -1387,7 +1412,9 @@ fn convert_cell(input: &Path, dir: &Path, arch: Arch, format: OutputFormat, slug
         features: Vec::new(),
         params: IndexMap::new(),
         fragments: Vec::new(),
-        rpm_sources: Vec::new(),
+        imports: IndexMap::new(),
+        variants: IndexMap::new(),
+        rpm_sources: None,
         operation: Some(Operation::Convert),
         output_artifacts: None,
         signing: None,

@@ -226,6 +226,47 @@ config:
     }
 
     #[test]
+    fn imported_typed_values_invalidate_only_the_consuming_rendered_configs() {
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join("platform.yaml");
+        std::fs::write(
+            root.path().join("image.yaml"),
+            r"
+name: typed
+matrix: {distro: [azl3, azl4]}
+imports: {platform: platform.yaml}
+base: {path: base.vhdx}
+config:
+  os:
+    packages:
+      install: [{$select: platform::firewall}]
+",
+        )
+        .unwrap();
+        let definition = tailor_config::load_image(root.path().join("image.yaml")).unwrap();
+        let original = "variants:\n  firewall:\n    axes: [distro]\n    values: {azl3: iptables, azl4: iptables-nft}\n  unused: {value: before}\n";
+        std::fs::write(&library, original).unwrap();
+        let render_hashes = || {
+            tailor_config::render_image(&definition, root.path())
+                .unwrap()
+                .into_iter()
+                .map(|cell| fingerprint(&inputs("cell", &cell.ic_config, &base())))
+                .collect::<Vec<_>>()
+        };
+        let before = render_hashes();
+        std::fs::write(&library, original.replace("iptables-nft", "nftables")).unwrap();
+        let changed = render_hashes();
+        assert_eq!(before[0], changed[0]);
+        assert_ne!(before[1], changed[1]);
+        std::fs::write(
+            &library,
+            original.replace("value: before", "value: unused-change"),
+        )
+        .unwrap();
+        assert_eq!(before, render_hashes());
+    }
+
+    #[test]
     fn config_change_changes_fingerprint() {
         let base = base();
         let cfg_a: Value = serde_yaml_ng::from_str("os:\n  hostname: a\n").unwrap();
