@@ -1,4 +1,9 @@
-use std::{io::Write, os::unix::fs::PermissionsExt, path::Path};
+use std::{
+    fs::OpenOptions,
+    io::Write,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::Path,
+};
 
 use anyhow::{Context, Error};
 use log::debug;
@@ -6,7 +11,7 @@ use tempfile::NamedTempFile;
 
 use trident_api::error::{ReportError, ServicingError, TridentError};
 
-use crate::{dependencies::Dependency, udevadm};
+use crate::dependencies::Dependency;
 
 /// Verity workaround script
 ///
@@ -46,19 +51,48 @@ fi
 /// If mkinitrd is available, it will be used. Azl 3.0 doesn't have mkinitrd anymore, so dracut is
 /// used instead.
 ///
-/// A udev rescan is performed before regenerating. The primary rescan happens
-/// earlier in storage::initialize_block_devices(), but this ensures dracut sees clean state even
-/// if that earlier rescan was skipped or failed.
+/// A best-effort udev refresh is performed before regenerating. The primary
+/// refresh happens earlier in storage::initialize_block_devices().
 pub fn execute(debug: bool) -> Result<(), TridentError> {
-    // Ensure the kernel's device table is current before dracut scans it.
-    // The primary udev rescan runs after block device setup (storage/mod.rs), but we repeat
-    // it here in case mkinitrd is called from a different path or the earlier rescan failed.
-    debug!("Triggering udev rescan before initrd regeneration");
-    if let Err(e) = udevadm::trigger() {
-        debug!("udevadm trigger failed, continuing: {e}");
-    }
-    if let Err(e) = udevadm::settle() {
-        debug!("udevadm settle failed, continuing: {e}");
+    let serial_debug = |message: &str| {
+        debug!("{message}");
+        // Do not wait for a carrier or a writable serial buffer.
+        if let Ok(mut serial) = OpenOptions::new()
+            .write(true)
+            .custom_flags(nix::libc::O_NOCTTY | nix::libc::O_NONBLOCK)
+            .open("/dev/ttyS0")
+        {
+            let _ = writeln!(serial, "{message}");
+        }
+    };
+
+    for (name, dependency, args) in [
+        ("udevadm trigger", Dependency::Udevadm, &["trigger"][..]),
+        ("udevadm settle", Dependency::Udevadm, &["settle"][..]),
+        (
+            "blkid -p /dev/nvme0n1p1",
+            Dependency::Blkid,
+            &["-p", "/dev/nvme0n1p1"][..],
+        ),
+        (
+            "udevadm info /dev/nvme0n1p1",
+            Dependency::Udevadm,
+            &["info", "--query=property", "--name=/dev/nvme0n1p1"][..],
+        ),
+    ] {
+        serial_debug(&format!("BCF: CHECKING {name}"));
+        match dependency.cmd().args(args).output() {
+            Ok(output) => serial_debug(&format!(
+                "BCF: {name}: success={}, exit code={:?}\n{}",
+                output.success(),
+                output.code(),
+                output.output_report(),
+            )),
+            Err(error) => {
+                serial_debug(&format!("BCF: {name} failed, continuing: {error}"));
+            }
+        }
+        serial_debug(&format!("BCF: CHECKED {name}"));
     }
 
     if Path::new("/usr/bin/mkinitrd").exists() {
