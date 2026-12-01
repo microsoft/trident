@@ -1,0 +1,26 @@
+variants:
+  azl4-base:
+    value:
+      path: ../../../../artifacts/azl4_minimal_os.vhdx
+  live-base:
+    axes:
+    - distro
+    values:
+      azl3:
+        path: ../../../../artifacts/baremetal.vhdx
+      azl4:
+        $select: azl4-base
+  packages:
+    axes:
+    - distro
+    values:
+      azl3:
+        manager: dnf
+        firewall: iptables
+      azl4:
+        manager: dnf5
+        firewall: iptables-nft
+  network-tools:
+    value:
+    - iproute
+    - $select: packages#/firewall
