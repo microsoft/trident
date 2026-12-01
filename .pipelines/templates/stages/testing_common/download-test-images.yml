@@ -92,11 +92,11 @@ steps:
       # So, do validation here.
       #
       case "${{ parameters.installerISO }}" in
-          trident-installer|trident-split-installer|trident-container-installer|trident-direct-streaming-installer-amd64|trident-direct-streaming-installer-arm64)
+          trident-installer|trident-split-installer|trident-container-installer|trident-azl4-installer|trident-container-azl4-installer|trident-split-installer-azl4|trident-direct-streaming-installer-amd64|trident-direct-streaming-installer-arm64)
               # Valid image_type, do nothing
               ;;
           *)
-              echo "installerISO should be either 'trident-installer', 'trident-split-installer', 'trident-container-installer', 'trident-direct-streaming-installer-amd64', or 'trident-direct-streaming-installer-arm64'."
+              echo "Unsupported installerISO: ${{ parameters.installerISO }}."
               exit 1
               ;;
       esac
