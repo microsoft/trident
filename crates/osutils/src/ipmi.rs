@@ -32,7 +32,7 @@ use std::{
 
 use anyhow::{anyhow, bail, Context, Error};
 use nix::{
-    libc::{self, c_int, c_long, c_short, c_uchar, c_uint},
+    libc,
     poll::{self, PollFd, PollFlags, PollTimeout},
 };
 
@@ -43,15 +43,15 @@ const IPMI_DEVICE: &str = "/dev/ipmi0";
 /// Maximum time to wait for the BMC response to one request.
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Sensor/Event request NetFn from IPMI v2.0 section 29.1.
-const IPMI_REQUEST_NETFN: c_uchar = 0x04;
+const IPMI_REQUEST_NETFN: u8 = 0x04;
 /// Sensor/Event response NetFn from IPMI v2.0 section 29.1.
-const IPMI_RESPONSE_NETFN: c_uchar = 0x05;
+const IPMI_RESPONSE_NETFN: u8 = 0x05;
 /// Platform Event Message command from IPMI v2.0 section 29.3.
-const IPMI_PLATFORM_EVENT_COMMAND: c_uchar = 0x02;
+const IPMI_PLATFORM_EVENT_COMMAND: u8 = 0x02;
 /// Local BMC logical unit used by the system-interface format in IPMI v2.0 section 29.6.
-const IPMI_BMC_LUN: c_uchar = 0x00;
+const IPMI_BMC_LUN: u8 = 0x00;
 /// Correlation identifier for this module's single synchronous request.
-const IPMI_MESSAGE_ID: c_long = 1;
+const IPMI_MESSAGE_ID: i64 = 1;
 /// Response buffer size for the completion code and any BMC response data.
 const IPMI_RESPONSE_DATA_SIZE: usize = 32;
 /// System Management Software ID assigned by IPMI v2.0 table 5-4.
@@ -144,17 +144,17 @@ const fn installation_status_payload(status: InstallationStatus) -> [u8; 8] {
 #[derive(Clone, Copy, Debug)]
 struct Request {
     /// Linux IPMI destination address type.
-    address_type: c_int,
+    address_type: i32,
     /// Destination IPMI channel.
-    channel: c_short,
+    channel: i16,
     /// Destination logical unit number.
-    lun: c_uchar,
+    lun: u8,
     /// Request network function.
-    netfn: c_uchar,
+    netfn: u8,
     /// Request command number.
-    cmd: c_uchar,
+    cmd: u8,
     /// Identifier used to correlate the response.
-    msgid: c_long,
+    msgid: i64,
     /// Platform Event Message system-interface payload.
     data: [u8; 8],
 }
@@ -163,13 +163,13 @@ struct Request {
 #[derive(Debug)]
 struct Response {
     /// Linux IPMI receive classification.
-    recv_type: c_int,
+    recv_type: i32,
     /// Identifier copied from the matching request.
-    msgid: c_long,
+    msgid: i64,
     /// Response network function.
-    netfn: c_uchar,
+    netfn: u8,
     /// Response command number.
-    cmd: c_uchar,
+    cmd: u8,
     /// Completion code followed by optional response data.
     data: Vec<u8>,
 }
@@ -214,7 +214,8 @@ impl LinuxDevice {
 
 impl Device for LinuxDevice {
     unsafe fn send(&mut self, request: &uapi::IpmiReq) -> Result<(), Error> {
-        // SAFETY: upheld by the caller.
+        // SAFETY: the caller guarantees that both request pointers reference readable buffers of
+        // their advertised lengths until this synchronous ioctl returns.
         unsafe { uapi::send_command(self.file.as_raw_fd(), request) }
             .context("IPMICTL_SEND_COMMAND failed")?;
         Ok(())
@@ -232,7 +233,8 @@ impl Device for LinuxDevice {
         }
         validate_poll_events(descriptors[0].revents())?;
 
-        // SAFETY: upheld by the caller.
+        // SAFETY: the caller guarantees that both response pointers reference writable buffers of
+        // their advertised capacities until this synchronous ioctl returns.
         unsafe { uapi::receive_msg_trunc(self.file.as_raw_fd(), response) }
             .context("IPMICTL_RECEIVE_MSG_TRUNC failed")?;
         Ok(true)
@@ -264,8 +266,9 @@ impl<D: Device> LinuxTransport<D> {
         let mut data = request.data;
         let request = uapi::IpmiReq {
             addr: (&mut address as *mut uapi::IpmiSystemInterfaceAddr).cast(),
-            addr_len: size_to_c_uint::<uapi::IpmiSystemInterfaceAddr>()?,
-            msgid: request.msgid,
+            addr_len: size_to_u32::<uapi::IpmiSystemInterfaceAddr>()?,
+            msgid: uapi::message_id_to_uapi(request.msgid)
+                .ok_or_else(|| anyhow!("IPMI message ID does not fit the Linux UAPI"))?,
             msg: uapi::IpmiMsg {
                 netfn: request.netfn,
                 cmd: request.cmd,
@@ -276,7 +279,8 @@ impl<D: Device> LinuxTransport<D> {
                 data: data.as_mut_ptr(),
             },
         };
-        // SAFETY: `address` and `data` remain valid until the device call returns.
+        // SAFETY: `request.addr` and `request.msg.data` point to initialized local buffers whose
+        // advertised lengths fit those buffers; both locals remain alive until the call returns.
         unsafe { self.device.send(&request) }
     }
 
@@ -301,7 +305,8 @@ impl<D: Device> LinuxTransport<D> {
                 data: data.as_mut_ptr(),
             },
         };
-        // SAFETY: `address` and `data` are writable and remain valid until the call returns.
+        // SAFETY: `response.addr` and `response.msg.data` point to writable local arrays whose
+        // advertised capacities equal their lengths; both arrays remain alive until the call returns.
         if !unsafe { self.device.receive(timeout, &mut response) }? {
             return Ok(None);
         }
@@ -314,7 +319,7 @@ impl<D: Device> LinuxTransport<D> {
         }
         Ok(Some(Response {
             recv_type: response.recv_type,
-            msgid: response.msgid,
+            msgid: uapi::message_id_from_uapi(response.msgid),
             netfn: response.msg.netfn,
             cmd: response.msg.cmd,
             data: data[..data_len].to_vec(),
@@ -334,8 +339,8 @@ fn validate_poll_events(events: Option<PollFlags>) -> Result<(), Error> {
     Ok(())
 }
 
-/// Converts a Rust structure size into the Linux UAPI's unsigned integer type.
-fn size_to_c_uint<T>() -> Result<c_uint, Error> {
+/// Converts a Rust structure size into the Linux UAPI's 32-bit length type.
+fn size_to_u32<T>() -> Result<u32, Error> {
     size_of::<T>()
         .try_into()
         .context("IPMI structure size does not fit the Linux UAPI")
@@ -470,14 +475,14 @@ mod tests {
 
     impl Device for FakeDevice {
         unsafe fn send(&mut self, request: &uapi::IpmiReq) -> Result<(), Error> {
-            // SAFETY: upheld by the caller.
+            // SAFETY: the Device::send contract guarantees a readable address buffer.
             let address = unsafe {
                 &*request
                     .addr
                     .cast::<uapi::IpmiSystemInterfaceAddr>()
                     .cast_const()
             };
-            // SAFETY: upheld by the caller.
+            // SAFETY: the Device::send contract guarantees readable request data.
             let data = unsafe {
                 slice::from_raw_parts(request.msg.data, usize::from(request.msg.data_len))
             };

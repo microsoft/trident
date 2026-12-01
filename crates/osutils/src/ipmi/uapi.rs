@@ -18,6 +18,30 @@ pub(super) const ASYNC_EVENT_RECEIVE_TYPE: c_int = 2;
 /// Maximum address size accepted by the Linux IPMI receive API.
 pub(super) const MAX_ADDRESS_SIZE: usize = 32;
 
+/// Converts an internal message identifier to the target ABI's C `long`.
+pub(super) fn message_id_to_uapi(value: i64) -> Option<c_long> {
+    #[cfg(target_pointer_width = "64")]
+    {
+        Some(value)
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        value.try_into().ok()
+    }
+}
+
+/// Converts the target ABI's C `long` message identifier to the internal representation.
+pub(super) fn message_id_from_uapi(value: c_long) -> i64 {
+    #[cfg(target_pointer_width = "64")]
+    {
+        value
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        i64::from(value)
+    }
+}
+
 /// Linux `ipmi_system_interface_addr`.
 #[repr(C)]
 pub(super) struct IpmiSystemInterfaceAddr {
@@ -74,10 +98,13 @@ pub(super) struct IpmiRecv {
 ///
 /// # Safety
 ///
-/// Every pointer reachable from `request` must remain valid for the ioctl.
+/// `request.addr` must point to `request.addr_len` readable bytes, and `request.msg.data` must
+/// point to `request.msg.data_len` readable bytes. Both buffers must remain valid until the ioctl
+/// returns.
 pub(super) unsafe fn send_command(fd: RawFd, request: &IpmiReq) -> nix::Result<c_int> {
     // Linux declares this ioctl as `_IOR`, but the driver only copies the request from userspace.
-    // SAFETY: the caller upholds pointer validity; the kernel does not mutate `request`.
+    // SAFETY: the request's address and data buffers satisfy the requirements above; the driver
+    // copies both buffers before returning and does not mutate them.
     unsafe { ioctl::send_command(fd, std::ptr::from_ref(request).cast_mut()) }
 }
 
@@ -85,9 +112,12 @@ pub(super) unsafe fn send_command(fd: RawFd, request: &IpmiReq) -> nix::Result<c
 ///
 /// # Safety
 ///
-/// Every output pointer and capacity in `response` must describe valid writable storage.
+/// `response.addr` must point to `response.addr_len` writable bytes, and `response.msg.data` must
+/// point to `response.msg.data_len` writable bytes. Both buffers must remain valid until the ioctl
+/// returns.
 pub(super) unsafe fn receive_msg_trunc(fd: RawFd, response: &mut IpmiRecv) -> nix::Result<c_int> {
-    // SAFETY: upheld by the caller.
+    // SAFETY: the response's address and data buffers satisfy the requirements above and remain
+    // writable until the driver finishes copying into them.
     unsafe { ioctl::receive_msg_trunc(fd, response) }
 }
 
@@ -108,6 +138,8 @@ mod tests {
     #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     #[test]
     fn layouts_match_linux_uapi_on_supported_targets() {
+        assert_eq!(message_id_from_uapi(message_id_to_uapi(1).unwrap()), 1);
+
         assert_eq!(size_of::<IpmiSystemInterfaceAddr>(), 8);
         assert_eq!(align_of::<IpmiSystemInterfaceAddr>(), 4);
         assert_eq!(offset_of!(IpmiSystemInterfaceAddr, address_type), 0);
