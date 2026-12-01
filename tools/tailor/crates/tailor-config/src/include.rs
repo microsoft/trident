@@ -102,7 +102,7 @@ mod tests {
                 serde_yaml_ng::from_str(&format!("$include: library.yaml#{pointer}\n")).unwrap();
             assert!(matches!(
                 resolve_includes(&mut value, root.path()),
-                Err(ConfigError::InvalidField { .. })
+                Err(ConfigError::ValueReference { .. })
             ));
         }
     }

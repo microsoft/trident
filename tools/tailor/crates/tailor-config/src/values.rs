@@ -336,7 +336,8 @@ impl<'a> Resolver<'a> {
         }
         let file = self.canonical(&self.root.join(filename), at)?;
         let value = self.document(&file, at)?;
-        let value = select_node(value, pointer, reference)?;
+        let value = select_node(value, pointer, reference)
+            .map_err(|e| self.error(&file, at, e.to_string()))?;
         self.selected(
             Selection {
                 file,
@@ -638,6 +639,41 @@ mod tests {
         assert!(message.contains("cycle"));
         assert!(message.contains("image.yaml#/variants/loop/value"));
         assert!(message.contains("config"));
+    }
+
+    #[test]
+    fn include_projection_errors_retain_consuming_cell_and_reference_chain() {
+        let root = TempDir::new().unwrap();
+        write(root.path(), "payload.yaml", "present: value\n");
+        for reference in ["payload.yaml#/missing", "payload.yaml#/present~2"] {
+            write(
+                root.path(),
+                "library.yaml",
+                &format!("variants:\n  entry:\n    value: {{$include: '{reference}'}}\n"),
+            );
+            let error = render(
+                root.path(),
+                indoc! {"
+                name: contextual
+                matrix: {distro: [azl4]}
+                imports: {platform: library.yaml}
+                base: {path: base.vhdx}
+                config: {answer: {$select: platform::entry}}
+            "},
+            )
+            .unwrap_err();
+            assert!(matches!(error, ConfigError::ValueReference { .. }));
+            let message = error.to_string();
+            for expected in [
+                "contextual_azl4",
+                "config/answer",
+                "library.yaml#/variants/entry/value",
+                reference,
+                "reference chain",
+            ] {
+                assert!(message.contains(expected), "{expected}: {message}");
+            }
+        }
     }
 
     #[test]
