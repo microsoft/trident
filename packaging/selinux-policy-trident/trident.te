@@ -474,7 +474,7 @@ azl4_only(`
         type systemd_fstab_generator_exec_t;
     ')
     # Atomic replacement preserves the native machine-id label on its temp inode.
-    allow trident_t machineid_t:file { unlink relabelto };
+    allow trident_t machineid_t:file { unlink relabelto setattr rename };
     # Mount the labeled writable extension directories supplied by native /var.
     allow trident_t var_lib_t:dir mounton;
     allow trident_t hostname_etc_t:file read_file_perms;
