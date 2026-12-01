@@ -50,6 +50,7 @@ struct Library {
 struct Selection {
     file: PathBuf,
     pointer: String,
+    module: PathBuf,
 }
 
 pub(crate) struct Resolver<'a> {
@@ -307,6 +308,7 @@ impl<'a> Resolver<'a> {
             Selection {
                 file: file.clone(),
                 pointer,
+                module: file.clone(),
             },
             value,
             &file,
@@ -339,6 +341,7 @@ impl<'a> Resolver<'a> {
             Selection {
                 file,
                 pointer: pointer.to_owned(),
+                module: module.to_path_buf(),
             },
             value,
             module,
@@ -466,6 +469,42 @@ mod tests {
         assert_eq!(config["nullable"], Value::Null);
         assert_eq!(config["record"]["enabled"], Value::Bool(true));
         assert_eq!(config["record"]["count"].as_i64(), Some(7));
+    }
+
+    #[test]
+    fn include_expansion_identity_uses_lexical_module() {
+        let root = TempDir::new().unwrap();
+        write(
+            root.path(),
+            "a.yaml",
+            indoc! {"
+            imports: {b: b.yaml}
+            variants:
+              entry: {value: {$include: shared.yaml}}
+              next: {value: {$select: b::entry}}
+        "},
+        );
+        write(
+            root.path(),
+            "b.yaml",
+            indoc! {"
+            variants:
+              entry: {value: {$include: ./shared.yaml}}
+              next: {value: done}
+        "},
+        );
+        write(root.path(), "shared.yaml", "$select: next\n");
+        let cells = render(
+            root.path(),
+            indoc! {"
+            name: lexical
+            imports: {a: a.yaml}
+            base: {path: base.vhdx}
+            config: {answer: {$select: a::entry}}
+        "},
+        )
+        .unwrap();
+        assert_eq!(cells[0].ic_config["answer"].as_str(), Some("done"));
     }
 
     #[test]
