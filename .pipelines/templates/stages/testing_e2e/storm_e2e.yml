@@ -83,7 +83,6 @@ stages:
           hardwareType: "VM"
           runtimeType: "CONTAINER"
           distro: azl4
-          useDistroInstaller: ${{ parameters.useDistroInstaller }}
           stageSuffix: "_AZL4"
           testingRun: ${{ parameters.testingRun }}
           acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
