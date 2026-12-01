@@ -1,4 +1,11 @@
 parameters:
+  - name: imageStage
+    type: string
+    default: ''
+  - name: buildImages
+    type: boolean
+    default: true
+
   - name: testingRun
     displayName: "Download prebuilt test artifacts"
     type: boolean
@@ -92,7 +99,7 @@ parameters:
     default: true
 
 stages:
-  - ${{ if eq(parameters.testingRun, false) }}:
+  - ${{ if and(eq(parameters.testingRun, false), parameters.buildImages) }}:
       - stage: PrepareSSHKeys
         displayName: Prepare SSH Keys
         jobs:
@@ -218,21 +225,25 @@ stages:
   - stage: ServicingTesting
     displayName: Servicing Testing
     dependsOn:
-      - ${{ if eq(parameters.testingRun, true) }}:
-          - DownloadTestingElements
-          # go-tools is published by BuildingTools, not by DownloadTestingElements.
-          - BuildingTools
-      - ${{ else }}:
-          - BuildingTools
-          - ${{ if eq(parameters.includeQemu, true) }}:
-              - BuildImagesQemu
-          - ${{ if eq(parameters.includeAzure, true) }}:
-              - BuildImagesAzure
-          - ${{ if eq(parameters.includeUKI, true) }}:
-              - BuildImagesUKI
-          - ${{ if eq(parameters.includeAzl4, true) }}:
-              - BuildTailorVMImages
-
+    - ${{ if and(ne(parameters.imageStage, ''), not(parameters.testingRun)) }}:
+      - ${{ parameters.imageStage }}
+    - ${{ if eq(parameters.testingRun, true) }}:
+      - DownloadTestingElements
+      - BuildingTools
+    - ${{ else }}:
+      - BuildingTools
+      - ${{ if eq(parameters.includeQemu, true) }}:
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - BuildImagesQemu
+      - ${{ if eq(parameters.includeAzure, true) }}:
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - BuildImagesAzure
+      - ${{ if eq(parameters.includeUKI, true) }}:
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - BuildImagesUKI
+      - ${{ if eq(parameters.includeAzl4, true) }}:
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - BuildTailorVMImages
     variables:
       - group: servicing_testing_params
       - name: SSH_PRIVATE_KEY_PATH

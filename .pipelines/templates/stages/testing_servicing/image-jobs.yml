@@ -1,0 +1,112 @@
+# Servicing image selections retain distinct base/update-A/update-B jobs.
+parameters:
+- name: baseimgAzlVersion
+  displayName: Base Image AZL version
+  type: string
+  default: '3.0'
+- name: includeQemu
+  displayName: Include qemu testing
+  type: boolean
+  default: false
+- name: includeAzure
+  displayName: Include Azure testing
+  type: boolean
+  default: false
+- name: includeUKI
+  displayName: Include UKI testing
+  type: boolean
+  default: false
+- name: micBuildType
+  displayName: MIC Build Type
+  type: string
+  values:
+  - dev
+  - preview
+  - release
+  default: release
+- name: micVersion
+  displayName: MIC Version
+  type: string
+  default: '*.*.*'
+jobs:
+- ${{ if parameters.includeQemu }}:
+  - template: ../trident_images/build-image.yml
+    parameters:
+      label: qemu-base
+      makeTarget: artifacts/trident-vm-grub-verity-testimage.qcow2
+      baseimgType: qemu_guest
+      baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      useStagedSshKeys: true
+  - template: ../trident_images/build-image.yml
+    parameters:
+      label: qemu-update-a
+      makeTarget: artifacts/trident-vm-grub-verity-testimage.cosi
+      baseimgType: qemu_guest
+      baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      useStagedSshKeys: true
+  - template: ../trident_images/build-image.yml
+    parameters:
+      label: qemu-update-b
+      makeTarget: artifacts/trident-vm-grub-verity-testimage.cosi
+      baseimgType: qemu_guest
+      baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      useStagedSshKeys: true
+- ${{ if parameters.includeAzure }}:
+  - template: ../trident_images/build-image.yml
+    parameters:
+      label: azure-base
+      makeTarget: artifacts/trident-vm-grub-verity-azure-testimage.vhd
+      baseimgType: core_selinux
+      baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+  - template: ../trident_images/build-image.yml
+    parameters:
+      label: azure-update-a
+      makeTarget: artifacts/trident-vm-grub-verity-azure-testimage.cosi
+      baseimgType: core_selinux
+      baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+  - template: ../trident_images/build-image.yml
+    parameters:
+      label: azure-update-b
+      makeTarget: artifacts/trident-vm-grub-verity-azure-testimage.cosi
+      baseimgType: core_selinux
+      baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+- ${{ if parameters.includeUKI }}:
+  - template: ../trident_images/build-image.yml
+    parameters:
+      label: uki-base
+      makeTarget: artifacts/trident-vm-usr-verity-testimage.qcow2
+      baseimgType: qemu_guest
+      baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      useStagedSshKeys: true
+  - template: ../trident_images/build-image.yml
+    parameters:
+      label: uki-update-a
+      makeTarget: artifacts/trident-vm-usr-verity-testimage.cosi
+      baseimgType: qemu_guest
+      baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      useStagedSshKeys: true
+  - template: ../trident_images/build-image.yml
+    parameters:
+      label: uki-update-b
+      makeTarget: artifacts/trident-vm-usr-verity-testimage.cosi
+      baseimgType: qemu_guest
+      baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      useStagedSshKeys: true

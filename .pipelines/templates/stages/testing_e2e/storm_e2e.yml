@@ -1,4 +1,8 @@
 parameters:
+  - name: imageStage
+    type: string
+    default: ''
+
   - name: "stageType"
     displayName: "Pipeline configuration type"
     type: string
@@ -59,6 +63,7 @@ stages:
       hardwareType: "VM"
       runtimeType: "HOST"
       testingRun: ${{ parameters.testingRun }}
+      imageStage: ${{ parameters.imageStage }}
       acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
 
   - template: test_execution_template.yml
@@ -66,6 +71,7 @@ stages:
       hardwareType: "VM"
       runtimeType: "CONTAINER"
       testingRun: ${{ parameters.testingRun }}
+      imageStage: ${{ parameters.imageStage }}
       acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
 
   - ${{ if parameters.includeAzl4 }}:
@@ -76,6 +82,7 @@ stages:
           distro: azl4
           stageSuffix: "_AZL4"
           testingRun: ${{ parameters.testingRun }}
+          imageStage: ${{ parameters.imageStage }}
           acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
 
       - template: test_execution_template.yml
@@ -85,6 +92,7 @@ stages:
           distro: azl4
           stageSuffix: "_AZL4"
           testingRun: ${{ parameters.testingRun }}
+          imageStage: ${{ parameters.imageStage }}
           acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
 
   # TODO: enable once bare-metal host setup is supported in storm

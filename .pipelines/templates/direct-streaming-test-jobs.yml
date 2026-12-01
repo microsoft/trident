@@ -1,0 +1,51 @@
+# Streaming selections shared across architecture composition; optional targets stay opt-in.
+parameters:
+- name: targetArchitecture
+  type: string
+  values:
+  - arm64
+  - amd64
+  default: amd64
+- name: testAzureLinuxStreamingImage
+  type: boolean
+  default: true
+- name: testUbuntuStreamingImage
+  type: boolean
+  default: true
+- name: testGB200StreamingImage
+  type: boolean
+  default: false
+- name: ubuntuVersions
+  type: object
+  values:
+  - '2204'
+  - '2404'
+  default:
+  - '2204'
+  - '2404'
+- name: testSecureBoot
+  type: boolean
+  default: true
+jobs:
+- ${{ if parameters.testAzureLinuxStreamingImage }}:
+  - template: stages/direct-streaming/netlaunch-jobs.yml
+    parameters:
+      targetArchitecture: ${{ parameters.targetArchitecture }}
+      testImageName: azurelinux-direct-streaming-testimage-${{ parameters.targetArchitecture }}
+      streamingImageScenario: azurelinux
+      testSecureBoot: ${{ parameters.testSecureBoot }}
+- ${{ if parameters.testUbuntuStreamingImage }}:
+  - ${{ each ubuntuVersion in parameters.ubuntuVersions }}:
+    - template: stages/direct-streaming/netlaunch-jobs.yml
+      parameters:
+        targetArchitecture: ${{ parameters.targetArchitecture }}
+        testImageName: ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.targetArchitecture }}
+        streamingImageScenario: ubuntu
+        testSecureBoot: ${{ parameters.testSecureBoot }}
+- ${{ if and(parameters.testGB200StreamingImage, eq(parameters.targetArchitecture, 'arm64')) }}:
+  - template: stages/direct-streaming/netlaunch-jobs.yml
+    parameters:
+      targetArchitecture: ${{ parameters.targetArchitecture }}
+      testImageName: gb200-direct-streaming-testimage-2404-${{ parameters.targetArchitecture }}
+      streamingImageScenario: gb200
+      testSecureBoot: ${{ parameters.testSecureBoot }}

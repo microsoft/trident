@@ -1,4 +1,11 @@
 parameters:
+  - name: imageStage
+    type: string
+    default: ''
+  - name: buildImages
+    type: boolean
+    default: true
+
   - name: micBuildType
     displayName: MIC Build Type
     type: string
@@ -27,25 +34,30 @@ stages:
     parameters:
       runCodeql: ${{ parameters.runCodeql }}
 
-  - stage: AzureLinux_Installer_ISO
-    displayName: Build azl-installer-iso
-    dependsOn:
+  - ${{ if parameters.buildImages }}:
+    - stage: AzureLinux_Installer_ISO
+      displayName: Build azl-installer-iso
+      dependsOn:
+      - ${{ if ne(parameters.imageStage, '') }}:
+        - ${{ parameters.imageStage }}
       - BuildInstallerTools
       - GetTridentBinaries_rpms_amd64
-      - TridentTestImg_trident_testimage
+      - ${{ if eq(parameters.imageStage, '') }}:
+        - TridentTestImg_trident_testimage
       - ${{ if ne(parameters.dependsOnStage, '') }}:
         - ${{ parameters.dependsOnStage }}
-
-    jobs:
-      - template: build-installer-jobs.yml
-        parameters:
-          micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
+      jobs:
+        - template: build-installer-jobs.yml
+          parameters:
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
   - stage: Test_AzureLinux_Installer_ISO_Unattended
     displayName: Test azl-installer-iso (unattended)
     dependsOn:
+    - ${{ if ne(parameters.imageStage, '') }}:
+      - ${{ parameters.imageStage }}
+    - ${{ if eq(parameters.imageStage, '') }}:
       - AzureLinux_Installer_ISO
-
     jobs:
       - job: ValidateAzLInstallerISO_Unattended
         displayName: Validate Unattended azl-installer-iso

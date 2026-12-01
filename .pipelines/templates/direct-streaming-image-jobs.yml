@@ -1,0 +1,100 @@
+# Streaming selections shared across architecture composition; optional targets stay opt-in.
+parameters:
+- name: pipelineArchitecture
+  type: string
+  values:
+  - arm64
+  - amd64
+  default: amd64
+- name: targetArchitecture
+  type: string
+  values:
+  - arm64
+  - amd64
+  default: amd64
+- name: testAzureLinuxStreamingImage
+  type: boolean
+  default: true
+- name: testUbuntuStreamingImage
+  type: boolean
+  default: true
+- name: micBuildType
+  displayName: MIC Build Type
+  type: string
+  values:
+  - dev
+  - preview
+  - release
+  default: release
+- name: micVersion
+  displayName: MIC Version
+  type: string
+  default: '*.*.*'
+- name: testGB200StreamingImage
+  type: boolean
+  default: false
+- name: ubuntuVersions
+  type: object
+  values:
+  - '2204'
+  - '2404'
+  default:
+  - '2204'
+  - '2404'
+jobs:
+- ${{ if or(parameters.testAzureLinuxStreamingImage, parameters.testUbuntuStreamingImage) }}:
+  - template: stages/trident_images/build-image.yml
+    parameters:
+      labelPrefix: ''
+      pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
+      targetArchitecture: ${{ parameters.targetArchitecture }}
+      label: trident-direct-streaming-installer-${{ parameters.targetArchitecture }}
+      makeTarget: artifacts/trident-direct-streaming-installer-${{ parameters.targetArchitecture }}.iso
+      ${{ if eq(parameters.targetArchitecture, 'arm64') }}:
+        baseimgType: core_arm64
+      ${{ if eq(parameters.targetArchitecture, 'amd64') }}:
+        baseimgType: baremetal
+      downloadGoTools: true
+      timeoutInMinutes: 30
+- ${{ if parameters.testAzureLinuxStreamingImage }}:
+  - template: stages/trident_images/build-image.yml
+    parameters:
+      labelPrefix: ''
+      pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
+      targetArchitecture: ${{ parameters.targetArchitecture }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      label: azurelinux-direct-streaming-testimage-${{ parameters.targetArchitecture }}
+      makeTarget: artifacts/azurelinux-direct-streaming-testimage-${{ parameters.targetArchitecture }}.cosi
+      ${{ if eq(parameters.targetArchitecture, 'arm64') }}:
+        baseimgType: core_arm64
+      ${{ if eq(parameters.targetArchitecture, 'amd64') }}:
+        baseimgType: baremetal
+      timeoutInMinutes: 30
+- ${{ if parameters.testUbuntuStreamingImage }}:
+  - ${{ each ubuntuVersion in parameters.ubuntuVersions }}:
+    - template: stages/trident_images/build-image.yml
+      parameters:
+        labelPrefix: ''
+        pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
+        targetArchitecture: ${{ parameters.targetArchitecture }}
+        micBuildType: ${{ parameters.micBuildType }}
+        micVersion: ${{ parameters.micVersion }}
+        label: ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.targetArchitecture }}
+        makeTarget: artifacts/ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.targetArchitecture }}.cosi
+        baseimgType: ubuntu_${{ubuntuVersion}}_${{ parameters.targetArchitecture }}
+        downloadTrident: false
+        timeoutInMinutes: 30
+- ${{ if and(parameters.testGB200StreamingImage, eq(parameters.targetArchitecture, 'arm64')) }}:
+  - template: stages/trident_images/build-image.yml
+    parameters:
+      labelPrefix: ''
+      pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
+      targetArchitecture: ${{ parameters.targetArchitecture }}
+      micBuildType: dev
+      micVersion: main
+      label: gb200-direct-streaming-testimage-2404-${{ parameters.targetArchitecture }}
+      makeTarget: artifacts/gb200-direct-streaming-testimage-2404-${{ parameters.targetArchitecture }}.cosi
+      baseimgType: gb200_2404_${{ parameters.targetArchitecture }}
+      downloadTrident: false
+      timeoutInMinutes: 60

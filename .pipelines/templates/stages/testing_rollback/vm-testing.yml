@@ -1,4 +1,8 @@
 parameters:
+  - name: imageStage
+    type: string
+    default: ''
+
   - name: testingRun
     displayName: "Download prebuilt test artifacts"
     type: boolean
@@ -102,19 +106,23 @@ stages:
   - stage: RuntimeUpdateAndRollbackTesting
     displayName: Runtime Update and Rollback Testing
     dependsOn:
-      - ${{ if eq(parameters.testingRun, true) }}:
-          - DownloadTestingElements
-      - ${{ else }}:
-          - BuildingTools
-          - ${{ if eq(parameters.includeQemuGrub, true) }}:
-              - BuildImagesQemuGrub
-          - ${{ if eq(parameters.includeAzl4, true) }}:
-              - BuildTailorVMImages
-          - ${{ if eq(parameters.includeQemu, true) }}:
-              - BuildImagesQemu
-          - ${{ if eq(parameters.includeUKI, true) }}:
-              - BuildImagesUKI
-
+    - ${{ if and(ne(parameters.imageStage, ''), not(parameters.testingRun)) }}:
+      - ${{ parameters.imageStage }}
+    - ${{ if eq(parameters.testingRun, true) }}:
+      - DownloadTestingElements
+    - ${{ else }}:
+      - BuildingTools
+      - ${{ if eq(parameters.includeQemuGrub, true) }}:
+        - BuildImagesQemuGrub
+      - ${{ if eq(parameters.includeAzl4, true) }}:
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - BuildTailorVMImages
+      - ${{ if eq(parameters.includeQemu, true) }}:
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - BuildImagesQemu
+      - ${{ if eq(parameters.includeUKI, true) }}:
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - BuildImagesUKI
     variables:
       - group: servicing_testing_params
       - name: SSH_PRIVATE_KEY_PATH
