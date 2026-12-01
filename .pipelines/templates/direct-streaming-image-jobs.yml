@@ -42,7 +42,7 @@ parameters:
   - '2204'
   - '2404'
 jobs:
-- ${{ if or(parameters.testAzureLinuxStreamingImage, parameters.testUbuntuStreamingImage) }}:
+- ${{ if or(or(parameters.testAzureLinuxStreamingImage, parameters.testUbuntuStreamingImage), and(parameters.testGB200StreamingImage, eq(parameters.targetArchitecture, 'arm64'))) }}:
   - template: stages/trident_images/build-image.yml
     parameters:
       labelPrefix: ''
