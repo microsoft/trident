@@ -29,9 +29,3 @@ compatible:
 #   add:
 #   - file1.py::function_name1
 #   - file1.py::function_name2
-
-distros:
-  azl3: {}
-  azl4:
-    hardware: [vm]
-    runtimes: [host]

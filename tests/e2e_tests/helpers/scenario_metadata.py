@@ -47,43 +47,23 @@ def read_selection(path):
     return selection
 
 
-def restrictions(value, allowed, field, path):
+def distro_list(value, path):
     if (
         not isinstance(value, list)
         or not value
-        or any(not isinstance(item, str) or item not in allowed for item in value)
+        or any(not isinstance(item, str) or item not in DISTROS for item in value)
         or len(set(value)) != len(value)
     ):
         raise ValueError(
-            f"{path}: {field} must be a nonempty list of distinct {sorted(allowed)}"
+            f"{path}: distros must be a nonempty list of distinct {list(DISTROS)}"
         )
     return tuple(value)
 
 
 def eligibility(selection, path):
     if "distros" not in selection:
-        return {"azl3": {}}
-    declarations = selection["distros"]
-    if not isinstance(declarations, dict) or not declarations:
-        raise ValueError(f"{path}: distros must be a nonempty mapping")
-    result = {}
-    for distro, limits in declarations.items():
-        if distro not in DISTROS:
-            raise ValueError(f"{path}: unknown distro: {distro}")
-        if not isinstance(limits, dict) or set(limits) - {"hardware", "runtimes"}:
-            raise ValueError(
-                f"{path}: {distro} accepts only hardware/runtimes restrictions"
-            )
-        result[distro] = {}
-        if "hardware" in limits:
-            result[distro]["hardware"] = restrictions(
-                limits["hardware"], HARDWARE.values(), "hardware", path
-            )
-        if "runtimes" in limits:
-            result[distro]["runtimes"] = restrictions(
-                limits["runtimes"], RUNTIMES, "runtimes", path
-            )
-    return result
+        return DISTROS
+    return distro_list(selection["distros"], path)
 
 
 def marker_instructions(selection):
@@ -99,20 +79,28 @@ def schedule_rows(path):
             if runtime not in RUNTIMES or not isinstance(purposes, dict):
                 raise ValueError(f"{path}: unsupported runtime schedule: {runtime}")
             for purpose, names in purposes.items():
-                if (
-                    not isinstance(purpose, str)
-                    or not isinstance(names, list)
-                    or any(
-                        not isinstance(name, str)
-                        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name)
-                        for name in names
-                    )
-                ):
+                if not isinstance(purpose, str) or not isinstance(names, list):
                     raise ValueError(
                         f"{path}: malformed scenario list for {hardware}/{runtime}/{purpose}"
                     )
-                for name in names:
-                    yield HARDWARE[hardware], runtime, purpose, name
+                for index, entry in enumerate(names):
+                    at = f"{path}: {hardware}/{runtime}/{purpose}[{index}]"
+                    distros = None
+                    if isinstance(entry, dict):
+                        if set(entry) - {"configuration", "distros"}:
+                            raise ValueError(
+                                f"{at}: accepts only configuration/distros"
+                            )
+                        name = entry.get("configuration")
+                        if "distros" in entry:
+                            distros = distro_list(entry["distros"], at)
+                    else:
+                        name = entry
+                    if not isinstance(name, str) or not re.fullmatch(
+                        r"[A-Za-z0-9][A-Za-z0-9_-]*", name
+                    ):
+                        raise ValueError(f"{at}: expected a configuration name")
+                    yield HARDWARE[hardware], runtime, purpose, name, distros, at
 
 
 def executions(schedule):
@@ -120,7 +108,9 @@ def executions(schedule):
     schedule = Path(schedule)
     selections = {}
     seen = set()
-    for hardware, runtime, purpose, configuration in schedule_rows(schedule):
+    for hardware, runtime, purpose, configuration, distros, at in schedule_rows(
+        schedule
+    ):
         if configuration not in selections:
             path = (
                 schedule.parent
@@ -129,11 +119,13 @@ def executions(schedule):
                 / "test-selection.yaml"
             )
             selections[configuration] = eligibility(read_selection(path), path)
-        for distro, limits in selections[configuration].items():
-            if hardware not in limits.get(
-                "hardware", HARDWARE.values()
-            ) or runtime not in limits.get("runtimes", RUNTIMES):
-                continue
+        supported = selections[configuration]
+        if distros is not None and not set(distros).issubset(supported):
+            raise ValueError(
+                f"{at}: scheduled distros {list(distros)} are not a subset of "
+                f"{configuration}'s supported distros {list(supported)}"
+            )
+        for distro in supported if distros is None else distros:
             key = configuration, distro, hardware, runtime, purpose
             if key in seen:
                 continue
