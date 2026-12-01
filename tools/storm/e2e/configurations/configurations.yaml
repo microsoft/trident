@@ -1,0 +1,81 @@
+# Lowest ring per configuration/runtime; higher rings include lower ones.
+# Ring order: pr-e2e, ci, pre, full-validation.
+
+base:
+  vm:
+    host: pr-e2e
+    container: pr-e2e
+combined:
+  vm:
+    host: pr-e2e
+    container: pr-e2e
+  isUki: true
+encrypted-partition:
+  vm:
+    host: ci
+    container: pr-e2e
+encrypted-raid:
+  vm:
+    host: ci
+    container: pr-e2e
+encrypted-swap:
+  vm:
+    host: ci
+    container: pr-e2e
+extensions:
+  vm:
+    host: pr-e2e
+    container: pr-e2e
+health-checks-install:
+  vm:
+    host: pr-e2e
+    container: pr-e2e
+  ignorePhonehomeFailures: true
+memory-constraint-combined:
+  vm:
+    host: ci
+  maxExpectedFailures: 1
+  isUki: true
+misc:
+  vm:
+    host: pr-e2e
+    container: pr-e2e
+raid-mirrored:
+  vm:
+    host: pr-e2e
+    container: pr-e2e
+raid-resync-small:
+  vm:
+    host: pr-e2e
+    container: pr-e2e
+raid-small:
+  vm:
+    host: ci
+    container: ci
+rerun:
+  vm:
+    host: pr-e2e
+    container: pr-e2e
+  maxExpectedFailures: 1
+  isUki: true
+root-verity:
+  vm:
+    host: pr-e2e
+    container: pr-e2e
+simple:
+  vm:
+    host: pr-e2e
+    container: pr-e2e
+split:
+  vm:
+    host: pr-e2e
+usr-verity:
+  vm:
+    host: pr-e2e
+    container: pr-e2e
+  isUki: true
+usr-verity-raid:
+  vm:
+    host: pr-e2e
+    container: pr-e2e
+  isUki: true

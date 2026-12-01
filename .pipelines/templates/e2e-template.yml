@@ -77,6 +77,11 @@ parameters:
     type: number
     default: 3
 
+  - name: aclAgentTestParallelJobs
+    displayName: Number of parallel ACL-agent test jobs
+    type: number
+    default: 1
+
   - name: baremetalTestsEnabled
     type: boolean
     default: true
@@ -119,6 +124,7 @@ stages:
   - template: stages/testing_e2e/storm_e2e.yml
     parameters:
       stageType: ${{ parameters.stageType }}
+      acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
 
   # Makefile validation, only for CI
   - ${{ if eq(parameters.stageType, 'ci') }}:
@@ -270,10 +276,14 @@ stages:
       dependsOnStage: ${{ parameters.baseImageArtifactStage }}
       testSecureBoot: ${{ parameters.testSecureBoot }}
 
+  - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+      - template: stages/testing_acl/vm_testing.yml
+
   # Validate trident-acl-agent (storm A/B update scenario against a real tridentd)
   - template: stages/testing_acl_agent/trident-acl-agent-test.yml
     parameters:
       dependsOnStage: ${{ parameters.baseImageArtifactStage }}
+      aclAgentTestParallelJobs: ${{ parameters.aclAgentTestParallelJobs }}
       acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
@@ -286,12 +296,6 @@ stages:
           dependsOnStage: ${{ parameters.baseImageArtifactStage }}
           ${{ if parameters.forceFunctionalTestImageRebuild }}:
             downloadPrebuiltImage: false
-
-      # VM Testing (host, daily)
-      - template: stages/testing_vm/netlaunch-testing.yml
-        parameters:
-          buildPurpose: "daily"
-          runtimeEnv: "host"
 
       - ${{ if parameters.baremetalTestsEnabled }}:
           # BM Testing (host, daily)
@@ -309,12 +313,6 @@ stages:
               extraDependsOn: "BaremetalDeploymentTesting_host"
               acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
 
-      # VM Testing (container, daily)
-      - template: stages/testing_vm/netlaunch-testing.yml
-        parameters:
-          buildPurpose: "daily"
-          runtimeEnv: "container"
-
       - template: direct-streaming-test.yml
         parameters:
           dependsOnStage: ${{ parameters.baseImageArtifactStage }}
@@ -330,18 +328,6 @@ stages:
           dependsOnStage: ${{ parameters.baseImageArtifactStage }}
           ${{ if parameters.forceFunctionalTestImageRebuild }}:
             downloadPrebuiltImage: false
-
-      # VM Testing (host, weekly)
-      - template: stages/testing_vm/netlaunch-testing.yml
-        parameters:
-          buildPurpose: "weekly"
-          runtimeEnv: "host"
-
-      # VM Testing (container, weekly)
-      - template: stages/testing_vm/netlaunch-testing.yml
-        parameters:
-          buildPurpose: "weekly"
-          runtimeEnv: "container"
 
       - template: direct-streaming-test.yml
         parameters:
@@ -374,18 +360,6 @@ stages:
           downloadPrebuiltImage: false
           dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
-      # VM Testing (host, post_merge)
-      - template: stages/testing_vm/netlaunch-testing.yml
-        parameters:
-          buildPurpose: "post_merge"
-          runtimeEnv: "host"
-
-      # VM Testing (container, post_merge)
-      - template: stages/testing_vm/netlaunch-testing.yml
-        parameters:
-          buildPurpose: "post_merge"
-          runtimeEnv: "container"
-
       - template: direct-streaming-test.yml
         parameters:
           dependsOnStage: ${{ parameters.baseImageArtifactStage }}
@@ -403,18 +377,6 @@ stages:
           ${{ if parameters.forceFunctionalTestImageRebuild }}:
             downloadPrebuiltImage: false
 
-      # VM Testing (host, pullrequest)
-      - template: stages/testing_vm/netlaunch-testing.yml
-        parameters:
-          buildPurpose: "pullrequest"
-          runtimeEnv: "host"
-
-      # VM Testing (container, pullrequest)
-      - template: stages/testing_vm/netlaunch-testing.yml
-        parameters:
-          buildPurpose: "pullrequest"
-          runtimeEnv: "container"
-
       # Run direct streaming tests for amd64 with streaming images
       - template: direct-streaming-test.yml
         parameters:
@@ -425,22 +387,6 @@ stages:
 
   # TESTING stages for AZL-VALIDATION
   - ${{ if eq(parameters.stageType, 'azl-validation') }}:
-      # VM Testing (host, post_merge)
-      - template: stages/testing_vm/netlaunch-testing.yml
-        parameters:
-          buildPurpose: "post_merge"
-          runtimeEnv: "host"
-          acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
-          testSecureBoot: ${{ parameters.testSecureBoot }}
-
-      # VM Testing (container, post_merge)
-      - template: stages/testing_vm/netlaunch-testing.yml
-        parameters:
-          buildPurpose: "post_merge"
-          runtimeEnv: "container"
-          acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
-          testSecureBoot: ${{ parameters.testSecureBoot }}
-
       - ${{ if parameters.baremetalTestsEnabled }}:
           # BM Testing (host, weekly)
           - template: stages/testing_baremetal/baremetal-testing.yml

@@ -13,6 +13,9 @@ use std::{
 
 use indexmap::IndexMap;
 use serde::Serialize;
+use tokio_util::sync::CancellationToken;
+use tracing::warn;
+
 use tailor_config::{
     Arch, BaseImageCatalogue, BaseSource, ImageDefinition, Operation, OutputArtifactsPolicy,
     OutputFormat, OutputSpec, PreviewFeature, PullPolicy, RenderedCell, Runtime, ToolConfig,
@@ -33,12 +36,11 @@ use tailor_exec::{
     ensure_build_dir_base_isolated, resolve,
 };
 use tailor_resolve::{OciFetcher, OciResolver};
-use tokio_util::sync::CancellationToken;
 
 use crate::{
     cli::{
         AddCommand, BasesCommand, BuildArgs, Cli, Command, ConvertArgs, ExportArgs, InitArgs,
-        InitTemplate, MatrixFormat, TimestampMode,
+        InitTemplate, MatrixFormat, SelectArgs, TimestampMode,
     },
     error::AppError,
     scaffold,
@@ -153,7 +155,7 @@ pub(crate) async fn dispatch(cli: Cli) -> Result<(), AppError> {
             image,
             select,
             with_config,
-        } => explain(&workspace, &image, &selector(&select, &[])?, with_config),
+        } => explain(&workspace, &image, &select, with_config),
         Command::Matrix(args) => matrix(
             &workspace,
             &args.images,
@@ -523,14 +525,20 @@ fn stale_exports(
 fn explain(
     workspace: &Workspace,
     name: &str,
-    selector: &Selector,
+    select: &SelectArgs,
     with_config: bool,
 ) -> Result<(), AppError> {
-    let targets = build_targets(workspace, std::slice::from_ref(&name.to_owned()))?;
+    let all_members = all_member_targets(workspace)?;
+    let (image_names, positional_slugs) =
+        classify_build_positionals(&[name.to_owned()], &all_members)?;
+    let targets = build_targets(workspace, &image_names)?;
     let target = targets
         .first()
         .ok_or_else(|| AppError::Message(format!("unknown image `{name}`")))?;
-    let cells = cells_selected(target, selector)?;
+    let mut cell_slugs = select.cell.clone();
+    cell_slugs.extend(positional_slugs);
+    let selection = Selector::parse(&select.select, &cell_slugs, &[])?;
+    let cells = cells_selected(target, &selection)?;
 
     // One merge plan per axis-cell (outputs don't change fragment selection), in first-seen order.
     let mut seen: BTreeSet<BTreeMap<String, String>> = BTreeSet::new();
@@ -982,12 +990,12 @@ async fn resolve_toolchains<R: ContainerRuntime, S: BaseResolver>(
 }
 
 fn preflight_toolchain_arches(
-    targets: &[Arc<Target>],
+    nodes: &[Arc<Target>],
     tool: &ToolConfig,
     toolchains: &BTreeMap<String, ResolvedToolchain>,
-    selector: &Selector,
+    selection: &BuildSelection,
 ) -> Result<(), AppError> {
-    for target in targets {
+    for target in nodes {
         let (toolchain_id, entry) = toolchain_for(target, tool)?;
         let key = toolchain_key(&entry);
         let resolved = toolchains
@@ -999,7 +1007,11 @@ fn preflight_toolchain_arches(
         let Some(architecture) = resolved.architecture.as_deref() else {
             continue;
         };
-        for cell in cells_selected(target, selector)? {
+        // Walk every node's actually-scheduled cells via `BuildSelection` (which applies the user
+        // selector only to requested images and uses `required` cells for transitive producers), so
+        // a producer on a `pull: never` toolchain is arch-checked too — without erroring by applying
+        // the consumer's selector to a producer that lacks its axis.
+        for cell in selection.cells_for(target)? {
             preflight_toolchain_cell_arch(
                 &toolchain_id,
                 Some(architecture),
@@ -1363,7 +1375,9 @@ async fn convert(args: &ConvertArgs, engine: &EngineOverride) -> Result<(), AppE
         }),
         _ => Ok(()),
     };
-    let _ = fs::remove_dir_all(&staging);
+    if let Err(err) = fs::remove_dir_all(&staging) {
+        warn!(path = %staging.display(), error = %err, "failed to remove convert staging directory");
+    }
     let result = result.map_err(AppError::from)?;
     if result.exit_code != 0 {
         return Err(AppError::Message(format!(
@@ -1484,16 +1498,21 @@ async fn build(
     // drops (or errors on) a producer's paired cell (`inter-image-dependencies.md` §4).
     let requested: BTreeSet<String> = targets.iter().map(|t| t.name().to_owned()).collect();
     let mut required: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut scheduled_targets = Vec::new();
     for node in ordered.iter().rev() {
         let apply_selector = requested.contains(node.name());
         let node_cells =
             select_node_cells(node, &selection, apply_selector, required.get(node.name()))?;
+        if !node_cells.is_empty() {
+            scheduled_targets.push(Arc::clone(node));
+        }
         for cell in &node_cells {
             for (producer, slug) in imagedep::required_producers(cell, &all_members)? {
                 required.entry(producer).or_default().insert(slug);
             }
         }
     }
+    scheduled_targets.reverse();
     let build_selection = BuildSelection {
         selector: &selection,
         requested,
@@ -1520,7 +1539,7 @@ async fn build(
             .get_or_insert_with(Runtime::default)
             .build_dir_base = Some(output_dir.join(TAILOR_STATE_DIR).join(BUILD_DIR));
     }
-    let signing = signing_requirements(&targets, tool.signing.as_ref())?;
+    let signing = signing_requirements(&scheduled_targets, tool.signing.as_ref())?;
     ensure_signing_preview(&tool, &signing)?;
     // Build one signer per required profile (a shared CA per build); `signer_for` resolves a cell to
     // its signer via the image name (meta/docs/2026-06-29-signing.md §6). Empty when nothing signs.
@@ -1614,12 +1633,19 @@ async fn build(
     // unreachable (`meta/docs/2026-06-29-container-runtimes.md` §4-§5).
     let runtime = establish_runtime(engine, &tool).await?;
     let base_hash_cache_dir = output_dir.join(TAILOR_STATE_DIR).join(BASE_HASH_CACHE_DIR);
-    let _ = fs::create_dir_all(&base_hash_cache_dir);
+    if let Err(err) = fs::create_dir_all(&base_hash_cache_dir) {
+        warn!(path = %base_hash_cache_dir.display(), error = %err, "base hash cache unavailable; files will be rehashed");
+    }
     let resolver = OciResolver::with_cache_dir(base_hash_cache_dir.clone());
     let lock = Lockfile::read(&workspace.root.join(LOCK_FILE))?;
-    let toolchains = resolve_toolchains(&targets, &tool, &runtime, &resolver, &lock).await?;
-    preflight_toolchain_arches(&targets, &tool, &toolchains, &selection)?;
-    let tools_dir_sources = resolve_tools_dir_sources(&targets, &runtime, &resolver, &lock).await?;
+    // Resolve toolchains and tools-dir sources over the full dependency closure
+    // (`ordered`), not just the explicitly-requested `targets`: planning below walks
+    // the whole closure, so a requested image's transitive producer that uses a
+    // different toolchain (or tools-dir source) must be resolved too. Otherwise the
+    // producer's toolchain is "not resolved before planning" when its node is planned.
+    let toolchains = resolve_toolchains(&ordered, &tool, &runtime, &resolver, &lock).await?;
+    preflight_toolchain_arches(&ordered, &tool, &toolchains, &build_selection)?;
+    let tools_dir_sources = resolve_tools_dir_sources(&ordered, &runtime, &resolver, &lock).await?;
     let orchestrator = Orchestrator::new(IcExecutor::new(runtime), resolver);
 
     status("Toolchain", &describe_toolchains(&tool));
@@ -1787,15 +1813,17 @@ fn clean_paths(
     let mut artifacts = Vec::new();
     let mut scratch = Vec::new();
     for target in targets {
-        // A signed image also drops an enrollable CA cert beside each cell's image (§6); remove it
-        // too. Lenient on config: `validate` surfaces signing errors; cleanup should not fail on them.
-        let signed = tailor_config::resolve_signing(
+        // Keep cleanup lenient on invalid signing config, but surface the skipped CA cert.
+        let signed = match tailor_config::resolve_signing(
             target.definition.signing.as_ref(),
             tool.signing.as_ref(),
-        )
-        .ok()
-        .flatten()
-        .is_some();
+        ) {
+            Ok(signing) => signing.is_some(),
+            Err(err) => {
+                warn!(image = target.name(), error = %err, "cannot resolve signing during clean; CA certificate may remain");
+                false
+            }
+        };
         for cell in cells_selected(target, selector)? {
             artifacts.push(output_dir.join(tailor_core::artifact_name(
                 cell.slug.as_ref(),
@@ -3082,12 +3110,147 @@ toolsDirSources:
         .unwrap();
         let selection = Selector::parse(&[], &[], &["arm64".to_owned()]).unwrap();
 
-        let err = preflight_toolchain_arches(&targets, &tool, &toolchains, &selection).unwrap_err();
+        let err = preflight_toolchain_arches(
+            &targets,
+            &tool,
+            &toolchains,
+            &BuildSelection::from_selector(&selection),
+        )
+        .unwrap_err();
 
         assert!(
             err.to_string().contains(
                 "toolchain `ic` local image is `amd64` but cell `gizmo_lite_arm64_stable_cosi` targets `arm64`"
             ),
+            "got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn build_resolves_toolchains_across_the_dependency_closure() {
+        // A consumer on the default toolchain depends on a producer that pins a
+        // different, `pull: never` toolchain. Building only the consumer must still
+        // resolve the producer's toolchain, because planning walks the whole closure.
+        let workspace = discover(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join("fixtures")
+                .join("producer-toolchain"),
+        )
+        .unwrap();
+        let tool = tool_config(&workspace);
+        let all_members = all_member_targets(&workspace).unwrap();
+        let selected = build_targets(&workspace, &["consumer".to_owned()]).unwrap();
+        let closure = imagedep::dependency_closure(&selected, &all_members).unwrap();
+        let ordered = imagedep::topological_order(&closure, &all_members).unwrap();
+        let runtime = MockRuntime {
+            image: Some(local_image(Vec::new())),
+        };
+
+        // Resolving only the named image misses the producer's toolchain — this is the
+        // gap that left it "not resolved before planning".
+        let named_only = resolve_toolchains(
+            &selected,
+            &tool,
+            &runtime,
+            &FakeResolver,
+            &Lockfile::default(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            !named_only.contains_key("special-imagecustomizer:local"),
+            "named-only resolution should not cover the producer toolchain; got {:?}",
+            named_only.keys().collect::<Vec<_>>()
+        );
+
+        // Resolving the dependency closure (what the build path now passes) covers it.
+        let over_closure = resolve_toolchains(
+            &ordered,
+            &tool,
+            &runtime,
+            &FakeResolver,
+            &Lockfile::default(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            over_closure.contains_key("special-imagecustomizer:local"),
+            "closure resolution must cover the producer toolchain; got {:?}",
+            over_closure.keys().collect::<Vec<_>>()
+        );
+
+        // The parallel tools-dir resolution has the same closure requirement: the
+        // producer's `pull: never` tools-dir source is only reachable via the closure.
+        let td_named =
+            resolve_tools_dir_sources(&selected, &runtime, &FakeResolver, &Lockfile::default())
+                .await
+                .unwrap();
+        assert!(
+            !td_named.contains_key("special-tools:local"),
+            "named-only resolution should not cover the producer tools-dir source; got {:?}",
+            td_named.keys().collect::<Vec<_>>()
+        );
+        let td_closure =
+            resolve_tools_dir_sources(&ordered, &runtime, &FakeResolver, &Lockfile::default())
+                .await
+                .unwrap();
+        assert!(
+            td_closure.contains_key("special-tools:local"),
+            "closure resolution must cover the producer tools-dir source; got {:?}",
+            td_closure.keys().collect::<Vec<_>>()
+        );
+    }
+
+    #[tokio::test]
+    async fn preflight_rejects_transitive_producer_toolchain_arch_mismatch() {
+        // The consumer requires the producer's arm64 cell, but the producer's
+        // `pull: never` toolchain image is amd64. Preflight must flag it before any
+        // container runs — even though the producer is only a transitive dependency
+        // and so is arch-checked via its `required` cells, not the consumer's selector.
+        let workspace = discover(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join("fixtures")
+                .join("producer-toolchain"),
+        )
+        .unwrap();
+        let tool = tool_config(&workspace);
+        let all_members = all_member_targets(&workspace).unwrap();
+        let selected = build_targets(&workspace, &["consumer".to_owned()]).unwrap();
+        let closure = imagedep::dependency_closure(&selected, &all_members).unwrap();
+        let ordered = imagedep::topological_order(&closure, &all_members).unwrap();
+        let runtime = MockRuntime {
+            image: Some(local_image_with_arch("amd64")),
+        };
+        let toolchains = resolve_toolchains(
+            &ordered,
+            &tool,
+            &runtime,
+            &FakeResolver,
+            &Lockfile::default(),
+        )
+        .await
+        .unwrap();
+
+        let producer = ordered.iter().find(|t| t.name() == "producer").unwrap();
+        let producer_slug = cells(producer).unwrap()[0].slug.as_ref().to_owned();
+        let selector = Selector::parse(&[], &[], &[]).unwrap();
+        let selection = BuildSelection {
+            selector: &selector,
+            requested: BTreeSet::from(["consumer".to_owned()]),
+            required: BTreeMap::from([(
+                "producer".to_owned(),
+                BTreeSet::from([producer_slug.clone()]),
+            )]),
+        };
+
+        let err = preflight_toolchain_arches(&ordered, &tool, &toolchains, &selection).unwrap_err();
+
+        assert!(
+            err.to_string()
+                .contains("toolchain `special-ic` local image is `amd64`")
+                && err.to_string().contains("arm64"),
             "got {err:?}"
         );
     }

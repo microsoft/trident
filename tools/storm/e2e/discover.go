@@ -16,8 +16,6 @@ const (
 	SCENARIO_TAG_E2E = "e2e"
 )
 
-//go:generate cp -r ../../../tests/e2e_tests/trident_configurations configurations
-//go:generate python3 invert.py
 //go:embed configurations/*
 var content embed.FS
 

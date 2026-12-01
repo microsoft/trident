@@ -14,7 +14,7 @@
 Summary:        Declarative, security-first OS lifecycle agent designed primarily for Azure Linux
 Name:           trident
 # Use hard-coded versions for distro build
-Version:        0.22.0
+Version:        0.31.0
 Release:        1%{?dist}
 License:        MIT
 Vendor:         Microsoft Corporation
@@ -41,6 +41,7 @@ BuildRequires:  protobuf-compiler
 BuildRequires:  protobuf-devel
 BuildRequires:  systemd-units
 BuildRequires:  rust
+BuildRequires:  bzip2
 
 %if %{undefined rpm_ver}
 # For distro build, require cargo to build
@@ -229,6 +230,7 @@ be removed once the fix is merged in AZL 4.0.
 %package acl
 Summary:        Trident ACL Components
 Requires:       %{name} = %{version}-%{release}
+Requires:       %{name}-static-pcrlock-files = %{version}-%{release}
 
 %description acl
 The Trident ACL components required to orchestrate servicing of ACL images.
@@ -246,6 +248,33 @@ The Trident ACL components required to orchestrate servicing of ACL images.
 
 %postun acl
 %systemd_postun_with_restart %{name}-acl-agent.service
+
+# ------------------------------------------------------------------------------
+
+%package installer
+Summary:        Trident Linux Installer console for installer media
+Requires:       %{name} = %{version}-%{release}
+Requires:       bash
+Conflicts:      %{name}-install-service
+
+%description installer
+Autorun installer, recovery console, and local demonstration UI.
+The service starts only when the ISO boot command line has trident.installer=1.
+
+%files installer
+%license LICENSE NOTICE
+%{_bindir}/%{name}-installer
+%{_unitdir}/%{name}-installer.service
+%{_unitdir}/multi-user.target.wants/%{name}-installer.service
+%{_unitdir}/getty@tty1.service.d/%{name}-installer.conf
+%{_unitdir}/serial-getty@.service.d/%{name}-installer.conf
+%config(noreplace) /etc/%{name}/installer.toml
+
+%preun installer
+%systemd_preun %{name}-installer.service
+
+%postun installer
+%systemd_postun %{name}-installer.service
 
 # ------------------------------------------------------------------------------
 
@@ -277,7 +306,7 @@ export TRIDENT_VERSION="%{version}-%{release}"
 # Use %{trident_version} for Trident repo build
 export TRIDENT_VERSION="%{trident_version}"
 %endif
-cargo build --release -p trident -p trident-acl-agent
+cargo build --release --features trident/grpc-preview -p trident -p trident-acl-agent -p installer
 
 mkdir selinux
 cp -p packaging/selinux-policy-trident/trident.fc selinux/
@@ -308,7 +337,14 @@ cargo test --all --no-fail-fast -- --skip test_run_systemd_check --skip test_pre
 %install
 install -D -m 755 target/release/%{name} %{buildroot}/%{_bindir}/%{name}
 install -D -m 755 target/release/%{name}-acl-agent %{buildroot}/%{_bindir}/%{name}-acl-agent
+install -D -m 755 target/release/%{name}-installer %{buildroot}/%{_bindir}/%{name}-installer
 install -D -m 644 packaging/systemd/%{name}-acl-agent.service %{buildroot}%{_unitdir}/%{name}-acl-agent.service
+install -D -m 644 packaging/systemd/%{name}-installer.service %{buildroot}%{_unitdir}/%{name}-installer.service
+install -d %{buildroot}%{_unitdir}/multi-user.target.wants
+ln -s ../%{name}-installer.service %{buildroot}%{_unitdir}/multi-user.target.wants/%{name}-installer.service
+install -D -m 644 packaging/systemd/getty@tty1.service.d/%{name}-installer.conf %{buildroot}%{_unitdir}/getty@tty1.service.d/%{name}-installer.conf
+install -D -m 644 packaging/systemd/serial-getty@.service.d/%{name}-installer.conf %{buildroot}%{_unitdir}/serial-getty@.service.d/%{name}-installer.conf
+install -D -m 644 packaging/etc/installer.toml %{buildroot}/etc/%{name}/installer.toml
 
 # Copy Trident SELinux policy module to /usr/share/selinux/packages
 install -D -m 0644 %{name}.pp.bz2 %{buildroot}%{_datadir}/selinux/packages/%{selinuxtype}/%{name}.pp.bz2
@@ -337,6 +373,9 @@ mkdir -p "$pcrlockroot"
 )
 
 %changelog
+* Tue Oct 06 2026 Brian Fjeldstad <bfjelds@microsoft.com> 0.29.0-1
+- Upgrade to version 0.29.0
+
 * Thu Mar 26 2026 Brian Fjeldstad <bfjelds@microsoft.com> 0.22.0-1
 - Upgrade to version 0.22.0
 
