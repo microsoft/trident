@@ -1,0 +1,42 @@
+# Jobs shared by standalone and purpose-grouped stages.
+parameters:
+- name: micBuildType
+  type: string
+  default: release
+  values:
+  - dev
+  - preview
+  - release
+- name: micVersion
+  type: string
+  default: '*.*.*'
+- name: jobName
+  type: string
+  default: BuildTridentTestImg
+
+jobs:
+  - job: ${{ parameters.jobName }}
+    timeoutInMinutes: 30
+    pool:
+      type: linux
+      name: trident-ubuntu-1es-pool-eastus2
+      hostArchitecture: amd64
+    variables:
+      ob_outputDirectory: /tmp/tailor-host-output
+      ob_artifactBaseName: trident-azl4-testimage
+    steps:
+      - template: ../common_tasks/checkout_trident.yml
+      - template: ../common_tasks/avoid-pypi-usage.yml
+      - template: tailor-image-template.yml
+        parameters:
+          tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+          outputDirectory: $(ob_outputDirectory)
+          imageName: trident-azl4-testimage
+          tailorImage: trident-testimage
+          stageTridentRpms: true
+          stageSshKeys: false
+          distro: azl4
+          scenario: base
+          clones: 2
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}

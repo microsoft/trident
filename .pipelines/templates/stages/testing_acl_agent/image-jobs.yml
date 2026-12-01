@@ -1,0 +1,39 @@
+# Jobs shared by standalone and purpose-grouped stages.
+parameters:
+- name: micBuildType
+  displayName: MIC Build Type
+  type: string
+  values:
+  - dev
+  - preview
+  - release
+  default: release
+- name: micVersion
+  displayName: MIC Version
+  type: string
+  default: '*.*.*'
+- name: baseimgAzlVersion
+  displayName: Base Image AZL version
+  type: string
+  default: '3.0'
+
+jobs:
+  - template: ../trident_images/build-image.yml
+    parameters:
+      label: "acl-agent-base"
+      makeTarget: "artifacts/trident-vm-acl-agent-testimage.qcow2"
+      baseimgType: qemu_guest
+      baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      useStagedSshKeys: true
+
+  - template: ../trident_images/build-image.yml
+    parameters:
+      label: "acl-agent-update"
+      makeTarget: "artifacts/trident-vm-acl-agent-update-testimage.cosi"
+      baseimgType: qemu_guest
+      baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      useStagedSshKeys: true
