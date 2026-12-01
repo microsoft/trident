@@ -458,6 +458,28 @@ allow trident_t efivarfs_t:dir search;
 allow trident_t etc_runtime_t:file { getattr open read relabelto relabelfrom rename setattr unlink };
 allow trident_t etc_t:file { create execute execute_no_trans link relabelfrom relabelto rename setattr unlink write append };
 allow trident_t etc_t:dir { mounton relabelfrom };
+
+# Fedora labels machine-id separately from refpolicy's etc_t.
+# Keep the existing replacement operation without changing AZL3 permissions.
+ifdef(`raid_manage_mdadm_runtime_files',`',`
+    # Native labels also cover firstboot and GRUB defaults.
+    gen_require(`
+        type machineid_t;
+        type hostname_etc_t;
+        type bootloader_etc_t;
+        type systemd_veritysetup_generator_exec_t;
+        type systemd_fstab_generator_exec_t;
+    ')
+    allow trident_t machineid_t:file unlink;
+    allow trident_t hostname_etc_t:file read_file_perms;
+    # Root-verity overlays copy up GRUB defaults while preserving their label.
+    allow trident_t bootloader_etc_t:file { manage_file_perms relabelfrom relabelto };
+    # Dracut preserves generator metadata before installing their aliases.
+    allow trident_t {
+        systemd_veritysetup_generator_exec_t
+        systemd_fstab_generator_exec_t
+    }:file { execute getattr map open read relabelto setattr unlink write };
+')
 allow trident_t faillog_t:file relabelto;
 allow trident_t fs_t:filesystem { mount unmount };
 allow trident_t fsadm_t:process { siginh rlimitinh noatsecure transition };
