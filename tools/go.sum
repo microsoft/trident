@@ -44,6 +44,8 @@ github.com/flatcar/nebraska/backend v0.0.0-20260806113018-30a488d8d300 h1:Dw2IJA
 github.com/flatcar/nebraska/backend v0.0.0-20260806113018-30a488d8d300/go.mod h1:c42gCbeVkb5mPXTLr5RCWgEnz3CY3wv394yc/GpqPTc=
 github.com/frankban/quicktest v1.14.6 h1:7Xjx+VpznH+oBnejlPUj8oUpdxnVs4f8XU8WnHkI4W8=
 github.com/frankban/quicktest v1.14.6/go.mod h1:4ptaffx2x8+WTWXmUCuVU6aPUX1/Mz7zb5vbUoiM6w0=
+github.com/frhuelsz/go-libvirt v0.0.0-20261126004752-9a29f57bce2b h1:kzmrC1TNqXL6uFa3tnl3zMRAcJkC/LqjlNh6aQRiadg=
+github.com/frhuelsz/go-libvirt v0.0.0-20261126004752-9a29f57bce2b/go.mod h1:qb0Ofa71d3oXARQf633h2tNaeBxLsVxuDp+jcsVO2+4=
 github.com/fsnotify/fsnotify v1.7.0 h1:8JEhPFa5W2WU7YfeZzPNqzMP6Lwt7L2715Ggo0nosvA=
 github.com/fsnotify/fsnotify v1.7.0/go.mod h1:40Bi/Hjc2AVfZrqy+aj+yEI+/bRxZnMJyTJwOpGvigM=
 github.com/fxamacker/cbor/v2 v2.9.0 h1:NpKPmjDBgUfBms6tr6JZkTHtfFGcMKsw3eGcmD/sapM=
