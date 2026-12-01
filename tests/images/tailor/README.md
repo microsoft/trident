@@ -21,3 +21,12 @@ installer consumers remain unchanged until adoption. The AZL4 host includes
 efivar, and the AZL4 live container reuses the declarative VFS configuration.
 Native IC retains the existing SELinux contracts and the AZL3 containerd policy
 module; no manual labeling or xattr-stripping hooks are introduced.
+
+The split producer extends the same installer manifest with host-only AZL3/AZL4
+cells. Its service preserves separate stage and finalize invocations and the
+legacy AZL3 package/config contract. Matrix selectors exclude split-container
+combinations. Existing standard and MOS configs are unchanged; adoption follows
+after all ten native ISO variants are available.
+Split ISOs also retain the shared comment-only override placeholder required by
+the common live setup hook. This keeps the unit loadable without replacing
+its stage/finalize ExecStart commands.

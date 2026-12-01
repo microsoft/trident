@@ -4,6 +4,7 @@ matrix:
   - amd64
   scenario:
   - base
+  - split
   runtime:
   - host
   - container
@@ -14,12 +15,14 @@ outputs:
 - format: iso
 params:
   shellDollar: $
+selectors:
+  exclude:
+  - scenario: split
+    runtime: container
 imports:
   platform: ../common/platform-values.yaml
-base:
-  $select: platform::live-base
-rpmSources:
-  $select: role#/rpm-sources
+base: {$select: 'platform::live-base'}
+rpmSources: {$select: role#/rpm-sources}
 variants:
   geometry:
     axes:
@@ -38,8 +41,7 @@ variants:
         console-profile:
           source: ../common/files/installer-host-root.profile
           destination: /root/.profile
-        rpm-sources:
-          $select: platform::rpms
+        rpm-sources: {$select: 'platform::rpms'}
       container:
         hostname: trident-container-mos-testimg
         console-profile:
@@ -59,11 +61,11 @@ variants:
             - binutils
             - curl
             - device-mapper
-            - $select: platform::packages#/manager
+            - {$select: 'platform::packages#/manager'}
             - dosfstools
             - efibootmgr
             - iproute
-            - $select: platform::packages#/firewall
+            - {$select: 'platform::packages#/firewall'}
             - lsof
             - mdadm
             - netplan
@@ -85,13 +87,13 @@ variants:
             - binutils
             - curl
             - device-mapper
-            - $select: platform::packages#/manager
+            - {$select: 'platform::packages#/manager'}
             - dracut-live
             - dosfstools
             - efibootmgr
             - efivar
             - iproute
-            - $select: platform::packages#/firewall
+            - {$select: 'platform::packages#/firewall'}
             - lsof
             - mdadm
             - netplan
@@ -117,10 +119,10 @@ variants:
             install:
             - curl
             - device-mapper
-            - $select: platform::packages#/manager
+            - {$select: 'platform::packages#/manager'}
             - docker-cli
             - iproute
-            - $select: platform::packages#/firewall
+            - {$select: 'platform::packages#/firewall'}
             - mdadm
             - moby-engine
             - openssh-server
@@ -132,11 +134,11 @@ variants:
             install:
             - curl
             - device-mapper
-            - $select: platform::packages#/manager
+            - {$select: 'platform::packages#/manager'}
             - dracut-live
             - docker-cli
             - iproute
-            - $select: platform::packages#/firewall
+            - {$select: 'platform::packages#/firewall'}
             - mdadm
             - moby-engine
             - openssh-server
@@ -149,6 +151,58 @@ variants:
             - policycoreutils
             - systemd-networkd
             - systemd-resolved
+      split:
+        host:
+          azl3:
+            install:
+            - curl
+            - device-mapper
+            - {$select: 'platform::packages#/manager'}
+            - dosfstools
+            - efibootmgr
+            - iproute
+            - {$select: 'platform::packages#/firewall'}
+            - lsof
+            - mdadm
+            - netplan
+            - ntfs-3g
+            - ntfsprogs
+            - openssh-server
+            - squashfs-tools
+            - tar
+            - tpm2-tools
+            - trident
+            - vim
+            - veritysetup
+          azl4:
+            install:
+            - curl
+            - device-mapper
+            - {$select: 'platform::packages#/manager'}
+            - dosfstools
+            - efibootmgr
+            - iproute
+            - {$select: 'platform::packages#/firewall'}
+            - lsof
+            - mdadm
+            - netplan
+            - ntfs-3g
+            - ntfsprogs
+            - openssh-server
+            - squashfs-tools
+            - tar
+            - tpm2-tools
+            - trident
+            - vim
+            - veritysetup
+            - dracut-live
+            - efivar
+            - selinux-policy
+            - selinux-policy-devel
+            - audit
+            - systemd-networkd
+            - systemd-resolved
+            - netplan-default-backend-networkd
   services:
     axes:
     - runtime
@@ -198,6 +252,10 @@ variants:
         container:
           source: ../common/files/installer-container-trident-container.service
           destination: /usr/lib/systemd/system/trident-container.service
+      split:
+        host:
+          source: ../common/files/installer-host-split-install.service
+          destination: /usr/lib/systemd/system/trident-install.service
   extra-files:
     axes:
     - runtime
@@ -297,8 +355,7 @@ config:
       partitions:
       - id: esp
         type: esp
-        size:
-          $select: geometry#/esp-size
+        size: {$select: geometry#/esp-size}
       - id: rootfs
         size: grow
     filesystems:
@@ -314,22 +371,17 @@ config:
   os:
     bootloader:
       resetType: hard-reset
-    hostname:
-      $select: role#/hostname
-    packages:
-      $select: packages
+    hostname: {$select: role#/hostname}
+    packages: {$select: packages}
     additionalFiles:
-    - $select: console-files
-    - $select: role#/console-profile
-    - $select: service-file
-    - $select: extra-files
-    services:
-      $select: services
-    selinux:
-      $select: selinux
+    - {$select: console-files}
+    - {$select: role#/console-profile}
+    - {$select: service-file}
+    - {$select: extra-files}
+    services: {$select: services}
+    selinux: {$select: selinux}
   scripts:
-    postCustomization:
-      $select: customization
+    postCustomization: {$select: customization}
   iso:
     additionalFiles:
     - source: ../common/files/live-config-placeholder.yaml
@@ -337,10 +389,8 @@ config:
     - source: ../common/files/live-override-placeholder.conf
       destination: /trident-override.conf
     kernelCommandLine:
-      extraCommandLine:
-        $select: iso-arguments
-  previewFeatures:
-    $select: preview-features
+      extraCommandLine: {$select: iso-arguments}
+  previewFeatures: {$select: preview-features}
 extraDependencies:
 - image.yaml
 - ../common/scripts.yaml
