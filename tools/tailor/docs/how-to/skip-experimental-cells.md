@@ -3,48 +3,49 @@
 Exclude an entire image from no-argument bulk commands:
 
 ```yaml
-# experimental/image.yaml
-name: experimental
+# gizmo/image.yaml
+name: gizmo
 skip: true
 base: { path: ./input.img }
 config:
   os:
-    hostname: experimental
+    hostname: gizmo
 ```
 
-`tailor build` and `tailor matrix` omit it, but `tailor build experimental --dry-run` selects
+`tailor build` and `tailor matrix` omit it, but `tailor build gizmo --dry-run` selects
 it explicitly. `tailor list` marks the image `(skip)`.
 
-To skip just one matrix value instead, remove the image-wide `skip: true` and declare the axis:
+To skip just one matrix value instead, remove image-wide `skip: true` and declare the axis:
 
 ```yaml
-# experimental/image.yaml
-name: experimental
+# gizmo/image.yaml
+name: gizmo
 base: { path: ./input.img }
 matrix:
   channel: [stable, edge]
 config:
   os:
-    hostname: experimental
+    hostname: gizmo
 ```
 
 Then set `skip` in the matching fragment:
 
 ```yaml
-# experimental/by-channel/edge.yaml
+# gizmo/by-channel/edge.yaml
 skip: true
 ```
 
 Bulk selection drops edge cells. Request them by pinning the skipped coordinate:
 
 ```bash
-tailor build experimental -s channel=edge --dry-run
+tailor build gizmo -s channel=edge --dry-run
 ```
 
 A selector on a different axis alone does not unskip edge. A more-specific fragment may use
 `skip: false` to override the skipped value. This controls *selection*, not whether the YAML is
-valid; `tailor validate experimental -s channel=edge` still renders that cell. Dependencies needed
-through `base: {image}` or `inputs:` are selected even when their producer cells are skipped.
-Order-only `dependsOn` prerequisites retain fragment skips.
+valid; `tailor validate gizmo -s channel=edge` still renders that cell.
+
+Paired producer cells required through `base: {image}` or `inputs:` bypass fragment skips.
+Order-only `dependsOn` prerequisites bypass image-wide skip but retain fragment skips.
 
 See [Image definition](../reference/image-yaml.md#fragments).

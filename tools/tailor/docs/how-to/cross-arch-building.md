@@ -19,7 +19,7 @@ base:
 outputs:
   - format: cosi
 config:
-  previewFeatures: [input-image-oci]  # IC must opt in to downloading an OCI base
+  previewFeatures: [input-image-oci]  # opt in to IC's OCI input preview
   os:
     hostname: gizmo
 ```
