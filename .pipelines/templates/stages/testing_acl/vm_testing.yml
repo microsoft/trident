@@ -1,15 +1,29 @@
+parameters:
+- name: imageStage
+  type: string
+  default: ''
+- name: buildImages
+  type: boolean
+  default: true
+
 stages:
-  - stage: BuildAclImages
-    displayName: Build ACL images (regular kernel and MSHV)
-    dependsOn:
-      - GetTridentBinaries_rpms_amd64
-      - PrepareSSHKeys
-      - BuildingTools
-    jobs:
-      - template: image-jobs.yml
+  - ${{ if parameters.buildImages }}:
+    - stage: BuildAclImages
+      displayName: Build ACL images (regular kernel and MSHV)
+      dependsOn:
+        - GetTridentBinaries_rpms_amd64
+        - PrepareSSHKeys
+        - BuildingTools
+      jobs:
+        - template: image-jobs.yml
   - stage: TestAcl
     displayName: ACL manual A/B updates (Linux QEMU)
-    dependsOn: BuildAclImages
+    dependsOn:
+    - ${{ if ne(parameters.imageStage, '') }}:
+      - ${{ parameters.imageStage }}
+    - ${{ if eq(parameters.imageStage, '') }}:
+      - BuildAclImages
+
     jobs:
       - ${{ each variant in split('standard,mshv', ',') }}:
           - job: AclQemu_${{ variant }}

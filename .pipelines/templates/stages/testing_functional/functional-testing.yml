@@ -1,4 +1,8 @@
 parameters:
+  - name: imageStage
+    type: string
+    default: ''
+
   - name: downloadPrebuiltImage
     displayName: "Download prebuilt base image"
     type: boolean
@@ -26,10 +30,12 @@ stages:
   - stage: FunctionalTesting
     displayName: Functional Testing
     dependsOn:
-      - BuildingTools
-      - ${{ if eq(parameters.downloadPrebuiltImage, false) }}:
-          - TridentTestImg_trident_functest
-
+    - ${{ if ne(parameters.imageStage, '') }}:
+      - ${{ parameters.imageStage }}
+    - BuildingTools
+    - ${{ if eq(parameters.downloadPrebuiltImage, false) }}:
+      - ${{ if eq(parameters.imageStage, '') }}:
+        - TridentTestImg_trident_functest
     jobs:
       - job: FunctionalTests
         displayName: Functional Tests

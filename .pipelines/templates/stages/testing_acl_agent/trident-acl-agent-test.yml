@@ -1,4 +1,11 @@
 parameters:
+  - name: imageStage
+    type: string
+    default: ''
+  - name: buildImages
+    type: boolean
+    default: true
+
   - name: dependsOnStage
     type: string
     default: ""
@@ -53,26 +60,29 @@ parameters:
     default: martimusexternal.azurecr.io/postgres:16-alpine
 
 stages:
-  - stage: BuildImagesAclAgent
-    displayName: Build Base and Update Images for trident-acl-agent
-    dependsOn:
-      - PrepareSSHKeys
-      - GetTridentBinaries_rpms_amd64
-      - ${{ if ne(parameters.dependsOnStage, '') }}:
-          - ${{ parameters.dependsOnStage }}
+  - ${{ if parameters.buildImages }}:
+    - stage: BuildImagesAclAgent
+      displayName: Build Base and Update Images for trident-acl-agent
+      dependsOn:
+        - PrepareSSHKeys
+        - GetTridentBinaries_rpms_amd64
+        - ${{ if ne(parameters.dependsOnStage, '') }}:
+            - ${{ parameters.dependsOnStage }}
 
-    jobs:
-      - template: image-jobs.yml
-        parameters:
-          micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
-          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+      jobs:
+        - template: image-jobs.yml
+          parameters:
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
   - stage: TridentAclAgentTest
     displayName: Validate trident-acl-agent
     dependsOn:
-      - BuildingTools
+    - ${{ if ne(parameters.imageStage, '') }}:
+      - ${{ parameters.imageStage }}
+    - BuildingTools
+    - ${{ if eq(parameters.imageStage, '') }}:
       - BuildImagesAclAgent
-
     jobs:
       - job: AclAgentStormTest
         displayName: Run storm aclagent scenario
