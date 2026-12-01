@@ -32,7 +32,7 @@ OS-build-only formats `iso`/`pxe-*` are not available):
 | `-o, --output <PATH>` | Output path (default: the input's name with the target extension, beside the input). |
 | `--container <REF>` | The Image Customizer image to run (default: `mcr.microsoft.com/azurelinux/imagecustomizer:latest`). |
 | `--arch <ARCH>` | `amd64` (default) or `arm64` — drives `--platform linux/<arch>`. |
-| `--build-dir-base <PATH>` | Explicit host base for IC scratch; by default IC uses container-internal `/tmp`. The host path must pass the build-directory safety guard. |
+| `--build-dir-base <PATH>` | Explicit host base for IC scratch. Tailor defaults IC's `--build-dir` to container-internal `/tmp`. The host path must pass the build-directory safety guard. |
 | `--dry-run` | Print the container invocation without running it (no engine needed). |
 
 The global engine flags apply too: `--engine docker|podman|auto` and `--host <endpoint>`.
