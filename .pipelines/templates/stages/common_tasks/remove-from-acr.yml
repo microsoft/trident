@@ -1,4 +1,9 @@
 parameters:
+  - name: distro
+    type: string
+    default: azl3
+    values: [azl3, azl4]
+
   - name: tridentSourceDirectory
     type: string
 
@@ -19,6 +24,7 @@ parameters:
       - trident-testimage
       - trident-azl4-testimage
       - trident-container-testimage
+      - skip
 
   - name: "config"
     displayName: "Trident configuration"
@@ -44,6 +50,7 @@ steps:
           # Remove COSI images
           ./bin/storm-trident script acr-delete \
             --config ${{ parameters.config }} \
+            --distro ${{ parameters.distro }} \
             --deployment-environment ${{ parameters.deploymentEnvironment }} \
             --acr-name $(ACR_NAME) \
             --repo-name ${{ parameters.repository }} \
@@ -53,6 +60,7 @@ steps:
         elif [ "${{ parameters.config }}" == 'extensions' ]; then
           ./bin/storm-trident script acr-delete \
             --config ${{ parameters.config }} \
+            --distro ${{ parameters.distro }} \
             --deployment-environment ${{ parameters.deploymentEnvironment }} \
             --acr-name $(ACR_NAME) \
             --repo-name $(SYSEXT_REPO) \

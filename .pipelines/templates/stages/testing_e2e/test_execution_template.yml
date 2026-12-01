@@ -47,7 +47,6 @@ stages:
               - ${{ if eq(parameters.runtimeType, 'CONTAINER') }}:
                   - BuildTridentContainerImage
                   - TridentTestImg_trident_container_azl4_installer
-                  - TridentTestImg_trident_container_testimage
                   - TridentTestImg_trident_container_verity_testimage_azl4
               - ${{ else }}:
                   - TridentTestImg_trident_azl4_installer
@@ -107,7 +106,7 @@ stages:
           - ${{ if eq(parameters.distro, 'azl4') }}:
               - ${{ if eq(parameters.runtimeType, 'CONTAINER') }}:
                   - name: testImageName
-                    value: trident-container-testimage
+                    value: skip
                   - name: verityTestImageName
                     value: trident-container-verity-testimage-azl4
                   - name: downloadTridentContainer
@@ -197,6 +196,7 @@ stages:
                 set -x
                 ./bin/storm-trident script storm-acr-push \
                     --config $(tridentConfigurationName) \
+                    --distro ${{ parameters.distro }} \
                     --deployment-environment $(tridentDeploymentEnv) \
                     --runtime-env $(tridentRuntimeEnv) \
                     --acr-name $(ACR_NAME) \
@@ -275,6 +275,7 @@ stages:
                 set -x
                 ./bin/storm-trident script storm-acr-delete \
                     --config $(tridentConfigurationName) \
+                    --distro ${{ parameters.distro }} \
                     --deployment-environment $(tridentDeploymentEnv) \
                     --runtime-env $(tridentRuntimeEnv) \
                     --acr-name $(ACR_NAME) \

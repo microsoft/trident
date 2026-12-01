@@ -21,6 +21,7 @@ parameters:
       - trident-testimage
       - trident-azl4-testimage
       - trident-container-testimage
+      - skip
 
   - name: config
     type: string
