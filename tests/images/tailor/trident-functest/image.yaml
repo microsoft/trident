@@ -105,6 +105,8 @@ variants:
         packages:
         - attr
         - cloud-init
+        - cryptsetup
+        - efivar
         - grub2-efi-x64
         - grub2-efi-x64-modules
         - grub2-tools
