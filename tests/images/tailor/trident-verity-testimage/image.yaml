@@ -20,6 +20,85 @@ imports:
   platform: ../common/platform-values.yaml
 base: {$select: base-source}
 rpmSources: {$select: role#/rpm-sources}
+config:
+  storage:
+    disks:
+    - partitionTableType: gpt
+      maxSize: 5G
+      partitions:
+      - id: esp
+        type: esp
+        size: {$select: geometry#/esp-size}
+      - id: boot
+        size: 1G
+      - label: root
+        id: root
+        size: 2G
+      - label: root-hash
+        id: verityhash
+        size: 128M
+      - id: sysexts
+        size: 1G
+      - id: confexts
+        size: 200M
+      - id: var
+        size: grow
+    bootType: efi
+    verity:
+    - id: rootverity
+      name: root
+      dataDeviceId: root
+      hashDeviceId: verityhash
+      dataDeviceMountIdType: part-label
+      hashDeviceMountIdType: part-label
+    filesystems:
+    - deviceId: esp
+      type: fat32
+      mountPoint:
+        path: /boot/efi
+        options: umask=0077
+    - deviceId: boot
+      type: ext4
+      mountPoint:
+        path: /boot
+    - deviceId: rootverity
+      type: ext4
+      mountPoint:
+        path: /
+        options: defaults,ro
+    - deviceId: sysexts
+      type: ext4
+      mountPoint:
+        path: /var/lib/extensions
+    - deviceId: confexts
+      type: ext4
+      mountPoint:
+        path: /var/lib/confexts
+    - deviceId: var
+      type: ext4
+      mountPoint:
+        path: /var
+  os:
+    bootloader:
+      resetType: hard-reset
+    hostname: {$select: role#/hostname}
+    selinux: {$select: selinux}
+    kernelCommandLine:
+      extraCommandLine:
+      - console=tty0
+      - console=ttyS0
+      - rd.info
+      - log_buf_len=1M
+    packages: {$select: packages}
+    additionalFiles:
+    - {$select: role#/files}
+    - {$select: 'platform::networking#/files'}
+    services:
+      enable:
+      - {$select: role#/services}
+      - {$select: 'platform::networking#/services'}
+  scripts: {$select: customization}
+  previewFeatures: {$select: preview-features}
 variants:
   base-source:
     axes:
@@ -30,19 +109,12 @@ variants:
       azl4: {$select: 'platform::azl4-base'}
   geometry:
     axes:
-    - runtime
     - distro
     values:
-      host:
-        azl3:
-          esp-size: 8M
-        azl4:
-          esp-size: 32M
-      container:
-        azl3:
-          esp-size: 8M
-        azl4:
-          esp-size: 32M
+      azl3:
+        esp-size: 8M
+      azl4:
+        esp-size: 32M
   role:
     axes:
     - runtime
@@ -50,9 +122,36 @@ variants:
       host:
         hostname: trident-verity-testimg
         rpm-sources: {$select: 'platform::rpms'}
+        services:
+        - etc-mount
+        - sshd
+        - trident
+        - tridentd.socket
+        files:
+        - source: ../common/files/verity-etc-mount.service
+          destination: /etc/systemd/system/etc-mount.service
+        - source: ../common/files/verity-etc-mount.sh
+          destination: /usr/local/bin/etc-mount.sh
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/use-grpc-client-commit.conf
+          destination: /etc/systemd/system/trident.service.d/override.conf
       container:
         hostname: trident-container-verity-testimg
         rpm-sources: []
+        services:
+        - etc-mount
+        - sshd
+        - trident-container
+        files:
+        - source: ../common/files/verity-etc-mount.service
+          destination: /etc/systemd/system/etc-mount.service
+        - source: ../common/files/verity-etc-mount.sh
+          destination: /usr/local/bin/etc-mount.sh
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/verity-root-container.service
+          destination: /usr/lib/systemd/system/trident-container.service
   packages:
     axes:
     - runtime
@@ -177,88 +276,6 @@ variants:
           - systemd-networkd
           - systemd-resolved
           - netplan-default-backend-networkd
-  services:
-    axes:
-    - runtime
-    - distro
-    values:
-      host:
-        azl3:
-          enable:
-          - etc-mount
-          - sshd
-          - trident
-          - tridentd.socket
-        azl4:
-          enable:
-          - etc-mount
-          - sshd
-          - trident
-          - tridentd.socket
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-configure.service
-      container:
-        azl3:
-          enable:
-          - etc-mount
-          - sshd
-          - trident-container
-        azl4:
-          enable:
-          - etc-mount
-          - sshd
-          - trident-container
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-configure.service
-  files:
-    axes:
-    - runtime
-    - distro
-    values:
-      host:
-        azl3:
-        - source: ../common/files/verity-etc-mount.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: ../common/files/verity-etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/use-grpc-client-commit.conf
-          destination: /etc/systemd/system/trident.service.d/override.conf
-        azl4:
-        - source: ../common/files/verity-etc-mount.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: ../common/files/verity-etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/use-grpc-client-commit.conf
-          destination: /etc/systemd/system/trident.service.d/override.conf
-        - source: ../common/files/10-live-ethernet-dhcp.network
-          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
-      container:
-        azl3:
-        - source: ../common/files/verity-etc-mount.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: ../common/files/verity-etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/verity-root-container.service
-          destination: /usr/lib/systemd/system/trident-container.service
-        azl4:
-        - source: ../common/files/verity-etc-mount.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: ../common/files/verity-etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/verity-root-container.service
-          destination: /usr/lib/systemd/system/trident-container.service
-        - source: ../common/files/10-live-ethernet-dhcp.network
-          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
   customization:
     axes:
     - runtime
@@ -338,80 +355,6 @@ variants:
         azl3: $unset
         azl4:
         - preview-distro-version
-config:
-  storage:
-    disks:
-    - partitionTableType: gpt
-      maxSize: 5G
-      partitions:
-      - id: esp
-        type: esp
-        size: {$select: geometry#/esp-size}
-      - id: boot
-        size: 1G
-      - label: root
-        id: root
-        size: 2G
-      - label: root-hash
-        id: verityhash
-        size: 128M
-      - id: sysexts
-        size: 1G
-      - id: confexts
-        size: 200M
-      - id: var
-        size: grow
-    bootType: efi
-    verity:
-    - id: rootverity
-      name: root
-      dataDeviceId: root
-      hashDeviceId: verityhash
-      dataDeviceMountIdType: part-label
-      hashDeviceMountIdType: part-label
-    filesystems:
-    - deviceId: esp
-      type: fat32
-      mountPoint:
-        path: /boot/efi
-        options: umask=0077
-    - deviceId: boot
-      type: ext4
-      mountPoint:
-        path: /boot
-    - deviceId: rootverity
-      type: ext4
-      mountPoint:
-        path: /
-        options: defaults,ro
-    - deviceId: sysexts
-      type: ext4
-      mountPoint:
-        path: /var/lib/extensions
-    - deviceId: confexts
-      type: ext4
-      mountPoint:
-        path: /var/lib/confexts
-    - deviceId: var
-      type: ext4
-      mountPoint:
-        path: /var
-  os:
-    bootloader:
-      resetType: hard-reset
-    hostname: {$select: role#/hostname}
-    selinux: {$select: selinux}
-    kernelCommandLine:
-      extraCommandLine:
-      - console=tty0
-      - console=ttyS0
-      - rd.info
-      - log_buf_len=1M
-    packages: {$select: packages}
-    additionalFiles: {$select: files}
-    services: {$select: services}
-  scripts: {$select: customization}
-  previewFeatures: {$select: preview-features}
 extraDependencies:
 - image.yaml
 - ../common/scripts.yaml
