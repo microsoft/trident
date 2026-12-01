@@ -120,6 +120,12 @@ stages:
         # Run CodeQL for this in CI only
         runCodeql: true
 
+  - template: stages/trident_images/tailor-mos-images.yml
+    parameters:
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
+
   # E2E Test Matrix Definition
   - template: stages/testing_e2e/storm_e2e.yml
     parameters:
