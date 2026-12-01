@@ -1,9 +1,12 @@
 import unittest
+import json
+import subprocess
+import sys
 from pathlib import Path
 
 import yaml
 
-from read_target_configurations import installer_iso_name
+from read_target_configurations import execution_secure_boot, installer_iso_name
 
 
 class InstallerRoutingTests(unittest.TestCase):
@@ -38,3 +41,25 @@ class InstallerRoutingTests(unittest.TestCase):
         for image in images:
             with self.subTest(image=image):
                 self.assertEqual(installer_iso_name("base", image["runtime"], image["distro"]), image["name"])
+
+
+    def test_root_boot_exception_does_not_disable_native_base_or_split(self):
+        for configuration in ["base", "split", "root-verity"]:
+            self.assertTrue(execution_secure_boot(configuration, "azl3"))
+        for configuration in ["base-azl4", "split-azl4"]:
+            self.assertTrue(execution_secure_boot(configuration, "azl4"))
+        self.assertFalse(execution_secure_boot("root-verity-azl4", "azl4"))
+
+
+    def test_real_matrix_emission_preserves_mixed_boot_policy(self):
+        repository = Path(__file__).resolve().parents[3]
+        output = subprocess.check_output([
+            sys.executable, str(repository / "tests/e2e_tests/helpers/read_target_configurations.py"),
+            "--configurations", str(repository / "tests/e2e_tests/target-configurations-azl4.yaml"),
+            "--env", "virtualMachine", "--runtimeEnv", "host", "--purpose", "pullrequest",
+            "--distro", "azl4", "--matrix-name", "test",
+        ], text=True, stderr=subprocess.PIPE)
+        matrix = json.loads(output.split("]", 1)[1])
+        self.assertEqual({name: row["executionSecureBoot"] for name, row in matrix.items()}, {
+            "base-azl4": "true", "split-azl4": "true", "root-verity-azl4": "false",
+        })

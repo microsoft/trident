@@ -29,6 +29,10 @@ def installer_iso_name(configuration, runtime, distro):
     return "trident-container-azl4-installer" if runtime == "container" else "trident-azl4-installer"
 
 
+def execution_secure_boot(configuration, distro):
+    return not (distro == "azl4" and configuration in ("root-verity", "root-verity-azl4"))
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Reads a YAML file containing target configurations, "
@@ -129,6 +133,7 @@ def main():
     matrix = {
         name: {
             "configuration": name,
+            "executionSecureBoot": str(execution_secure_boot(name, args.distro)).lower(),
             "installerISOName": installer_iso_name(name, args.runtimeEnv, args.distro),
         }
         for name in configurations
