@@ -73,3 +73,7 @@ and their signing CA certificate; consumers remain unchanged in this layer.
 Native service links replace the redundant host4 manual-enable call.
 The shared signer retains per-cell key paths while bounding the informational
 OpenSSL leaf CN to its supported length.
+
+Signed /usr outputs now use the existing canonical artifacts and CA filename
+for unchanged AZL3 consumers. The four typed recipes/signing contracts remain
+unchanged; additional AZL4 UKI lifecycle eligibility stays separately gated.
