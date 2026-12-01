@@ -156,7 +156,9 @@ def expectedHostStatusState(request):
 
 def define_tests(file_path, distro="azl3"):
     test_markers = marker_instructions(read_selection(file_path))
-    compatible = [marker for marker in test_markers.get("compatible", []) if marker != "azl4"]
+    compatible = [
+        marker for marker in test_markers.get("compatible", []) if marker != "azl4"
+    ]
     if distro == "azl4":
         compatible.append("azl4")
     test_markers["compatible"] = compatible

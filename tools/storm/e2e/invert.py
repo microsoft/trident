@@ -142,11 +142,17 @@ def main():
         ring = pl_renames.get(record.purpose)
         if ring is None:
             if record.purpose != "validation":
-                print(f"Warning: Unknown pipeline type '{record.purpose}' for {record.name}. Skipping.", file=sys.stderr)
+                print(
+                    f"Warning: Unknown pipeline type '{record.purpose}' for {record.name}. Skipping.",
+                    file=sys.stderr,
+                )
             continue
         if record.configuration not in ALLOWED_CONFIGS:
             continue
-        if record.hardware not in ALLOWED_HARDWARES or record.runtime not in ALLOWED_RUNTIMES:
+        if (
+            record.hardware not in ALLOWED_HARDWARES
+            or record.runtime not in ALLOWED_RUNTIMES
+        ):
             continue
         identities[record.name] = (record.configuration, record.distro)
         target = inverted.setdefault(record.name, {}).setdefault(record.hardware, {})
@@ -185,7 +191,9 @@ def main():
     output_yaml_file = Path(__file__).parent / "configurations" / "configurations.yaml"
 
     formatted_header = header.format(
-        ", ".join(map(str, target_configurations_yamls)) + " and per-scenario test-selection.yaml", ", ".join(pl_order)
+        ", ".join(map(str, target_configurations_yamls))
+        + " and per-scenario test-selection.yaml",
+        ", ".join(pl_order),
     )
 
     with open(output_yaml_file, "w") as f:
