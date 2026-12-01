@@ -50,41 +50,11 @@ stages:
         - ${{ parameters.dependsOnStage }}
 
     jobs:
-      - job: BuildTridentTestImg
-        displayName: Build
-        timeoutInMinutes: 20
-        pool:
-          type: linux
-
-        variables:
-          ob_outputDirectory: /tmp/output
-          ob_artifactBaseName: ${{ parameters.imageName }}
-          BASEIMG_AZURE_LINUX_VERSION: "3.0"
-
-        steps:
-          - template: ../common_tasks/checkout_trident.yml
-          - template: ../common_tasks/avoid-pypi-usage.yml
-
-          - task: DownloadPipelineArtifact@2
-            inputs:
-              buildType: current
-              artifactName: trident-binaries
-              targetPath: "$(Build.ArtifactStagingDirectory)/trident"
-            displayName: Download Trident RPMs
-            condition: and(eq('${{ parameters.runtimeEnv }}', 'host'), eq('${{ parameters.dependsOnTrident }}', true))
-
-          - template: ../common_tasks/find-base-image-version.yml
-            parameters:
-              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
-
-          - template: ../build_image/build-image-template.yml
-            parameters:
-              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
-              imageName: ${{ parameters.imageName }}
-              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
-              baseimgVersion: $(BASEIMG_VERSION)
-              rpmsVersion: $(RPMS_VERSION)
-              azureLinuxVersion: ${{ variables.BASEIMG_AZURE_LINUX_VERSION }}
-              micBuildType: ${{ parameters.micBuildType }}
-              micVersion: ${{ parameters.micVersion }}
-              clones: ${{ parameters.clones }}
+      - template: build-image-job.yml
+        parameters:
+          imageName: ${{ parameters.imageName }}
+          runtimeEnv: ${{ parameters.runtimeEnv }}
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}
+          clones: ${{ parameters.clones }}
+          dependsOnTrident: ${{ parameters.dependsOnTrident }}
