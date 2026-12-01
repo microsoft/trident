@@ -132,6 +132,21 @@ stages:
       micVersion: ${{ parameters.micVersion }}
       dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
+  - template: stages/trident_images/tailor-installer-images.yml
+    parameters:
+      stagePrefix: BuildTailorSplitInstaller
+      scenario: split
+      images:
+      - name: trident-split-installer
+        runtime: host
+        distro: azl3
+      - name: trident-split-installer-azl4
+        runtime: host
+        distro: azl4
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
+
   # E2E Test Matrix Definition
   - template: stages/testing_e2e/storm_e2e.yml
     parameters:
