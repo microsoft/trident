@@ -1,4 +1,12 @@
 compatible:
-  - base
-  - root_verity
-  - extensions
+- base
+- root_verity
+- extensions
+distros:
+  azl3: {}
+  azl4:
+    hardware:
+    - vm
+    runtimes:
+    - host
+    - container

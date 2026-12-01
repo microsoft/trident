@@ -50,6 +50,7 @@ func TestAzl4MatrixCarriesDistroAndHostInstaller(t *testing.T) {
 	matrix, err := (&TridentE2EScenarioMatrix{}).GenerateMatrix(
 		[]string{"base-azl4_vm-host"}, scenario.HardwareTypeVM,
 		trident.RuntimeTypeHost, testrings.TestRingPrE2e, "azl4",
+		map[string]string{"base-azl4_vm-host": "base-azl4"},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +61,7 @@ func TestAzl4MatrixCarriesDistroAndHostInstaller(t *testing.T) {
 	}
 	entry := parsed["base-azl4_vm-host"]
 	if entry.Distro != "azl4" || entry.ConfigurationName != "base-azl4" ||
-		entry.InstallerIsoName != "trident-installer" ||
+		entry.InstallerIsoName != "trident-azl4-installer" ||
 		entry.RuntimeEnvironment != "host" {
 		t.Fatalf("incorrect AZL4 matrix routing: %+v", entry)
 	}

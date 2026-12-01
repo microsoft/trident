@@ -18,6 +18,7 @@ parameters:
     type: string
     default: azl3
     values: [azl3, azl4]
+  # Accepted for older callers; distro now always selects its matching installer.
   - name: useDistroInstaller
     type: boolean
     default: false
@@ -49,17 +50,11 @@ stages:
           - ${{ if eq(parameters.distro, 'azl4') }}:
               - ${{ if eq(parameters.runtimeType, 'CONTAINER') }}:
                   - BuildTridentContainerImage
-                  - ${{ if parameters.useDistroInstaller }}:
-                      - TridentTestImg_trident_container_azl4_installer
-                  - ${{ else }}:
-                      - TridentTestImg_trident_container_installer
+                  - TridentTestImg_trident_container_azl4_installer
                   - TridentTestImg_trident_container_testimage
                   - TridentTestImg_trident_container_verity_testimage_azl4
               - ${{ else }}:
-                  - ${{ if parameters.useDistroInstaller }}:
-                      - TridentTestImg_trident_azl4_installer
-                  - ${{ else }}:
-                      - TridentTestImg_trident_installer
+                  - TridentTestImg_trident_azl4_installer
                   - TridentTestImg_trident_azl4_testimage
                   - TridentTestImg_trident_verity_testimage_azl4
           - ${{ elseif eq(parameters.runtimeType, 'CONTAINER') }}:
@@ -113,13 +108,7 @@ stages:
           - name: ob_artifactBaseName
             value: $(SCENARIO)_$(System.JobAttempt)
           - name: selectedInstallerISOName
-            ${{ if and(eq(parameters.distro, 'azl4'), parameters.useDistroInstaller) }}:
-              ${{ if eq(parameters.runtimeType, 'CONTAINER') }}:
-                value: trident-container-azl4-installer
-              ${{ else }}:
-                value: trident-azl4-installer
-            ${{ else }}:
-              value: $(installerISOName)
+            value: $(installerISOName)
           - ${{ if eq(parameters.distro, 'azl4') }}:
               - ${{ if eq(parameters.runtimeType, 'CONTAINER') }}:
                   - name: testImageName
@@ -213,6 +202,7 @@ stages:
                 set -x
                 ./bin/storm-trident script storm-acr-push \
                     --config $(tridentConfigurationName) \
+                    --distro ${{ parameters.distro }} \
                     --deployment-environment $(tridentDeploymentEnv) \
                     --runtime-env $(tridentRuntimeEnv) \
                     --acr-name $(ACR_NAME) \
@@ -291,6 +281,7 @@ stages:
                 set -x
                 ./bin/storm-trident script storm-acr-delete \
                     --config $(tridentConfigurationName) \
+                    --distro ${{ parameters.distro }} \
                     --deployment-environment $(tridentDeploymentEnv) \
                     --runtime-env $(tridentRuntimeEnv) \
                     --acr-name $(ACR_NAME) \
