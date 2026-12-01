@@ -6,3 +6,10 @@ toolchains:
     container: mcr.microsoft.com/azurelinux/imagecustomizer
     tag: latest
     pull: missing
+
+previewFeatures:
+  - signing
+signing:
+  profiles:
+    usr-test-ca:
+      backend: local-test-ca

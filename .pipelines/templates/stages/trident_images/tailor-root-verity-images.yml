@@ -1,4 +1,13 @@
 parameters:
+- name: tailorImage
+  type: string
+  default: trident-verity-testimage
+- name: imageKind
+  type: string
+  default: root-verity
+- name: publishSigningCertificate
+  type: boolean
+  default: false
 - name: micBuildType
   type: string
   default: release
@@ -39,7 +48,7 @@ parameters:
 stages:
 - ${{ each image in parameters.images }}:
   - stage: ${{ parameters.stagePrefix }}_${{ replace(image.name, '-', '_') }}
-    displayName: Build Tailor ${{ image.distro }} ${{ image.runtime }} root-verity COSI
+    displayName: Build Tailor ${{ image.distro }} ${{ image.runtime }} ${{ parameters.imageKind }} COSI
     dependsOn:
     - BuildingTools
     - ${{ if and(eq(image.runtime, 'host'), parameters.dependsOnTrident) }}:
@@ -69,7 +78,8 @@ stages:
           tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
           outputDirectory: $(ob_outputDirectory)
           imageName: ${{ image.name }}
-          tailorImage: trident-verity-testimage
+          tailorImage: ${{ parameters.tailorImage }}
+          publishSigningCertificate: ${{ parameters.publishSigningCertificate }}
           stageSshKeys: false
           stageTridentRpms: ${{ eq(image.runtime, 'host') }}
           baseImageType: baremetal
