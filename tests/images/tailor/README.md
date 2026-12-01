@@ -44,3 +44,17 @@ The ordinary AZL4 host fixture uses enforcing SELinux and predictable NIC
 names to support the unchanged canonical base/split Host Configurations.
 Like the ordinary AZL3 producer, it uses native OpenSSH key generation and
 default labeled key paths; VM-specific persistent-key helpers are unchanged.
+
+## Root-verity producer
+
+`trident-verity-testimage/image.yaml` declares AMD64 host/container root-verity
+COSI cells for AZL3/AZL4. Two clones publish under comparison-prefixed artifacts;
+legacy consumers retain their existing producer until the adoption layer.
+The typed recipe preserves the frozen configs/scripts except for the redundant
+manual host-service enablement: native Image Customizer owns those unit links.
+
+Root-owned overlay assets remain distinct from the VM machine-ID-aware script.
+AZL3 retains its existing disabled image profile and dracut-overlayfs package;
+AZL4 uses native permissive labeling, its stock dracut modules and the validated
+early `/etc` overlay/BLS contract. No custom labeling or stripping hook is added.
+The signed `/usr` family has a separate producer and manifest.

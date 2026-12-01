@@ -207,6 +207,14 @@ stages:
       dependsOnStage: ${{ parameters.baseImageArtifactStage }}
       dependsOnTrident: ${{ ne(parameters.tridentBuildOptions, 'prebuilt') }}
 
+  # Build-only root-verity artifacts; consumers retain their existing producers.
+  - template: stages/trident_images/tailor-root-verity-images.yml
+    parameters:
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
+      dependsOnTrident: ${{ ne(parameters.tridentBuildOptions, 'prebuilt') }}
+
   # Build Trident test image (container)
   - template: stages/build_image/build-image.yml
     parameters:
