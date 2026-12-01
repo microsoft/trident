@@ -8,8 +8,7 @@ variants:
     values:
       azl3:
         path: ../../../../artifacts/baremetal.vhdx
-      azl4:
-        $select: azl4-base
+      azl4: {$select: azl4-base}
   packages:
     axes:
     - distro
@@ -23,4 +22,19 @@ variants:
   network-tools:
     value:
     - iproute
-    - $select: packages#/firewall
+    - {$select: packages#/firewall}
+  networking:
+    axes:
+    - distro
+    values:
+      azl3:
+        services: []
+        files: []
+      azl4:
+        services:
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-configure.service
+        files:
+        - source: ../common/files/10-live-ethernet-dhcp.network
+          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network

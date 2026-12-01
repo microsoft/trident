@@ -17,6 +17,53 @@ params:
 imports:
   platform: ../common/platform-values.yaml
 base: {$select: 'platform::live-base'}
+config:
+  storage:
+    bootType: efi
+    disks:
+    - partitionTableType: gpt
+      maxSize: 4G
+      partitions:
+      - id: esp
+        type: esp
+        start: 1M
+        end: {$select: geometry#/esp-end}
+      - id: rootfs
+        start: {$select: geometry#/esp-end}
+    filesystems:
+    - deviceId: esp
+      type: fat32
+      mountPoint:
+        path: /boot/efi
+        options: umask=0077
+    - deviceId: rootfs
+      type: ext4
+      mountPoint:
+        path: /
+  os:
+    bootloader:
+      resetType: hard-reset
+    hostname: {$select: role#/hostname}
+    packages:
+      update: {$select: role#/package-updates}
+      install: {$select: package-install}
+    additionalDirs: {$select: role#/payload-dirs}
+    additionalFiles:
+    - {$select: role#/files}
+    - {$select: 'platform::networking#/files'}
+    - {$select: role#/extra-files}
+    services:
+      enable:
+      - {$select: role#/services}
+      - {$select: 'platform::networking#/services'}
+      disable: {$select: role#/disabled-services}
+  scripts:
+    postCustomization: {$select: role#/customization}
+  iso:
+    additionalFiles: {$select: role#/iso-files}
+    kernelCommandLine:
+      extraCommandLine: {$select: role#/iso-arguments}
+  previewFeatures: {$select: preview-features}
 variants:
   geometry:
     axes:
@@ -59,6 +106,10 @@ variants:
         - rd.luks=0
         - selinux=1
         - enforcing=0
+        files:
+        - {$select: console-files}
+        - {$select: host-inputs}
+        extra-files: []
       container:
         hostname: trident-containerhost-mos-testimage
         package-updates: []
@@ -80,6 +131,11 @@ variants:
         - console=ttyS0
         - rd.luks=0
         - selinux=0
+        files:
+        - {$select: console-files}
+        - source: ../common/files/mos-container-download-trident.service
+          destination: /usr/lib/systemd/system/download-trident-container.service
+        extra-files: {$select: container-files}
   package-install:
     axes:
     - runtime
@@ -159,15 +215,6 @@ variants:
         - netplan-default-backend-networkd
         - systemd-networkd
         - systemd-resolved
-  network-services:
-    axes:
-    - distro
-    values:
-      azl3: []
-      azl4:
-      - systemd-networkd
-      - systemd-resolved
-      - netplan-configure.service
   console-files:
     value:
     - source: ../common/files/live-getty@.service
@@ -194,33 +241,6 @@ variants:
       destination: /usr/bin/rcp-agent
     - source: ../common/files/mos/systemd/rcp-agent.service
       destination: /usr/lib/systemd/system/rcp-agent.service
-  files:
-    axes:
-    - runtime
-    - distro
-    values:
-      host:
-        azl3:
-        - {$select: console-files}
-        - {$select: host-inputs}
-        azl4:
-        - {$select: console-files}
-        - {$select: host-inputs}
-        - source: ../common/files/10-live-ethernet-dhcp.network
-          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
-      container:
-        azl3:
-        - {$select: console-files}
-        - source: ../common/files/mos-container-download-trident.service
-          destination: /usr/lib/systemd/system/download-trident-container.service
-        azl4:
-        - {$select: console-files}
-        - source: ../common/files/mos-container-download-trident.service
-          destination: /usr/lib/systemd/system/download-trident-container.service
-        - source: ../common/files/10-live-ethernet-dhcp.network
-          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
-        - source: ../common/files/live-docker-daemon.json
-          destination: /etc/docker/daemon.json
   preview-features:
     axes:
     - distro
@@ -228,50 +248,14 @@ variants:
       azl3: $unset
       azl4:
       - preview-distro-version
-config:
-  storage:
-    bootType: efi
-    disks:
-    - partitionTableType: gpt
-      maxSize: 4G
-      partitions:
-      - id: esp
-        type: esp
-        start: 1M
-        end: {$select: geometry#/esp-end}
-      - id: rootfs
-        start: {$select: geometry#/esp-end}
-    filesystems:
-    - deviceId: esp
-      type: fat32
-      mountPoint:
-        path: /boot/efi
-        options: umask=0077
-    - deviceId: rootfs
-      type: ext4
-      mountPoint:
-        path: /
-  os:
-    bootloader:
-      resetType: hard-reset
-    hostname: {$select: role#/hostname}
-    packages:
-      update: {$select: role#/package-updates}
-      install: {$select: package-install}
-    additionalDirs: {$select: role#/payload-dirs}
-    additionalFiles: {$select: files}
-    services:
-      enable:
-      - {$select: role#/services}
-      - {$select: network-services}
-      disable: {$select: role#/disabled-services}
-  scripts:
-    postCustomization: {$select: role#/customization}
-  iso:
-    additionalFiles: {$select: role#/iso-files}
-    kernelCommandLine:
-      extraCommandLine: {$select: role#/iso-arguments}
-  previewFeatures: {$select: preview-features}
+  container-files:
+    axes:
+    - distro
+    values:
+      azl3: []
+      azl4:
+      - source: ../common/files/live-docker-daemon.json
+        destination: /etc/docker/daemon.json
 extraDependencies:
 - image.yaml
 - ../common/scripts.yaml
