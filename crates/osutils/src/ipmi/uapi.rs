@@ -75,9 +75,10 @@ pub(super) struct IpmiRecv {
 /// # Safety
 ///
 /// Every pointer reachable from `request` must remain valid for the ioctl.
-pub(super) unsafe fn send_command(fd: RawFd, request: &mut IpmiReq) -> nix::Result<c_int> {
-    // SAFETY: upheld by the caller.
-    unsafe { ioctl::send_command(fd, request) }
+pub(super) unsafe fn send_command(fd: RawFd, request: &IpmiReq) -> nix::Result<c_int> {
+    // Linux declares this ioctl as `_IOR`, but the driver only copies the request from userspace.
+    // SAFETY: the caller upholds pointer validity; the kernel does not mutate `request`.
+    unsafe { ioctl::send_command(fd, std::ptr::from_ref(request).cast_mut()) }
 }
 
 /// Receives one message with `IPMICTL_RECEIVE_MSG_TRUNC`.

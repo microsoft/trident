@@ -177,9 +177,22 @@ struct Response {
 /// Kernel-facing operations required by the IPMI transport.
 trait Device {
     /// Submits one UAPI request.
-    fn send(&mut self, request: &mut uapi::IpmiReq) -> Result<(), Error>;
+    ///
+    /// # Safety
+    ///
+    /// Every pointer reachable from `request` must remain valid for the duration of the call.
+    unsafe fn send(&mut self, request: &uapi::IpmiReq) -> Result<(), Error>;
     /// Waits for and receives one UAPI response, returning `false` on timeout.
-    fn receive(&mut self, timeout: Duration, response: &mut uapi::IpmiRecv) -> Result<bool, Error>;
+    ///
+    /// # Safety
+    ///
+    /// Every pointer and capacity in `response` must describe valid writable storage for the
+    /// duration of the call.
+    unsafe fn receive(
+        &mut self,
+        timeout: Duration,
+        response: &mut uapi::IpmiRecv,
+    ) -> Result<bool, Error>;
 }
 
 /// Real Linux character device and syscalls.
@@ -200,14 +213,18 @@ impl LinuxDevice {
 }
 
 impl Device for LinuxDevice {
-    fn send(&mut self, request: &mut uapi::IpmiReq) -> Result<(), Error> {
-        // SAFETY: the transport keeps the request, address and data alive for this call.
+    unsafe fn send(&mut self, request: &uapi::IpmiReq) -> Result<(), Error> {
+        // SAFETY: upheld by the caller.
         unsafe { uapi::send_command(self.file.as_raw_fd(), request) }
             .context("IPMICTL_SEND_COMMAND failed")?;
         Ok(())
     }
 
-    fn receive(&mut self, timeout: Duration, response: &mut uapi::IpmiRecv) -> Result<bool, Error> {
+    unsafe fn receive(
+        &mut self,
+        timeout: Duration,
+        response: &mut uapi::IpmiRecv,
+    ) -> Result<bool, Error> {
         let mut descriptors = [PollFd::new(self.file.as_fd(), PollFlags::POLLIN)];
         let timeout = PollTimeout::try_from(timeout).context("IPMI response timeout is invalid")?;
         if poll::poll(&mut descriptors, timeout).context("Failed to poll the IPMI device")? == 0 {
@@ -215,7 +232,7 @@ impl Device for LinuxDevice {
         }
         validate_poll_events(descriptors[0].revents())?;
 
-        // SAFETY: the transport provides initialized writable address and data buffers.
+        // SAFETY: upheld by the caller.
         unsafe { uapi::receive_msg_trunc(self.file.as_raw_fd(), response) }
             .context("IPMICTL_RECEIVE_MSG_TRUNC failed")?;
         Ok(true)
@@ -245,7 +262,7 @@ impl<D: Device> LinuxTransport<D> {
             lun: request.lun,
         };
         let mut data = request.data;
-        let mut request = uapi::IpmiReq {
+        let request = uapi::IpmiReq {
             addr: (&mut address as *mut uapi::IpmiSystemInterfaceAddr).cast(),
             addr_len: size_to_c_uint::<uapi::IpmiSystemInterfaceAddr>()?,
             msgid: request.msgid,
@@ -259,7 +276,8 @@ impl<D: Device> LinuxTransport<D> {
                 data: data.as_mut_ptr(),
             },
         };
-        self.device.send(&mut request)
+        // SAFETY: `address` and `data` remain valid until the device call returns.
+        unsafe { self.device.send(&request) }
     }
 
     fn receive(&mut self, timeout: Duration) -> Result<Option<Response>, Error> {
@@ -283,7 +301,8 @@ impl<D: Device> LinuxTransport<D> {
                 data: data.as_mut_ptr(),
             },
         };
-        if !self.device.receive(timeout, &mut response)? {
+        // SAFETY: `address` and `data` are writable and remain valid until the call returns.
+        if !unsafe { self.device.receive(timeout, &mut response) }? {
             return Ok(None);
         }
         let data_len = usize::from(response.msg.data_len);
@@ -450,15 +469,15 @@ mod tests {
     }
 
     impl Device for FakeDevice {
-        fn send(&mut self, request: &mut uapi::IpmiReq) -> Result<(), Error> {
-            // SAFETY: the transport keeps both buffers valid for the duration of this call.
+        unsafe fn send(&mut self, request: &uapi::IpmiReq) -> Result<(), Error> {
+            // SAFETY: upheld by the caller.
             let address = unsafe {
                 &*request
                     .addr
                     .cast::<uapi::IpmiSystemInterfaceAddr>()
                     .cast_const()
             };
-            // SAFETY: the transport keeps the request data valid for the duration of this call.
+            // SAFETY: upheld by the caller.
             let data = unsafe {
                 slice::from_raw_parts(request.msg.data, usize::from(request.msg.data_len))
             };
@@ -477,7 +496,7 @@ mod tests {
             Ok(())
         }
 
-        fn receive(
+        unsafe fn receive(
             &mut self,
             timeout: Duration,
             response: &mut uapi::IpmiRecv,
