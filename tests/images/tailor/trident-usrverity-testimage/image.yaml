@@ -1,0 +1,408 @@
+name: trident-usrverity-testimage
+matrix:
+  arch:
+  - amd64
+  scenario:
+  - base
+  runtime:
+  - host
+  - container
+  distro:
+  - azl3
+  - azl4
+outputs:
+- format: cosi
+params:
+  shellDollar: $
+signing: usr-test-ca
+imports:
+  platform: ../common/platform-values.yaml
+base: {$select: base-source}
+rpmSources: {$select: role#/rpm-sources}
+variants:
+  base-source:
+    axes:
+    - distro
+    values:
+      azl3:
+        path: ../../../../artifacts/baremetal.vhdx
+      azl4: {$select: 'platform::azl4-base'}
+  geometry:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3:
+          usr-size: 1G
+        azl4:
+          usr-size: 1G
+      container:
+        azl3:
+          usr-size: 1G
+        azl4:
+          usr-size: 1200M
+  role:
+    axes:
+    - runtime
+    values:
+      host:
+        hostname: trident-usrverity-testimg
+        rpm-sources: {$select: 'platform::rpms'}
+      container:
+        hostname: trident-container-usrverity-testimg
+        rpm-sources: []
+  packages:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3:
+          remove:
+          - grub2-efi-binary
+          install:
+          - binutils
+          - curl
+          - device-mapper
+          - efibootmgr
+          - iproute
+          - {$select: 'platform::packages#/firewall'}
+          - lvm2
+          - mdadm
+          - netplan
+          - openssh-server
+          - systemd-udev
+          - tpm2-tools
+          - trident-service
+          - trident-static-pcrlock-files
+          - veritysetup
+          - vim
+          - systemd-ukify
+          - systemd-boot
+          - efibootmgr
+          - audit
+          - selinux-policy-devel
+        azl4:
+          remove: []
+          install:
+          - binutils
+          - curl
+          - device-mapper
+          - efibootmgr
+          - efivar
+          - iproute
+          - {$select: 'platform::packages#/firewall'}
+          - lvm2
+          - mdadm
+          - netplan
+          - openssh-server
+          - systemd-udev
+          - tpm2-tools
+          - trident-service
+          - trident-static-pcrlock-files
+          - veritysetup
+          - vim
+          - systemd-ukify
+          - systemd-boot
+          - efibootmgr
+          - audit
+          - selinux-policy-devel
+          - attr
+          - sudo
+          - openssh-clients
+          - hostname
+          - selinux-policy
+          - policycoreutils
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-default-backend-networkd
+      container:
+        azl3:
+          remove:
+          - grub2-efi-binary
+          install:
+          - curl
+          - device-mapper
+          - docker-cli
+          - efibootmgr
+          - iproute
+          - {$select: 'platform::packages#/firewall'}
+          - lvm2
+          - mdadm
+          - moby-engine
+          - netplan
+          - openssh-server
+          - systemd-udev
+          - tpm2-tools
+          - veritysetup
+          - vim
+          - systemd-ukify
+          - systemd-boot
+          - efibootmgr
+          - squashfs-tools
+          - tar
+        azl4:
+          remove: []
+          install:
+          - curl
+          - device-mapper
+          - docker-cli
+          - efibootmgr
+          - iproute
+          - {$select: 'platform::packages#/firewall'}
+          - lvm2
+          - mdadm
+          - moby-engine
+          - netplan
+          - openssh-server
+          - systemd-udev
+          - tpm2-tools
+          - veritysetup
+          - vim
+          - systemd-ukify
+          - systemd-boot
+          - efibootmgr
+          - squashfs-tools
+          - tar
+          - attr
+          - sudo
+          - openssh-clients
+          - hostname
+          - selinux-policy
+          - policycoreutils
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-default-backend-networkd
+  services:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3:
+          enable:
+          - sshd
+          - trident
+          - tridentd.socket
+        azl4:
+          enable:
+          - sshd
+          - trident
+          - tridentd.socket
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-configure.service
+      container:
+        azl3:
+          enable:
+          - trident-container
+          - sshd
+        azl4:
+          enable:
+          - trident-container
+          - sshd
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-configure.service
+  files:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3:
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/dracut-nohostonly.conf
+          destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
+        - source: ../common/files/use-grpc-client-commit.conf
+          destination: /etc/systemd/system/trident.service.d/override.conf
+        azl4:
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/dracut-nohostonly.conf
+          destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
+        - source: ../common/files/use-grpc-client-commit.conf
+          destination: /etc/systemd/system/trident.service.d/override.conf
+        - source: ../common/files/10-live-ethernet-dhcp.network
+          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+      container:
+        azl3:
+        - source: ../common/files/dracut-nohostonly.conf
+          destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/verity-root-container.service
+          destination: /usr/lib/systemd/system/trident-container.service
+        azl4:
+        - source: ../common/files/dracut-nohostonly.conf
+          destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/verity-root-container.service
+          destination: /usr/lib/systemd/system/trident-container.service
+        - source: ../common/files/10-live-ethernet-dhcp.network
+          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+  customization:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3: $unset
+        azl4:
+          postCustomization:
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+      container:
+        azl3: $unset
+        azl4:
+          postCustomization:
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+  selinux:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3:
+          mode: disabled
+        azl4:
+          mode: enforcing
+      container:
+        azl3:
+          mode: disabled
+        azl4:
+          mode: enforcing
+  preview-features:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3:
+        - uki
+        - output-artifacts
+        azl4:
+        - uki
+        - output-artifacts
+        - preview-distro-version
+      container:
+        azl3:
+        - uki
+        - output-artifacts
+        azl4:
+        - uki
+        - output-artifacts
+        - preview-distro-version
+  output-artifacts:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3:
+          artifacts:
+            items:
+            - ukis
+            path: ./output
+        azl4:
+          artifacts:
+            items:
+            - ukis
+            - bootloader
+            path: ./output
+      container:
+        azl3:
+          artifacts:
+            items:
+            - ukis
+            path: ./output
+        azl4:
+          artifacts:
+            items:
+            - ukis
+            - bootloader
+            path: ./output
+config:
+  storage:
+    disks:
+    - partitionTableType: gpt
+      maxSize: 5G
+      partitions:
+      - id: esp
+        type: esp
+        size: 500M
+        label: esp
+      - id: boot
+        size: 150M
+      - id: root
+        size: 2G
+      - id: usr-data
+        label: usr
+        size: {$select: geometry#/usr-size}
+      - id: usr-hash
+        label: usr-hash
+        size: 128M
+    bootType: efi
+    verity:
+    - id: usr
+      name: usr
+      dataDeviceId: usr-data
+      hashDeviceId: usr-hash
+      dataDeviceMountIdType: uuid
+      hashDeviceMountIdType: uuid
+    filesystems:
+    - deviceId: esp
+      type: fat32
+      mountPoint:
+        path: /boot/efi
+        options: umask=0077
+    - deviceId: boot
+      type: ext4
+      mountPoint:
+        path: /boot
+    - deviceId: root
+      type: ext4
+      mountPoint:
+        path: /
+    - deviceId: usr
+      type: ext4
+      mountPoint:
+        path: /usr
+        options: defaults,ro
+  os:
+    bootloader:
+      resetType: hard-reset
+    hostname: {$select: role#/hostname}
+    selinux: {$select: selinux}
+    kernelCommandLine:
+      extraCommandLine:
+      - console=tty0
+      - console=ttyS0
+      - rd.info
+      - log_buf_len=1M
+      - rd.hostonly=0
+    packages: {$select: packages}
+    services: {$select: services}
+    uki:
+      mode: create
+    additionalFiles: {$select: files}
+  output: {$select: output-artifacts}
+  previewFeatures: {$select: preview-features}
+  scripts: {$select: customization}
+extraDependencies:
+- image.yaml
+- ../common/scripts.yaml
+- ../common/files
+- ../common/platform-values.yaml

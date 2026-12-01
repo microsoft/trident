@@ -64,3 +64,12 @@ Legacy and Storm retain distro-qualified executions; root4 keeps its previous
 boot-policy exception without disabling Secure Boot for native base/split.
 The replayed generator hook/runtime files match the previously validated source;
 current native root install/lifecycle proof remains part of the aggregate gate.
+
+## Signed /usr producer
+
+The separate typed `trident-usrverity-testimage` manifest builds AMD64
+host/container AZL3/AZL4 UKI/COSI cells. Comparison artifacts retain two clones
+and their signing CA certificate; consumers remain unchanged in this layer.
+Native service links replace the redundant host4 manual-enable call.
+The shared signer retains per-cell key paths while bounding the informational
+OpenSSL leaf CN to its supported length.

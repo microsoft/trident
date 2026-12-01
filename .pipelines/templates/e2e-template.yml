@@ -217,6 +217,24 @@ stages:
       dependsOnStage: ${{ parameters.baseImageArtifactStage }}
       dependsOnTrident: ${{ ne(parameters.tridentBuildOptions, 'prebuilt') }}
 
+  # Compare signed /usr producers before switching existing consumers.
+  - template: stages/trident_images/tailor-root-verity-images.yml
+    parameters:
+      tailorImage: trident-usrverity-testimage
+      imageKind: usr-verity
+      publishSigningCertificate: true
+      stagePrefix: BuildTailorUsrVerity
+      artifactPrefix: tailor-
+      images:
+        - { name: trident-usrverity-testimage, runtime: host, distro: azl3 }
+        - { name: trident-container-usrverity-testimage, runtime: container, distro: azl3 }
+        - { name: trident-usrverity-testimage-azl4, runtime: host, distro: azl4 }
+        - { name: trident-container-usrverity-testimage-azl4, runtime: container, distro: azl4 }
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
+      dependsOnTrident: ${{ ne(parameters.tridentBuildOptions, 'prebuilt') }}
+
   # Build Trident test image (container)
   - template: stages/build_image/build-image.yml
     parameters:
