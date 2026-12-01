@@ -19,6 +19,78 @@ imports:
   platform: ../common/platform-values.yaml
 base: {$select: base-source}
 rpmSources: {$select: role#/rpm-sources}
+config:
+  storage:
+    disks:
+    - partitionTableType: gpt
+      maxSize: 5G
+      partitions:
+      - id: esp
+        type: esp
+        size: 500M
+        label: esp
+      - id: boot
+        size: 150M
+      - id: root
+        size: 2G
+      - id: usr-data
+        label: usr
+        size: {$select: geometry#/usr-size}
+      - id: usr-hash
+        label: usr-hash
+        size: 128M
+    bootType: efi
+    verity:
+    - id: usr
+      name: usr
+      dataDeviceId: usr-data
+      hashDeviceId: usr-hash
+      dataDeviceMountIdType: uuid
+      hashDeviceMountIdType: uuid
+    filesystems:
+    - deviceId: esp
+      type: fat32
+      mountPoint:
+        path: /boot/efi
+        options: umask=0077
+    - deviceId: boot
+      type: ext4
+      mountPoint:
+        path: /boot
+    - deviceId: root
+      type: ext4
+      mountPoint:
+        path: /
+    - deviceId: usr
+      type: ext4
+      mountPoint:
+        path: /usr
+        options: defaults,ro
+  os:
+    bootloader:
+      resetType: hard-reset
+    hostname: {$select: role#/hostname}
+    selinux: {$select: selinux}
+    kernelCommandLine:
+      extraCommandLine:
+      - console=tty0
+      - console=ttyS0
+      - rd.info
+      - log_buf_len=1M
+      - rd.hostonly=0
+    packages: {$select: packages}
+    services:
+      enable:
+      - {$select: role#/services}
+      - {$select: 'platform::networking#/services'}
+    uki:
+      mode: create
+    additionalFiles:
+    - {$select: role#/files}
+    - {$select: 'platform::networking#/files'}
+  output: {$select: output-artifacts}
+  previewFeatures: {$select: preview-features}
+  scripts: {$select: customization}
 variants:
   base-source:
     axes:
@@ -49,9 +121,30 @@ variants:
       host:
         hostname: trident-usrverity-testimg
         rpm-sources: {$select: 'platform::rpms'}
+        services:
+        - sshd
+        - trident
+        - tridentd.socket
+        files:
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/dracut-nohostonly.conf
+          destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
+        - source: ../common/files/use-grpc-client-commit.conf
+          destination: /etc/systemd/system/trident.service.d/override.conf
       container:
         hostname: trident-container-usrverity-testimg
         rpm-sources: []
+        services:
+        - trident-container
+        - sshd
+        files:
+        - source: ../common/files/dracut-nohostonly.conf
+          destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/verity-root-container.service
+          destination: /usr/lib/systemd/system/trident-container.service
   packages:
     axes:
     - runtime
@@ -174,233 +267,53 @@ variants:
           - systemd-networkd
           - systemd-resolved
           - netplan-default-backend-networkd
-  services:
-    axes:
-    - runtime
-    - distro
-    values:
-      host:
-        azl3:
-          enable:
-          - sshd
-          - trident
-          - tridentd.socket
-        azl4:
-          enable:
-          - sshd
-          - trident
-          - tridentd.socket
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-configure.service
-      container:
-        azl3:
-          enable:
-          - trident-container
-          - sshd
-        azl4:
-          enable:
-          - trident-container
-          - sshd
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-configure.service
-  files:
-    axes:
-    - runtime
-    - distro
-    values:
-      host:
-        azl3:
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/dracut-nohostonly.conf
-          destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
-        - source: ../common/files/use-grpc-client-commit.conf
-          destination: /etc/systemd/system/trident.service.d/override.conf
-        azl4:
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/dracut-nohostonly.conf
-          destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
-        - source: ../common/files/use-grpc-client-commit.conf
-          destination: /etc/systemd/system/trident.service.d/override.conf
-        - source: ../common/files/10-live-ethernet-dhcp.network
-          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
-      container:
-        azl3:
-        - source: ../common/files/dracut-nohostonly.conf
-          destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/verity-root-container.service
-          destination: /usr/lib/systemd/system/trident-container.service
-        azl4:
-        - source: ../common/files/dracut-nohostonly.conf
-          destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/verity-root-container.service
-          destination: /usr/lib/systemd/system/trident-container.service
-        - source: ../common/files/10-live-ethernet-dhcp.network
-          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
   customization:
     axes:
-    - runtime
     - distro
     values:
-      host:
-        azl3: $unset
-        azl4:
-          postCustomization:
-          - interpreter: /bin/bash
-            content:
-              $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
-          - interpreter: /bin/bash
-            content:
-              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
-      container:
-        azl3: $unset
-        azl4:
-          postCustomization:
-          - interpreter: /bin/bash
-            content:
-              $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
-          - interpreter: /bin/bash
-            content:
-              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+      azl3: $unset
+      azl4:
+        postCustomization:
+        - interpreter: /bin/bash
+          content:
+            $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
+        - interpreter: /bin/bash
+          content:
+            $include: ../common/scripts.yaml#/azl4-rebuild-initrd
   selinux:
     axes:
-    - runtime
     - distro
     values:
-      host:
-        azl3:
-          mode: disabled
-        azl4:
-          mode: enforcing
-      container:
-        azl3:
-          mode: disabled
-        azl4:
-          mode: enforcing
+      azl3:
+        mode: disabled
+      azl4:
+        mode: enforcing
   preview-features:
     axes:
-    - runtime
     - distro
     values:
-      host:
-        azl3:
-        - uki
-        - output-artifacts
-        azl4:
-        - uki
-        - output-artifacts
-        - preview-distro-version
-      container:
-        azl3:
-        - uki
-        - output-artifacts
-        azl4:
-        - uki
-        - output-artifacts
-        - preview-distro-version
+      azl3:
+      - uki
+      - output-artifacts
+      azl4:
+      - uki
+      - output-artifacts
+      - preview-distro-version
   output-artifacts:
     axes:
-    - runtime
     - distro
     values:
-      host:
-        azl3:
-          artifacts:
-            items:
-            - ukis
-            path: ./output
-        azl4:
-          artifacts:
-            items:
-            - ukis
-            - bootloader
-            path: ./output
-      container:
-        azl3:
-          artifacts:
-            items:
-            - ukis
-            path: ./output
-        azl4:
-          artifacts:
-            items:
-            - ukis
-            - bootloader
-            path: ./output
-config:
-  storage:
-    disks:
-    - partitionTableType: gpt
-      maxSize: 5G
-      partitions:
-      - id: esp
-        type: esp
-        size: 500M
-        label: esp
-      - id: boot
-        size: 150M
-      - id: root
-        size: 2G
-      - id: usr-data
-        label: usr
-        size: {$select: geometry#/usr-size}
-      - id: usr-hash
-        label: usr-hash
-        size: 128M
-    bootType: efi
-    verity:
-    - id: usr
-      name: usr
-      dataDeviceId: usr-data
-      hashDeviceId: usr-hash
-      dataDeviceMountIdType: uuid
-      hashDeviceMountIdType: uuid
-    filesystems:
-    - deviceId: esp
-      type: fat32
-      mountPoint:
-        path: /boot/efi
-        options: umask=0077
-    - deviceId: boot
-      type: ext4
-      mountPoint:
-        path: /boot
-    - deviceId: root
-      type: ext4
-      mountPoint:
-        path: /
-    - deviceId: usr
-      type: ext4
-      mountPoint:
-        path: /usr
-        options: defaults,ro
-  os:
-    bootloader:
-      resetType: hard-reset
-    hostname: {$select: role#/hostname}
-    selinux: {$select: selinux}
-    kernelCommandLine:
-      extraCommandLine:
-      - console=tty0
-      - console=ttyS0
-      - rd.info
-      - log_buf_len=1M
-      - rd.hostonly=0
-    packages: {$select: packages}
-    services: {$select: services}
-    uki:
-      mode: create
-    additionalFiles: {$select: files}
-  output: {$select: output-artifacts}
-  previewFeatures: {$select: preview-features}
-  scripts: {$select: customization}
+      azl3:
+        artifacts:
+          items:
+          - ukis
+          path: ./output
+      azl4:
+        artifacts:
+          items:
+          - ukis
+          - bootloader
+          path: ./output
 extraDependencies:
 - image.yaml
 - ../common/scripts.yaml
