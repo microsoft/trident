@@ -32,7 +32,8 @@ where
 /// Opens a truncated file for writing, creating missing parent directories.
 ///
 /// New files are created with no permissions beyond `mode`, and the final mode
-/// is normalized to exactly `mode` for both new and existing files.
+/// is normalized to exactly `mode` for both new and existing files. Existing
+/// contents are preserved if that permission update fails.
 pub fn create_file_mode<S>(path: S, mode: u32) -> Result<File, Error>
 where
     S: AsRef<Path>,
@@ -44,6 +45,7 @@ where
             mode,
             path.as_ref().display()
         ))?;
+    // Truncating during open would destroy existing contents before permissions are normalized.
     file.set_len(0).context(format!(
         "Could not truncate file: {}",
         path.as_ref().display()
