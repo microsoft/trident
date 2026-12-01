@@ -114,35 +114,16 @@ fn a_non_pinning_selector_does_not_resurrect_skip_cells() {
 }
 
 #[test]
-fn inline_skip_respects_explicit_value_selection() {
-    let ws = TempDir::new().unwrap();
-    tailor_in(ws.path())
-        .args(["init", "gadget", "advanced"])
-        .assert()
-        .success();
+fn removed_inline_fragment_api_is_rejected() {
+    let ws = workspace_with_fragment_skip();
     let path = ws.path().join("gadget/image.yaml");
     let original = fs::read_to_string(&path).unwrap();
-    fs::write(
-        &path,
-        format!("{original}\nfragments:\n  - match: {{ variant: full }}\n    skip: true\n"),
-    )
-    .unwrap();
-    tailor_in(ws.path()).arg("slugs").assert().success().stdout(
-        predicate::str::contains("gadget_minimal_").and(predicate::str::contains("full").not()),
-    );
+    fs::write(&path, format!("{original}\nfragments: []\n")).unwrap();
     tailor_in(ws.path())
-        .args(["slugs", "-s", "variant=full"])
+        .arg("slugs")
         .assert()
-        .success()
-        .stdout(predicate::str::contains("gadget_full_"));
-    tailor_in(ws.path())
-        .args(["slugs", "-s", "arch=amd64"])
-        .assert()
-        .success()
-        .stdout(
-            predicate::str::contains("gadget_minimal_amd64")
-                .and(predicate::str::contains("full").not()),
-        );
+        .failure()
+        .stderr(predicate::str::contains("unknown field `fragments`"));
 }
 
 #[test]

@@ -1411,7 +1411,6 @@ fn convert_cell(input: &Path, dir: &Path, arch: Arch, format: OutputFormat, slug
         base: None,
         features: Vec::new(),
         params: IndexMap::new(),
-        fragments: Vec::new(),
         imports: IndexMap::new(),
         variants: IndexMap::new(),
         rpm_sources: None,

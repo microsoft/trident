@@ -1,6 +1,6 @@
 # Merge directives reference
 
-In-file `fragments:` apply after the base in declaration order. Local `by-<axis>/<value>.yaml` fragments apply afterward in **matrix axis-declaration order**; the axis declared later has later precedence. This is not alphabetical and not directory-name order.
+Typed references resolve before merge. Local `by-<axis>/<value>.yaml` fragments apply in **matrix axis-declaration order**; the axis declared later has later precedence. This is not alphabetical and not directory-name order.
 
 ## Rules
 
@@ -23,7 +23,7 @@ A later `$set` wins over an earlier `$set`. A plain reassignment after a `$set` 
 | `$append` | List field value | list | Insert items **after** the inherited list. |
 | `$unset` | Mapping value | the bare token `$unset` | Remove the inherited key entirely. |
 | `$include` | Mapping value or list item | path string | Splice a shared YAML file at that position. |
-| `$select` | — | — | **Reserved, not implemented** — use [`by-<axis>/<value>.yaml` fragments](image-yaml.md#fragments) instead. |
+| `$select` | Mapping value or list item | value reference | Select a typed named value or projected record field per cell; see [Typed values](image-yaml.md#typed-values). |
 
 `$prepend`, `$append`, and `$remove` may share one mapping (e.g. trim the inherited list and add to both
 ends at once); `$set` and `$replace` are exclusive and cannot be combined with the others.

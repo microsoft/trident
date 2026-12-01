@@ -129,7 +129,6 @@ mod tests {
             base: None,
             features: vec![],
             params: IndexMap::new(),
-            fragments: vec![],
             imports: IndexMap::new(),
             variants: IndexMap::new(),
             rpm_sources: None,
