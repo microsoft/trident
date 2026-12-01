@@ -23,6 +23,9 @@ variants:
     value:
     - iproute
     - {$select: packages#/firewall}
+  rpms:
+    value:
+    - ../../../../bin/RPMS
   networking:
     axes:
     - distro

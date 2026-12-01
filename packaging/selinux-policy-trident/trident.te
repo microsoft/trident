@@ -1030,6 +1030,11 @@ fs_manage_tmpfs_dirs(trident_t)
 fs_manage_tmpfs_symlinks(trident_t)
 fs_mounton_tmpfs(trident_t)
 fs_read_iso9660_files(trident_t)
+
+ifndef(`raid_manage_mdadm_runtime_files',`
+    # Live installers expose patched systemd drop-ins on ISO9660.
+    fs_read_iso9660_files(init_t)
+')
 optional_policy(`
     require {
         type cgroup_t;
