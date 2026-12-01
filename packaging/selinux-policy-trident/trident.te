@@ -478,6 +478,7 @@ azl4_only(`
     # Mount the labeled writable extension directories supplied by native /var.
     allow trident_t var_lib_t:dir mounton;
     allow trident_t hostname_etc_t:file read_file_perms;
+    allow trident_t hostname_etc_t:file write;
     # Root-verity overlays copy up GRUB defaults while preserving their label.
     allow trident_t bootloader_etc_t:file { manage_file_perms relabelfrom relabelto };
     # Dracut preserves generator metadata before installing their aliases.
