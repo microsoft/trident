@@ -93,6 +93,7 @@ variants:
         - content:
             $include: ../common/scripts.yaml#/mos-post-install
           interpreter: /bin/bash
+          arguments: {$select: 'platform::selinux-build-arguments'}
         iso-files:
         - source: ../common/files/live-config-placeholder.yaml
           destination: /trident-config.yaml

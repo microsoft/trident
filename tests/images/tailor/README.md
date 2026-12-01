@@ -12,6 +12,14 @@ there are no manual label or xattr-stripping hooks.
 AZL4 containerhost uses the live-only VFS Docker configuration through
 additionalFiles, not a file-writing script or installed-target storage change.
 
+Host MOS cells pass `"3"` or `"4"` from the typed distro axis to the shared
+policy-compilation hook. The hook requires that argument and supplies the
+canonical policy's explicit `trident_azl_major` m4 definition without replacing
+native Makefile flags. It forces recompilation and stops before loading a
+module if compilation fails. Containerhost cells receive neither these
+arguments nor host-policy compilation. See the
+[direct-build contract](../../../docs/Explanation/SELinux-Configuration.md#building-the-trident-policy).
+
 Shared assets and script bodies live at their final common paths. Later image
 families extend this workspace without relocating the MOS definitions.
 

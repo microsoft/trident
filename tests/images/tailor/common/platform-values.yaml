@@ -1,4 +1,9 @@
 variants:
+  selinux-build-arguments:
+    axes: [distro]
+    values:
+      azl3: ['3']
+      azl4: ['4']
   azl4-base:
     value:
       path: ../../../../artifacts/azl4_minimal_os.vhdx

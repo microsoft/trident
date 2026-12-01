@@ -1,17 +1,19 @@
+# Build consumers select the Azure Linux target, independently of policy headers.
+ifelse(defn(`trident_azl_major'), `3', `', defn(`trident_azl_major'), `4', `', `
+errprint(`Trident SELinux policy requires trident_azl_major=3 or 4
+')m4exit(1)
+')
+
 policy_module(trident, 1.0.0)
 
 ########################################
 #
 # Platform compatibility (AZL3 refpolicy vs AZL4 Fedora policy)
 #
-# AZL3 uses refpolicy 2.20240226: types named *_runtime_t, interfaces named *_runtime_*
-# AZL4 uses Fedora selinux-policy 43.4: types named *_var_run_t, interfaces named *_pid_*
+# Target 3 uses refpolicy runtime labels; target 4 uses Fedora var_run labels.
+# Select types explicitly; check interfaces only to choose available APIs.
 #
-# We use a sentinel interface (raid_manage_mdadm_runtime_files) that exists only in
-# refpolicy to detect the platform at m4 preprocessing time, then define type-name
-# macros accordingly. Interface calls use per-call ifdef.
-#
-ifdef(`raid_manage_mdadm_runtime_files',`
+ifelse(trident_azl_major, `3', `
     define(`INIT_RUNTIME_T',`init_runtime_t')
     define(`LVM_RUNTIME_T',`lvm_runtime_t')
     define(`SYSLOGD_RUNTIME_T',`syslogd_runtime_t')
@@ -32,8 +34,9 @@ ifdef(`raid_manage_mdadm_runtime_files',`
 
 # Refpolicy and Fedora use different labels for equivalent objects. Keep
 # refpolicy-only tool labels out of Fedora rather than widening them to bin_t.
-define(`azl3_only',`ifdef(`raid_manage_mdadm_runtime_files',`$1')')
-ifdef(`raid_manage_mdadm_runtime_files',`
+define(`azl3_only',`ifelse(trident_azl_major,`3',`$1')')
+define(`azl4_only',`ifelse(trident_azl_major,`4',`$1')')
+ifelse(trident_azl_major, `3', `
     define(`PLATFORM_AUDITD_UNIT_T',`auditd_unit_t')
     define(`PLATFORM_CROND_UNIT_T',`crond_unit_t')
     define(`PLATFORM_DBUSD_UNIT_T',`dbusd_unit_t')
@@ -461,7 +464,7 @@ allow trident_t etc_t:dir { mounton relabelfrom };
 
 # Fedora labels machine-id separately from refpolicy's etc_t.
 # Keep the existing replacement operation without changing AZL3 permissions.
-ifdef(`raid_manage_mdadm_runtime_files',`',`
+azl4_only(`
     # Native labels also cover firstboot and GRUB defaults.
     gen_require(`
         type machineid_t;
@@ -907,7 +910,7 @@ cron_exec(trident_t)
 ifdef(`cron_exec_crontab',`
     cron_exec_crontab(trident_t)
 ')
-# AZL3: cron_read_system_spool / AZL4: cron_manage_system_spool (superset)
+# Use the read interface when available, otherwise grant equivalent spool reads.
 ifdef(`cron_read_system_spool',`
     cron_read_system_spool(trident_t)
 ',`
@@ -1031,7 +1034,7 @@ fs_manage_tmpfs_symlinks(trident_t)
 fs_mounton_tmpfs(trident_t)
 fs_read_iso9660_files(trident_t)
 
-ifndef(`raid_manage_mdadm_runtime_files',`
+azl4_only(`
     # Live installers expose patched systemd drop-ins on ISO9660.
     fs_read_iso9660_files(init_t)
 ')

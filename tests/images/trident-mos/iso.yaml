@@ -104,6 +104,8 @@ os:
 scripts:
   postCustomization:
     - path: post-install.sh
+      arguments:
+        - "3"
 
 iso:
   additionalFiles:
