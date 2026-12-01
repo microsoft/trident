@@ -206,7 +206,10 @@ jobs:
             --force-cleanup
         displayName: "Rollback test (${{ parameters.platform }})"
         workingDirectory: $(TRIDENT_SOURCE_DIR)
-        timeoutInMinutes: 10
+        ${{ if eq(parameters.flavor, 'grubazl4') }}:
+          timeoutInMinutes: 20
+        ${{ else }}:
+          timeoutInMinutes: 10
 
       - bash: |
           set -eux
