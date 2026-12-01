@@ -39,3 +39,8 @@ Customizer service enablement owns the shipped first-boot key unit.
 The `trident-testimage` family builds the AMD64 AZL4 GRUB host COSI as two
 clones under the existing `trident-azl4-testimage` artifact contract. Host
 configuration supplies the test users; the producer does not stage VM keys.
+
+The ordinary AZL4 host fixture uses enforcing SELinux and predictable NIC
+names to support the unchanged canonical base/split Host Configurations.
+Like the ordinary AZL3 producer, it uses native OpenSSH key generation and
+default labeled key paths; VM-specific persistent-key helpers are unchanged.
