@@ -86,9 +86,16 @@ stages:
                 - TridentTestImg_trident_verity_testimage
                 - TridentTestImg_trident_usrverity_testimage
           - ${{ if eq(parameters.distro, 'azl4') }}:
-              - TridentTestImg_trident_azl4_installer
-              - TridentTestImg_trident_split_installer_azl4
-              - TridentTestImg_trident_azl4_testimage
+            - ${{ if eq(parameters.runtimeEnv, 'container') }}:
+                - BuildTridentContainerImage
+                - TridentTestImg_trident_container_azl4_installer
+                - TridentTestImg_trident_container_testimage
+                - TridentTestImg_trident_container_verity_testimage_azl4
+            - ${{ else }}:
+                - TridentTestImg_trident_azl4_installer
+                - TridentTestImg_trident_split_installer_azl4
+                - TridentTestImg_trident_azl4_testimage
+                - TridentTestImg_trident_verity_testimage_azl4
 
     jobs:
       - job: Testing
@@ -129,14 +136,22 @@ stages:
                 - name: downloadTridentContainer
                   value: false
           - ${{ if eq(parameters.distro, 'azl4') }}:
-              - name: testImageName
-                value: trident-azl4-testimage
-              - name: verityTestImageName
-                value: skip
-              - name: usrVerityTestImageName
-                value: skip
-              - name: downloadTridentContainer
-                value: false
+            - ${{ if eq(parameters.runtimeEnv, 'container') }}:
+                - name: testImageName
+                  value: trident-container-testimage
+                - name: verityTestImageName
+                  value: trident-container-verity-testimage-azl4
+                - name: downloadTridentContainer
+                  value: true
+            - ${{ else }}:
+                - name: testImageName
+                  value: trident-azl4-testimage
+                - name: verityTestImageName
+                  value: trident-verity-testimage-azl4
+                - name: downloadTridentContainer
+                  value: false
+            - name: usrVerityTestImageName
+              value: skip
 
           - name: ob_outputDirectory
             value: /tmp/deployment_logs
@@ -209,9 +224,9 @@ stages:
                 MAX_FAILURES_FLAG="--max-failures 1"
               fi
 
-              # Enable SecureBoot for all E2E tests.
+              # Keep the global limit and each execution's existing boot policy.
               SECURE_BOOT=""
-              if [[ "${{ parameters.testSecureBoot }}" == 'True' ]]; then
+              if [[ "${{ parameters.testSecureBoot }}" == 'True' && "$(executionSecureBoot)" == 'true' ]]; then
                 SECURE_BOOT="--secure-boot"
               fi
 
