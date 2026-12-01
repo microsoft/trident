@@ -1,2 +1,8 @@
 compatible:
   - base
+
+distros:
+  azl3: {}
+  azl4:
+    hardware: [vm]
+    runtimes: [host]

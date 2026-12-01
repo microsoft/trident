@@ -15,9 +15,9 @@ class InstallerRoutingTests(unittest.TestCase):
             ("base", "host", "azl3", "trident-installer"),
             ("split", "host", "azl3", "trident-split-installer"),
             ("base", "container", "azl3", "trident-container-installer"),
-            ("base-azl4", "host", "azl4", "trident-azl4-installer"),
-            ("split-azl4", "host", "azl4", "trident-split-installer-azl4"),
-            ("base-azl4", "container", "azl4", "trident-container-azl4-installer"),
+            ("base", "host", "azl4", "trident-azl4-installer"),
+            ("split", "host", "azl4", "trident-split-installer-azl4"),
+            ("base", "container", "azl4", "trident-container-azl4-installer"),
         ]:
             with self.subTest(config=config, runtime=runtime, distro=distro):
                 self.assertEqual(installer_iso_name(config, runtime, distro), expected)
@@ -25,7 +25,7 @@ class InstallerRoutingTests(unittest.TestCase):
     def test_rejects_split_container_and_unknown_distro(self):
         for config, runtime, distro in [
             ("split", "container", "azl3"),
-            ("split-azl4", "container", "azl4"),
+            ("split", "container", "azl4"),
             ("base", "host", "unknown"),
         ]:
             with self.subTest(config=config, runtime=runtime, distro=distro):

@@ -18,6 +18,7 @@ parameters:
     default: trident-testimage
     values:
       - trident-container-testimage
+      - skip
       - trident-testimage
       - trident-azl4-testimage
       - azurelinux-direct-streaming-testimage-amd64
@@ -122,12 +123,13 @@ steps:
       artifactName: "${{ parameters.installerISO }}"
       targetPath: "${{ parameters.tridentSourceDirectory }}/${{ parameters.tridentIsoDirectory }}"
 
-  - task: DownloadPipelineArtifact@2
-    displayName: "Download ${{ parameters.tridentTestImage }}"
-    inputs:
-      buildType: current
-      artifactName: "${{ parameters.tridentTestImage }}"
-      targetPath: "${{ parameters.testImageDir }}"
+  - ${{ if ne(parameters.tridentTestImage, 'skip') }}:
+    - task: DownloadPipelineArtifact@2
+      displayName: "Download ${{ parameters.tridentTestImage }}"
+      inputs:
+        buildType: current
+        artifactName: "${{ parameters.tridentTestImage }}"
+        targetPath: "${{ parameters.testImageDir }}"
 
   - ${{ if ne(parameters.tridentTestImageVerity, 'skip') }}:
     - task: DownloadPipelineArtifact@2
@@ -160,8 +162,10 @@ steps:
 
   - bash: |
       # Debug log
-      echo "REGULAR IMAGES:"
-      ls -alh "${{ parameters.testImageDir }}"
+      if [ "${{ parameters.tridentTestImage }}" != "skip" ]; then
+        echo "REGULAR IMAGES:"
+        ls -alh "${{ parameters.testImageDir }}"
+      fi
 
       if [ "${{ parameters.tridentTestImageVerity }}" != "skip" ]; then
         echo ""

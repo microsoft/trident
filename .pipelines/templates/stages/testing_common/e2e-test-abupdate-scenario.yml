@@ -1,4 +1,13 @@
 parameters:
+  - name: distro
+    type: string
+    default: azl3
+    values: [azl3, azl4]
+
+  - name: executionName
+    type: string
+    default: ""
+
   # Scenario name (like 'auto-rollback') will be appended to task display names and log file names
   - name: updateScenarioName
     type: string
@@ -210,9 +219,10 @@ steps:
   - bash: |
       set -eux
       python3 -u -m pytest \
+          --distro ${{ parameters.distro }} \
           -m ${{ parameters.updateScenarioTestName }} \
           --capture=no \
-          --junit-xml=${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ parameters.tridentConfigurationName }}_${{ parameters.jUnitXMLIdentifier }}_ab_update_${{ parameters.updateScenarioTargetOs }}_${{ parameters.updateScenarioName }}_$(System.JobAttempt).junit.xml \
+          --junit-xml=${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_${{ parameters.jUnitXMLIdentifier }}_ab_update_${{ parameters.updateScenarioTargetOs }}_${{ parameters.updateScenarioName }}_$(System.JobAttempt).junit.xml \
           --host ${{ parameters.hostIp }} \
           --runtime-env ${{ parameters.runtimeEnv }} \
           --configuration ${{ parameters.tridentConfigPath }} \

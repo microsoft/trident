@@ -43,6 +43,13 @@ func (s *TridentE2EScenarioMatrix) Run(suite core.SuiteContext) error {
 
 	suite.Logger().Infof("Generating Trident E2E test matrices for test ring '%s'", testRing.ToString())
 
+	configurations := make(map[string]string)
+	for _, entry := range suite.Scenarios() {
+		if execution, ok := entry.(*scenario.TridentE2EScenario); ok {
+			configurations[execution.Name()] = execution.ConfigurationName()
+		}
+	}
+
 	// Keep existing AZL3 variable names; AZL4 uses separate matrices.
 	for _, distro := range []string{"azl3", "azl4"} {
 		for _, hw := range scenario.HardwareTypes() {
@@ -53,7 +60,7 @@ func (s *TridentE2EScenarioMatrix) Run(suite core.SuiteContext) error {
 				slices.Sort(matchingScenarios)
 
 				// Generate the matrix JSON
-				matrixJson, err := s.GenerateMatrix(matchingScenarios, hw, rt, testRing, distro)
+				matrixJson, err := s.GenerateMatrix(matchingScenarios, hw, rt, testRing, distro, configurations)
 				if err != nil {
 					return fmt.Errorf("failed to generate matrix for hardware '%s' and runtime '%s': %w", hw, rt, err)
 				}
@@ -148,14 +155,14 @@ func (s *TridentE2EScenarioMatrix) GenerateMatrix(
 	runtime trident.RuntimeType,
 	testRing testrings.TestRing,
 	distro string,
+	configurations map[string]string,
 ) (string, error) {
 	output := make(outputMatrix)
 	for _, scenarioName := range matchingScenarios {
-		config, _, _, err := scenario.ParseScenarioName(scenarioName)
-		if err != nil {
-			return "", err
+		config, found := configurations[scenarioName]
+		if !found || config == "" {
+			return "", fmt.Errorf("scenario %q has no canonical configuration", scenarioName)
 		}
-
 		installer, err := installerIsoName(config, runtime, distro)
 		if err != nil {
 			return "", err
@@ -203,13 +210,12 @@ type matrixEntry struct {
 }
 
 func installerIsoName(config string, runtime trident.RuntimeType, distro string) (string, error) {
-	split := config == "split" || config == "split-azl4"
-	if split && runtime != trident.RuntimeTypeHost {
-		return "", fmt.Errorf("split installers support host runtime only")
-	}
 	name := "trident-installer"
 	switch {
-	case split:
+	case config == "split":
+		if runtime != trident.RuntimeTypeHost {
+			return "", fmt.Errorf("split installers support host runtime only")
+		}
 		name = "trident-split-installer"
 	case runtime == trident.RuntimeTypeContainer:
 		name = "trident-container-installer"
@@ -220,7 +226,7 @@ func installerIsoName(config string, runtime trident.RuntimeType, distro string)
 	case "azl3":
 		return name, nil
 	case "azl4":
-		if split {
+		if config == "split" {
 			return "trident-split-installer-azl4", nil
 		}
 		if runtime == trident.RuntimeTypeContainer {

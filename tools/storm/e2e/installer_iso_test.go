@@ -23,8 +23,12 @@ func TestInstallerMatrixDistroRouting(t *testing.T) {
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			name := tc.config + "_vm-" + tc.runtime.ToString()
+			canonical := tc.config
+			if tc.distro == "azl4" {
+				canonical = map[string]string{"base-azl4": "base", "split-azl4": "split"}[tc.config]
+			}
 			raw, err := (&TridentE2EScenarioMatrix{}).GenerateMatrix(
-				[]string{name}, scenario.HardwareTypeVM, tc.runtime, testrings.TestRingPrE2e, tc.distro)
+				[]string{name}, scenario.HardwareTypeVM, tc.runtime, testrings.TestRingPrE2e, tc.distro, map[string]string{name: canonical})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -49,8 +53,12 @@ func TestInstallerMatrixRejectsUnsupportedSelection(t *testing.T) {
 		if tc.distro != "unknown" {
 			runtime = trident.RuntimeTypeContainer
 		}
+		canonical := "split"
+		if tc.distro == "unknown" {
+			canonical = "base"
+		}
 		if _, err := (&TridentE2EScenarioMatrix{}).GenerateMatrix(
-			[]string{tc.name}, scenario.HardwareTypeVM, runtime, testrings.TestRingPrE2e, tc.distro); err == nil {
+			[]string{tc.name}, scenario.HardwareTypeVM, runtime, testrings.TestRingPrE2e, tc.distro, map[string]string{tc.name: canonical}); err == nil {
 			t.Fatalf("unsupported selection accepted: %+v", tc)
 		}
 	}

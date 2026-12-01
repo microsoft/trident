@@ -31,6 +31,9 @@ const (
 )
 
 type TridentE2EHostConfigParams struct {
+	// Canonical source directory; empty preserves legacy name-based callers.
+	Configuration string `yaml:"configuration"`
+
 	// Empty preserves AZL3 for existing configurations.
 	Distro string `yaml:"distro"`
 
@@ -148,6 +151,10 @@ func NewTridentE2EScenario(
 		(hardware != HardwareTypeVM || (runtime != trident.RuntimeTypeHost && runtime != trident.RuntimeTypeContainer) || configParams.IsUki) {
 		return nil, fmt.Errorf("AZL4 E2E currently supports GRUB VM scenarios only")
 	}
+	originalClone, err := config.Clone()
+	if err != nil {
+		return nil, fmt.Errorf("failed to clone original Host Configuration: %w", err)
+	}
 	configClone, err := config.Clone()
 	if err != nil {
 		return nil, fmt.Errorf("failed to clone Host Configuration: %w", err)
@@ -156,7 +163,7 @@ func NewTridentE2EScenario(
 	return &TridentE2EScenario{
 		name:           name,
 		tags:           tags,
-		originalConfig: config,
+		originalConfig: originalClone,
 		configParams:   configParams,
 		hardware:       hardware,
 		runtime:        runtime,
@@ -220,6 +227,10 @@ func (s *TridentE2EScenario) HardwareType() HardwareType {
 
 func (s *TridentE2EScenario) RuntimeType() trident.RuntimeType {
 	return s.runtime
+}
+
+func (s *TridentE2EScenario) ConfigurationName() string {
+	return s.configName()
 }
 
 func (s *TridentE2EScenario) Distro() string {
