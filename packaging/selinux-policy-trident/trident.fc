@@ -1,3 +1,6 @@
+# Preserve AZL3's procfs mountpoint exclusion instead of assigning default_t.
+/proc                          -d      <<none>>
+
 /usr/bin/trident                --      gen_context(system_u:object_r:trident_exec_t,s0)
 
 /var/lib/trident(/.*)?          gen_context(system_u:object_r:trident_var_lib_t,s0)
