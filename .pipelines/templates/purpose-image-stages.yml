@@ -47,13 +47,11 @@ stages:
     displayName: Build E2E images
     dependsOn:
     - BuildingTools
-    - &id001
-      ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+    - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
       - GetTridentBinaries_rpms_amd64
     - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation') }}:
       - BuildInstallerTools
-    - &id002
-      ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+    - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
       - ${{ parameters.baseImageArtifactStage }}
     jobs:
     - template: stages/trident_images/tailor-mos-jobs.yml
@@ -139,8 +137,10 @@ stages:
     dependsOn:
     - BuildingTools
     - PrepareSSHKeys
-    - *id001
-    - *id002
+    - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+      - GetTridentBinaries_rpms_amd64
+    - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+      - ${{ parameters.baseImageArtifactStage }}
     jobs:
     - template: stages/trident_images/tailor-vm-jobs.yml
       parameters:
@@ -168,8 +168,10 @@ stages:
     dependsOn:
     - BuildingTools
     - PrepareSSHKeys
-    - *id001
-    - *id002
+    - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+      - GetTridentBinaries_rpms_amd64
+    - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+      - ${{ parameters.baseImageArtifactStage }}
     jobs:
     - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
       - template: stages/testing_acl/image-jobs.yml
@@ -182,7 +184,8 @@ stages:
       displayName: Build streaming images
       dependsOn:
       - PrepareSSHKeys
-      - *id002
+      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+        - ${{ parameters.baseImageArtifactStage }}
       - ${{ if containsValue(parameters.streamingArchitectures, 'amd64') }}:
         - BuildingTools
         - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
