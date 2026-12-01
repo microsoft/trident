@@ -1,0 +1,262 @@
+name: vm
+matrix:
+  arch: [amd64]
+  scenario: [base, update]
+  distro: [azl3, azl4]
+imports:
+  platform: ../common/platform-values.yaml
+base: {$select: vm-base}
+outputs: {$select: layout#/outputs}
+rpmSources: {$select: platform::rpms}
+params:
+  shellDollar: $
+variants:
+  vm-base:
+    axes: [distro]
+    values:
+      azl3: {path: ../../../../artifacts/qemu_guest.vhdx}
+      azl4: {$select: platform::azl4-base}
+  geometry:
+    axes: [scenario, distro]
+    values:
+      base:
+        azl3: {esp-size: 16M}
+        azl4: {esp-size: 32M}
+      update:
+        azl3: {esp-size: 8M}
+        azl4: {esp-size: 16M}
+  layout:
+    axes: [scenario]
+    values:
+      base:
+        disk-size: 10G
+        outputs: [{format: qcow2}]
+        partitions:
+          - id: esp
+            type: esp
+            size: {$select: geometry#/esp-size}
+          - {id: root-a, size: 4G}
+          - {id: root-b, size: 4G}
+          - {id: trident, size: 1G}
+          - {id: srv, size: grow}
+        filesystems:
+          - {deviceId: root-a, type: ext4, mountPoint: /}
+          - {deviceId: trident, type: ext4, mountPoint: /var/lib/trident}
+          - {deviceId: srv, type: ext4, mountPoint: /srv}
+      update:
+        disk-size: 5G
+        outputs: [{format: cosi}]
+        partitions:
+          - id: esp
+            type: esp
+            size: {$select: geometry#/esp-size}
+          - {id: root, size: 4G}
+        filesystems:
+          - {deviceId: root, mountPoint: /, type: ext4}
+  preview-features:
+    axes: [distro]
+    values:
+      azl3: $unset
+      azl4: [preview-distro-version]
+  boot-arguments:
+    axes: [distro, scenario]
+    values:
+      azl3:
+        base: [console=tty0, console=tty1, console=ttyS0]
+        update: [console=tty0, console=tty1, console=ttyS0]
+      azl4:
+        base: [console=tty0, console=tty1, console=ttyS0, net.ifnames=0]
+        update: [console=tty0, console=ttyS0, net.ifnames=0]
+  packages:
+    axes: [distro]
+    values:
+      azl3: {$select: azl3-packages}
+      azl4:
+        install:
+          - attr
+          - cryptsetup
+          - curl
+          - dnf5
+          - efibootmgr
+          - grub2-efi-x64
+          - grub2-efi-x64-modules
+          - grub2-tools
+          - grub2-tools-efi
+          - {$select: platform::network-tools}
+          - jq
+          - lsof
+          - netplan
+          - netplan-default-backend-networkd
+          - openssh-clients
+          - openssh-server
+          - policycoreutils
+          - selinux-policy
+          - shim
+          - sudo
+          - systemd-networkd
+          - systemd-resolved
+          - vim
+          - systemd-sysext
+          - systemd-confext
+          - systemd-dissect
+          - trident-service
+  azl3-packages:
+    axes: [scenario]
+    values:
+      base:
+        install:
+          - dnf
+          - efibootmgr
+          - grub2-efi-binary
+          - {$select: platform::network-tools}
+          - jq
+          - openssh-server
+          - trident-service
+          - vim
+          - netplan
+      update:
+        install:
+          - curl
+          - dnf
+          - efibootmgr
+          - grub2-efi-binary-noprefix
+          - {$select: platform::network-tools}
+          - jq
+          - lsof
+          - netplan
+          - openssh-server
+          - trident-service
+          - vim
+          - netplan
+        remove: [grub2-efi-binary]
+  services:
+    axes: [distro]
+    values:
+      azl3: {$select: azl3-services}
+      azl4:
+        enable:
+          - sshd
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-configure.service
+          - trident
+          - tridentd.socket
+          - regen-sshd-keys.service
+  azl3-services:
+    axes: [scenario]
+    values:
+      base: {enable: [tridentd.socket]}
+      update: {enable: [trident, tridentd.socket]}
+  files:
+    axes: [distro]
+    values:
+      azl3: {$select: azl3-files}
+      azl4:
+        - source: ../common/files/hostname-shim.sh
+          destination: /usr/local/bin/hostname
+          permissions: '755'
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/regen-sshd-keys.service
+          destination: /etc/systemd/system/regen-sshd-keys.service
+  azl3-files:
+    axes: [scenario]
+    values:
+      base:
+        - source: ../common/files/sshd-keygen.service
+          destination: /usr/lib/systemd/system/sshd-keygen.service
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+      update:
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/use-grpc-client-commit.conf
+          destination: /etc/systemd/system/trident.service.d/override.conf
+  initialization:
+    value:
+      - content: {$include: ../common/scripts.yaml#/audit-directory}
+        interpreter: /bin/bash
+      - content: {$include: ../common/scripts.yaml#/offline-initialize}
+        interpreter: /bin/bash
+      - content: {$include: ../common/scripts.yaml#/vm-prepare-update-config}
+        interpreter: /bin/bash
+  customization:
+    axes: [distro, scenario]
+    values:
+      azl3:
+        base:
+          - {$select: initialization}
+          - content: {$include: ../common/scripts.yaml#/ssh-configure-host-keys}
+            interpreter: /bin/bash
+          - content: {$include: ../common/scripts.yaml#/ssh-create-host-key-directory}
+            interpreter: /bin/bash
+          - content: {$include: ../common/scripts.yaml#/network-duid-link-layer}
+            interpreter: /bin/bash
+        update:
+          - content: {$include: ../common/scripts.yaml#/audit-directory}
+            interpreter: /bin/bash
+          - content: {$include: ../common/scripts.yaml#/ssh-configure-host-keys}
+            interpreter: /bin/bash
+          - content: {$include: ../common/scripts.yaml#/network-duid-link-layer}
+            interpreter: /bin/bash
+          - content: {$include: ../common/scripts.yaml#/test-update-os-release-date}
+            interpreter: /bin/bash
+      azl4:
+        base:
+          - {$select: initialization}
+          - interpreter: /bin/bash
+            content: {$include: ../common/scripts.yaml#/azl4-move-host-keys}
+          - interpreter: /bin/bash
+            content: {$include: ../common/scripts.yaml#/azl4-rebuild-initrd}
+        update:
+          - content: {$include: ../common/scripts.yaml#/audit-directory}
+            interpreter: /bin/bash
+          - interpreter: /bin/bash
+            content: {$include: ../common/scripts.yaml#/azl4-move-host-keys}
+          - interpreter: /bin/bash
+            content: {$include: ../common/scripts.yaml#/azl4-rebuild-initrd}
+config:
+  storage:
+    disks:
+      - partitionTableType: gpt
+        maxSize: {$select: layout#/disk-size}
+        partitions: {$select: layout#/partitions}
+    bootType: efi
+    filesystems:
+      - deviceId: esp
+        type: fat32
+        mountPoint: {path: /boot/efi, options: umask=0077}
+      - {$select: layout#/filesystems}
+  os:
+    bootloader: {resetType: hard-reset}
+    hostname: trident-vm-testimg
+    selinux: {mode: disabled}
+    kernelCommandLine:
+      extraCommandLine:
+        - {$select: boot-arguments}
+        - rd.debug
+        - loglevel=6
+        - log_buf_len=1M
+        - systemd.journald.forward_to_console=1
+    packages: {$select: packages}
+    services: {$select: services}
+    additionalFiles: {$select: files}
+    users:
+      - name: testuser
+        sshPublicKeyPaths: [files/id_rsa.pub]
+        secondaryGroups: [wheel]
+  scripts:
+    postCustomization: {$select: customization}
+  previewFeatures: {$select: preview-features}
+extraDependencies:
+  - image.yaml
+  - ../common/platform-values.yaml
+  - ../common/scripts.yaml
+  - ../common/files
+  - files/id_rsa.pub

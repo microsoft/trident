@@ -53,6 +53,9 @@ parameters:
 - name: stageTridentRpms
   type: boolean
   default: false
+- name: stageSshKeys
+  type: boolean
+  default: false
 steps:
 - template: common/sfi-enforce-isolation-with-etc-hosts.yaml@platform-pipelines
 - bash: |
@@ -74,6 +77,13 @@ steps:
       artifactName: trident-binaries
       targetPath: ${{ parameters.tridentSourceDirectory }}/artifacts/tailor-inputs/rpms
     displayName: Download Trident RPMs
+- ${{ if parameters.stageSshKeys }}:
+  - task: DownloadPipelineArtifact@2
+    inputs:
+      buildType: current
+      artifactName: ssh-keys
+      targetPath: ${{ parameters.tridentSourceDirectory }}/artifacts/tailor-inputs/ssh
+    displayName: Download shared VM SSH keys
 - ${{ if parameters.stageRcpAgent }}:
   - task: DownloadPipelineArtifact@2
     inputs:
@@ -145,6 +155,14 @@ steps:
       mapfile -t rpms < <(find artifacts/tailor-inputs/rpms -type f -name "*.${DISTRO}.*.rpm")
       [[ "${#rpms[@]}" -gt 0 ]]
       cp -- "${rpms[@]}" "$SOURCE_DIRECTORY/bin/RPMS/"
+    fi
+    if [[ "${STAGE_SSH_KEYS,,}" == true ]]; then
+      install -D -m 644 artifacts/tailor-inputs/ssh/id_rsa.pub \
+        "$SOURCE_DIRECTORY/tests/images/tailor/trident-vm-testimage/files/id_rsa.pub"
+      private_key="$OUTPUT_DIRECTORY/key_${IMAGE_NAME}_private.pem"
+      install -m 600 artifacts/tailor-inputs/ssh/id_rsa "$private_key"
+      cp -- artifacts/tailor-inputs/ssh/id_rsa.pub \
+        "$OUTPUT_DIRECTORY/key_${IMAGE_NAME}_public.pub"
     fi
     if [[ "${STAGE_RCP_AGENT,,}" == true ]]; then
       cp -- artifacts/tailor-inputs/tools/rcp-agent "$SOURCE_DIRECTORY/bin/rcp-agent"
@@ -218,5 +236,6 @@ steps:
     CLONES: ${{ parameters.clones }}
     MIC_BUILD_TYPE: ${{ parameters.micBuildType }}
     STAGE_TRIDENT_RPMS: ${{ parameters.stageTridentRpms }}
+    STAGE_SSH_KEYS: ${{ parameters.stageSshKeys }}
   workingDirectory: ${{ parameters.tridentSourceDirectory }}
   displayName: Build Tailor cell and preserve legacy filenames

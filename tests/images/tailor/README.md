@@ -30,3 +30,8 @@ target-image scenarios are activated by this adoption layer.
 Split ISOs also retain the shared comment-only override placeholder required by
 the common live setup hook. This keeps the unit loadable without replacing
 its stage/finalize ExecStart commands.
+
+The `vm` family builds AMD64 AZL3/AZL4 GRUB base QCOW2 images and update
+COSIs. Base images retain one output; update images retain two clones.
+Its producer stages shared test SSH keys only for VM jobs. Native Image
+Customizer service enablement owns the shipped first-boot key unit.
