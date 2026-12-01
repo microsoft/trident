@@ -475,6 +475,8 @@ azl4_only(`
     ')
     # Atomic replacement preserves the native machine-id label on its temp inode.
     allow trident_t machineid_t:file { unlink relabelto };
+    # Mount the labeled writable extension directories supplied by native /var.
+    allow trident_t var_lib_t:dir mounton;
     allow trident_t hostname_etc_t:file read_file_perms;
     # Root-verity overlays copy up GRUB defaults while preserving their label.
     allow trident_t bootloader_etc_t:file { manage_file_perms relabelfrom relabelto };
