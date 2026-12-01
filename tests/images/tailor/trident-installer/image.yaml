@@ -1,0 +1,348 @@
+name: trident-installer
+matrix:
+  arch:
+  - amd64
+  scenario:
+  - base
+  runtime:
+  - host
+  - container
+  distro:
+  - azl3
+  - azl4
+outputs:
+- format: iso
+params:
+  shellDollar: $
+imports:
+  platform: ../common/platform-values.yaml
+base:
+  $select: platform::live-base
+rpmSources:
+  $select: role#/rpm-sources
+variants:
+  geometry:
+    axes:
+    - distro
+    values:
+      azl3:
+        esp-size: 8M
+      azl4:
+        esp-size: 32M
+  role:
+    axes:
+    - runtime
+    values:
+      host:
+        hostname: trident-mos-testimage
+        console-profile:
+          source: ../common/files/installer-host-root.profile
+          destination: /root/.profile
+        rpm-sources:
+          $select: platform::rpms
+      container:
+        hostname: trident-container-mos-testimg
+        console-profile:
+          source: ../common/files/installer-container-root.profile
+          destination: /root/.profile
+        rpm-sources: []
+  packages:
+    axes:
+    - scenario
+    - runtime
+    - distro
+    values:
+      base:
+        host:
+          azl3:
+            install:
+            - binutils
+            - curl
+            - device-mapper
+            - $select: platform::packages#/manager
+            - dosfstools
+            - efibootmgr
+            - iproute
+            - $select: platform::packages#/firewall
+            - lsof
+            - mdadm
+            - netplan
+            - ntfs-3g
+            - ntfsprogs
+            - openssh-server
+            - trident-static-pcrlock-files
+            - squashfs-tools
+            - tar
+            - tpm2-tools
+            - trident
+            - vim
+            - veritysetup
+            - selinux-policy
+            - selinux-policy-devel
+            - audit
+          azl4:
+            install:
+            - binutils
+            - curl
+            - device-mapper
+            - $select: platform::packages#/manager
+            - dracut-live
+            - dosfstools
+            - efibootmgr
+            - efivar
+            - iproute
+            - $select: platform::packages#/firewall
+            - lsof
+            - mdadm
+            - netplan
+            - netplan-default-backend-networkd
+            - ntfs-3g
+            - ntfsprogs
+            - openssh-server
+            - trident-static-pcrlock-files
+            - squashfs-tools
+            - tar
+            - tpm2-tools
+            - trident
+            - vim
+            - veritysetup
+            - selinux-policy
+            - selinux-policy-devel
+            - audit
+            - policycoreutils
+            - systemd-networkd
+            - systemd-resolved
+        container:
+          azl3:
+            install:
+            - curl
+            - device-mapper
+            - $select: platform::packages#/manager
+            - docker-cli
+            - iproute
+            - $select: platform::packages#/firewall
+            - mdadm
+            - moby-engine
+            - openssh-server
+            - selinux-policy
+            - squashfs-tools
+            - tar
+            - vim
+          azl4:
+            install:
+            - curl
+            - device-mapper
+            - $select: platform::packages#/manager
+            - dracut-live
+            - docker-cli
+            - iproute
+            - $select: platform::packages#/firewall
+            - mdadm
+            - moby-engine
+            - openssh-server
+            - selinux-policy
+            - squashfs-tools
+            - tar
+            - vim
+            - netplan
+            - netplan-default-backend-networkd
+            - policycoreutils
+            - systemd-networkd
+            - systemd-resolved
+  services:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3:
+          enable:
+          - sshd
+          - trident-install
+          - tridentd.socket
+        azl4:
+          enable:
+          - sshd
+          - trident-install
+          - tridentd.socket
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-configure.service
+      container:
+        azl3:
+          enable:
+          - trident-container
+          - sshd
+        azl4:
+          enable:
+          - trident-container
+          - sshd
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-configure.service
+  console-files:
+    value:
+    - source: ../common/files/live-getty@.service
+      destination: /usr/lib/systemd/system/getty@.service
+    - source: ../common/files/live-serial-getty@.service
+      destination: /usr/lib/systemd/system/serial-getty@.service
+  service-file:
+    axes:
+    - scenario
+    - runtime
+    values:
+      base:
+        host:
+          source: ../common/files/installer-host-trident-install.service
+          destination: /usr/lib/systemd/system/trident-install.service
+        container:
+          source: ../common/files/installer-container-trident-container.service
+          destination: /usr/lib/systemd/system/trident-container.service
+  extra-files:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3: []
+        azl4:
+        - source: ../common/files/10-live-ethernet-dhcp.network
+          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+      container:
+        azl3:
+        - source: ../common/files/installer-container-containerd-mmap-fix.cil
+          destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
+        azl4:
+        - source: ../common/files/10-live-ethernet-dhcp.network
+          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+        - source: ../common/files/live-docker-daemon.json
+          destination: /etc/docker/daemon.json
+  customization:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3:
+        - content:
+            $include: ../common/scripts.yaml#/installer-host-post-install
+          interpreter: /bin/bash
+        azl4:
+        - content:
+            $include: ../common/scripts.yaml#/installer-host-post-install
+          interpreter: /bin/bash
+      container:
+        azl3:
+        - content:
+            $include: ../common/scripts.yaml#/installer-container-post-install
+          interpreter: /bin/bash
+        - content:
+            $include: ../common/scripts.yaml#/azl3-load-containerd-selinux-fix
+          interpreter: /bin/bash
+        azl4:
+        - content:
+            $include: ../common/scripts.yaml#/installer-container-post-install
+          interpreter: /bin/bash
+  selinux:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3:
+          mode: enforcing
+        azl4:
+          mode: enforcing
+      container:
+        azl3: $unset
+        azl4: $unset
+  iso-arguments:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3:
+        - console=tty0
+        - console=ttyS0
+        - rd.luks=0
+        azl4:
+        - console=tty0
+        - console=ttyS0
+        - rd.luks=0
+      container:
+        azl3:
+        - enforcing=0
+        - console=tty0
+        - console=ttyS0
+        - rd.luks=0
+        azl4:
+        - enforcing=0
+        - console=tty0
+        - console=ttyS0
+        - rd.luks=0
+  preview-features:
+    axes:
+    - distro
+    values:
+      azl3: $unset
+      azl4:
+      - preview-distro-version
+config:
+  storage:
+    bootType: efi
+    disks:
+    - partitionTableType: gpt
+      maxSize: 4G
+      partitions:
+      - id: esp
+        type: esp
+        size:
+          $select: geometry#/esp-size
+      - id: rootfs
+        size: grow
+    filesystems:
+    - deviceId: esp
+      type: fat32
+      mountPoint:
+        path: /boot/efi
+        options: umask=0077
+    - deviceId: rootfs
+      type: ext4
+      mountPoint:
+        path: /
+  os:
+    bootloader:
+      resetType: hard-reset
+    hostname:
+      $select: role#/hostname
+    packages:
+      $select: packages
+    additionalFiles:
+    - $select: console-files
+    - $select: role#/console-profile
+    - $select: service-file
+    - $select: extra-files
+    services:
+      $select: services
+    selinux:
+      $select: selinux
+  scripts:
+    postCustomization:
+      $select: customization
+  iso:
+    additionalFiles:
+    - source: ../common/files/live-config-placeholder.yaml
+      destination: /trident-config.yaml
+    - source: ../common/files/live-override-placeholder.conf
+      destination: /trident-override.conf
+    kernelCommandLine:
+      extraCommandLine:
+        $select: iso-arguments
+  previewFeatures:
+    $select: preview-features
+extraDependencies:
+- image.yaml
+- ../common/scripts.yaml
+- ../common/files
+- ../common/platform-values.yaml

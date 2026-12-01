@@ -49,6 +49,9 @@ parameters:
 - name: micVersion
   type: string
   default: '*.*.*'
+- name: stageTridentRpms
+  type: boolean
+  default: false
 steps:
 - template: common/sfi-enforce-isolation-with-etc-hosts.yaml@platform-pipelines
 - bash: |
@@ -63,6 +66,13 @@ steps:
     artifactName: tailor
     targetPath: ${{ parameters.tridentSourceDirectory }}/artifacts/tailor-tool
   displayName: Download Tailor
+- ${{ if parameters.stageTridentRpms }}:
+  - task: DownloadPipelineArtifact@2
+    inputs:
+      buildType: current
+      artifactName: trident-binaries
+      targetPath: ${{ parameters.tridentSourceDirectory }}/artifacts/tailor-inputs/rpms
+    displayName: Download Trident RPMs
 - ${{ if parameters.stageRcpAgent }}:
   - task: DownloadPipelineArtifact@2
     inputs:
@@ -129,6 +139,12 @@ steps:
     [[ "$IMAGE_NAME" =~ ^[A-Za-z0-9_-]+$ ]]
     [[ "$CLONES" =~ ^[1-9][0-9]*$ ]]
     mkdir -p "$SOURCE_DIRECTORY/bin" "$OUTPUT_DIRECTORY"
+    if [[ "${STAGE_TRIDENT_RPMS,,}" == true ]]; then
+      mkdir -p "$SOURCE_DIRECTORY/bin/RPMS"
+      mapfile -t rpms < <(find artifacts/tailor-inputs/rpms -type f -name "*.${DISTRO}.*.rpm")
+      [[ "${#rpms[@]}" -gt 0 ]]
+      cp -- "${rpms[@]}" "$SOURCE_DIRECTORY/bin/RPMS/"
+    fi
     if [[ "${STAGE_RCP_AGENT,,}" == true ]]; then
       cp -- artifacts/tailor-inputs/tools/rcp-agent "$SOURCE_DIRECTORY/bin/rcp-agent"
       chmod 755 "$SOURCE_DIRECTORY/bin/rcp-agent"
@@ -200,5 +216,6 @@ steps:
     SCENARIO: ${{ parameters.scenario }}
     CLONES: ${{ parameters.clones }}
     MIC_BUILD_TYPE: ${{ parameters.micBuildType }}
+    STAGE_TRIDENT_RPMS: ${{ parameters.stageTridentRpms }}
   workingDirectory: ${{ parameters.tridentSourceDirectory }}
   displayName: Build Tailor cell and preserve legacy filenames

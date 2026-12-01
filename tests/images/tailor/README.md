@@ -14,3 +14,10 @@ additionalFiles, not a file-writing script or installed-target storage change.
 
 Shared assets and script bodies live at their final common paths. Later image
 families extend this workspace without relocating the MOS definitions.
+
+The standard installer producer adds AMD64 host/container ISOs for both distros.
+Host jobs stage the matching Trident RPMs; container jobs do not. Existing
+installer consumers remain unchanged until adoption. The AZL4 host includes
+efivar, and the AZL4 live container reuses the declarative VFS configuration.
+Native IC retains the existing SELinux contracts and the AZL3 containerd policy
+module; no manual labeling or xattr-stripping hooks are introduced.
