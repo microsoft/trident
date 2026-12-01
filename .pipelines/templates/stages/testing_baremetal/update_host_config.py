@@ -124,6 +124,8 @@ def update_trident_host_config(
             )
             encryption["pcrs"] = ["boot-loader-code", "kernel-boot"]
 
+    host_configuration.setdefault("internalParams", {})["dracutDebug"] = True
+
     logging.info(
         "Final trident_yaml content post all the updates: %s", host_configuration
     )
