@@ -9,6 +9,26 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("read_target_configurations")
 
 
+def installer_iso_name(configuration, runtime, distro):
+    if distro not in ("azl3", "azl4"):
+        raise ValueError(f"Unsupported installer distro: {distro}")
+    if configuration in ("split", "split-azl4"):
+        if runtime != "host":
+            raise ValueError("Split installers support host runtime only")
+        name = "trident-split-installer"
+    elif runtime == "container":
+        name = "trident-container-installer"
+    elif runtime == "host":
+        name = "trident-installer"
+    else:
+        raise ValueError(f"Unsupported installer runtime: {runtime}")
+    if distro == "azl3":
+        return name
+    if configuration in ("split", "split-azl4"):
+        return "trident-split-installer-azl4"
+    return "trident-container-azl4-installer" if runtime == "container" else "trident-azl4-installer"
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Reads a YAML file containing target configurations, "
@@ -57,6 +77,7 @@ def main():
         required=True,
         help="Name of the ADO variable to write the matrix to.",
     )
+    parser.add_argument("--distro", choices=["azl3", "azl4"], default="azl3")
     args = parser.parse_args()
 
     log.info(
@@ -105,7 +126,13 @@ def main():
                     non_encryption_configurations.append(config)
         configurations = non_encryption_configurations
 
-    matrix = {name: {"configuration": name} for name in configurations}
+    matrix = {
+        name: {
+            "configuration": name,
+            "installerISOName": installer_iso_name(name, args.runtimeEnv, args.distro),
+        }
+        for name in configurations
+    }
 
     log.info(f"Matrix:\n{json.dumps(matrix, indent=4)}")
 
