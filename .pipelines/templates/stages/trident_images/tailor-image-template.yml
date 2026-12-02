@@ -20,6 +20,11 @@ parameters:
   values:
   - qemu_guest
   - baremetal
+  - core_arm64
+- name: architecture
+  type: string
+  default: amd64
+  values: [amd64, arm64]
 - name: runtimeEnv
   type: string
   default: ''
@@ -64,10 +69,23 @@ steps:
 - template: common/sfi-enforce-isolation-with-etc-hosts.yaml@platform-pipelines
 - bash: |
     set -euo pipefail
-    sudo apt-get update
-    sudo apt-get install -y createrepo-c jq xz-utils curl
-    if [[ "${PUBLISH_SIGNING_CERTIFICATE,,}" == true ]]; then
-      sudo apt-get install -y openssl sbsigntool
+    if command -v apt-get >/dev/null 2>&1; then
+      sudo apt-get update
+      sudo apt-get install -y createrepo-c jq xz-utils curl
+      if [[ "${PUBLISH_SIGNING_CERTIFICATE,,}" == true ]]; then
+        sudo apt-get install -y openssl sbsigntool
+      fi
+    elif command -v tdnf >/dev/null 2>&1; then
+      sudo tdnf install -y createrepo_c jq xz curl openssl
+      if [[ "${PUBLISH_SIGNING_CERTIFICATE,,}" == true ]]; then
+        command -v sbsign >/dev/null || {
+          echo "This signing profile requires native sbsign on the build agent." >&2
+          exit 1
+        }
+      fi
+    else
+      echo "Unsupported native Tailor build host package manager." >&2
+      exit 1
     fi
     sudo systemctl start docker
   env:
@@ -76,14 +94,20 @@ steps:
 - task: DownloadPipelineArtifact@2
   inputs:
     buildType: current
-    artifactName: tailor
+    ${{ if eq(parameters.architecture, 'amd64') }}:
+      artifactName: tailor
+    ${{ else }}:
+      artifactName: tailor-arm64
     targetPath: ${{ parameters.tridentSourceDirectory }}/artifacts/tailor-tool
   displayName: Download Tailor
 - ${{ if parameters.stageTridentRpms }}:
   - task: DownloadPipelineArtifact@2
     inputs:
       buildType: current
-      artifactName: trident-binaries
+      ${{ if eq(parameters.architecture, 'amd64') }}:
+        artifactName: trident-binaries
+      ${{ else }}:
+        artifactName: trident-binaries-arm64
       targetPath: ${{ parameters.tridentSourceDirectory }}/artifacts/tailor-inputs/rpms
     displayName: Download Trident RPMs
 - ${{ if parameters.stageSshKeys }}:
@@ -97,13 +121,16 @@ steps:
   - task: DownloadPipelineArtifact@2
     inputs:
       buildType: current
-      artifactName: go-tools
+      ${{ if eq(parameters.architecture, 'amd64') }}:
+        artifactName: go-tools
+      ${{ else }}:
+        artifactName: go-tools-arm64
       targetPath: ${{ parameters.tridentSourceDirectory }}/artifacts/tailor-inputs/tools
     displayName: Download MOS RCP agent
 - template: common/mic-download-template.yaml@platform-pipelines
   parameters:
     buildType: ${{ parameters.micBuildType }}
-    arch: amd64
+    arch: ${{ parameters.architecture }}
     micVersion: ${{ parameters.micVersion }}
 - ${{ if eq(parameters.distro, 'azl3') }}:
   - template: common/base-images-download-template.yaml@platform-pipelines
@@ -129,21 +156,30 @@ steps:
       mkdir -p "$SOURCE_DIRECTORY/artifacts"
       download_dir=$(mktemp -d "$SOURCE_DIRECTORY/artifacts/azl4-base.XXXXXX")
       trap 'rm -rf -- "$download_dir"' EXIT
+      case "$ARCHITECTURE" in
+        amd64) oras_sha=6cdc692f929100feb08aa8de584d02f7bcc30ec7d88bc2adc2054d782db57c64 ;;
+        arm64) oras_sha=7649738b48fde10542bcc8b0e9b460ba83936c75fb5be01ee6d4443764a14352 ;;
+        *) echo "Unsupported architecture: $ARCHITECTURE" >&2; exit 1 ;;
+      esac
       if ! command -v oras >/dev/null 2>&1; then
         curl -fsSL \
-          https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_linux_amd64.tar.gz \
+          https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_linux_${ARCHITECTURE}.tar.gz \
           -o "$download_dir/oras.tar.gz"
-        echo "6cdc692f929100feb08aa8de584d02f7bcc30ec7d88bc2adc2054d782db57c64  $download_dir/oras.tar.gz" \
+        echo "$oras_sha  $download_dir/oras.tar.gz" \
           | sha256sum -c -
         tar -xzf "$download_dir/oras.tar.gz" -C "$download_dir" oras
         export PATH="$download_dir:$PATH"
       fi
       oras pull mcr.microsoft.com/azurelinux/catalog/minimal-os:4 \
-        --platform linux/amd64 --output "$download_dir"
+        --platform "linux/$ARCHITECTURE" --output "$download_dir"
       mapfile -t bases < <(find "$download_dir" -maxdepth 1 -type f \
         \( -name '*.vhdx' -o -name '*.vhdx.xz' \))
       [[ "${#bases[@]}" -eq 1 ]]
-      destination="$SOURCE_DIRECTORY/artifacts/azl4_minimal_os.vhdx"
+      if [[ "$ARCHITECTURE" == arm64 ]]; then
+        destination="$SOURCE_DIRECTORY/artifacts/azl4_minimal_os_arm64.vhdx"
+      else
+        destination="$SOURCE_DIRECTORY/artifacts/azl4_minimal_os.vhdx"
+      fi
       if [[ "${bases[0]}" == *.xz ]]; then
         xz -dc -- "${bases[0]}" > "$destination.tmp"
       else
@@ -152,6 +188,7 @@ steps:
       mv -- "$destination.tmp" "$destination"
     env:
       SOURCE_DIRECTORY: ${{ parameters.tridentSourceDirectory }}
+      ARCHITECTURE: ${{ parameters.architecture }}
     displayName: Download and unpack the AZL4 catalogue base
     retryCountOnTaskFailure: 3
 - bash: |
@@ -211,7 +248,7 @@ steps:
     mkdir -p "$OUTPUT_DIRECTORY/logs"
     cp -- "$manifest" "$OUTPUT_DIRECTORY/logs/tailor.yaml"
 
-    selection="arch=amd64"
+    selection="arch=${ARCHITECTURE}"
     if [[ -n "${SCENARIO:-}" ]]; then
       selection+=",scenario=${SCENARIO}"
     fi
@@ -253,6 +290,7 @@ steps:
     STAGE_RCP_AGENT: ${{ parameters.stageRcpAgent }}
     RUNTIME_ENV: ${{ parameters.runtimeEnv }}
     DISTRO: ${{ parameters.distro }}
+    ARCHITECTURE: ${{ parameters.architecture }}
     SCENARIO: ${{ parameters.scenario }}
     CLONES: ${{ parameters.clones }}
     PUBLISH_SIGNING_CERTIFICATE: ${{ parameters.publishSigningCertificate }}
