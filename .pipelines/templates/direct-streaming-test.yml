@@ -1,4 +1,7 @@
 parameters:
+  - name: testDistros
+    type: object
+    default: [azl3, azl4]
   - name: pipelineArchitecture
     type: string
     values:
@@ -61,8 +64,7 @@ parameters:
 
 # Standalone entrypoint; combined architecture callers compose the shared purpose groups once.
 stages:
-- ? ${{ if or(or(parameters.testAzureLinuxStreamingImage, parameters.testUbuntuStreamingImage), and(parameters.testGB200StreamingImage, eq(parameters.targetArchitecture,
-    'arm64'))) }}
+- ? ${{ if and(gt(length(parameters.testDistros), 0), or(or(parameters.testAzureLinuxStreamingImage, parameters.testUbuntuStreamingImage), and(parameters.testGB200StreamingImage, eq(parameters.targetArchitecture, 'arm64')))) }}
   : - stage: BuildStreamingImages
       displayName: Build streaming images
       dependsOn:
@@ -80,6 +82,7 @@ stages:
       jobs:
       - template: direct-streaming-image-jobs.yml
         parameters:
+          testDistros: ${{ parameters.testDistros }}
           testGB200StreamingImage: ${{ parameters.testGB200StreamingImage }}
           testAzureLinuxStreamingImage: ${{ parameters.testAzureLinuxStreamingImage }}
           pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
@@ -96,6 +99,7 @@ stages:
       jobs:
       - template: direct-streaming-test-jobs.yml
         parameters:
+          testDistros: ${{ parameters.testDistros }}
           testGB200StreamingImage: ${{ parameters.testGB200StreamingImage }}
           testAzureLinuxStreamingImage: ${{ parameters.testAzureLinuxStreamingImage }}
           testSecureBoot: ${{ parameters.testSecureBoot }}

@@ -1,5 +1,9 @@
 # Jobs shared by standalone and purpose-grouped stages.
 parameters:
+- name: distro
+  type: string
+  default: azl3
+  values: [azl3, azl4]
 - name: pipelineArchitecture
   displayName: Architecture of the pipeline agent
   type: string
@@ -42,7 +46,10 @@ jobs:
 
     variables:
       - name: installerISOName
-        value: trident-direct-streaming-installer-${{ parameters.targetArchitecture }}
+        ${{ if eq(parameters.distro, 'azl3') }}:
+          value: trident-direct-streaming-installer-${{ parameters.targetArchitecture }}
+        ${{ else }}:
+          value: trident-direct-streaming-installer-azl4-${{ parameters.targetArchitecture }}
       - name: ob_outputDirectory
         value: /tmp/deployment_logs
       - name: ob_artifactBaseName

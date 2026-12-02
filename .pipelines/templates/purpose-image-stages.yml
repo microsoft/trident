@@ -197,7 +197,7 @@ stages:
           parameters:
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
-  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+  - ${{ if gt(length(parameters.testDistros), 0) }}:
     - ? ${{ if and(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation', 'azl-validation'), gt(length(parameters.streamingArchitectures), 0)) }}
       : - stage: BuildStreamingImages
           displayName: Build streaming images
@@ -217,6 +217,8 @@ stages:
           - ${{ each architecture in parameters.streamingArchitectures }}:
             - template: direct-streaming-image-jobs.yml
               parameters:
+                testDistros: ${{ parameters.testDistros }}
+                testUbuntuStreamingImage: ${{ containsValue(parameters.testDistros, 'azl3') }}
                 pipelineArchitecture: ${{ architecture }}
                 targetArchitecture: ${{ architecture }}
                 micBuildType: ${{ parameters.micBuildType }}
@@ -230,6 +232,8 @@ stages:
           - ${{ each architecture in parameters.streamingArchitectures }}:
             - template: direct-streaming-test-jobs.yml
               parameters:
+                testDistros: ${{ parameters.testDistros }}
+                testUbuntuStreamingImage: ${{ containsValue(parameters.testDistros, 'azl3') }}
                 targetArchitecture: ${{ architecture }}
                 ${{ if eq(architecture, 'amd64') }}:
                   testSecureBoot: ${{ parameters.testSecureBoot }}
