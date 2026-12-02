@@ -256,7 +256,7 @@ stages:
                   tailorScenario: update
                   tailorOutputName: trident-vm-usr-verity-testimage
                   makeTarget: "artifacts/trident-vm-usr-verity-testimage.cosi"
-                  baseimgType: baremetal
+                  baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
@@ -271,7 +271,7 @@ stages:
                   tailorScenario: update
                   tailorOutputName: trident-vm-usr-verity-testimage
                   makeTarget: "artifacts/trident-vm-usr-verity-testimage.cosi"
-                  baseimgType: baremetal
+                  baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}

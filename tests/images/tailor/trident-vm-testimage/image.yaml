@@ -1085,12 +1085,12 @@ variants:
         base:
           $select: vm-base
         update:
-          $select: platform::live-base
+          $select: vm-base
       usr-verity:
         base:
           $select: vm-base
         update:
-          $select: platform::live-base
+          $select: vm-base
       acl-agent:
         base:
           $select: vm-base
