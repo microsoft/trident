@@ -201,9 +201,12 @@ stages:
       parameters:
         imageStage: BuildACLImages
         buildImages: false
-- ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+- ${{ each distro in parameters.testDistros }}:
   - template: stages/testing_acl_agent/trident-acl-agent-test.yml
     parameters:
+      distro: ${{ distro }}
+      ${{ if eq(distro, 'azl4') }}:
+        stageSuffix: _azl4
       dependsOnStage: ${{ parameters.baseImageArtifactStage }}
       aclAgentTestParallelJobs: ${{ parameters.aclAgentTestParallelJobs }}
       acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}

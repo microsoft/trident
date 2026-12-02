@@ -1,4 +1,11 @@
 parameters:
+  - name: distro
+    type: string
+    default: azl3
+    values: [azl3, azl4]
+  - name: stageSuffix
+    type: string
+    default: ''
   - name: imageStage
     type: string
     default: ''
@@ -61,7 +68,7 @@ parameters:
 
 stages:
   - ${{ if parameters.buildImages }}:
-    - stage: BuildImagesAclAgent
+    - stage: BuildImagesAclAgent${{ parameters.stageSuffix }}
       displayName: Build Base and Update Images for trident-acl-agent
       dependsOn:
         - PrepareSSHKeys
@@ -75,14 +82,15 @@ stages:
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
             baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
-  - stage: TridentAclAgentTest
+            distros: ["${{ parameters.distro }}"]
+  - stage: TridentAclAgentTest${{ parameters.stageSuffix }}
     displayName: Validate trident-acl-agent
     dependsOn:
     - ${{ if ne(parameters.imageStage, '') }}:
       - ${{ parameters.imageStage }}
     - BuildingTools
     - ${{ if eq(parameters.imageStage, '') }}:
-      - BuildImagesAclAgent
+      - BuildImagesAclAgent${{ parameters.stageSuffix }}
     jobs:
       - job: AclAgentStormTest
         displayName: Run storm aclagent scenario
@@ -96,7 +104,7 @@ stages:
           parallel: ${{ parameters.aclAgentTestParallelJobs }}
         variables:
           ob_outputDirectory: /tmp/output
-          ob_artifactBaseName: "aclagent-storm-test-$(System.JobPositionInPhase)"
+          ob_artifactBaseName: "aclagent-storm-test${{ parameters.stageSuffix }}-$(System.JobPositionInPhase)"
 
         steps:
           - template: ../common_tasks/checkout_trident.yml
@@ -105,14 +113,20 @@ stages:
           - task: DownloadPipelineArtifact@2
             inputs:
               buildType: current
-              artifactName: image-acl-agent-base
+              ${{ if eq(parameters.distro, 'azl3') }}:
+                artifactName: image-acl-agent-base
+              ${{ else }}:
+                artifactName: image-acl-agent-base-azl4
               targetPath: "$(Build.ArtifactStagingDirectory)"
             displayName: Download Base Image (qcow2)
 
           - task: DownloadPipelineArtifact@2
             inputs:
               buildType: current
-              artifactName: image-acl-agent-update
+              ${{ if eq(parameters.distro, 'azl3') }}:
+                artifactName: image-acl-agent-update
+              ${{ else }}:
+                artifactName: image-acl-agent-update-azl4
               targetPath: "$(Build.ArtifactStagingDirectory)"
             displayName: Download Update Image (cosi)
 

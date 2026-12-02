@@ -227,23 +227,23 @@ stages:
                 - ${{ distro }}
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
-    - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-      - stage: BuildACLImages
-        displayName: Build ACL images
-        dependsOn:
-        - BuildingTools
-        - PrepareSSHKeys
-        - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
-          - GetTridentBinaries_rpms_amd64
-        - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
-          - ${{ parameters.baseImageArtifactStage }}
-        jobs:
-        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
-          - template: stages/testing_acl/image-jobs.yml
-        - template: stages/testing_acl_agent/image-jobs.yml
-          parameters:
-            micBuildType: ${{ parameters.micBuildType }}
-            micVersion: ${{ parameters.micVersion }}
+    - stage: BuildACLImages
+      displayName: Build ACL images
+      dependsOn:
+      - BuildingTools
+      - PrepareSSHKeys
+      - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+        - GetTridentBinaries_rpms_amd64
+      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+        - ${{ parameters.baseImageArtifactStage }}
+      jobs:
+      - ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation')) }}:
+        - template: stages/testing_acl/image-jobs.yml
+      - template: stages/testing_acl_agent/image-jobs.yml
+        parameters:
+          distros: ${{ parameters.testDistros }}
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}
   - ${{ if gt(length(parameters.testDistros), 0) }}:
     - ? ${{ if and(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation', 'azl-validation'), gt(length(parameters.streamingArchitectures), 0)) }}
       : - stage: BuildStreamingImages
