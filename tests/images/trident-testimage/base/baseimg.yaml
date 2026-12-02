@@ -72,8 +72,11 @@ os:
       - sshd
       - trident
       - tridentd.socket
+      - network-to-serial
 
   additionalFiles:
+    - source: files/network-to-serial.service
+      destination: /usr/lib/systemd/system/network-to-serial.service
     # For tests, override the public trident.service behavior and use
     # grpc-client commit.
     - source: files/use-grpc-client-commit.conf
