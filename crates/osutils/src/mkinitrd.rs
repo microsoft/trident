@@ -46,6 +46,35 @@ EOF
 fi
 "#;
 
+const CAPTURE_INITRD_UUIDS: &str = r#"
+printf 'BCF: BY-UUID LINKS %s POST-GENERATION PROBES\n' "$4"
+ls -l -- "$1"
+
+printf 'BCF: TARGET FSTAB\n'
+cat -- "$3"
+
+found=0
+for image in "$2"/initramfs-*.img "$2"/initrd.img-*; do
+    [[ -f "$image" ]] || continue
+    found=$((found + 1))
+    printf 'BCF: GENERATED INITRD UUID DEPENDENCIES: %s\n' "$image"
+    lsinitrd "$image" \
+        etc/fstab \
+        etc/cmdline \
+        'etc/cmdline.d/*.conf' \
+        'lib/dracut/hooks/initqueue/finished/*' \
+        'usr/lib/dracut/hooks/initqueue/finished/*' \
+        'etc/systemd/system/*.mount' \
+        'etc/systemd/system/*.device.d/*.conf'
+    status=$?
+    printf 'BCF: INITRD INSPECTION EXIT STATUS: %s\n' "$status"
+done
+if [[ "$found" -eq 0 ]]; then
+    printf 'BCF: No generated initrd images found in %s\n' "$2"
+fi
+printf 'BCF: FINISHED UUID CAPTURE %s PROBES\n' "$4"
+"#;
+
 /// Generate a new initrd image using either mkinitrd or dracut.
 ///
 /// If mkinitrd is available, it will be used. Azl 3.0 doesn't have mkinitrd anymore, so dracut is
@@ -98,6 +127,24 @@ pub fn execute(debug: bool) -> Result<(), TridentError> {
         run_dracut(debug).structured(ServicingError::RegenerateInitrd)
     };
 
+    // Preserve aliases and embedded dependencies before lsblk/blkid can affect discovery.
+    let capture_uuid_state = |phase: &str| {
+        serial_command(
+            &format!("by-UUID links and generated initrd UUID dependencies {phase} probes"),
+            Dependency::Bash,
+            &[
+                "-c",
+                CAPTURE_INITRD_UUIDS,
+                "bcf-initrd-uuid-capture",
+                "/dev/disk/by-uuid",
+                "/boot",
+                "/etc/fstab",
+                phase,
+            ],
+        );
+    };
+    capture_uuid_state("BEFORE");
+
     // Probe after regeneration to avoid masking a UUID-discovery race.
     for (name, dependency, args) in [
         (
@@ -125,6 +172,8 @@ pub fn execute(debug: bool) -> Result<(), TridentError> {
     ] {
         serial_command(name, dependency, args);
     }
+
+    capture_uuid_state("AFTER");
 
     result
 }
@@ -161,6 +210,86 @@ fn run_dracut(debug: bool) -> Result<(), Error> {
         .arg("/lib/dracut/hooks/cmdline/10-verity-workaround.sh")
         .run_and_check()
         .context("Failed to run dracut")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn capture_uuids(images: &[&str], inspector: &str, phase: &str) -> String {
+        let fixture = tempfile::tempdir().unwrap();
+        let uuid_dir = fixture.path().join("by-uuid");
+        let boot_dir = fixture.path().join("boot");
+        let bin_dir = fixture.path().join("bin");
+        for dir in [&uuid_dir, &boot_dir, &bin_dir] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        // Keep a dangling old alias too: hiding it would lose the evidence.
+        for uuid in ["old-uuid", "new-uuid"] {
+            std::os::unix::fs::symlink("../../nvme0n1p3", uuid_dir.join(uuid)).unwrap();
+        }
+        let fstab = fixture.path().join("fstab");
+        std::fs::write(&fstab, "UUID=new-uuid /boot/efi vfat defaults 0 2\n").unwrap();
+        for image in images {
+            std::fs::write(boot_dir.join(image), []).unwrap();
+        }
+        let lsinitrd = bin_dir.join("lsinitrd");
+        std::fs::write(&lsinitrd, inspector).unwrap();
+        std::fs::set_permissions(&lsinitrd, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let output = std::process::Command::new("/bin/bash")
+            .args(["-c", CAPTURE_INITRD_UUIDS, "test-uuid-capture"])
+            .arg(&uuid_dir)
+            .arg(&boot_dir)
+            .arg(&fstab)
+            .arg(phase)
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    bin_dir.display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    #[test]
+    fn captures_dangling_aliases_before_inspecting_each_initrd() {
+        let output = capture_uuids(
+            &["initramfs-6.azl3.img", "initrd.img-6"],
+            "#!/bin/sh\nprintf 'INSPECTING:%s\\n' \"$1\"\nprintf 'MEMBERS:%s\\n' \"$@\"\nexit 7\n",
+            "BEFORE",
+        );
+        let first_inspection = output.find("INSPECTING:").unwrap();
+        for alias in ["old-uuid -> ../../nvme0n1p3", "new-uuid -> ../../nvme0n1p3"] {
+            assert!(output.find(alias).unwrap() < first_inspection);
+        }
+        assert!(output.contains("UUID=new-uuid /boot/efi vfat"));
+        assert_eq!(output.matches("INSPECTING:").count(), 2);
+        assert!(output.contains("/initramfs-6.azl3.img"));
+        assert!(output.contains("/initrd.img-6"));
+        assert!(output.contains("MEMBERS:etc/fstab"));
+        assert!(output.contains("MEMBERS:etc/cmdline.d/*.conf"));
+        assert!(output.contains("MEMBERS:usr/lib/dracut/hooks/initqueue/finished/*"));
+        assert_eq!(
+            output.matches("INITRD INSPECTION EXIT STATUS: 7").count(),
+            2
+        );
+        assert!(output.contains("FINISHED UUID CAPTURE BEFORE PROBES"));
+    }
+
+    #[test]
+    fn captures_links_and_fstab_when_no_initrd_exists() {
+        let output = capture_uuids(&[], "#!/bin/sh\nexit 99\n", "AFTER");
+        assert!(output.contains("old-uuid -> ../../nvme0n1p3"));
+        assert!(output.contains("UUID=new-uuid /boot/efi vfat"));
+        assert!(output.contains("No generated initrd images found"));
+        assert!(!output.contains("INITRD INSPECTION EXIT STATUS"));
+        assert!(output.contains("FINISHED UUID CAPTURE AFTER PROBES"));
+    }
 }
 
 #[cfg(feature = "functional-test")]
