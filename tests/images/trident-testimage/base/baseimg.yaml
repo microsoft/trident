@@ -81,6 +81,10 @@ os:
     - source: files/network-to-serial.sh
       destination: /usr/local/bin/network-to-serial.sh
       permissions: "755"
+    - source: files/network-debug.conf
+      destination: /etc/systemd/system/systemd-networkd.service.d/90-network-diagnostics.conf
+    - source: files/network-debug.conf
+      destination: /etc/systemd/system/systemd-udevd.service.d/90-network-diagnostics.conf
     # For tests, override the public trident.service behavior and use
     # grpc-client commit.
     - source: files/use-grpc-client-commit.conf

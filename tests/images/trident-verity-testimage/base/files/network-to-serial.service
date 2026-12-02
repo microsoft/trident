@@ -5,7 +5,7 @@ ConditionPathExists=/dev/ttyS0
 
 [Service]
 Type=simple
-RuntimeMaxSec=5min
+RuntimeMaxSec=8min
 Environment=SYSTEMD_PAGER=cat SYSTEMD_COLORS=0
 ExecStart=-/usr/local/bin/network-to-serial.sh
 

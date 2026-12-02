@@ -123,6 +123,10 @@ os:
     - source: files/network-to-serial.sh
       destination: /usr/local/bin/network-to-serial.sh
       permissions: "755"
+    - source: files/network-debug.conf
+      destination: /etc/systemd/system/systemd-networkd.service.d/90-network-diagnostics.conf
+    - source: files/network-debug.conf
+      destination: /etc/systemd/system/systemd-udevd.service.d/90-network-diagnostics.conf
     # Early boot one shot service to activate secondary rw /etc overlay
     - source: etc-mount.service
       destination: /etc/systemd/system/etc-mount.service
