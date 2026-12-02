@@ -21,6 +21,7 @@ parameters:
   - qemu_guest
   - baremetal
   - core_arm64
+  - core_selinux
 - name: architecture
   type: string
   default: amd64
@@ -268,18 +269,22 @@ steps:
     slug=$(jq -r '.[0].slug' <<< "$matrix")
     format=$(jq -r '.[0].format' <<< "$matrix")
     [[ "$slug" =~ ^[A-Za-z0-9_-]+$ ]]
-    [[ "$format" == qcow2 || "$format" == cosi || "$format" == iso ]]
+    case "$format" in
+      qcow2|cosi|iso) extension="$format" ;;
+      vhd-fixed) extension=vhd ;;
+      *) echo "Unsupported Tailor output format: $format" >&2; exit 1 ;;
+    esac
     [[ "$format" != iso || "$CLONES" -eq 1 ]]
     build_output="$SOURCE_DIRECTORY/artifacts/tailor-output"
     "$tailor" --manifest "$manifest" --log-dir "$OUTPUT_DIRECTORY/logs" \
       build "$TAILOR_IMAGE" --cell "$slug" --clones "$CLONES" --output-dir "$build_output"
 
     if [[ "$CLONES" -eq 1 ]]; then
-      cp -- "$build_output/$slug.$format" "$OUTPUT_DIRECTORY/$IMAGE_NAME.$format"
+      cp -- "$build_output/$slug.$extension" "$OUTPUT_DIRECTORY/$IMAGE_NAME.$extension"
     else
       for ((clone=0; clone<CLONES; clone++)); do
-        cp -- "$build_output/${slug}_clone${clone}.$format" \
-          "$OUTPUT_DIRECTORY/${IMAGE_NAME}_${clone}.$format"
+        cp -- "$build_output/${slug}_clone${clone}.$extension" \
+          "$OUTPUT_DIRECTORY/${IMAGE_NAME}_${clone}.$extension"
       done
     fi
     if [[ "${PUBLISH_SIGNING_CERTIFICATE,,}" == true ]]; then

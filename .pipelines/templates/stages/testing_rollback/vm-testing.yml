@@ -1,4 +1,14 @@
 parameters:
+  - name: distro
+    type: string
+    default: azl3
+    values: [azl3, azl4]
+  - name: stageSuffix
+    type: string
+    default: ''
+  - name: artifactSuffix
+    type: string
+    default: ''
   - name: imageStage
     type: string
     default: ''
@@ -74,7 +84,7 @@ parameters:
 stages:
   - ${{ if eq(parameters.testingRun, false) }}:
       - ${{ if eq(parameters.includeQemuGrub, true) }}:
-          - stage: BuildImagesQemuGrub
+          - stage: BuildImagesQemuGrub${{ parameters.stageSuffix }}
             displayName: Build Base and Update Images for QEMU GRUB
             dependsOn:
               - PrepareSSHKeys
@@ -85,7 +95,12 @@ stages:
             jobs:
               - template: ../trident_images/build-image.yml
                 parameters:
-                  label: "qemu-grub-base"
+                  label: qemu-grub-base${{ parameters.artifactSuffix }}
+                  distro: ${{ parameters.distro }}
+                  tailorImage: vm
+                  tailorVariant: grub
+                  tailorScenario: base
+                  tailorOutputName: trident-vm-grub-testimage
                   makeTarget: "artifacts/trident-vm-grub-testimage.qcow2"
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
@@ -95,7 +110,12 @@ stages:
 
               - template: ../trident_images/build-image.yml
                 parameters:
-                  label: "qemu-grub-update-a"
+                  label: qemu-grub-update-a${{ parameters.artifactSuffix }}
+                  distro: ${{ parameters.distro }}
+                  tailorImage: vm
+                  tailorVariant: grub
+                  tailorScenario: update
+                  tailorOutputName: trident-vm-grub-testimage
                   makeTarget: "artifacts/trident-vm-grub-testimage.cosi"
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
@@ -103,7 +123,7 @@ stages:
                   micVersion: ${{ parameters.micVersion }}
                   useStagedSshKeys: true
 
-  - stage: RuntimeUpdateAndRollbackTesting
+  - stage: RuntimeUpdateAndRollbackTesting${{ parameters.stageSuffix }}
     displayName: Runtime Update and Rollback Testing
     dependsOn:
     - ${{ if and(ne(parameters.imageStage, ''), not(parameters.testingRun)) }}:
@@ -113,7 +133,7 @@ stages:
     - ${{ else }}:
       - BuildingTools
       - ${{ if eq(parameters.includeQemuGrub, true) }}:
-        - BuildImagesQemuGrub
+        - BuildImagesQemuGrub${{ parameters.stageSuffix }}
       - ${{ if eq(parameters.includeAzl4, true) }}:
         - ${{ if eq(parameters.imageStage, '') }}:
           - BuildTailorVMImages
@@ -130,12 +150,13 @@ stages:
       - name: SSH_PUBLIC_KEY_PATH
         value: "$(SSH_PRIVATE_KEY_PATH).pub"
       - name: IMAGE_DEFINITION
-        value: "trident-vm-grub-verity-testimage-$(System.DefinitionId)"
+        value: "trident-vm-grub-verity-testimage-$(System.DefinitionId)${{ parameters.artifactSuffix }}"
 
     jobs:
       - ${{ if eq(parameters.includeQemuGrub, true) }}:
           - template: testing-template.yml
             parameters:
+              artifactSuffix: ${{ parameters.artifactSuffix }}
               updateCheckTimeoutInMinutes: ${{ parameters.updateCheckTimeoutInMinutes }}
               verboseLogging: ${{ parameters.verboseLogging }}
               platform: qemu
@@ -146,6 +167,7 @@ stages:
       - ${{ if eq(parameters.includeAzl4, true) }}:
           - template: testing-template.yml
             parameters:
+              artifactSuffix: ${{ parameters.artifactSuffix }}
               updateCheckTimeoutInMinutes: ${{ parameters.updateCheckTimeoutInMinutes }}
               verboseLogging: ${{ parameters.verboseLogging }}
               platform: qemu
@@ -156,6 +178,7 @@ stages:
       - ${{ if eq(parameters.includeQemu, true) }}:
           - template: testing-template.yml
             parameters:
+              artifactSuffix: ${{ parameters.artifactSuffix }}
               updateCheckTimeoutInMinutes: ${{ parameters.updateCheckTimeoutInMinutes }}
               verboseLogging: ${{ parameters.verboseLogging }}
               platform: qemu
@@ -174,6 +197,7 @@ stages:
       - ${{ if eq(parameters.includeUKI, true) }}:
           - template: testing-template.yml
             parameters:
+              artifactSuffix: ${{ parameters.artifactSuffix }}
               updateCheckTimeoutInMinutes: ${{ parameters.updateCheckTimeoutInMinutes }}
               verboseLogging: ${{ parameters.verboseLogging }}
               platform: qemu

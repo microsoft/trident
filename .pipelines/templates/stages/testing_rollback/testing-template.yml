@@ -1,4 +1,7 @@
 parameters:
+  - name: artifactSuffix
+    type: string
+    default: ''
   - name: updateCheckTimeoutInMinutes
     displayName: "Timeout for checking target OS deployment in minutes"
     type: number
@@ -91,7 +94,7 @@ jobs:
 
     variables:
       ob_outputDirectory: /tmp/deployment_logs_${{ parameters.flavor }}
-      ob_artifactBaseName: "rollback-testing-${{ parameters.flavor }}"
+      ob_artifactBaseName: "rollback-testing-${{ parameters.flavor }}${{ parameters.artifactSuffix }}"
       TEST_RESOURCE_GROUP: trident-vm-servicing-validation-$(Build.BuildId)
 
     steps:
@@ -102,7 +105,7 @@ jobs:
           ${{ if eq(parameters.flavor, 'grubazl4') }}:
             artifactName: image-trident-vm-grub-azl4-testimage-qcow2
           ${{ else }}:
-            artifactName: image-${{ parameters.flavor }}-base
+            artifactName: image-${{ parameters.flavor }}-base${{ parameters.artifactSuffix }}
           targetPath: "$(Build.ArtifactStagingDirectory)/"
         displayName: Download Base Image
 
@@ -113,7 +116,7 @@ jobs:
             artifactName: trident-vm-grub-azl4-testimage
             patterns: "*_0.cosi"
           ${{ else }}:
-            artifactName: image-${{ parameters.flavor }}-update-a
+            artifactName: image-${{ parameters.flavor }}-update-a${{ parameters.artifactSuffix }}
           targetPath: "$(Build.ArtifactStagingDirectory)"
         displayName: Download Update Image
 

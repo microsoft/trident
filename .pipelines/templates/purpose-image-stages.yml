@@ -224,6 +224,16 @@ stages:
               includeAzure: ${{ parameters.includeAzure }}
               micBuildType: ${{ parameters.micBuildType }}
               micVersion: ${{ parameters.micVersion }}
+        - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+          - template: stages/testing_servicing/image-jobs.yml
+            parameters:
+              distro: azl4
+              artifactSuffix: -azl4
+              includeQemu: true
+              includeUKI: true
+              includeAzure: ${{ parameters.includeAzure }}
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
         - ${{ if or(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'), parameters.forceFunctionalTestImageRebuild) }}:
           - template: stages/trident_images/tailor-functional-jobs.yml
             parameters:
