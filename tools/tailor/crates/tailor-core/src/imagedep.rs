@@ -618,6 +618,7 @@ mod tests {
             dir,
             default_outputs: vec![OutputSpec {
                 format: OutputFormat::Cosi,
+                skip: false,
                 cosi_compression_level: None,
                 compression: None,
             }],

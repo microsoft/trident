@@ -39,7 +39,7 @@ defaults:
 | `runtime.janitorImage` | `{container, tag?}` | no | Minimal image used for sudo-free ownership cleanup. Default: `mcr.microsoft.com/azurelinux/base/core:3.0`. |
 | `signing.default` | string | no | Signing profile used when an image says `signing: true`. See [Sign an image](../how-to/sign-an-image.md). |
 | `signing.profiles` | map of `{backend, …}` | no | Named signing profiles. `backend` is `local-test-ca` (optional `publishCaCert`: where to write the enrollable CA certificate), `keypair` (needs `key`+`cert`), or `azure-key-vault` (needs `vault`+`certificate`). |
-| `defaults.outputs` | output list | no | Inherited by images without `outputs`. |
+| `defaults.outputs` | output list | no | Inherited by images without `outputs`; supports the same per-output `skip` and compression fields as [image outputs](output-formats.md). |
 | `defaults.outputArtifacts` | enum | no | Default `output.artifacts` policy for unsigned images: `managed` (default; keep extracted files), `scratch` (reclaim), or `strip` (disable extraction). Per-image `outputArtifacts` overrides it; only applies when IC `config.previewFeatures` includes `output-artifacts`. See [Staging extracted artifacts](image-yaml.md#staging-extracted-artifacts). |
 | `export.outputDir` | path | cond | Committed directory for `tailor export` output (one `<slug>.yaml` per cell), relative to the workspace root. Required to run `tailor export` argument-free. See [Export](#export). |
 | `export.scope` | enum | no | What `tailor export` emits. Defaults to `configsOnly` (the only value today); omit it. |
