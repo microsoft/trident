@@ -71,7 +71,7 @@ os:
       - tar
 
   additionalFiles:
-  - source: files/trident-container.service
+  - source: ../../tailor/common/files/testimage-container-azl3.service
     destination: /usr/lib/systemd/system/trident-container.service
   - source: files/containerd-mmap-fix.cil
     destination: /usr/share/selinux/packages/containerd-mmap-fix.cil

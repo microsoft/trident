@@ -100,6 +100,9 @@ DEFINED_IMAGES: List[ImageConfig] = [
     ImageConfig(
         "trident-container-testimage",
         requires_trident=False,
+        extra_dependencies=[
+            Path("tests/images/tailor/common/files/testimage-container-azl3.service"),
+        ],
     ),
     # Direct streaming images
     ImageConfig(

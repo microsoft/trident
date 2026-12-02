@@ -2,28 +2,38 @@ name: trident-testimage
 matrix:
   arch:
   - amd64
+  - arm64
   scenario:
   - base
+  runtime:
+  - host
+  - container
   distro:
+  - azl3
   - azl4
-base: {$select: 'platform::azl4-base'}
-rpmSources: {$select: 'platform::rpms'}
+selectors:
+  exclude:
+  - arch: arm64
+    runtime: container
+imports:
+  platform: ../common/platform-values.yaml
+base: {$select: 'platform::native-base'}
+rpmSources: {$select: profile#/rpm-sources}
 params:
   shellDollar: $
 outputs:
 - format: cosi
 config:
-  previewFeatures:
-  - preview-distro-version
+  previewFeatures: {$select: preview-features}
   storage:
     bootType: efi
     disks:
     - partitionTableType: gpt
-      maxSize: 5G
+      maxSize: {$select: geometry#/disk-size}
       partitions:
       - id: esp
         type: esp
-        size: 16M
+        size: {$select: geometry#/esp-size}
       - id: rootfs
         size: grow
     filesystems:
@@ -39,28 +49,131 @@ config:
   os:
     bootloader:
       resetType: hard-reset
-    hostname: trident-azl4-testimg
-    selinux:
-      mode: enforcing
+    hostname: {$select: profile#/hostname}
+    selinux: {$select: selinux}
     kernelCommandLine:
-      extraCommandLine:
-      - console=tty0
-      - console=ttyS0
-      - rd.info
-      - log_buf_len=1M
-      - loglevel=6
-      - systemd.journald.forward_to_console=1
+      extraCommandLine: {$select: boot-arguments}
     packages:
-      install:
+      remove: {$select: removed-packages}
+      install: {$select: packages}
+    services:
+      enable: {$select: profile#/services}
+    additionalFiles: {$select: profile#/files}
+  scripts:
+    postCustomization: {$select: profile#/scripts}
+variants:
+  geometry:
+    axes:
+    - distro
+    values:
+      azl3:
+        disk-size: 4G
+        esp-size: 8M
+      azl4:
+        disk-size: 5G
+        esp-size: 16M
+  preview-features:
+    axes:
+    - distro
+    values:
+      azl3: $unset
+      azl4:
+      - preview-distro-version
+  selinux:
+    axes:
+    - distro
+    values:
+      azl3: $unset
+      azl4:
+        mode: enforcing
+  boot-arguments:
+    axes:
+    - arch
+    - distro
+    values:
+      amd64:
+        azl3:
+        - console=tty0
+        - console=ttyS0
+        - rd.info
+        - log_buf_len=1M
+        azl4:
+        - console=tty0
+        - console=ttyS0
+        - rd.info
+        - log_buf_len=1M
+        - loglevel=6
+        - systemd.journald.forward_to_console=1
+      arm64:
+        azl3:
+        - console=tty0
+        - console=ttyS0
+        - rd.info
+        - log_buf_len=1M
+        azl4:
+        - console=tty0
+        - console=ttyAMA0
+        - rd.info
+        - log_buf_len=1M
+        - loglevel=6
+        - systemd.journald.forward_to_console=1
+  removed-packages:
+    axes:
+    - distro
+    values:
+      azl3:
+      - grub2-efi-binary
+      azl4: $unset
+  architecture-packages:
+    axes:
+    - arch
+    values:
+      amd64:
+        grub:
+        - grub2-efi-x64
+        - grub2-efi-x64-modules
+        - grub2-tools
+        - grub2-tools-efi
+        shim: shim
+      arm64:
+        grub:
+        - grub2-efi-aa64
+        - grub2-efi-aa64-modules
+        - grub2-tools
+        shim: shim-aa64
+  packages:
+    axes:
+    - distro
+    values:
+      azl3:
+      - grub2-efi-binary-noprefix
+      - curl
+      - dnf
+      - efibootmgr
+      - iproute
+      - iptables
+      - lsof
+      - mdadm
+      - netplan
+      - openssh-server
+      - tpm2-tools
+      - {$select: profile#/agent-packages}
+      - vim
+      - {$select: profile#/audit-packages}
+      - device-mapper
+      - dosfstools
+      - lvm2
+      - veritysetup
+      - ntfs-3g
+      - ntfsprogs
+      - {$select: profile#/container-packages}
+      azl4:
       - attr
       - cryptsetup
       - curl
       - dnf5
       - efibootmgr
-      - grub2-efi-x64
-      - grub2-efi-x64-modules
-      - grub2-tools
-      - grub2-tools-efi
+      - {$select: architecture-packages#/grub}
       - iproute
       - iptables-nft
       - lsof
@@ -72,48 +185,132 @@ config:
       - policycoreutils
       - selinux-policy
       - tpm2-tools
-      - shim
+      - {$select: architecture-packages#/shim}
       - sudo
       - systemd-networkd
       - systemd-resolved
       - systemd-sysext
       - systemd-confext
       - systemd-dissect
-      - trident-service
+      - {$select: profile#/agent-packages}
       - vim
-      - audit
+      - {$select: profile#/audit-packages}
       - device-mapper
       - dosfstools
       - lvm2
       - veritysetup
       - ntfs-3g
       - ntfsprogs
-    services:
-      enable:
-      - sshd
-      - systemd-networkd
-      - systemd-resolved
-      - trident
-      - tridentd.socket
-      - netplan-configure.service
-    additionalFiles:
-    - source: ../common/files/hostname-shim.sh
-      destination: /usr/local/bin/hostname
-      permissions: '755'
-    - source: ../common/files/use-grpc-client-commit.conf
-      destination: /etc/systemd/system/trident.service.d/override.conf
-  scripts:
-    postCustomization:
-    - content:
-        $include: ../common/scripts.yaml#/audit-directory
-      interpreter: /bin/bash
-    - interpreter: /bin/bash
-      content:
-        $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+      - {$select: profile#/container-packages}
+  profile:
+    axes:
+    - runtime
+    - distro
+    values:
+      host:
+        azl3:
+          hostname: trident-testimg
+          rpm-sources: {$select: 'platform::rpms'}
+          agent-packages:
+          - trident-service
+          audit-packages:
+          - audit
+          container-packages: []
+          services:
+          - sshd
+          - trident
+          - tridentd.socket
+          files:
+          - source: ../common/files/use-grpc-client-commit.conf
+            destination: /etc/systemd/system/trident.service.d/override.conf
+          scripts:
+          - content: {$include: ../common/scripts.yaml#/audit-directory}
+            interpreter: /bin/sh
+        azl4:
+          hostname: trident-azl4-testimg
+          rpm-sources: {$select: 'platform::rpms'}
+          agent-packages:
+          - trident-service
+          audit-packages:
+          - audit
+          container-packages: []
+          services:
+          - sshd
+          - systemd-networkd
+          - systemd-resolved
+          - trident
+          - tridentd.socket
+          - netplan-configure.service
+          files:
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/use-grpc-client-commit.conf
+            destination: /etc/systemd/system/trident.service.d/override.conf
+          scripts:
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments: {$select: 'platform::native-initrd-driver-arguments'}
+      container:
+        azl3:
+          hostname: trident-container-testimg
+          rpm-sources: []
+          agent-packages: []
+          audit-packages: []
+          container-packages:
+          - docker-cli
+          - moby-engine
+          - selinux-policy
+          - squashfs-tools
+          - tar
+          services:
+          - trident-container
+          - sshd
+          files:
+          - source: ../common/files/testimage-container-azl3.service
+            destination: /usr/lib/systemd/system/trident-container.service
+          - source: ../common/files/installer-container-containerd-mmap-fix.cil
+            destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
+          scripts:
+          - content: {$include: ../common/scripts.yaml#/audit-directory}
+            interpreter: /bin/sh
+          - content: {$include: ../common/scripts.yaml#/azl3-load-containerd-selinux-fix}
+            interpreter: /bin/bash
+        azl4:
+          hostname: trident-container-azl4-testimg
+          rpm-sources: {$select: 'platform::rpms'}
+          agent-packages:
+          - trident-selinux
+          audit-packages: []
+          container-packages:
+          - docker-cli
+          - moby-engine
+          - squashfs-tools
+          - tar
+          services:
+          - trident-container
+          - sshd
+          - {$select: 'platform::networking#/services'}
+          files:
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/verity-root-container.service
+            destination: /usr/lib/systemd/system/trident-container.service
+          scripts:
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments: {$select: 'platform::native-initrd-driver-arguments'}
 extraDependencies:
 - image.yaml
 - ../common/scripts.yaml
 - ../common/files
 - ../common/platform-values.yaml
-imports:
-  platform: ../common/platform-values.yaml

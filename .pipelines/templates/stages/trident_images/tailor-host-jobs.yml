@@ -33,6 +33,7 @@ jobs:
           outputDirectory: $(ob_outputDirectory)
           imageName: trident-azl4-testimage
           tailorImage: trident-testimage
+          runtimeEnv: host
           stageTridentRpms: true
           stageSshKeys: false
           distro: azl4
