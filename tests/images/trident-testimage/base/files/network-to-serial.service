@@ -1,33 +1,39 @@
 [Unit]
-Description=Dump boot-time network state to serial
-# Do not wait for network-online: collect diagnostics even if networking fails.
-After=network.target
+Description=Dump post-cloud-init network state to serial
+After=network.target cloud-final.service
 ConditionPathExists=/dev/ttyS0
 
 [Service]
 Type=simple
 ExecStart=-/bin/sh -c '\
-    for delay in 0 15 45; do \
+    run() { \
+        "$$@"; \
+        status=$$?; \
+        echo "BCF: COMMAND EXIT $$status: $$*"; \
+    }; \
+    for delay in 0 30 30; do \
         sleep "$$delay"; \
-        echo "BCF: NETWORK DIAGNOSTICS BEGIN"; \
-        date -Is; \
-        echo "BCF: LINKS"; \
-        ip -details link show; \
-        echo "BCF: ADDRESSES"; \
-        ip -brief address show; \
-        echo "BCF: ROUTES"; \
-        ip -4 route show table all; \
-        ip -6 route show table all; \
-        echo "BCF: ROUTING RULES"; \
-        ip -4 rule show; \
-        ip -6 rule show; \
-        echo "BCF: DNS CONFIGURATION"; \
-        cat /etc/resolv.conf; \
-        echo "BCF: NETWORK DIAGNOSTICS END"; \
+        { \
+            echo "BCF: NETWORK DIAGNOSTICS BEGIN"; \
+            run date -Is; \
+            echo "BCF: UPTIME"; \
+            run cat /proc/uptime; \
+            echo "BCF: LINKS"; \
+            run ip -details link show; \
+            echo "BCF: ADDRESSES"; \
+            run ip -brief address show; \
+            echo "BCF: ROUTES"; \
+            run ip -4 route show table all; \
+            run ip -6 route show table all; \
+            echo "BCF: ROUTING RULES"; \
+            run ip -4 rule show; \
+            run ip -6 rule show; \
+            echo "BCF: DNS CONFIGURATION"; \
+            run cat /etc/resolv.conf; \
+            echo "BCF: NETWORK DIAGNOSTICS END"; \
+        } >/dev/ttyS0 2>&1; \
     done'
-StandardOutput=tty
-StandardError=inherit
-TTYPath=/dev/ttyS0
 
 [Install]
-WantedBy=multi-user.target
+# cloud-final may order after multi-user, so do not enable under that target.
+WantedBy=cloud-final.service
