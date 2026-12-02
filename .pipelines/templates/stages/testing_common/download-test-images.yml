@@ -23,6 +23,8 @@ parameters:
       - trident-azl4-testimage
       - azurelinux-direct-streaming-testimage-amd64
       - azurelinux-direct-streaming-testimage-arm64
+      - azurelinux-direct-streaming-testimage-azl4-amd64
+      - azurelinux-direct-streaming-testimage-azl4-arm64
       - ubuntu-direct-streaming-testimage-2204-amd64
       - ubuntu-direct-streaming-testimage-2204-arm64
       - ubuntu-direct-streaming-testimage-2404-amd64
@@ -96,7 +98,7 @@ steps:
       # So, do validation here.
       #
       case "${{ parameters.installerISO }}" in
-          trident-installer|trident-split-installer|trident-container-installer|trident-azl4-installer|trident-container-azl4-installer|trident-split-installer-azl4|trident-direct-streaming-installer-amd64|trident-direct-streaming-installer-arm64)
+          trident-installer|trident-split-installer|trident-container-installer|trident-azl4-installer|trident-container-azl4-installer|trident-split-installer-azl4|trident-direct-streaming-installer-amd64|trident-direct-streaming-installer-arm64|trident-direct-streaming-installer-azl4-amd64|trident-direct-streaming-installer-azl4-arm64)
               # Valid image_type, do nothing
               ;;
           *)
