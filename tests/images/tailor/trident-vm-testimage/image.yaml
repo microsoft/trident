@@ -5,6 +5,8 @@ matrix:
   variant:
   - grub
   - grub-verity
+  - root-verity
+  - usr-verity
   scenario:
   - base
   - update
@@ -14,7 +16,7 @@ matrix:
 imports:
   platform: ../common/platform-values.yaml
 base:
-  $select: vm-base
+  $select: variant-base
 outputs:
   $select: layout#/outputs
 rpmSources:
@@ -45,13 +47,6 @@ variants:
           esp-size: 8M
         azl4:
           esp-size: 16M
-  preview-features:
-    axes:
-    - distro
-    values:
-      azl3: $unset
-      azl4:
-      - preview-distro-version
   azl3-packages:
     axes:
     - scenario
@@ -275,6 +270,40 @@ variants:
             mountPoint: /home
           outputs:
           - format: cosi
+      root-verity:
+        base:
+          disk-size: $unset
+          partitions:
+            $select: root-verity-partitions
+          filesystems:
+            $select: root-verity-filesystems
+          outputs:
+          - format: qcow2
+        update:
+          disk-size: $unset
+          partitions:
+            $select: root-verity-partitions
+          filesystems:
+            $select: root-verity-filesystems
+          outputs:
+          - format: cosi
+      usr-verity:
+        base:
+          disk-size: $unset
+          partitions:
+            $select: usr-verity-partitions
+          filesystems:
+            $select: usr-verity-filesystems
+          outputs:
+          - format: qcow2
+        update:
+          disk-size: $unset
+          partitions:
+            $select: usr-verity-partitions
+          filesystems:
+            $select: usr-verity-filesystems
+          outputs:
+          - format: cosi
   grub-packages:
     axes:
     - distro
@@ -318,6 +347,10 @@ variants:
         $select: grub-packages
       grub-verity:
         $select: grub-verity-packages
+      root-verity:
+        $select: uki-packages
+      usr-verity:
+        $select: uki-packages
   grub-files:
     axes:
     - distro
@@ -342,6 +375,10 @@ variants:
         $select: grub-files
       grub-verity:
         $select: grub-verity-files
+      root-verity:
+        $select: uki-files
+      usr-verity:
+        $select: uki-files
   grub-services:
     axes:
     - distro
@@ -365,6 +402,10 @@ variants:
         $select: grub-services
       grub-verity:
         $select: grub-verity-services
+      root-verity:
+        $select: uki-services
+      usr-verity:
+        $select: uki-services
   grub-customization:
     axes:
     - distro
@@ -422,6 +463,10 @@ variants:
         $select: grub-customization
       grub-verity:
         $select: grub-verity-customization
+      root-verity:
+        $select: uki-customization
+      usr-verity:
+        $select: uki-customization
   grub-boot-arguments:
     axes:
     - distro
@@ -453,6 +498,10 @@ variants:
       grub:
         $select: grub-boot-arguments
       grub-verity:
+        $select: grub-verity-boot-arguments
+      root-verity:
+        $select: grub-verity-boot-arguments
+      usr-verity:
         $select: grub-verity-boot-arguments
   grub-verity-geometry:
     axes:
@@ -492,12 +541,24 @@ variants:
           hashDeviceId: root-hash
           dataDeviceMountIdType: uuid
           hashDeviceMountIdType: uuid
+      root-verity:
+        base:
+          $select: root-verity-verity
+        update:
+          $select: root-verity-verity
+      usr-verity:
+        base:
+          $select: usr-verity-verity
+        update:
+          $select: usr-verity-verity
   hostname:
     axes:
     - variant
     values:
       grub: trident-vm-testimg
       grub-verity: trident-vm-verity-testimg
+      root-verity: trident-vm-root-verity-testimg
+      usr-verity: trident-vm-usr-verity-testimg
   grub-verity-boot-arguments:
     axes:
     - distro
@@ -820,6 +881,409 @@ variants:
       grub-verity:
       - ../../../../bin/RPMS
       - ../../../../artifacts/rpm-overrides
+      root-verity:
+      - ../../../../bin/RPMS
+      - ../../../../artifacts/rpm-overrides
+      usr-verity:
+      - ../../../../bin/RPMS
+      - ../../../../artifacts/rpm-overrides
+  variant-base:
+    axes:
+    - variant
+    - scenario
+    values:
+      grub:
+        base:
+          $select: vm-base
+        update:
+          $select: vm-base
+      grub-verity:
+        base:
+          $select: vm-base
+        update:
+          $select: vm-base
+      root-verity:
+        base:
+          $select: vm-base
+        update:
+          $select: platform::live-base
+      usr-verity:
+        base:
+          $select: vm-base
+        update:
+          $select: platform::live-base
+  grub-preview-features:
+    axes:
+    - distro
+    values:
+      azl3: $unset
+      azl4:
+      - preview-distro-version
+  preview-features:
+    axes:
+    - variant
+    values:
+      grub:
+        $select: grub-preview-features
+      grub-verity:
+        $select: grub-preview-features
+      root-verity:
+        $select: uki-preview-features
+      usr-verity:
+        $select: uki-preview-features
+  uki-preview-features:
+    axes:
+    - distro
+    values:
+      azl3:
+      - uki
+      azl4:
+      - uki
+      - preview-distro-version
+  esp-filesystem:
+    axes:
+    - variant
+    values:
+      grub:
+        deviceId: esp
+        type: fat32
+        mountPoint:
+          path: /boot/efi
+          options: umask=0077
+      grub-verity:
+        deviceId: esp
+        type: fat32
+        mountPoint:
+          path: /boot/efi
+          options: umask=0077
+      root-verity:
+        deviceId: esp
+        type: fat32
+        mountPoint:
+          idType: part-label
+          path: /boot/efi
+          options: umask=0077
+      usr-verity:
+        deviceId: esp
+        type: fat32
+        mountPoint:
+          idType: part-label
+          path: /boot/efi
+          options: umask=0077
+  uki:
+    axes:
+    - variant
+    values:
+      grub: $unset
+      grub-verity: $unset
+      root-verity:
+        mode: create
+      usr-verity:
+        mode: create
+  overlays:
+    axes:
+    - variant
+    values:
+      grub: $unset
+      grub-verity: $unset
+      root-verity:
+      - mountPoint: /etc
+        lowerDirs:
+        - /etc
+        upperDir: /var/lib/overlays/etc/upper
+        workDir: /var/lib/overlays/etc/work
+        mountDependencies:
+        - /var
+        isInitrdOverlay: true
+      usr-verity: $unset
+  kernel-suffix:
+    axes:
+    - variant
+    values:
+      grub: []
+      grub-verity: []
+      root-verity:
+      - rd.hostonly=0
+      usr-verity:
+      - rd.hostonly=0
+  root-verity-partitions:
+    value:
+    - id: esp
+      type: esp
+      label: esp
+      size: 512M
+    - id: boot-a
+      size: 256M
+    - id: boot-b
+      size: 256M
+    - id: root-a
+      size: 4G
+    - id: root-b
+      size: 4G
+    - id: root-hash-a
+      size: 128M
+    - id: root-hash-b
+      size: 128M
+    - id: var-a
+      size: 1G
+    - id: var-b
+      size: 1G
+    - id: trident
+      label: trident
+      size: 512M
+    - id: home
+      label: home
+      size: 1G
+    - id: srv
+      label: srv
+      size: 128M
+  root-verity-filesystems:
+    value:
+    - deviceId: boot-a
+      type: ext4
+      mountPoint:
+        idType: uuid
+        path: /boot
+    - deviceId: rootverity
+      type: ext4
+      mountPoint:
+        path: /
+        options: defaults,ro
+    - deviceId: var-a
+      type: ext4
+      mountPoint:
+        idType: uuid
+        path: /var
+        options: defaults,x-initrd.mount
+    - deviceId: trident
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /var/lib/trident
+    - deviceId: home
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /home
+    - deviceId: srv
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /srv
+  root-verity-verity:
+    value:
+    - id: rootverity
+      name: root
+      dataDeviceId: root-a
+      hashDeviceId: root-hash-a
+      dataDeviceMountIdType: uuid
+      hashDeviceMountIdType: uuid
+  uki-packages:
+    axes:
+    - distro
+    values:
+      azl3:
+        install:
+        - device-mapper
+        - dnf
+        - efibootmgr
+        - iproute
+        - iptables
+        - jq
+        - kexec-tools
+        - lvm2
+        - openssh-server
+        - systemd-boot
+        - systemd-udev
+        - trident-service
+        - veritysetup
+        - vim
+        - netplan
+        remove:
+        - grub2-efi-binary
+      azl4:
+        install:
+        - device-mapper
+        - dnf5
+        - efibootmgr
+        - iproute
+        - iptables-nft
+        - jq
+        - kexec-tools
+        - lvm2
+        - openssh-server
+        - systemd-boot
+        - systemd-udev
+        - trident-service
+        - veritysetup
+        - vim
+        - netplan
+        - systemd-ukify
+        - binutils
+        - attr
+        - sudo
+        - openssh-clients
+        - hostname
+        - efivar
+        - selinux-policy
+        - policycoreutils
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-default-backend-networkd
+        - systemd-sysext
+        - systemd-confext
+        - systemd-dissect
+        remove: []
+  uki-files:
+    axes:
+    - distro
+    values:
+      azl3:
+      - source: ../common/files/99-dhcp-eth0.network
+        destination: /etc/systemd/network/99-dhcp-eth0.network
+      - source: ../common/files/sudoers-wheel
+        destination: /etc/sudoers.d/wheel
+      azl4:
+      - source: ../common/files/99-dhcp-eth0.network
+        destination: /etc/systemd/network/99-dhcp-eth0.network
+      - source: ../common/files/sudoers-wheel
+        destination: /etc/sudoers.d/wheel
+      - source: ../common/files/hostname-shim.sh
+        destination: /usr/local/bin/hostname
+        permissions: '755'
+      - source: ../common/files/regen-sshd-keys.service
+        destination: /etc/systemd/system/regen-sshd-keys.service
+  uki-services:
+    axes:
+    - distro
+    values:
+      azl3:
+        enable:
+        - kdump
+        - trident
+        - tridentd.socket
+      azl4:
+        enable:
+        - kdump
+        - trident
+        - tridentd.socket
+        - sshd
+        - regen-sshd-keys.service
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-configure.service
+  # Seed the native4 UKI chain before offline init snapshots EFI/AZLA.
+  uki-customization:
+    axes:
+    - distro
+    values:
+      azl3:
+      - content:
+          $include: ../common/scripts.yaml#/audit-directory
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts.yaml#/offline-initialize
+        interpreter: /bin/bash
+      - arguments:
+        - uki
+        content:
+          $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts.yaml#/network-duid-link-layer
+        interpreter: /bin/bash
+      azl4:
+      - content:
+          $include: ../common/scripts.yaml#/audit-directory
+        interpreter: /bin/bash
+      - interpreter: /bin/bash
+        content:
+          $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
+      - content:
+          $include: ../common/scripts.yaml#/offline-initialize
+        interpreter: /bin/bash
+      - arguments:
+        - uki
+        content:
+          $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
+        interpreter: /bin/bash
+      - interpreter: /bin/bash
+        content:
+          $include: ../common/scripts.yaml#/azl4-move-host-keys
+      - interpreter: /bin/bash
+        content:
+          $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+  usr-verity-partitions:
+    value:
+    - id: esp
+      type: esp
+      label: esp
+      size: 512M
+    - id: boot-a
+      size: 256M
+    - id: boot-b
+      size: 256M
+    - id: root-a
+      size: 4G
+    - id: root-b
+      size: 4G
+    - id: usr-a
+      size: 1G
+    - id: usr-b
+      size: 1G
+    - id: usr-hash-a
+      size: 128M
+    - id: usr-hash-b
+      size: 128M
+    - id: trident
+      label: trident
+      size: 512M
+    - id: home
+      label: home
+      size: 1G
+    - id: srv
+      label: srv
+      size: 128M
+  usr-verity-filesystems:
+    value:
+    - deviceId: boot-a
+      type: ext4
+      mountPoint:
+        idType: uuid
+        path: /boot
+    - deviceId: usrverity
+      type: ext4
+      mountPoint:
+        path: /usr
+        options: defaults,ro
+    - deviceId: root-a
+      type: ext4
+      mountPoint:
+        idType: uuid
+        path: /
+    - deviceId: trident
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /var/lib/trident
+    - deviceId: home
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /home
+    - deviceId: srv
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /srv
+  usr-verity-verity:
+    value:
+    - id: usrverity
+      name: usr
+      dataDeviceId: usr-a
+      hashDeviceId: usr-hash-a
+      dataDeviceMountIdType: uuid
+      hashDeviceMountIdType: uuid
 config:
   storage:
     disks:
@@ -830,11 +1294,7 @@ config:
         $select: layout#/partitions
     bootType: efi
     filesystems:
-    - deviceId: esp
-      type: fat32
-      mountPoint:
-        path: /boot/efi
-        options: umask=0077
+    - $select: esp-filesystem
     - $select: layout#/filesystems
     verity:
       $select: verity
@@ -852,6 +1312,7 @@ config:
       - loglevel=6
       - log_buf_len=1M
       - systemd.journald.forward_to_console=1
+      - $select: kernel-suffix
     packages:
       $select: packages
     services:
@@ -864,6 +1325,10 @@ config:
       - files/id_rsa.pub
       secondaryGroups:
       - wheel
+    uki:
+      $select: uki
+    overlays:
+      $select: overlays
   scripts:
     postCustomization:
       $select: customization
