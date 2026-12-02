@@ -2,6 +2,10 @@
 # (no package installs, so the build stays fast and offline-friendly).
 params:
   hostname: appliance-net
+outputs:
+  - format: cosi
+  - format: vhd
+    skip: true
 config:
   os:
     kernelCommandLine:
