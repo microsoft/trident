@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::{ensure, Context, Error};
+use anyhow::{Context, Error};
 use uuid::Uuid;
 
 use crate::dependencies::Dependency;
@@ -29,15 +29,6 @@ pub fn probe_uuid_encoded(device: &Path) -> Result<Option<String>, Error> {
         .arg(device)
         .output_and_check()
         .with_context(|| format!("Failed to probe '{}'", device.display()))?;
-
-    ensure!(
-        output.lines().any(|line| {
-            line.strip_prefix("ID_FS_TYPE=")
-                .is_some_and(|value| !value.is_empty())
-        }),
-        "No recognized superblock on '{}'",
-        device.display()
-    );
 
     Ok(output
         .lines()

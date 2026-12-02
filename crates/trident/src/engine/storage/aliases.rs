@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{ensure, Context, Error};
-use log::info;
+use log::{debug, info};
 
 use osutils::blkid;
 use trident_api::{status::ServicingType, BlockDeviceId};
@@ -54,10 +54,16 @@ pub(crate) fn reconcile_uuid_aliases(ctx: &EngineContext) -> Result<(), Error> {
             Entry::Vacant(entry) => entry.insert(blkid::probe_uuid_encoded(device)?),
         };
 
-        if uuid
-            .as_deref()
-            .is_some_and(|value| alias.file_name() == Some(OsStr::new(value)))
-        {
+        let Some(uuid) = uuid.as_deref() else {
+            debug!(
+                "Skipping UUID alias '{}': no filesystem UUID was returned for '{}'",
+                alias.display(),
+                device.display()
+            );
+            continue;
+        };
+
+        if alias.file_name() == Some(OsStr::new(uuid)) {
             continue;
         }
 
