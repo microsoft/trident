@@ -27,6 +27,9 @@ parameters:
 - name: forceFunctionalTestImageRebuild
   type: boolean
   default: false
+- name: includeArm64ImageGroups
+  type: boolean
+  default: false
 - name: includeAmd64ImageGroups
   type: boolean
   default: true
@@ -46,116 +49,151 @@ stages:
         dependsOn: []
         jobs:
         - template: stages/testing_servicing/generate-ssh-keys.yml
-  - ${{ if parameters.includeAmd64ImageGroups }}:
+  - ${{ if or(parameters.includeAmd64ImageGroups, parameters.includeArm64ImageGroups) }}:
     - stage: BuildE2EImages
       displayName: Build E2E images
       dependsOn:
-      - BuildingTools
-      - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
-        - GetTridentBinaries_rpms_amd64
-      - ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}:
-        - BuildInstallerTools
+      - ${{ if parameters.includeAmd64ImageGroups }}:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}:
+          - BuildInstallerTools
+      - ${{ if parameters.includeArm64ImageGroups }}:
+        - BuildingTools_arm64
+        - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+          - GetTridentBinaries_rpms_arm64
       - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
         - ${{ parameters.baseImageArtifactStage }}
       jobs:
-      - template: stages/trident_images/tailor-mos-jobs.yml
-        parameters:
-          testDistros: ${{ parameters.testDistros }}
-          artifactPrefix: ''
-          micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
-          jobPrefix: Maintenance
-      - template: stages/trident_images/tailor-installer-jobs.yml
-        parameters:
-          testDistros: ${{ parameters.testDistros }}
-          artifactPrefix: ''
-          micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
-      - template: stages/trident_images/tailor-installer-jobs.yml
-        parameters:
-          testDistros: ${{ parameters.testDistros }}
-          artifactPrefix: ''
-          scenario: split
-          images:
-          - name: trident-split-installer
-            runtime: host
-            distro: azl3
-          - name: trident-split-installer-azl4
-            runtime: host
-            distro: azl4
-          micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
-      - template: stages/build_docker_image/trident-container-jobs.yml
-        parameters:
-          jobName: ContainerRuntime
-      - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-        - template: stages/trident_images/tailor-host-jobs.yml
+      - ${{ if parameters.includeAmd64ImageGroups }}:
+        - template: stages/trident_images/tailor-mos-jobs.yml
           parameters:
-            imageName: trident-testimage
-            distro: azl3
+            testDistros: ${{ parameters.testDistros }}
+            artifactPrefix: ''
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
-            jobName: Image_trident_testimage
-      - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
-        - template: stages/trident_images/tailor-host-jobs.yml
+            jobPrefix: Maintenance
+        - template: stages/trident_images/tailor-installer-jobs.yml
           parameters:
+            testDistros: ${{ parameters.testDistros }}
+            artifactPrefix: ''
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
-            jobName: Image_trident_azl4_testimage
-      - template: stages/trident_images/tailor-verity-jobs.yml
-        parameters:
-          testDistros: ${{ parameters.testDistros }}
-          artifactPrefix: ''
-          micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
-      - template: stages/trident_images/tailor-verity-jobs.yml
-        parameters:
-          testDistros: ${{ parameters.testDistros }}
-          tailorImage: trident-usrverity-testimage
-          publishSigningCertificate: true
-          artifactPrefix: ''
-          images:
-          - name: trident-usrverity-testimage
-            runtime: host
-            distro: azl3
-          - name: trident-container-usrverity-testimage
-            runtime: container
-            distro: azl3
-          - name: trident-usrverity-testimage-azl4
-            runtime: host
-            distro: azl4
-          - name: trident-container-usrverity-testimage-azl4
-            runtime: container
-            distro: azl4
-          micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
-      - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-        - template: stages/trident_images/tailor-host-jobs.yml
+        - template: stages/trident_images/tailor-installer-jobs.yml
           parameters:
-            imageName: trident-container-testimage
-            distro: azl3
-            runtimeEnv: container
+            testDistros: ${{ parameters.testDistros }}
+            artifactPrefix: ''
+            scenario: split
+            images:
+            - name: trident-split-installer
+              runtime: host
+              distro: azl3
+            - name: trident-split-installer-azl4
+              runtime: host
+              distro: azl4
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
-            jobName: Image_trident_container_testimage
-      - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
-        - template: stages/trident_images/tailor-host-jobs.yml
+        - template: stages/build_docker_image/trident-container-jobs.yml
           parameters:
-            imageName: trident-container-testimage-azl4
-            distro: azl4
-            runtimeEnv: container
-            micBuildType: ${{ parameters.micBuildType }}
-            micVersion: ${{ parameters.micVersion }}
-            jobName: Image_trident_container_testimage_azl4
-      - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation') }}:
+            jobName: ContainerRuntime
         - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-          - template: stages/azl_installer/build-installer-jobs.yml
+          - template: stages/trident_images/tailor-host-jobs.yml
+            parameters:
+              imageName: trident-testimage
+              distro: azl3
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+              jobName: Image_trident_testimage
+        - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+          - template: stages/trident_images/tailor-host-jobs.yml
             parameters:
               micBuildType: ${{ parameters.micBuildType }}
               micVersion: ${{ parameters.micVersion }}
-              jobName: AzureLinuxInstaller
-              dependsOn:
-              - Image_trident_testimage
+              jobName: Image_trident_azl4_testimage
+        - template: stages/trident_images/tailor-verity-jobs.yml
+          parameters:
+            testDistros: ${{ parameters.testDistros }}
+            artifactPrefix: ''
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+        - template: stages/trident_images/tailor-verity-jobs.yml
+          parameters:
+            testDistros: ${{ parameters.testDistros }}
+            tailorImage: trident-usrverity-testimage
+            publishSigningCertificate: true
+            artifactPrefix: ''
+            images:
+            - name: trident-usrverity-testimage
+              runtime: host
+              distro: azl3
+            - name: trident-container-usrverity-testimage
+              runtime: container
+              distro: azl3
+            - name: trident-usrverity-testimage-azl4
+              runtime: host
+              distro: azl4
+            - name: trident-container-usrverity-testimage-azl4
+              runtime: container
+              distro: azl4
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+        - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+          - template: stages/trident_images/tailor-host-jobs.yml
+            parameters:
+              imageName: trident-container-testimage
+              distro: azl3
+              runtimeEnv: container
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+              jobName: Image_trident_container_testimage
+        - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+          - template: stages/trident_images/tailor-host-jobs.yml
+            parameters:
+              imageName: trident-container-testimage-azl4
+              distro: azl4
+              runtimeEnv: container
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+              jobName: Image_trident_container_testimage_azl4
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation') }}:
+          - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+            - template: stages/azl_installer/build-installer-jobs.yml
+              parameters:
+                micBuildType: ${{ parameters.micBuildType }}
+                micVersion: ${{ parameters.micVersion }}
+                jobName: AzureLinuxInstaller
+                dependsOn:
+                - Image_trident_testimage
+      - ${{ if parameters.includeArm64ImageGroups }}:
+        - ${{ each distro in parameters.testDistros }}:
+          - template: stages/trident_images/tailor-host-jobs.yml
+            parameters:
+              architecture: arm64
+              distro: ${{ distro }}
+              ${{ if eq(distro, 'azl3') }}:
+                imageName: trident-testimage-arm64
+                jobName: Image_trident_testimage_arm64
+              ${{ else }}:
+                imageName: trident-testimage-arm64-azl4
+                jobName: Image_trident_testimage_arm64_azl4
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+        - template: stages/trident_images/tailor-installer-jobs.yml
+          parameters:
+            architecture: arm64
+            testDistros: ${{ parameters.testDistros }}
+            artifactPrefix: ''
+            images:
+            - name: trident-installer-arm64
+              runtime: host
+              distro: azl3
+            - name: trident-installer-arm64-azl4
+              runtime: host
+              distro: azl4
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+  - ${{ if parameters.includeAmd64ImageGroups }}:
     - stage: BuildServicingImages
       displayName: Build servicing and rollback images
       dependsOn:

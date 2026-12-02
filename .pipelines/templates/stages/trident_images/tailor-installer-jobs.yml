@@ -1,5 +1,9 @@
 # Jobs shared by standalone and purpose-grouped stages.
 parameters:
+- name: architecture
+  type: string
+  default: amd64
+  values: [amd64, arm64]
 - name: testDistros
   type: object
   default: [azl3, azl4]
@@ -48,8 +52,12 @@ jobs:
         timeoutInMinutes: 30
         pool:
           type: linux
-          name: trident-ubuntu-1es-pool-eastus2
-          hostArchitecture: amd64
+          ${{ if eq(parameters.architecture, 'amd64') }}:
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          ${{ else }}:
+            name: azl3-hci-ARM64-1es-pool-westcentralus
+            hostArchitecture: arm64
         variables:
           ob_outputDirectory: /tmp/tailor-installer-output
           ob_artifactBaseName: ${{ format('{0}{1}', parameters.artifactPrefix, image.name) }}
@@ -60,15 +68,19 @@ jobs:
           - template: ../common_tasks/find-base-image-version.yml
             parameters:
               tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
-              architecture: amd64
+              architecture: ${{ parameters.architecture }}
         - template: tailor-image-template.yml
           parameters:
             tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
             outputDirectory: $(ob_outputDirectory)
             imageName: ${{ image.name }}
             tailorImage: trident-installer
+            architecture: ${{ parameters.architecture }}
             stageTridentRpms: ${{ eq(image.runtime, 'host') }}
-            baseImageType: baremetal
+            ${{ if eq(parameters.architecture, 'arm64') }}:
+              baseImageType: core_arm64
+            ${{ else }}:
+              baseImageType: baremetal
             runtimeEnv: ${{ image.runtime }}
             distro: ${{ image.distro }}
             scenario: ${{ parameters.scenario }}

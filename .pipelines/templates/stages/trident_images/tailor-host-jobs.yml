@@ -1,5 +1,9 @@
 # Jobs shared by standalone and purpose-grouped stages.
 parameters:
+- name: architecture
+  type: string
+  default: amd64
+  values: [amd64, arm64]
 - name: micBuildType
   type: string
   default: release
@@ -31,8 +35,12 @@ jobs:
     timeoutInMinutes: 30
     pool:
       type: linux
-      name: trident-ubuntu-1es-pool-eastus2
-      hostArchitecture: amd64
+      ${{ if eq(parameters.architecture, 'amd64') }}:
+        name: trident-ubuntu-1es-pool-eastus2
+        hostArchitecture: amd64
+      ${{ else }}:
+        name: azl3-hci-ARM64-1es-pool-westcentralus
+        hostArchitecture: arm64
     variables:
       ob_outputDirectory: /tmp/tailor-host-output
       ob_artifactBaseName: ${{ parameters.imageName }}
@@ -43,14 +51,19 @@ jobs:
         - template: ../common_tasks/find-base-image-version.yml
           parameters:
             tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+            architecture: ${{ parameters.architecture }}
       - template: tailor-image-template.yml
         parameters:
           tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
           outputDirectory: $(ob_outputDirectory)
           imageName: ${{ parameters.imageName }}
           tailorImage: trident-testimage
+          architecture: ${{ parameters.architecture }}
           ${{ if eq(parameters.distro, 'azl3') }}:
-            baseImageType: baremetal
+            ${{ if eq(parameters.architecture, 'arm64') }}:
+              baseImageType: core_arm64
+            ${{ else }}:
+              baseImageType: baremetal
             baseimgBuildType: $(BASEIMG_BUILD_TYPE)
             baseimgVersion: $(BASEIMG_VERSION)
           runtimeEnv: ${{ parameters.runtimeEnv }}

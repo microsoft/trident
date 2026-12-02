@@ -81,6 +81,7 @@ stages:
     testSecureBoot: ${{ parameters.testSecureBoot }}
     tridentBuildOptions: ${{ parameters.tridentBuildOptions }}
     includeAzure: ${{ parameters.includeAzure }}
+    includeArm64ImageGroups: ${{ in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}
     streamingArchitectures:
     - amd64
     - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:

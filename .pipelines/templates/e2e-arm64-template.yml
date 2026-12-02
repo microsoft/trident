@@ -75,6 +75,7 @@ stages:
       micVersion: ${{ parameters.micVersion }}
       baseImageArtifactStage: ${{ parameters.baseImageArtifactStage }}
       includeAmd64ImageGroups: false
+      includeArm64ImageGroups: true
       streamingArchitectures:
       - arm64
 - template: stages/trident_rpms/trident-stage.yml
