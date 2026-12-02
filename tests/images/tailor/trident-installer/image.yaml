@@ -2,6 +2,7 @@ name: trident-installer
 matrix:
   arch:
   - amd64
+  - arm64
   scenario:
   - base
   - split
@@ -19,9 +20,13 @@ selectors:
   exclude:
   - scenario: split
     runtime: container
+  - arch: arm64
+    scenario: split
+  - arch: arm64
+    runtime: container
 imports:
   platform: ../common/platform-values.yaml
-base: {$select: 'platform::live-base'}
+base: {$select: 'platform::native-base'}
 rpmSources: {$select: role#/rpm-sources}
 config:
   storage:
@@ -73,7 +78,7 @@ config:
       extraCommandLine:
       - {$select: role#/iso-prefix}
       - console=tty0
-      - console=ttyS0
+      - {$select: 'platform::native-serial-console'}
       - rd.luks=0
   previewFeatures: {$select: preview-features}
 variants:
