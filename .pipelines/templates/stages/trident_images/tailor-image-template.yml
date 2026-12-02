@@ -25,6 +25,9 @@ parameters:
   type: string
   default: amd64
   values: [amd64, arm64]
+- name: variant
+  type: string
+  default: ''
 - name: runtimeEnv
   type: string
   default: ''
@@ -249,6 +252,9 @@ steps:
     cp -- "$manifest" "$OUTPUT_DIRECTORY/logs/tailor.yaml"
 
     selection="arch=${ARCHITECTURE}"
+    if [[ -n "$VARIANT" ]]; then
+      selection+=",variant=${VARIANT}"
+    fi
     if [[ -n "${SCENARIO:-}" ]]; then
       selection+=",scenario=${SCENARIO}"
     fi
@@ -289,6 +295,7 @@ steps:
     TAILOR_IMAGE: ${{ parameters.tailorImage }}
     STAGE_RCP_AGENT: ${{ parameters.stageRcpAgent }}
     RUNTIME_ENV: ${{ parameters.runtimeEnv }}
+    VARIANT: ${{ parameters.variant }}
     DISTRO: ${{ parameters.distro }}
     ARCHITECTURE: ${{ parameters.architecture }}
     SCENARIO: ${{ parameters.scenario }}

@@ -61,6 +61,7 @@ jobs:
                   outputDirectory: $(ob_outputDirectory)
                   imageName: $(imageName)
                   tailorImage: vm
+                  variant: grub
                   stageTridentRpms: true
                   stageSshKeys: true
                   distro: ${{ distro }}
