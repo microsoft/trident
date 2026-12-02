@@ -5,34 +5,9 @@ ConditionPathExists=/dev/ttyS0
 
 [Service]
 Type=simple
-ExecStart=-/bin/sh -c '\
-    run() { \
-        "$$@"; \
-        status=$$?; \
-        echo "BCF: COMMAND EXIT $$status: $$*"; \
-    }; \
-    for delay in 0 30 30; do \
-        sleep "$$delay"; \
-        { \
-            echo "BCF: NETWORK DIAGNOSTICS BEGIN"; \
-            run date -Is; \
-            echo "BCF: UPTIME"; \
-            run cat /proc/uptime; \
-            echo "BCF: LINKS"; \
-            run ip -details link show; \
-            echo "BCF: ADDRESSES"; \
-            run ip -brief address show; \
-            echo "BCF: ROUTES"; \
-            run ip -4 route show table all; \
-            run ip -6 route show table all; \
-            echo "BCF: ROUTING RULES"; \
-            run ip -4 rule show; \
-            run ip -6 rule show; \
-            echo "BCF: DNS CONFIGURATION"; \
-            run cat /etc/resolv.conf; \
-            echo "BCF: NETWORK DIAGNOSTICS END"; \
-        } >/dev/ttyS0 2>&1; \
-    done'
+RuntimeMaxSec=5min
+Environment=SYSTEMD_PAGER=cat SYSTEMD_COLORS=0
+ExecStart=-/usr/local/bin/network-to-serial.sh
 
 [Install]
 # cloud-final may order after multi-user, so do not enable under that target.

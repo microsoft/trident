@@ -117,6 +117,11 @@ os:
       - vim
 
   additionalFiles:
+    - source: files/network-to-serial.service
+      destination: /usr/lib/systemd/system/network-to-serial.service
+    - source: files/network-to-serial.sh
+      destination: /usr/local/bin/network-to-serial.sh
+      permissions: "755"
     # Early boot one shot service to activate secondary rw /etc overlay
     - source: etc-mount.service
       destination: /etc/systemd/system/etc-mount.service
@@ -139,6 +144,7 @@ os:
       - sshd
       - trident
       - tridentd.socket
+      - network-to-serial
 
 scripts:
   postCustomization:

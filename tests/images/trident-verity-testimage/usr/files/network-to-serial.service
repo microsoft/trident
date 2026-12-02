@@ -1,0 +1,14 @@
+[Unit]
+Description=Dump post-cloud-init network state to serial
+After=network.target cloud-final.service
+ConditionPathExists=/dev/ttyS0
+
+[Service]
+Type=simple
+RuntimeMaxSec=5min
+Environment=SYSTEMD_PAGER=cat SYSTEMD_COLORS=0
+ExecStart=-/usr/local/bin/network-to-serial.sh
+
+[Install]
+# cloud-final may order after multi-user, so do not enable under that target.
+WantedBy=cloud-final.service

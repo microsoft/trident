@@ -108,10 +108,16 @@ os:
       - sshd
       - trident
       - tridentd.socket
+      - network-to-serial
   uki:
     mode: create
 
   additionalFiles:
+    - source: files/network-to-serial.service
+      destination: /usr/lib/systemd/system/network-to-serial.service
+    - source: files/network-to-serial.sh
+      destination: /usr/local/bin/network-to-serial.sh
+      permissions: "755"
     - source: files/sudoers-wheel
       destination: /etc/sudoers.d/wheel
     # Add mdraid dracut module, this will enable installation on raid devices
