@@ -177,6 +177,8 @@ steps:
       cp -- artifacts/tailor-inputs/tools/rcp-agent "$SOURCE_DIRECTORY/bin/rcp-agent"
       chmod 755 "$SOURCE_DIRECTORY/bin/rcp-agent"
       cp -- "$SOURCE_DIRECTORY/bin/rcp-agent" tests/images/tailor/trident-mos/files/rcp-agent
+      cp -- "$SOURCE_DIRECTORY/bin/rcp-agent" tests/images/tailor/common/files/rcp-agent
+      cp -- tools/cmd/rcp-agent/rcp-agent.service tests/images/tailor/common/files/rcp-agent.service
       assets="$SOURCE_DIRECTORY/tests/images/tailor/common/files/mos"
       mkdir -p "$assets/systemd" "$assets/selinux-policy" "$assets/static-pcrlock-files"
       cp -- \
