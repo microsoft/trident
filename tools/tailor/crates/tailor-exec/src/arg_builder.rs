@@ -124,7 +124,10 @@ pub fn build_ic_args(cell: &Cell, context: &ExecutionContext) -> Result<Vec<Stri
         }
     }
 
-    if let Some(cache_dir) = &context.runtime.image_cache_dir {
+    if let (Operation::Customize, Some(cache_dir)) = (
+        cell.target.definition.operation.unwrap_or_default(),
+        &context.runtime.image_cache_dir,
+    ) {
         args.extend(flag_value(
             FLAG_IMAGE_CACHE_DIR,
             path_translate::to_container_path(cache_dir, &context.runtime.host_root),
@@ -821,12 +824,14 @@ mod tests {
                 arch: None,
             },
         );
-        let context = sample_context();
+        let mut context = sample_context();
+        context.runtime.image_cache_dir = Some("/cache/images".into());
 
         let args = build_ic_args(&cell, &context).unwrap();
 
         assert!(!args.iter().any(|arg| arg == FLAG_CONFIG_FILE));
         assert!(!args.iter().any(|arg| arg == FLAG_RPM_SOURCE));
+        assert!(!args.iter().any(|arg| arg == FLAG_IMAGE_CACHE_DIR));
         assert_eq!(args[0], SUBCOMMAND_CONVERT);
         assert!(
             args.windows(2)
