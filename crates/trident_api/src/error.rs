@@ -470,6 +470,9 @@ pub enum ServicingError {
     #[error("Failed to create filesystems")]
     CreateFilesystems,
 
+    #[error("Failed to reconcile filesystem UUID aliases")]
+    ReconcileUuidAliases,
+
     #[error("Failed to create machine ID for verity")]
     CreateMachineId,
 

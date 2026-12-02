@@ -132,6 +132,7 @@ pub enum Dependency {
     Swapoff,
     Swapon,
     Systemctl,
+    Timeout,
     Useradd,
     Usermod,
     #[strum(serialize = "systemd-confext")]

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::{Context, Error};
+use anyhow::{ensure, Context, Error};
 use uuid::Uuid;
 
 use crate::dependencies::Dependency;
@@ -20,6 +20,30 @@ fn run(device_path: impl AsRef<Path>, tag: &str) -> Result<String, Error> {
     // leading and trailing spaces, which are legal in a filesystem label and
     // must survive if the label is to be reproduced faithfully.
     Ok(output.trim_end_matches(['\n', '\r']).to_owned())
+}
+
+pub fn probe_uuid_encoded(device: &Path) -> Result<Option<String>, Error> {
+    let output = Dependency::Timeout
+        .cmd()
+        .args(["--signal=KILL", "2s", "blkid", "-p", "-o", "udev", "--"])
+        .arg(device)
+        .output_and_check()
+        .with_context(|| format!("Failed to probe '{}'", device.display()))?;
+
+    ensure!(
+        output.lines().any(|line| {
+            line.strip_prefix("ID_FS_TYPE=")
+                .is_some_and(|value| !value.is_empty())
+        }),
+        "No recognized superblock on '{}'",
+        device.display()
+    );
+
+    Ok(output
+        .lines()
+        .find_map(|line| line.strip_prefix("ID_FS_UUID_ENC="))
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned))
 }
 
 fn get_filesystem_uuid_raw(device_path: impl AsRef<Path>) -> Result<String, Error> {
