@@ -14,6 +14,27 @@ variants:
       azl3:
         path: ../../../../artifacts/baremetal.vhdx
       azl4: {$select: azl4-base}
+  native-serial-console:
+    axes: [arch, distro]
+    values:
+      amd64:
+        azl3: console=ttyS0
+        azl4: console=ttyS0
+      arm64:
+        azl3: console=ttyS0
+        azl4: console=ttyAMA0
+  native-base:
+    axes: [arch]
+    values:
+      amd64: {$select: live-base}
+      arm64: {$select: arm64-live-base}
+  arm64-live-base:
+    axes: [distro]
+    values:
+      azl3:
+        path: ../../../../artifacts/core_arm64.vhdx
+      azl4:
+        path: ../../../../artifacts/azl4_minimal_os_arm64.vhdx
   packages:
     axes:
     - distro
