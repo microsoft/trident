@@ -1,5 +1,8 @@
 # Compose purpose groups once, then retain architecture-specific build/tool/test gates.
 parameters:
+- name: testDistros
+  type: object
+  default: [azl3, azl4]
 - name: acrServiceConnectionName
   type: string
   default: trident-dev-acr-write-umi-ECF
@@ -69,6 +72,7 @@ parameters:
 stages:
 - template: purpose-image-stages.yml
   parameters:
+    testDistros: ${{ parameters.testDistros }}
     forceFunctionalTestImageRebuild: ${{ parameters.forceFunctionalTestImageRebuild }}
     micBuildType: ${{ parameters.micBuildType }}
     micVersion: ${{ parameters.micVersion }}
@@ -83,6 +87,7 @@ stages:
       - arm64
 - template: e2e-template.yml
   parameters:
+    testDistros: ${{ parameters.testDistros }}
     acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
     micBuildType: ${{ parameters.micBuildType }}
     forceFunctionalTestImageRebuild: ${{ parameters.forceFunctionalTestImageRebuild }}
@@ -99,6 +104,7 @@ stages:
     composeImageGroups: false
 - template: e2e-arm64-template.yml
   parameters:
+    testDistros: ${{ parameters.testDistros }}
     micBuildType: ${{ parameters.micBuildType }}
     micVersion: ${{ parameters.micVersion }}
     stageType: ${{ parameters.stageType }}

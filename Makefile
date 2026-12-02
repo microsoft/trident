@@ -474,6 +474,7 @@ build-functional-test: .cargo/config
 	cargo build --tests --features functional-test --all
 
 FUNCTIONAL_TEST_DIR := /tmp/trident-test
+FUNCTIONAL_TEST_IMAGE := artifacts/trident-functest$(if $(filter azl4,$(DISTRO)),-azl4).qcow2
 FUNCTIONAL_TEST_JUNIT_XML := target/trident_functional_tests.xml
 TRIDENT_COVERAGE_TARGET := target/coverage
 BUILD_OUTPUT := $(shell mktemp)
@@ -499,13 +500,13 @@ build-functional-test-cc: .cargo/config
 		cargo build --target-dir $(TRIDENT_COVERAGE_TARGET) --lib --tests --features functional-test --all
 
 .PHONY: functional-test
-functional-test: artifacts/trident-functest.qcow2
+functional-test: $(FUNCTIONAL_TEST_IMAGE)
 	$(MAKE) functional-test-core
 
 # A target for pipelines that skips all setup and building steps that are not
 # required in the pipeline environment.
 .PHONY: functional-test-core
-functional-test-core: build-functional-test-cc generate-functional-test-manifest artifacts/trident-functest.qcow2 bin/virtdeploy
+functional-test-core: build-functional-test-cc generate-functional-test-manifest $(FUNCTIONAL_TEST_IMAGE) bin/virtdeploy
 	python3 -u -m \
 		pytest --color=yes \
 		--log-level=INFO \
@@ -519,6 +520,7 @@ functional-test-core: build-functional-test-cc generate-functional-test-manifest
 		${FUNCTIONAL_TEST_EXTRA_PARAMS} \
 		--keep-environment \
 		--test-dir $(FUNCTIONAL_TEST_DIR) \
+		--distro $(DISTRO) \
 		--build-output $(BUILD_OUTPUT)
 
 .PHONY: patch-functional-test
@@ -534,6 +536,7 @@ patch-functional-test: build-functional-test-cc generate-functional-test-manifes
 		${FUNCTIONAL_TEST_EXTRA_PARAMS} \
 		--keep-environment \
 		--test-dir $(FUNCTIONAL_TEST_DIR) \
+		--distro $(DISTRO) \
 		--build-output $(BUILD_OUTPUT) \
 		--reuse-environment
 

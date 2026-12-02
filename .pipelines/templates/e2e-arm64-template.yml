@@ -12,6 +12,9 @@
 # ensure that e2e-template waits for the base image artifact to be created.
 #
 parameters:
+  - name: testDistros
+    type: object
+    default: [azl3, azl4]
   - name: composeImageGroups
     type: boolean
     default: true
@@ -61,11 +64,12 @@ parameters:
     default: release
 
 stages:
-- ${{ if and(parameters.composeImageGroups, in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation')) }}:
+- ${{ if and(gt(length(parameters.testDistros), 0), parameters.composeImageGroups, in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation')) }}:
   - template: stages/building_tools/building-tools.yml
   - template: purpose-image-stages.yml
     parameters:
       stageType: ${{ parameters.stageType }}
+      testDistros: ${{ parameters.testDistros }}
       tridentBuildOptions: ${{ parameters.tridentBuildOptions }}
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
@@ -81,7 +85,7 @@ stages:
     tridentBuildOptions: ${{ parameters.tridentBuildOptions }}
     dependsOnStage: ${{ parameters.baseImageArtifactStage }}
     targetArchitecture: arm64
-- ? ${{ if or(eq(parameters.stageType, 'pr-e2e'), eq(parameters.stageType, 'ci'), eq(parameters.stageType, 'pre'), eq(parameters.stageType, 'full-validation')) }}
+- ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), or(eq(parameters.stageType, 'pr-e2e'), eq(parameters.stageType, 'ci'), eq(parameters.stageType, 'pre'), eq(parameters.stageType, 'full-validation'))) }}
   : - template: stages/building_tools/building-tools.yml
       parameters:
         architecture: arm64

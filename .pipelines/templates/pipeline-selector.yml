@@ -6,6 +6,9 @@
 # should route through here.
 
 parameters:
+  - name: testDistros
+    type: object
+    default: [azl3, azl4]
   - name: targetStage
     type: string
     values:
@@ -67,6 +70,7 @@ stages:
   - template: e2e-all-architectures.yml
     parameters:
       stageType: ${{ parameters.targetStage }}
+      testDistros: ${{ parameters.testDistros }}
       blockPublishing: ${{ parameters.blockPublishing }}
       numberOfUpdateIterations: ${{ parameters.numberOfUpdateIterations }}
       aclAgentTestParallelJobs: ${{ parameters.aclAgentTestParallelJobs }}
