@@ -22,6 +22,13 @@ for delay in 0 30 30; do
             run ip -Version;
             run rpm -qf "$ip_path";
             run rpm -V iproute;
+            echo "BCF: ICE FIRMWARE";
+            run rpm -q linux-firmware-intel;
+            run ls -lZ /lib/firmware/intel/ice/ddp /usr/lib/firmware/intel/ice/ddp;
+            run readlink -e /lib/firmware/intel/ice/ddp/ice.pkg;
+            run sha256sum /lib/firmware/intel/ice/ddp/ice.pkg;
+            run cat /sys/module/firmware_class/parameters/path;
+            run find / -path /proc -prune -o -path /sys -prune -o -path /dev -prune -o -path /run -prune -o -name "ice*.pkg" -ls;
             echo "BCF: SECURITY AND NAMESPACE";
             run getenforce;
             run id -Z;
