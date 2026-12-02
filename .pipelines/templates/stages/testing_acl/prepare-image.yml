@@ -54,6 +54,12 @@ jobs:
               tags: nightly
               artifactName: drop_build_efitreeloader_rpm
               targetPath: $(ACL_INPUT_DIR)/efitreeloader
+      - task: DownloadPipelineArtifact@2
+        displayName: Download native Tailor
+        inputs:
+          buildType: current
+          artifactName: tailor
+          targetPath: $(TRIDENT_SOURCE_DIR)/artifacts/tailor-tool
       - task: Bash@3
         displayName: Build ACL Image Customizer and stage native inputs
         inputs:
@@ -90,24 +96,33 @@ jobs:
             find bin/RPMS artifacts/rpm-overrides -maxdepth 1 -type f -name '*.rpm' \
               -exec rpm -qp --queryformat '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' '{}' +
       - task: Bash@3
-        displayName: Build native images through testimages.py and publish servicing artifacts
+        displayName: Build native images through Tailor and publish servicing artifacts
         inputs:
           targetType: inline
           workingDirectory: $(TRIDENT_SOURCE_DIR)
           script: |
             set -euo pipefail
-            image=acl
-            if [[ '${{ parameters.variant }}' == mshv ]]; then image=acl-mshv; fi
-            for phase in base update; do
-              target=$image
-              if [[ $phase == update ]]; then target=$image-update; fi
-              cp '$(ACL_INPUT_DIR)/ssh/id_rsa.pub' tests/images/acl/files/id_rsa.pub
-              python3 tests/images/testimages.py build "$target" --no-download \
-                --container '$(ACL_CUSTOMIZER)' --output-dir '$(ACL_BUILD_DIR)'/"$phase"
-            done
+            tailor="$PWD/artifacts/tailor-tool/tailor"
+            chmod 755 "$tailor"
+            manifest="$PWD/tests/images/tailor/tailor.yaml"
+            docker image inspect '$(ACL_CUSTOMIZER)' >/dev/null
+            cp '$(ACL_INPUT_DIR)/ssh/id_rsa.pub' tests/images/tailor/acl/files/id_rsa.pub
             mkdir -p '$(ob_outputDirectory)'
-            cp --reflink=auto '$(ACL_BUILD_DIR)'/base/"$image.qcow2" '$(ob_outputDirectory)/base.qcow2'
-            cp '$(ACL_BUILD_DIR)'/update/"$image-update.cosi" '$(ob_outputDirectory)/update.cosi'
+            for phase in base update; do
+              selection="arch=amd64,variant=${{ parameters.variant }},scenario=$phase,distro=azl3"
+              mapfile -t slugs < <("$tailor" --manifest "$manifest" slugs acl -s "$selection")
+              [[ "${#slugs[@]}" -eq 1 ]]
+              slug="${slugs[0]}"
+              [[ "$slug" =~ ^[A-Za-z0-9_-]+$ ]]
+              output='$(ACL_BUILD_DIR)'/"$phase"
+              "$tailor" --manifest "$manifest" --log-dir "$output/logs" \
+                build acl --cell "$slug" --output-dir "$output"
+              if [[ "$phase" == base ]]; then
+                cp --reflink=auto "$output/$slug.qcow2" '$(ob_outputDirectory)/base.qcow2'
+              else
+                cp "$output/$slug.cosi" '$(ob_outputDirectory)/update.cosi'
+              fi
+            done
             install -m 0600 '$(ACL_INPUT_DIR)/ssh/id_rsa' '$(ob_outputDirectory)/id_rsa'
       - template: ../testing_common/fix-output-directory-for-one-branch-step.yml
         parameters:
