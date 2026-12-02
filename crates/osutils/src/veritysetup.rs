@@ -877,7 +877,12 @@ mod functional_test {
             size: "".to_string(), // size is not deterministic
             mode: "readonly".to_string(),
             hash_device_path: verity_dev.hash_device_path.to_owned(),
-            hash_offset: "8 sectors".to_string(),
+            hash_offset: if crate::osrelease::is_azl4().unwrap() {
+                "8 [512-byte units] (4096 [bytes])"
+            } else {
+                "8 sectors"
+            }
+            .to_string(),
             root_hash: verity_dev.root_hash.clone(),
             flags: None,
         };

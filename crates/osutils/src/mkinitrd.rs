@@ -165,7 +165,7 @@ mod functional_test {
         let pattern = if osrelease::is_azl3().unwrap() {
             "/boot/initramfs-*.azl3.img"
         } else if osrelease::is_azl4().unwrap() {
-            "/boot/initramfs-*.azl4.img"
+            "/boot/initramfs-*.azl4*.img"
         } else {
             "/boot/initrd.img-*"
         };
