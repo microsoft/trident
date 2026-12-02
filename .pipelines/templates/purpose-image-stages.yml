@@ -42,7 +42,7 @@ parameters:
   default: true
 stages:
 - ${{ if gt(length(parameters.testDistros), 0) }}:
-  - ? ${{ if or(parameters.includeAmd64ImageGroups, and(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation', 'azl-validation'), gt(length(parameters.streamingArchitectures),
+  - ? ${{ if or(parameters.includeAmd64ImageGroups, parameters.includeArm64ImageGroups, and(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation', 'azl-validation'), gt(length(parameters.streamingArchitectures),
       0))) }}
     : - stage: PrepareSSHKeys
         displayName: Prepare shared test SSH keys
@@ -193,57 +193,70 @@ stages:
               distro: azl4
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
-  - ${{ if parameters.includeAmd64ImageGroups }}:
+  - ${{ if or(parameters.includeAmd64ImageGroups, parameters.includeArm64ImageGroups) }}:
     - stage: BuildServicingImages
       displayName: Build servicing and rollback images
       dependsOn:
-      - BuildingTools
       - PrepareSSHKeys
-      - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
-        - GetTridentBinaries_rpms_amd64
+      - ${{ if parameters.includeAmd64ImageGroups }}:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+      - ${{ if parameters.includeArm64ImageGroups }}:
+        - BuildingTools_arm64
+        - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+          - GetTridentBinaries_rpms_arm64
       - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
         - ${{ parameters.baseImageArtifactStage }}
       jobs:
-      - template: stages/trident_images/tailor-vm-jobs.yml
-        parameters:
-          distros: ${{ parameters.testDistros }}
-          micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
-          jobPrefix: VM
-      - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-        - template: stages/testing_servicing/image-jobs.yml
+      - ${{ if parameters.includeAmd64ImageGroups }}:
+        - template: stages/trident_images/tailor-vm-jobs.yml
           parameters:
-            includeQemu: true
-            includeUKI: true
-            includeAzure: ${{ parameters.includeAzure }}
+            distros: ${{ parameters.testDistros }}
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
-      - ${{ if or(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'), parameters.forceFunctionalTestImageRebuild) }}:
-        - template: stages/trident_images/tailor-functional-jobs.yml
+            jobPrefix: VM
+        - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+          - template: stages/testing_servicing/image-jobs.yml
+            parameters:
+              includeQemu: true
+              includeUKI: true
+              includeAzure: ${{ parameters.includeAzure }}
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+        - ${{ if or(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'), parameters.forceFunctionalTestImageRebuild) }}:
+          - template: stages/trident_images/tailor-functional-jobs.yml
+            parameters:
+              distros:
+              - ${{ each distro in parameters.testDistros }}:
+                - ${{ if or(eq(distro, 'azl4'), eq(parameters.stageType, 'ci'), parameters.forceFunctionalTestImageRebuild) }}:
+                  - ${{ distro }}
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+      - ${{ if parameters.includeArm64ImageGroups }}:
+        - template: stages/trident_images/tailor-arm-vm-jobs.yml
           parameters:
-            distros:
-            - ${{ each distro in parameters.testDistros }}:
-              - ${{ if or(eq(distro, 'azl4'), eq(parameters.stageType, 'ci'), parameters.forceFunctionalTestImageRebuild) }}:
-                - ${{ distro }}
+            distros: ${{ parameters.testDistros }}
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
-    - stage: BuildACLImages
-      displayName: Build ACL images
-      dependsOn:
-      - BuildingTools
-      - PrepareSSHKeys
-      - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
-        - GetTridentBinaries_rpms_amd64
-      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
-        - ${{ parameters.baseImageArtifactStage }}
-      jobs:
-      - ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation')) }}:
-        - template: stages/testing_acl/image-jobs.yml
-      - template: stages/testing_acl_agent/image-jobs.yml
-        parameters:
-          distros: ${{ parameters.testDistros }}
-          micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
+    - ${{ if parameters.includeAmd64ImageGroups }}:
+      - stage: BuildACLImages
+        displayName: Build ACL images
+        dependsOn:
+        - BuildingTools
+        - PrepareSSHKeys
+        - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation')) }}:
+          - template: stages/testing_acl/image-jobs.yml
+        - template: stages/testing_acl_agent/image-jobs.yml
+          parameters:
+            distros: ${{ parameters.testDistros }}
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
   - ${{ if gt(length(parameters.testDistros), 0) }}:
     - ? ${{ if and(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation', 'azl-validation'), gt(length(parameters.streamingArchitectures), 0)) }}
       : - stage: BuildStreamingImages
