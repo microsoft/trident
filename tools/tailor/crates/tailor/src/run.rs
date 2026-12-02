@@ -1515,6 +1515,7 @@ async fn build(
         }
     }
     scheduled_targets.reverse();
+    let ordered = scheduled_targets;
     let build_selection = BuildSelection {
         selector: &selection,
         requested,
@@ -1541,7 +1542,7 @@ async fn build(
             .get_or_insert_with(Runtime::default)
             .build_dir_base = Some(output_dir.join(TAILOR_STATE_DIR).join(BUILD_DIR));
     }
-    let signing = signing_requirements(&scheduled_targets, tool.signing.as_ref())?;
+    let signing = signing_requirements(&ordered, tool.signing.as_ref())?;
     ensure_signing_preview(&tool, &signing)?;
     // Build one signer per required profile (a shared CA per build); `signer_for` resolves a cell to
     // its signer via the image name (meta/docs/2026-06-29-signing.md §6). Empty when nothing signs.
@@ -1640,11 +1641,7 @@ async fn build(
     }
     let resolver = OciResolver::with_cache_dir(base_hash_cache_dir.clone());
     let lock = Lockfile::read(&workspace.root.join(LOCK_FILE))?;
-    // Resolve toolchains and tools-dir sources over the full dependency closure
-    // (`ordered`), not just the explicitly-requested `targets`: planning below walks
-    // the whole closure, so a requested image's transitive producer that uses a
-    // different toolchain (or tools-dir source) must be resolved too. Otherwise the
-    // producer's toolchain is "not resolved before planning" when its node is planned.
+    // Include required producers, but never resolve toolchains for targets with no scheduled cells.
     let toolchains = resolve_toolchains(&ordered, &tool, &runtime, &resolver, &lock).await?;
     preflight_toolchain_arches(&ordered, &tool, &toolchains, &build_selection)?;
     let tools_dir_sources =

@@ -32,6 +32,9 @@ One image, `appliance`, built into two cells, touching a broad slice of tailor i
 The workflow also runs the pure verbs (`list`, `matrix`, `validate`, `explain`, `render`),
 which exercise the config/render layer without an engine.
 
+`optional-output` has only a skipped VHD and a deliberately unavailable `pull: never` toolchain.
+The default build must ignore that toolchain entirely; it adds no real image builds.
+
 ## Run it locally
 
 Requires Docker (the build runs a privileged IC container):
