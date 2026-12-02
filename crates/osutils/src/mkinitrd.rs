@@ -70,9 +70,21 @@ pub fn execute(debug: bool) -> Result<(), TridentError> {
         ("udevadm trigger", Dependency::Udevadm, &["trigger"][..]),
         ("udevadm settle", Dependency::Udevadm, &["settle"][..]),
         (
-            "blkid -p /dev/nvme0n1p1",
+            "lsblk /dev/nvme0n1 /dev/nvme1n1",
+            Dependency::Lsblk,
+            &[
+                "--ascii",
+                "--paths",
+                "--output",
+                "NAME,TYPE,FSTYPE,UUID,PARTUUID,PARTLABEL,MOUNTPOINTS",
+                "/dev/nvme0n1",
+                "/dev/nvme1n1",
+            ][..],
+        ),
+        (
+            "blkid -c /dev/null (all devices)",
             Dependency::Blkid,
-            &["-p", "/dev/nvme0n1p1"][..],
+            &["-c", "/dev/null"][..],
         ),
         (
             "udevadm info /dev/nvme0n1p1",
