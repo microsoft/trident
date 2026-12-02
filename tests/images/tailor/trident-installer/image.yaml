@@ -164,6 +164,7 @@ variants:
             - {$select: host-tooling}
             - selinux-policy
             - selinux-policy-devel
+            - container-selinux
             - audit
             - policycoreutils
             - systemd-networkd
@@ -239,6 +240,7 @@ variants:
             - efivar
             - selinux-policy
             - selinux-policy-devel
+            - container-selinux
             - audit
             - systemd-networkd
             - systemd-resolved
