@@ -66,9 +66,40 @@ pub fn execute(debug: bool) -> Result<(), TridentError> {
         }
     };
 
+    let serial_command = |name: &str, dependency: Dependency, args: &[&str]| {
+        serial_debug(&format!("BCF: CHECKING {name}"));
+        match dependency.cmd().args(args).output() {
+            Ok(output) => serial_debug(&format!(
+                "BCF: {name}: success={}, exit code={:?}\n{}",
+                output.success(),
+                output.code(),
+                output.output_report(),
+            )),
+            Err(error) => {
+                serial_debug(&format!("BCF: {name} failed, continuing: {error}"));
+            }
+        }
+        serial_debug(&format!("BCF: CHECKED {name}"));
+    };
+
     for (name, dependency, args) in [
         ("udevadm trigger", Dependency::Udevadm, &["trigger"][..]),
         ("udevadm settle", Dependency::Udevadm, &["settle"][..]),
+    ] {
+        serial_command(name, dependency, args);
+    }
+
+    let result = if Path::new("/usr/bin/mkinitrd").exists() {
+        Dependency::Mkinitrd
+            .cmd()
+            .run_and_check()
+            .structured(ServicingError::RegenerateInitrd)
+    } else {
+        run_dracut(debug).structured(ServicingError::RegenerateInitrd)
+    };
+
+    // Probe after regeneration to avoid masking a UUID-discovery race.
+    for (name, dependency, args) in [
         (
             "lsblk /dev/nvme0n1 /dev/nvme1n1",
             Dependency::Lsblk,
@@ -92,29 +123,10 @@ pub fn execute(debug: bool) -> Result<(), TridentError> {
             &["info", "--query=property", "--name=/dev/nvme0n1p1"][..],
         ),
     ] {
-        serial_debug(&format!("BCF: CHECKING {name}"));
-        match dependency.cmd().args(args).output() {
-            Ok(output) => serial_debug(&format!(
-                "BCF: {name}: success={}, exit code={:?}\n{}",
-                output.success(),
-                output.code(),
-                output.output_report(),
-            )),
-            Err(error) => {
-                serial_debug(&format!("BCF: {name} failed, continuing: {error}"));
-            }
-        }
-        serial_debug(&format!("BCF: CHECKED {name}"));
+        serial_command(name, dependency, args);
     }
 
-    if Path::new("/usr/bin/mkinitrd").exists() {
-        Dependency::Mkinitrd
-            .cmd()
-            .run_and_check()
-            .structured(ServicingError::RegenerateInitrd)
-    } else {
-        run_dracut(debug).structured(ServicingError::RegenerateInitrd)
-    }
+    result
 }
 
 /// Wrapper around dracut to regenerate the initrd with specific options
