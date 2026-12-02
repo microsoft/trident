@@ -83,6 +83,7 @@ os:
       - efibootmgr
       - iproute
       - iptables
+      - iputils
       - linux-firmware-intel
       - lvm2
       - mdadm
