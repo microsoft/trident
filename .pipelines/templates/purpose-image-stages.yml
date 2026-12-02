@@ -89,9 +89,10 @@ stages:
         parameters:
           jobName: ContainerRuntime
       - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-        - template: stages/build_image/build-image-job.yml
+        - template: stages/trident_images/tailor-host-jobs.yml
           parameters:
             imageName: trident-testimage
+            distro: azl3
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
             jobName: Image_trident_testimage
@@ -129,9 +130,10 @@ stages:
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}
       - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-        - template: stages/build_image/build-image-job.yml
+        - template: stages/trident_images/tailor-host-jobs.yml
           parameters:
             imageName: trident-container-testimage
+            distro: azl3
             runtimeEnv: container
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}

@@ -14,6 +14,18 @@ parameters:
   type: string
   default: BuildTridentTestImg
 
+- name: imageName
+  type: string
+  default: trident-azl4-testimage
+- name: runtimeEnv
+  type: string
+  default: host
+  values: [host, container]
+- name: distro
+  type: string
+  default: azl4
+  values: [azl3, azl4]
+
 jobs:
   - job: ${{ parameters.jobName }}
     timeoutInMinutes: 30
@@ -23,20 +35,28 @@ jobs:
       hostArchitecture: amd64
     variables:
       ob_outputDirectory: /tmp/tailor-host-output
-      ob_artifactBaseName: trident-azl4-testimage
+      ob_artifactBaseName: ${{ parameters.imageName }}
     steps:
       - template: ../common_tasks/checkout_trident.yml
       - template: ../common_tasks/avoid-pypi-usage.yml
+      - ${{ if eq(parameters.distro, 'azl3') }}:
+        - template: ../common_tasks/find-base-image-version.yml
+          parameters:
+            tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
       - template: tailor-image-template.yml
         parameters:
           tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
           outputDirectory: $(ob_outputDirectory)
-          imageName: trident-azl4-testimage
+          imageName: ${{ parameters.imageName }}
           tailorImage: trident-testimage
-          runtimeEnv: host
-          stageTridentRpms: true
+          ${{ if eq(parameters.distro, 'azl3') }}:
+            baseImageType: baremetal
+            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+            baseimgVersion: $(BASEIMG_VERSION)
+          runtimeEnv: ${{ parameters.runtimeEnv }}
+          stageTridentRpms: ${{ or(eq(parameters.runtimeEnv, 'host'), eq(parameters.distro, 'azl4')) }}
           stageSshKeys: false
-          distro: azl4
+          distro: ${{ parameters.distro }}
           scenario: base
           clones: 2
           micBuildType: ${{ parameters.micBuildType }}
