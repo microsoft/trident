@@ -83,6 +83,7 @@ jobs:
         label: ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.targetArchitecture }}
         makeTarget: artifacts/ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.targetArchitecture }}.cosi
         baseimgType: ubuntu_${{ubuntuVersion}}_${{ parameters.targetArchitecture }}
+        tailorConversionVariant: ubuntu${{ ubuntuVersion }}
         downloadTrident: false
         timeoutInMinutes: 30
 - ${{ if and(parameters.testGB200StreamingImage, eq(parameters.targetArchitecture, 'arm64')) }}:
@@ -96,5 +97,6 @@ jobs:
       label: gb200-direct-streaming-testimage-2404-${{ parameters.targetArchitecture }}
       makeTarget: artifacts/gb200-direct-streaming-testimage-2404-${{ parameters.targetArchitecture }}.cosi
       baseimgType: gb200_2404_${{ parameters.targetArchitecture }}
+      tailorConversionVariant: gb2002404
       downloadTrident: false
       timeoutInMinutes: 60

@@ -1,4 +1,7 @@
 parameters:
+  - name: tailorConversionVariant
+    type: string
+    default: ""
   - name: tridentSourceDirectory
     type: string
 
@@ -267,6 +270,17 @@ steps:
     workingDirectory: ${{ parameters.tridentSourceDirectory }}
     displayName: "Prepare and move requirements"
 
+  - ${{ if ne(parameters.tailorConversionVariant, '') }}:
+    - task: DownloadPipelineArtifact@2
+      inputs:
+        buildType: current
+        ${{ if eq(parameters.pipelineArchitecture, 'amd64') }}:
+          artifactName: tailor
+        ${{ else }}:
+          artifactName: tailor-arm64
+        targetPath: ${{ parameters.tridentSourceDirectory }}/artifacts/tailor-tool
+      displayName: Download native Tailor converter
+
   - script: |
       # Meta
       echo "Local directory: $(pwd)"
@@ -287,7 +301,34 @@ steps:
       fi
 
       # Compress the full image & delete the uncompressed image
-      make ${{ parameters.target }}
+      if [[ -n "${{ parameters.tailorConversionVariant }}" ]]; then
+        set -euo pipefail
+        tailor="$PWD/artifacts/tailor-tool/tailor"
+        chmod 755 "$tailor"
+        manifest="$PWD/tests/images/tailor/tailor.yaml"
+        git show HEAD:tests/images/tailor/tailor.yaml > "$manifest"
+        if [[ "${{ parameters.micBuildType }}" == dev ]]; then
+          docker image inspect imagecustomizer:dev >/dev/null
+          sed -i \
+            -e 's|container: mcr.microsoft.com/azurelinux/imagecustomizer|container: imagecustomizer|' \
+            -e 's|tag: latest|tag: dev|' \
+            -e 's|pull: missing|pull: never|' "$manifest"
+        fi
+        selection="arch=${{ parameters.micArchitecture }},variant=${{ parameters.tailorConversionVariant }}"
+        mapfile -t slugs < <("$tailor" --manifest "$manifest" slugs external-streaming-conversion \
+          -s "$selection")
+        [[ "${#slugs[@]}" -eq 1 ]]
+        slug="${slugs[0]}"
+        [[ "$slug" =~ ^[A-Za-z0-9_-]+$ ]]
+        mkdir -p "${{ parameters.outputDirectory }}/logs"
+        "$tailor" --manifest "$manifest" --log-dir "${{ parameters.outputDirectory }}/logs" \
+          build external-streaming-conversion --cell "$slug" \
+          --output-dir "$PWD/artifacts/tailor-conversions"
+        mkdir -p "$(dirname "${{ parameters.target }}")"
+        cp -- "$PWD/artifacts/tailor-conversions/$slug.cosi" "${{ parameters.target }}"
+      else
+        make ${{ parameters.target }}
+      fi
     workingDirectory: ${{ parameters.tridentSourceDirectory }}
     displayName: "Build Test Image"
 

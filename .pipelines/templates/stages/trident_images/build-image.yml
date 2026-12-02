@@ -1,4 +1,7 @@
 parameters:
+  - name: tailorConversionVariant
+    type: string
+    default: ""
   - name: label
     type: string
     displayName: "Label for the image"
@@ -128,6 +131,7 @@ jobs:
         parameters:
           tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
           target: ${{ parameters.makeTarget }}
+          tailorConversionVariant: ${{ parameters.tailorConversionVariant }}
           outputDirectory: "$(ob_outputDirectory)"
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}
