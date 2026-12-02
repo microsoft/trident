@@ -138,6 +138,15 @@ stages:
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
             jobName: Image_trident_container_testimage
+      - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+        - template: stages/trident_images/tailor-host-jobs.yml
+          parameters:
+            imageName: trident-container-testimage-azl4
+            distro: azl4
+            runtimeEnv: container
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            jobName: Image_trident_container_testimage_azl4
       - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation') }}:
         - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
           - template: stages/azl_installer/build-installer-jobs.yml

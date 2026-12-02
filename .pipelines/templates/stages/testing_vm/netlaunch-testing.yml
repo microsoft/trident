@@ -158,7 +158,7 @@ stages:
           - ${{ if eq(parameters.distro, 'azl4') }}:
             - ${{ if eq(parameters.runtimeEnv, 'container') }}:
                 - name: testImageName
-                  value: skip
+                  value: trident-container-testimage-azl4
                 - name: verityTestImageName
                   value: trident-container-verity-testimage-azl4
                 - name: downloadTridentContainer

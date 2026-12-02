@@ -23,6 +23,7 @@ parameters:
     values:
       - trident-testimage
       - trident-azl4-testimage
+      - trident-container-testimage-azl4
       - trident-container-testimage
       - skip
 

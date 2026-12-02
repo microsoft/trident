@@ -21,6 +21,7 @@ parameters:
       - skip
       - trident-testimage
       - trident-azl4-testimage
+      - trident-container-testimage-azl4
       - azurelinux-direct-streaming-testimage-amd64
       - azurelinux-direct-streaming-testimage-arm64
       - azurelinux-direct-streaming-testimage-azl4-amd64
