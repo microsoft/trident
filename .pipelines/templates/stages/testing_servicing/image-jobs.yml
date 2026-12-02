@@ -33,6 +33,10 @@ jobs:
   - template: ../trident_images/build-image.yml
     parameters:
       label: qemu-base
+      tailorImage: vm
+      tailorVariant: grub-verity
+      tailorScenario: base
+      tailorOutputName: trident-vm-grub-verity-testimage
       makeTarget: artifacts/trident-vm-grub-verity-testimage.qcow2
       baseimgType: qemu_guest
       baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
@@ -42,6 +46,10 @@ jobs:
   - template: ../trident_images/build-image.yml
     parameters:
       label: qemu-update-a
+      tailorImage: vm
+      tailorVariant: grub-verity
+      tailorScenario: update
+      tailorOutputName: trident-vm-grub-verity-testimage
       makeTarget: artifacts/trident-vm-grub-verity-testimage.cosi
       baseimgType: qemu_guest
       baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
@@ -51,6 +59,10 @@ jobs:
   - template: ../trident_images/build-image.yml
     parameters:
       label: qemu-update-b
+      tailorImage: vm
+      tailorVariant: grub-verity
+      tailorScenario: update
+      tailorOutputName: trident-vm-grub-verity-testimage
       makeTarget: artifacts/trident-vm-grub-verity-testimage.cosi
       baseimgType: qemu_guest
       baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}

@@ -1,4 +1,14 @@
 parameters:
+  - name: tailorVariant
+    type: string
+    default: ''
+  - name: tailorScenario
+    type: string
+    default: ''
+    values: ['', base, update]
+  - name: tailorOutputName
+    type: string
+    default: ''
   - name: tailorImage
     type: string
     default: ""
@@ -134,22 +144,41 @@ jobs:
         parameters:
           architecture: ${{ parameters.targetArchitecture }}
           tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+      - ${{ if eq(parameters.tailorImage, 'vm') }}:
+        - ${{ if eq(parameters.distro, 'azl3') }}:
+          - template: common/rpms-download-template.yaml@platform-pipelines
+            parameters:
+              rpmsVersion: $(RPMS_VERSION)
+              azureLinuxVersion: '3.0'
+              runtimeBuildType: $(BASEIMG_BUILD_TYPE)
+        - bash: |
+            set -euo pipefail
+            mkdir -p artifacts/rpm-overrides
+            archive="$(Build.ArtifactStagingDirectory)/rpms/rpms.tar.gz"
+            if [[ -f "$archive" ]]; then
+              tar -xf "$archive" --strip-components=2 -C artifacts/rpm-overrides
+            fi
+          displayName: Stage existing VM platform RPM overrides
+          workingDirectory: $(TRIDENT_SOURCE_DIR)
+
       - ${{ if ne(parameters.tailorImage, '') }}:
         - template: ./tailor-image-template.yml
           parameters:
             tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
             outputDirectory: "$(ob_outputDirectory)"
-            imageName: ${{ parameters.label }}
+            imageName: ${{ coalesce(parameters.tailorOutputName, parameters.label) }}
             tailorImage: ${{ parameters.tailorImage }}
+            variant: ${{ parameters.tailorVariant }}
             architecture: ${{ parameters.targetArchitecture }}
             distro: ${{ parameters.distro }}
-            scenario: ''
+            scenario: ${{ parameters.tailorScenario }}
             baseImageType: ${{ parameters.baseimgType }}
             baseimgBuildType: $(BASEIMG_BUILD_TYPE)
             baseimgVersion: $(BASEIMG_VERSION)
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
             stageTridentRpms: ${{ parameters.downloadTrident }}
+            stageSshKeys: ${{ parameters.useStagedSshKeys }}
             stageRcpAgent: ${{ parameters.downloadGoTools }}
       - ${{ else }}:
         - template: ./trident-testimg-template.yml
