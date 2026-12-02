@@ -23,9 +23,10 @@ encrypted-swap:
     host: ci
     container: pr-e2e
 extensions:
+  # Temporarily disabled until test guests can authenticate to the private maritimusdev ACR.
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
 health-checks-install:
   vm:
     host: pr-e2e
@@ -37,9 +38,10 @@ memory-constraint-combined:
   maxExpectedFailures: 1
   isUki: true
 misc:
+  # Temporarily disabled until test guests can authenticate to the private maritimusdev ACR.
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
 raid-mirrored:
   vm:
     host: pr-e2e
