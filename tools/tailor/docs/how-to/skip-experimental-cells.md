@@ -48,4 +48,17 @@ valid; `tailor validate gizmo -s channel=edge` still renders that cell.
 Paired producer cells required through `base: {image}` or `inputs:` bypass fragment skips.
 Order-only `dependsOn` prerequisites bypass image-wide skip but retain fragment skips.
 
+To make only a file format opt-in, put `skip: true` on its output spec:
+
+```yaml
+outputs:
+  - format: cosi
+  - format: vhd
+    skip: true
+```
+
+Naming the image or pinning axes still selects only COSI. An exact VHD slug opts in:
+`tailor build gizmo --cell gizmo_stable_amd64_vhd --dry-run` for the matrix above.
+Paired `base`/`inputs` references also opt in; order-only `dependsOn` retains output skips.
+
 See [Image definition](../reference/image-yaml.md#fragments).

@@ -16,6 +16,8 @@ One image, `appliance`, built into two cells, touching a broad slice of tailor i
   `input-image-oci` preview feature, declared in the image's `config:`; tailor is config-opaque so
   the opt-in lives there);
 - a **matrix axis** (`flavor: [min, net]`) → two cells / two artifacts;
+- an optional **VHD output** on `net` (`skip: true`) — selectable by exact slug, but absent from
+  the default matrix and real build artifacts;
 - **per-axis fragments** (`by-flavor/`) that set a parameter and, for `net`, append a kernel
   command-line argument via list merge;
 - **parameter interpolation** (`${hostname}`) into the IC config;
@@ -29,6 +31,9 @@ One image, `appliance`, built into two cells, touching a broad slice of tailor i
 
 The workflow also runs the pure verbs (`list`, `matrix`, `validate`, `explain`, `render`),
 which exercise the config/render layer without an engine.
+
+`optional-output` has only a skipped VHD and a deliberately unavailable `pull: never` toolchain.
+The default build must ignore that toolchain entirely; it adds no real image builds.
 
 ## Run it locally
 

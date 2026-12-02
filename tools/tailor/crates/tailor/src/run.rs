@@ -1046,13 +1046,14 @@ fn preflight_toolchain_cell_arch(
 
 async fn resolve_tools_dir_sources<R: ContainerRuntime, S: BaseResolver>(
     targets: &[Arc<Target>],
+    selection: &BuildSelection<'_>,
     runtime: &R,
     resolver: &S,
     lock: &Lockfile,
 ) -> Result<BTreeMap<String, ResolvedToolsDirSource>, AppError> {
     let mut images = BTreeMap::new();
     for target in targets {
-        for cell in cells_selected(target, &Selector::default())? {
+        for cell in selection.cells_for(target)? {
             let Some(tools_dir) = &cell.tools_dir else {
                 continue;
             };
@@ -1440,6 +1441,7 @@ fn convert_cell(input: &Path, dir: &Path, arch: Arch, format: OutputFormat, slug
     };
     let output = OutputSpec {
         format,
+        skip: false,
         cosi_compression_level: None,
         compression: None,
     };
@@ -1513,6 +1515,7 @@ async fn build(
         }
     }
     scheduled_targets.reverse();
+    let ordered = scheduled_targets;
     let build_selection = BuildSelection {
         selector: &selection,
         requested,
@@ -1539,7 +1542,7 @@ async fn build(
             .get_or_insert_with(Runtime::default)
             .build_dir_base = Some(output_dir.join(TAILOR_STATE_DIR).join(BUILD_DIR));
     }
-    let signing = signing_requirements(&scheduled_targets, tool.signing.as_ref())?;
+    let signing = signing_requirements(&ordered, tool.signing.as_ref())?;
     ensure_signing_preview(&tool, &signing)?;
     // Build one signer per required profile (a shared CA per build); `signer_for` resolves a cell to
     // its signer via the image name (meta/docs/2026-06-29-signing.md §6). Empty when nothing signs.
@@ -1638,14 +1641,11 @@ async fn build(
     }
     let resolver = OciResolver::with_cache_dir(base_hash_cache_dir.clone());
     let lock = Lockfile::read(&workspace.root.join(LOCK_FILE))?;
-    // Resolve toolchains and tools-dir sources over the full dependency closure
-    // (`ordered`), not just the explicitly-requested `targets`: planning below walks
-    // the whole closure, so a requested image's transitive producer that uses a
-    // different toolchain (or tools-dir source) must be resolved too. Otherwise the
-    // producer's toolchain is "not resolved before planning" when its node is planned.
+    // Include required producers, but never resolve toolchains for targets with no scheduled cells.
     let toolchains = resolve_toolchains(&ordered, &tool, &runtime, &resolver, &lock).await?;
     preflight_toolchain_arches(&ordered, &tool, &toolchains, &build_selection)?;
-    let tools_dir_sources = resolve_tools_dir_sources(&ordered, &runtime, &resolver, &lock).await?;
+    let tools_dir_sources =
+        resolve_tools_dir_sources(&ordered, &build_selection, &runtime, &resolver, &lock).await?;
     let orchestrator = Orchestrator::new(IcExecutor::new(runtime), resolver);
 
     status("Toolchain", &describe_toolchains(&tool));
@@ -2359,6 +2359,7 @@ pub(crate) fn init_timestamps(mode: TimestampMode) {
 fn default_cosi() -> Vec<OutputSpec> {
     vec![OutputSpec {
         format: OutputFormat::Cosi,
+        skip: false,
         cosi_compression_level: None,
         compression: None,
     }]
@@ -2798,7 +2799,8 @@ mod tests {
 
     use tailor_config::{AzureLinuxBase, BaseSource, OciBase, defaults::default_tool_config};
     use tailor_core::{
-        ContainerConfig, ContainerResult, DaemonInfo, ExecError, LocalImage, testing::FakeResolver,
+        ContainerConfig, ContainerResult, DaemonInfo, ExecError, LocalImage,
+        testing::{FakeExecutor, FakeResolver},
     };
     use tokio_util::sync::CancellationToken;
 
@@ -3182,24 +3184,159 @@ toolsDirSources:
 
         // The parallel tools-dir resolution has the same closure requirement: the
         // producer's `pull: never` tools-dir source is only reachable via the closure.
-        let td_named =
-            resolve_tools_dir_sources(&selected, &runtime, &FakeResolver, &Lockfile::default())
-                .await
-                .unwrap();
+        let selection = Selector::default();
+        let selection = BuildSelection::from_selector(&selection);
+        let td_named = resolve_tools_dir_sources(
+            &selected,
+            &selection,
+            &runtime,
+            &FakeResolver,
+            &Lockfile::default(),
+        )
+        .await
+        .unwrap();
         assert!(
             !td_named.contains_key("special-tools:local"),
             "named-only resolution should not cover the producer tools-dir source; got {:?}",
             td_named.keys().collect::<Vec<_>>()
         );
-        let td_closure =
-            resolve_tools_dir_sources(&ordered, &runtime, &FakeResolver, &Lockfile::default())
-                .await
-                .unwrap();
+        let td_closure = resolve_tools_dir_sources(
+            &ordered,
+            &selection,
+            &runtime,
+            &FakeResolver,
+            &Lockfile::default(),
+        )
+        .await
+        .unwrap();
         assert!(
             td_closure.contains_key("special-tools:local"),
             "closure resolution must cover the producer tools-dir source; got {:?}",
             td_closure.keys().collect::<Vec<_>>()
         );
+    }
+
+    #[tokio::test]
+    async fn plans_optional_tools_dir_outputs_selected_exactly_or_as_paired_dependencies() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(
+            tmp.path().join("tailor.yaml"),
+            concat!(
+                "schemaVersion: 1\ntoolchains:\n  default: ic\n  entries:\n",
+                "    - name: ic\n      container: registry.example/ic\n",
+                "runtime:\n  buildDirBase: ./scratch\n",
+            ),
+        )
+        .unwrap();
+        let producer = tmp.path().join("producer");
+        fs::create_dir(&producer).unwrap();
+        fs::write(
+            producer.join("image.yaml"),
+            concat!(
+                "name: producer\nbase: {path: ./base.raw}\n",
+                "outputs: [{format: vhd, skip: true}]\n",
+                "toolsDir:\n  source: {container: registry.example/tools}\n",
+                "config:\n  previewFeatures: [tools-dir]\n",
+            ),
+        )
+        .unwrap();
+        let consumer = tmp.path().join("consumer");
+        fs::create_dir(&consumer).unwrap();
+        let output_dir = tmp.path().join("artifacts");
+        fs::create_dir(&output_dir).unwrap();
+        fs::write(output_dir.join("producer_amd64_vhd.vhd"), "synthetic input").unwrap();
+
+        for (exact, definition) in [
+            (true, "base: {path: ./base.raw}\nconfig: {}\n"),
+            (false, "base: {image: producer, output: vhd}\nconfig: {}\n"),
+            (
+                false,
+                concat!(
+                    "base: {path: ./base.raw}\ninputs:\n",
+                    "  - name: disk\n    image: producer\n    output: vhd\n",
+                    "config:\n  os:\n    additionalFiles:\n",
+                    "      - source: '${inputs.disk}'\n        destination: /payload.vhd\n",
+                ),
+            ),
+        ] {
+            fs::write(
+                consumer.join("image.yaml"),
+                format!("name: consumer\n{definition}"),
+            )
+            .unwrap();
+            let workspace = discover(tmp.path()).unwrap();
+            let members = all_member_targets(&workspace).unwrap();
+            let name = if exact { "producer" } else { "consumer" };
+            let targets = build_targets(&workspace, &[name.to_owned()]).unwrap();
+            let closure = imagedep::dependency_closure(&targets, &members).unwrap();
+            let ordered = imagedep::topological_order(&closure, &members).unwrap();
+            let slugs = if exact {
+                vec!["producer_amd64_vhd".to_owned()]
+            } else {
+                Vec::new()
+            };
+            let selector = Selector::parse(&[], &slugs, &[]).unwrap();
+            let mut required: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for cell in cells_selected(&targets[0], &selector).unwrap() {
+                for (producer, slug) in imagedep::required_producers(&cell, &members).unwrap() {
+                    required.entry(producer).or_default().insert(slug);
+                }
+            }
+            let selection = BuildSelection {
+                selector: &selector,
+                requested: BTreeSet::from([name.to_owned()]),
+                required,
+            };
+            let tool = tool_config(&workspace);
+            let runtime = MockRuntime::default();
+            let lock = Lockfile::default();
+            let toolchains = resolve_toolchains(&ordered, &tool, &runtime, &FakeResolver, &lock)
+                .await
+                .unwrap();
+            if exact {
+                let defaults = resolve_tools_dir_sources(
+                    &ordered,
+                    &BuildSelection::from_selector(&Selector::default()),
+                    &runtime,
+                    &FakeResolver,
+                    &lock,
+                )
+                .await
+                .unwrap();
+                assert!(
+                    defaults.is_empty(),
+                    "unselected outputs must not resolve tools"
+                );
+            }
+            let sources =
+                resolve_tools_dir_sources(&ordered, &selection, &runtime, &FakeResolver, &lock)
+                    .await
+                    .unwrap();
+            let plan = Orchestrator::new(FakeExecutor::default(), FakeResolver)
+                .plan(
+                    &ordered,
+                    &members,
+                    &tool,
+                    &lock,
+                    &toolchains,
+                    &sources,
+                    &selection,
+                    &output_dir,
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(plan.cells.len(), if exact { 1 } else { 2 });
+            let producer = plan
+                .cells
+                .iter()
+                .find(|planned| planned.cell.slug.as_ref() == "producer_amd64_vhd")
+                .unwrap();
+            assert_eq!(
+                producer.tools_dir.as_ref().unwrap().digest,
+                "sha256:faketoolsdir"
+            );
+        }
     }
 
     #[tokio::test]

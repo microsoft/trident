@@ -269,7 +269,7 @@ jobs:
         working-directory: tools/tailor/e2e
         run: |
           set -euxo pipefail
-          # `net` keeps the default cosi output; `min` produces a zstd-compressed raw.
+          # `net` produces cosi; `min` produces a zstd-compressed raw.
           cosi="artifacts/appliance_net_amd64_cosi.cosi"
           test -s "$cosi" || { echo "missing or empty artifact: $cosi" >&2; exit 1; }
           owner=$(stat -c '%U' "$cosi")
@@ -300,6 +300,30 @@ jobs:
           fi
           zstd -t "$zst"
           echo "ok: $zst ($(stat -c '%s' "$zst") bytes, owner $owner, zstd frame verified)"
+
+      - name: Verify the optional output was selectable but not built
+        working-directory: tools/tailor/e2e
+        shell: python3 {0}
+        run: |
+          import os
+          from pathlib import Path
+          import subprocess
+
+          command = [os.environ["TAILOR_BIN"], "matrix", "--format", "slugs"]
+          selected = set(subprocess.check_output(command, text=True).splitlines())
+          expected = {"appliance_net_amd64_cosi", "appliance_min_amd64_raw"}
+          if selected != expected:
+              raise RuntimeError(f"unexpected default cells: {selected}")
+          for image, skipped in [
+              ("appliance", "appliance_net_amd64_vhd"),
+              ("optional-output", "optional-output_amd64_vhd"),
+          ]:
+              explicit = subprocess.check_output(command + [image, "--cell", skipped], text=True)
+              if explicit.splitlines() != [skipped]:
+                  raise RuntimeError(f"the optional VHD cannot be selected explicitly: {skipped}")
+              if Path(f"artifacts/{skipped}.vhd").exists():
+                  raise RuntimeError(f"the default build produced the skipped VHD: {skipped}")
+              print(f"ok: {skipped} is selectable but absent from the default build")
 
       - name: Assert the per-cell build scratch was reaped (nothing left, nothing root-owned)
         working-directory: tools/tailor/e2e
