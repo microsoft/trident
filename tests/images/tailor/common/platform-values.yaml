@@ -67,3 +67,8 @@ variants:
         files:
         - source: ../common/files/10-live-ethernet-dhcp.network
           destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+  native-initrd-driver-arguments:
+    axes: [arch]
+    values:
+      amd64: $unset
+      arm64: ["ahci ata_piix sata_sil"]

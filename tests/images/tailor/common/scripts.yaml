@@ -204,7 +204,7 @@ azl4-rebuild-initrd: |
       --no-hostonly \
       --no-hostonly-cmdline \
       --reproducible \
-      --add-drivers "ahci ata_piix sata_sil sata_nv sata_via sd_mod" \
+      --add-drivers "${shellDollar}{1:-ahci ata_piix sata_sil sata_nv sata_via sd_mod}" \
       --force \
       --kver "$KVER"
 
