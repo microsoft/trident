@@ -7,6 +7,7 @@ matrix:
   - grub-verity
   - root-verity
   - usr-verity
+  - acl-agent
   scenario:
   - base
   - update
@@ -304,6 +305,23 @@ variants:
             $select: usr-verity-filesystems
           outputs:
           - format: cosi
+      acl-agent:
+        base:
+          disk-size: $unset
+          partitions:
+            $select: acl-agent-partitions
+          filesystems:
+            $select: acl-agent-filesystems
+          outputs:
+          - format: qcow2
+        update:
+          disk-size: $unset
+          partitions:
+            $select: acl-agent-partitions
+          filesystems:
+            $select: acl-agent-filesystems
+          outputs:
+          - format: cosi
   grub-packages:
     axes:
     - distro
@@ -351,6 +369,8 @@ variants:
         $select: uki-packages
       usr-verity:
         $select: uki-packages
+      acl-agent:
+        $select: acl-agent-packages
   grub-files:
     axes:
     - distro
@@ -379,6 +399,8 @@ variants:
         $select: uki-files
       usr-verity:
         $select: uki-files
+      acl-agent:
+        $select: acl-agent-files
   grub-services:
     axes:
     - distro
@@ -406,6 +428,8 @@ variants:
         $select: uki-services
       usr-verity:
         $select: uki-services
+      acl-agent:
+        $select: acl-agent-services
   grub-customization:
     axes:
     - distro
@@ -467,6 +491,8 @@ variants:
         $select: uki-customization
       usr-verity:
         $select: uki-customization
+      acl-agent:
+        $select: uki-customization
   grub-boot-arguments:
     axes:
     - distro
@@ -502,6 +528,8 @@ variants:
       root-verity:
         $select: grub-verity-boot-arguments
       usr-verity:
+        $select: grub-verity-boot-arguments
+      acl-agent:
         $select: grub-verity-boot-arguments
   grub-verity-geometry:
     axes:
@@ -551,6 +579,11 @@ variants:
           $select: usr-verity-verity
         update:
           $select: usr-verity-verity
+      acl-agent:
+        base:
+          $select: acl-agent-verity
+        update:
+          $select: acl-agent-verity
   hostname:
     axes:
     - variant
@@ -559,6 +592,7 @@ variants:
       grub-verity: trident-vm-verity-testimg
       root-verity: trident-vm-root-verity-testimg
       usr-verity: trident-vm-usr-verity-testimg
+      acl-agent: trident-acl-agent-testimg
   grub-verity-boot-arguments:
     axes:
     - distro
@@ -887,6 +921,9 @@ variants:
       usr-verity:
       - ../../../../bin/RPMS
       - ../../../../artifacts/rpm-overrides
+      acl-agent:
+      - ../../../../bin/RPMS
+      - ../../../../artifacts/rpm-overrides
   variant-base:
     axes:
     - variant
@@ -912,6 +949,11 @@ variants:
           $select: vm-base
         update:
           $select: platform::live-base
+      acl-agent:
+        base:
+          $select: vm-base
+        update:
+          $select: vm-base
   grub-preview-features:
     axes:
     - distro
@@ -930,6 +972,8 @@ variants:
       root-verity:
         $select: uki-preview-features
       usr-verity:
+        $select: uki-preview-features
+      acl-agent:
         $select: uki-preview-features
   uki-preview-features:
     axes:
@@ -970,6 +1014,13 @@ variants:
           idType: part-label
           path: /boot/efi
           options: umask=0077
+      acl-agent:
+        deviceId: esp
+        type: fat32
+        mountPoint:
+          idType: part-label
+          path: /boot/efi
+          options: umask=0077
   uki:
     axes:
     - variant
@@ -979,6 +1030,8 @@ variants:
       root-verity:
         mode: create
       usr-verity:
+        mode: create
+      acl-agent:
         mode: create
   overlays:
     axes:
@@ -996,6 +1049,7 @@ variants:
         - /var
         isInitrdOverlay: true
       usr-verity: $unset
+      acl-agent: $unset
   kernel-suffix:
     axes:
     - variant
@@ -1005,6 +1059,8 @@ variants:
       root-verity:
       - rd.hostonly=0
       usr-verity:
+      - rd.hostonly=0
+      acl-agent:
       - rd.hostonly=0
   root-verity-partitions:
     value:
@@ -1172,7 +1228,6 @@ variants:
         - systemd-networkd
         - systemd-resolved
         - netplan-configure.service
-  # Seed the native4 UKI chain before offline init snapshots EFI/AZLA.
   uki-customization:
     axes:
     - distro
@@ -1284,6 +1339,243 @@ variants:
       hashDeviceId: usr-hash-a
       dataDeviceMountIdType: uuid
       hashDeviceMountIdType: uuid
+  acl-agent-partitions:
+    value:
+    - id: esp
+      type: esp
+      label: esp
+      size: 512M
+    - id: boot-a
+      size: 256M
+    - id: boot-b
+      size: 256M
+    - id: root-a
+      size: 4G
+    - id: root-b
+      size: 4G
+    - id: usr-a
+      size: 1G
+    - id: usr-b
+      size: 1G
+    - id: usr-hash-a
+      size: 128M
+    - id: usr-hash-b
+      size: 128M
+    - id: trident
+      label: trident
+      size: 512M
+    - id: trident-acl-agent
+      label: trident-acl-agent
+      size: 128M
+    - id: kubelet
+      label: kubelet
+      size: 128M
+    - id: etc-trident
+      label: etc-trident
+      size: 128M
+    - id: home
+      label: home
+      size: 1G
+    - id: srv
+      label: srv
+      size: 128M
+  acl-agent-filesystems:
+    value:
+    - deviceId: boot-a
+      type: ext4
+      mountPoint:
+        idType: uuid
+        path: /boot
+    - deviceId: usrverity
+      type: ext4
+      mountPoint:
+        path: /usr
+        options: defaults,ro
+    - deviceId: root-a
+      type: ext4
+      mountPoint:
+        idType: uuid
+        path: /
+    - deviceId: trident
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /var/lib/trident
+    - deviceId: trident-acl-agent
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /var/lib/trident-acl-agent
+    - deviceId: kubelet
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /var/lib/kubelet
+    - deviceId: etc-trident
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /etc/trident
+    - deviceId: home
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /home
+    - deviceId: srv
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /srv
+  acl-agent-verity:
+    value:
+    - id: usrverity
+      name: usr
+      dataDeviceId: usr-a
+      hashDeviceId: usr-hash-a
+      dataDeviceMountIdType: uuid
+      hashDeviceMountIdType: uuid
+  acl-agent-packages:
+    axes:
+    - distro
+    values:
+      azl3:
+        install:
+        - device-mapper
+        - dnf
+        - efibootmgr
+        - iproute
+        - iptables
+        - jq
+        - kexec-tools
+        - lvm2
+        - openssh-server
+        - systemd-boot
+        - systemd-udev
+        - trident-acl
+        - veritysetup
+        - vim
+        - netplan
+        remove:
+        - grub2-efi-binary
+      azl4:
+        install:
+        - device-mapper
+        - dnf5
+        - efibootmgr
+        - iproute
+        - iptables-nft
+        - jq
+        - kexec-tools
+        - lvm2
+        - openssh-server
+        - systemd-boot
+        - systemd-udev
+        - trident-acl
+        - veritysetup
+        - vim
+        - netplan
+        - systemd-ukify
+        - binutils
+        - attr
+        - sudo
+        - openssh-clients
+        - hostname
+        - efivar
+        - selinux-policy
+        - policycoreutils
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-default-backend-networkd
+        - systemd-sysext
+        - systemd-confext
+        - systemd-dissect
+        remove: []
+  acl-agent-files:
+    axes:
+    - distro
+    - scenario
+    values:
+      azl3:
+        base:
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: files/trident-acl-agent-override.conf
+          destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
+        update:
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: files/trident-acl-agent-override.conf
+          destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
+        - source: files/trident-acl-agent-cert-install.service
+          destination: /etc/systemd/system/trident-acl-agent-cert-install.service
+      azl4:
+        base:
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: files/trident-acl-agent-override.conf
+          destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
+        - source: ../common/files/hostname-shim.sh
+          destination: /usr/local/bin/hostname
+          permissions: '755'
+        - source: ../common/files/regen-sshd-keys.service
+          destination: /etc/systemd/system/regen-sshd-keys.service
+        update:
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: files/trident-acl-agent-override.conf
+          destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
+        - source: files/trident-acl-agent-cert-install.service
+          destination: /etc/systemd/system/trident-acl-agent-cert-install.service
+        - source: ../common/files/hostname-shim.sh
+          destination: /usr/local/bin/hostname
+          permissions: '755'
+        - source: ../common/files/regen-sshd-keys.service
+          destination: /etc/systemd/system/regen-sshd-keys.service
+  acl-agent-services:
+    axes:
+    - distro
+    - scenario
+    values:
+      azl3:
+        base:
+          enable:
+          - kdump
+          - tridentd.socket
+        update:
+          enable:
+          - kdump
+          - tridentd.socket
+          - trident-acl-agent-cert-install.service
+          - trident-acl-agent.service
+      azl4:
+        base:
+          enable:
+          - kdump
+          - tridentd.socket
+          - sshd
+          - regen-sshd-keys.service
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-configure.service
+        update:
+          enable:
+          - kdump
+          - tridentd.socket
+          - trident-acl-agent-cert-install.service
+          - trident-acl-agent.service
+          - sshd
+          - regen-sshd-keys.service
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-configure.service
 config:
   storage:
     disks:
