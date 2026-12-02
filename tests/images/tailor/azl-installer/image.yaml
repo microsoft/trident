@@ -8,6 +8,7 @@ base:
   path: ../../../../artifacts/baremetal.vhdx
 rpmSources:
 - ../../../../bin/RPMS
+- ../../../../artifacts/rpm-overrides
 params:
   shellDollar: $
 outputs:

@@ -38,13 +38,6 @@ jobs:
       - template: ../common_tasks/avoid-pypi-usage.yml
 
       - task: DownloadPipelineArtifact@2
-        inputs:
-          buildType: current
-          artifactName: trident-binaries
-          targetPath: "$(Build.ArtifactStagingDirectory)/trident"
-        displayName: Download Trident RPMs
-
-      - task: DownloadPipelineArtifact@2
         displayName: "Download installer-tools"
         inputs:
           buildType: current
@@ -59,17 +52,13 @@ jobs:
           targetPath: "$(Build.ArtifactStagingDirectory)/testimage"
 
       - bash: |
-          set -ex
-
-          mkdir -p tests/images/azl-installer/iso/bin
-          mkdir -p tests/images/azl-installer/iso/images
-
-          # Move liveinstaller to bin directory
-          mv "$(Build.ArtifactStagingDirectory)/installer-tools/liveinstaller" tests/images/azl-installer/iso/bin/
-          chmod +x tests/images/azl-installer/iso/bin/liveinstaller
-
-          # Move .cosi file to the ISO directory. When there are clones (multiple .cosi files), we pick the first one.
-          mv $(ls $(Build.ArtifactStagingDirectory)/testimage/*.cosi | head -n 1) tests/images/azl-installer/iso/images/trident-testimage.cosi
+          set -euo pipefail
+          inputs=tests/images/tailor/azl-installer/files
+          mkdir -p "$inputs"
+          install -m 755 "$(Build.ArtifactStagingDirectory)/installer-tools/liveinstaller" "$inputs/liveinstaller"
+          mapfile -t images < <(find "$(Build.ArtifactStagingDirectory)/testimage" -maxdepth 1 -type f -name '*.cosi' | sort)
+          [[ "${#images[@]}" -gt 0 ]]
+          cp -- "${images[0]}" "$inputs/embedded-azl3.cosi"
         displayName: "Prepare installer dependencies"
         workingDirectory: $(TRIDENT_SOURCE_DIR)
 
@@ -77,13 +66,34 @@ jobs:
         parameters:
           tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
 
-      - template: ../build_image/build-image-template.yml
+      - template: common/rpms-download-template.yaml@platform-pipelines
+        parameters:
+          rpmsVersion: $(RPMS_VERSION)
+          azureLinuxVersion: '3.0'
+          runtimeBuildType: $(BASEIMG_BUILD_TYPE)
+
+      - bash: |
+          set -euo pipefail
+          mkdir -p artifacts/rpm-overrides
+          archive="$(Build.ArtifactStagingDirectory)/rpms/rpms.tar.gz"
+          if [[ -f "$archive" ]]; then
+            tar -xf "$archive" --strip-components=2 -C artifacts/rpm-overrides
+          fi
+        displayName: Stage existing platform RPM overrides
+        workingDirectory: $(TRIDENT_SOURCE_DIR)
+
+      - template: ../trident_images/tailor-image-template.yml
         parameters:
           tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+          outputDirectory: $(ob_outputDirectory)
           imageName: azl-installer
+          tailorImage: azl-installer
+          distro: azl3
+          scenario: ''
+          baseImageType: baremetal
+          stageTridentRpms: true
           baseimgBuildType: $(BASEIMG_BUILD_TYPE)
           baseimgVersion: $(BASEIMG_VERSION)
-          rpmsVersion: $(RPMS_VERSION)
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}
 

@@ -639,35 +639,40 @@ bin/attendedinstaller-simulator: \
 run-attendedinstaller-simulator: bin/attendedinstaller-simulator
 	@cd bin && ./attendedinstaller-simulator && cd -
 
-# AZL INSTALLER ISO
+# Tailor SDK
+TAILOR_TARGET_DIR ?= $(CURDIR)/tools/tailor/target
+TAILOR_MANIFEST := tests/images/tailor/tailor.yaml
 
-# Test image paths
+bin/tailor: tools/tailor/Cargo.toml tools/tailor/Cargo.lock tools/tailor/rust-toolchain.toml \
+	$(shell find tools/tailor/crates -type f \( -name '*.rs' -o -name Cargo.toml \))
+	mkdir -p bin
+	cd tools/tailor && cargo build --locked --release --package tailor --bin tailor --target-dir $(TAILOR_TARGET_DIR)
+	cp $(TAILOR_TARGET_DIR)/release/tailor $@
+
+# AZL INSTALLER ISO
 ARTIFACTS_TEST_IMAGE_DIR := artifacts/test-image
-AZL_INSTALLER_DIR := tests/images/azl-installer
-AZL_INSTALLER_ISO_DIR := $(AZL_INSTALLER_DIR)/iso
+AZL_INSTALLER_DIR := tests/images/tailor/azl-installer
 
 # If regular.cosi is not present, download runtime images
 $(ARTIFACTS_TEST_IMAGE_DIR)/regular.cosi: download-runtime-images
 
-# Build the installer ISO using the builder
 $(ARTIFACTS_TEST_IMAGE_DIR)/azl-installer.iso: \
 	bin/RPMS \
 	bin/liveinstaller \
+	bin/tailor \
 	artifacts/baremetal.vhdx \
 	$(ARTIFACTS_TEST_IMAGE_DIR)/regular.cosi \
-	$(AZL_INSTALLER_DIR)/installer-iso.yaml \
-	$(shell find $(AZL_INSTALLER_DIR)/ -type f 2>/dev/null)
-	# Prepare dependencies
-	# Copy runtime image
-	rm -rf $(AZL_INSTALLER_ISO_DIR)/images
-	mkdir -p $(AZL_INSTALLER_ISO_DIR)/images
-	cp $(ARTIFACTS_TEST_IMAGE_DIR)/regular.cosi $(AZL_INSTALLER_ISO_DIR)/images/trident-testimage.cosi
-	# Copy installer binary
-	rm -rf $(AZL_INSTALLER_ISO_DIR)/bin
-	mkdir -p $(AZL_INSTALLER_ISO_DIR)/bin
-	cp bin/liveinstaller $(AZL_INSTALLER_ISO_DIR)/bin/
-	# Build ISO
-	./tests/images/testimages.py build azl-installer --output-dir $(ARTIFACTS_TEST_IMAGE_DIR)
+	$(TAILOR_MANIFEST) \
+	$(AZL_INSTALLER_DIR)/image.yaml \
+	$(AZL_INSTALLER_DIR)/files/hostconfig-placeholder.slot \
+	tests/images/tailor/common/files/live-getty@.service \
+	tests/images/tailor/common/files/live-serial-getty@.service
+	install -D -m 755 bin/liveinstaller $(AZL_INSTALLER_DIR)/files/liveinstaller
+	install -D -m 644 $(ARTIFACTS_TEST_IMAGE_DIR)/regular.cosi $(AZL_INSTALLER_DIR)/files/embedded-azl3.cosi
+	mkdir -p artifacts/rpm-overrides
+	bin/tailor --manifest $(TAILOR_MANIFEST) build azl-installer \
+		--cell azl-installer_amd64_azl3_iso --output-dir $(ARTIFACTS_TEST_IMAGE_DIR)/tailor
+	cp $(ARTIFACTS_TEST_IMAGE_DIR)/tailor/azl-installer_amd64_azl3_iso.iso $@
 
 .PHONY: validate
 validate: $(TRIDENT_CONFIG) target/release/trident

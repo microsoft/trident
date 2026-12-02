@@ -117,17 +117,6 @@ DEFINED_IMAGES: List[ImageConfig] = [
         base_image=BaseImage.CORE_ARM64,
         architecture=SystemArchitecture.ARM64,
     ),
-    # AZL installer
-    ImageConfig(
-        "azl-installer",
-        config_file=Path("installer-iso.yaml"),
-        output_format=OutputFormat.ISO,
-        requires_trident=True,
-        extra_dependencies=[
-            Path("tests/images/azl-installer/iso/bin/liveinstaller"),
-            Path("tests/images/azl-installer/iso/images/trident-testimage.cosi"),
-        ],
-    ),
     # VM test images
     ImageConfig(
         "acl",
