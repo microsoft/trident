@@ -8,6 +8,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/microsoft/storm"
 
@@ -19,8 +20,8 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 
 	stormdiagnostics "tridenttools/storm/utils/diagnostics"
+	stormretry "tridenttools/storm/utils/retry"
 	stormsha384 "tridenttools/storm/utils/sha384"
-	stormsshcheck "tridenttools/storm/utils/ssh/check"
 	stormsshclient "tridenttools/storm/utils/ssh/client"
 	stormsshconfig "tridenttools/storm/utils/ssh/config"
 	stormsftp "tridenttools/storm/utils/ssh/sftp"
@@ -43,6 +44,7 @@ type AbUpdateHelper struct {
 
 	client *ssh.Client
 	config map[string]interface{}
+	bootID string
 }
 
 func (h AbUpdateHelper) Name() string {
@@ -299,6 +301,17 @@ func (h *AbUpdateHelper) handleAutoRollback(tc storm.TestCase) error {
 }
 
 func (h *AbUpdateHelper) triggerTridentUpdate(tc storm.TestCase) error {
+	if h.args.FinalizeAbUpdate {
+		bootID, err := stormsshclient.CommandOutput(h.client, "cat /proc/sys/kernel/random/boot_id")
+		if err != nil {
+			return fmt.Errorf("failed to read pre-update boot ID: %w", err)
+		}
+		h.bootID = strings.TrimSpace(bootID)
+		if h.bootID == "" {
+			return fmt.Errorf("pre-update boot ID is empty")
+		}
+	}
+
 	allowedOperations := make([]string, 0)
 
 	updateCmd := "update"
@@ -338,7 +351,7 @@ func (h *AbUpdateHelper) triggerTridentUpdate(tc storm.TestCase) error {
 
 		// If this is not staging only, check and exit if reboot message found in output
 		if h.args.FinalizeAbUpdate && strings.Contains(out.Stderr, trident.REBOOTING_LOG_MESSAGE) {
-			logrus.Infof("Host rebooted successfully")
+			logrus.Infof("Host reboot requested")
 			break
 		}
 		// Errors that occur without the reboot message are a test failure
@@ -372,12 +385,47 @@ func (h *AbUpdateHelper) checkTridentService(tc storm.TestCase) error {
 	}
 
 	expectSuccessfulCommit := !h.args.ExpectFailedCommit
-	err := stormsshcheck.CheckTridentService(
-		h.args.SshCliSettings,
-		h.args.TridentRuntimeType,
-		expectSuccessfulCommit,
-		h.args.TimeoutDuration(),
-		tc)
+	ctx, cancel := context.WithTimeout(tc.Context(), h.args.TimeoutDuration())
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+
+	client, err := stormretry.RetryContext[ssh.Client](
+		ctx,
+		5*time.Second,
+		func(ctx context.Context, _ int) (*ssh.Client, error) {
+			client, err := stormsshclient.OpenSshClientContext(ctx, h.args.SshCliSettings)
+			if err != nil {
+				return nil, err
+			}
+			stop := context.AfterFunc(ctx, func() { _ = client.Close() })
+			defer stop()
+
+			if h.args.FinalizeAbUpdate {
+				bootID, err := stormsshclient.CommandOutput(client, "cat /proc/sys/kernel/random/boot_id")
+				if err != nil {
+					client.Close()
+					return nil, err
+				}
+				if strings.TrimSpace(bootID) == "" || strings.TrimSpace(bootID) == h.bootID {
+					client.Close()
+					return nil, fmt.Errorf("host has not entered a new boot")
+				}
+			}
+
+			if err := stormtrident.CheckTridentService(
+				client,
+				h.args.TridentRuntimeType,
+				time.Until(deadline),
+				expectSuccessfulCommit,
+			); err != nil {
+				client.Close()
+				return nil, err
+			}
+
+			return client, nil
+		},
+	)
+	h.client = client
 	if err != nil {
 		// Log this as a test failure
 		tc.FailFromError(err)
@@ -390,10 +438,12 @@ func (h *AbUpdateHelper) checkDiagnostics(tc storm.TestCase) error {
 		tc.Skip("No Trident environment specified")
 	}
 
-	var err error
-	h.client, err = stormsshclient.OpenSshClient(h.args.SshCliSettings)
-	if err != nil {
-		return fmt.Errorf("failed to open SSH client: %w", err)
+	if h.client == nil {
+		var err error
+		h.client, err = stormsshclient.OpenSshClient(h.args.SshCliSettings)
+		if err != nil {
+			return fmt.Errorf("failed to open SSH client: %w", err)
+		}
 	}
 	defer h.client.Close()
 
