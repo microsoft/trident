@@ -658,7 +658,7 @@ mod tests {
             target: String::new(),
             location: None,
         })));
-        assert_eq!(model.activity, "Host Configuration:");
+        assert_eq!(model.state.activity, "Host Configuration:");
         assert_eq!(model.logs.back().unwrap().message, message);
         let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
         terminal.draw(|frame| render(frame, &model)).unwrap();

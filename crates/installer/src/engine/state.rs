@@ -199,7 +199,91 @@ impl State {
 mod tests {
     use super::*;
 
-    use trident_client::{Completion as ClientCompletion, RebootDisposition, ServicingKind};
+    use trident_client::{
+        Completion as ClientCompletion, LogRecord, RebootDisposition, ServicingKind,
+    };
+
+    use crate::config::Config;
+
+    /// Preparation events replace the initial idle activity with the current step.
+    #[test]
+    fn preparation_steps_replace_the_idle_status() {
+        let mut state = State::new();
+        let step = "Looking for installer media by filesystem label";
+        let entry = state.event(Event::Preparing(step.into()));
+        assert_eq!(entry.source, Source::Inst);
+        assert_eq!(entry.message, step);
+        assert_eq!(state.activity, step);
+    }
+
+    /// Domain logs retain Trident's source tag and update the activity summary.
+    #[test]
+    fn trident_domain_log_event_updates_activity_and_serial_record() {
+        let mut state = State::new();
+        let entry = state.event(Event::Response(ServicingEvent::Log(LogRecord {
+            timestamp: None,
+            level: LogLevel::Info,
+            message: "Preparing storage".into(),
+            module: String::new(),
+            target: String::new(),
+            location: None,
+        })));
+        assert_eq!(entry.source, Source::Trident);
+        assert_eq!(state.activity, "Preparing storage");
+        assert_eq!(entry.plain(), "00:00 [TRIDENT:INFO] Preparing storage");
+    }
+
+    /// The autorun default schedules a reboot when servicing requires one.
+    #[test]
+    fn headless_autorun_keeps_automatic_reboot_enabled_by_default() {
+        let config = Config::parse("mode = 'autorun'\nserialMode = 'logs'").unwrap();
+        let mut state = State::new();
+        state.event(Event::Prepared {
+            description: String::new(),
+            reboot: config.autorun.reboot,
+            serial_verbosity: config.serial_verbosity,
+        });
+        state.event(Event::Response(ServicingEvent::Completed(Ok(
+            ClientCompletion {
+                reboot: RebootDisposition::Required,
+                servicing_kind: None,
+                image_hash: None,
+            },
+        ))));
+        assert!(state.reboot_at.is_some());
+    }
+
+    /// Unknown servicing kinds fail rather than triggering an automatic reboot.
+    #[test]
+    fn unknown_completion_kind_does_not_claim_success() {
+        let mut state = State::new();
+        let entry = state.event(Event::Response(ServicingEvent::Completed(Ok(
+            ClientCompletion {
+                reboot: RebootDisposition::Required,
+                servicing_kind: Some(ServicingKind::Unknown(42)),
+                image_hash: None,
+            },
+        ))));
+        assert!(state.failed);
+        assert!(state.uncertain);
+        assert!(state.reboot_at.is_none());
+        assert!(entry.plain().contains("Unsupported daemon servicing kind"));
+    }
+
+    /// Missing inputs produce a tagged failure record without constructing a frontend.
+    #[test]
+    fn errors_for_missing_inputs_are_tagged_for_serial_without_a_tui() {
+        let mut state = State::new();
+        let entry = state.event(Event::Error {
+            details: "No image or Host Configuration".into(),
+            uncertain: false,
+        });
+        assert!(state.failed);
+        assert_eq!(
+            entry.plain(),
+            "00:00 [INST:ERROR] FAILURE: No image or Host Configuration"
+        );
+    }
 
     /// The same completion policy drives headless and graphical sessions.
     #[test]

@@ -13,7 +13,7 @@ use trident_client::LogLevel;
 
 use crate::{
     diagnostics::{self, Record, ResultKind, Source},
-    engine::{Command as Action, State},
+    engine::{Command as Action, State, Update},
     source::{self, Request},
 };
 
@@ -174,16 +174,27 @@ impl Model {
         }
     }
 
-    /// Retains a display copy of an engine diagnostic, never changing servicing state.
-    pub(super) fn record(&mut self, state: &State, mut record: Record) {
+    /// Applies a read-only engine update to presentation and navigation.
+    pub(super) fn update(&mut self, state: &State, update: Update) {
         self.state = state.clone();
+        match update {
+            Update::Record(record) | Update::Notice(record) => self.record(record),
+            Update::AttemptStarted => self.begin_attempt(),
+            Update::Interrupted { active } => self.interrupt(active),
+        }
+    }
+
+    /// Retains a display copy of a diagnostic, never changing servicing state.
+    fn record(&mut self, mut record: Record) {
         if let Some(result) = record.result {
             self.screen = match result {
                 ResultKind::Success => Screen::Success,
                 ResultKind::Failure => Screen::Error,
             };
             self.selected = 0;
-            self.scroll = 0;
+            if result == ResultKind::Failure {
+                self.scroll = 0;
+            }
         } else {
             let mut chars = record.message.chars();
             let mut shortened = chars
@@ -222,8 +233,7 @@ impl Model {
     #[cfg(test)]
     pub(super) fn event(&mut self, event: crate::client::Event) -> Record {
         let record = self.state.event(event);
-        let state = self.state.clone();
-        self.record(&state, record.clone());
+        self.record(record.clone());
         record
     }
 
@@ -231,8 +241,7 @@ impl Model {
     #[cfg(test)]
     pub(super) fn log(&mut self, source: Source, level: LogLevel, message: String) -> Record {
         let record = self.state.log(source, level, message);
-        let state = self.state.clone();
-        self.record(&state, record.clone());
+        self.record(record.clone());
         record
     }
 
@@ -240,8 +249,7 @@ impl Model {
     #[cfg(test)]
     pub(super) fn fail(&mut self, details: String, uncertain: bool) -> Record {
         let record = self.state.fail(details, uncertain);
-        let state = self.state.clone();
-        self.record(&state, record.clone());
+        self.record(record.clone());
         record
     }
 
@@ -461,7 +469,7 @@ mod tests {
         Completion as ClientCompletion, LogRecord, RebootDisposition, ServicingEvent, ServicingKind,
     };
 
-    use crate::{client::Event, config::Config};
+    use crate::client::Event;
 
     /// Creates an unmodified Enter press for navigation tests.
     fn enter() -> KeyEvent {
@@ -492,17 +500,6 @@ mod tests {
         assert_eq!(model.logs.len(), 2);
     }
 
-    /// Preparation events replace the initial idle activity with the current step.
-    #[test]
-    fn preparation_steps_replace_the_idle_status() {
-        let mut model = Model::new();
-        let step = "Looking for installer media by filesystem label";
-        let entry = model.event(Event::Preparing(step.into()));
-        assert_eq!(entry.source, Source::Inst);
-        assert_eq!(entry.message, step);
-        assert_eq!(model.state.activity, step);
-    }
-
     /// Installer logger events retain their own source tag and severity styling.
     #[test]
     fn installer_logger_records_use_inst_source_and_colour() {
@@ -531,23 +528,6 @@ mod tests {
         assert_eq!(model.logs.len(), 1);
     }
 
-    /// Domain logs retain Trident's source tag and update the displayed activity.
-    #[test]
-    fn trident_domain_log_event_updates_activity_and_serial_record() {
-        let mut model = Model::new();
-        let entry = model.event(Event::Response(ServicingEvent::Log(LogRecord {
-            timestamp: None,
-            level: LogLevel::Info,
-            message: "Preparing storage".into(),
-            module: String::new(),
-            target: String::new(),
-            location: None,
-        })));
-        assert_eq!(entry.source, Source::Trident);
-        assert_eq!(model.state.activity, "Preparing storage");
-        assert_eq!(entry.plain(), "00:00 [TRIDENT:INFO] Preparing storage");
-    }
-
     /// Unknown daemon severities remain identifiable in serial output and visible as warnings.
     #[test]
     fn unknown_log_level_is_not_silently_discarded() {
@@ -565,56 +545,23 @@ mod tests {
         assert_eq!(log_color(entry.level), COLOR_WARN);
     }
 
-    /// The autorun default schedules a reboot when servicing requires one.
+    /// Success preserves the operator's position; failures bring the new error into view.
     #[test]
-    fn headless_autorun_keeps_automatic_reboot_enabled_by_default() {
-        let config = Config::parse("mode = 'autorun'\nserialMode = 'logs'").unwrap();
+    fn result_updates_preserve_existing_scroll_behavior() {
         let mut model = Model::new();
-        model.event(Event::Prepared {
-            description: String::new(),
-            reboot: config.autorun.reboot,
-            serial_verbosity: config.serial_verbosity,
-        });
+        model.scroll = 7;
         model.event(Event::Response(ServicingEvent::Completed(Ok(
             ClientCompletion {
-                reboot: RebootDisposition::Required,
-                servicing_kind: None,
+                reboot: RebootDisposition::NotRequired,
+                servicing_kind: Some(ServicingKind::CleanInstall),
                 image_hash: None,
             },
         ))));
-        assert!(model.state.reboot_at.is_some());
-    }
-
-    /// Unknown servicing kinds fail rather than triggering an automatic reboot.
-    #[test]
-    fn unknown_completion_kind_does_not_claim_success() {
-        let mut model = Model::new();
-        let entry = model.event(Event::Response(ServicingEvent::Completed(Ok(
-            ClientCompletion {
-                reboot: RebootDisposition::Required,
-                servicing_kind: Some(ServicingKind::Unknown(42)),
-                image_hash: None,
-            },
-        ))));
-        assert!(model.state.failed);
-        assert!(model.state.uncertain);
-        assert!(model.state.reboot_at.is_none());
-        assert!(entry.plain().contains("Unsupported daemon servicing kind"));
-    }
-
-    /// Missing inputs produce a tagged failure record suitable for serial output.
-    #[test]
-    fn errors_for_missing_inputs_are_tagged_for_serial_without_a_tui() {
-        let mut model = Model::new();
-        let entry = model.event(Event::Error {
-            details: "No image or Host Configuration".into(),
-            uncertain: false,
-        });
-        assert!(model.state.failed);
-        assert_eq!(
-            entry.plain(),
-            "00:00 [INST:ERROR] FAILURE: No image or Host Configuration"
-        );
+        assert_eq!(model.screen, Screen::Success);
+        assert_eq!(model.scroll, 7);
+        model.fail("A new failure".into(), false);
+        assert_eq!(model.screen, Screen::Error);
+        assert_eq!(model.scroll, 0);
     }
 
     /// Removing the details view must not make long failures lose their final cause.

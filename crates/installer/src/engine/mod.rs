@@ -31,6 +31,8 @@ pub(crate) use state::State;
 
 /// Bound event processing so progress storms cannot starve commands or shutdown signals.
 const EVENT_CAPACITY: usize = 64;
+/// Bound each input batch without adding a delay between commands from the same paste.
+const INPUT_EVENTS_PER_TICK: usize = 256;
 /// Poll servicing and frontend input without busy-spinning.
 const TICK_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -55,23 +57,37 @@ pub(crate) enum Command {
 pub(crate) enum Update {
     /// Complete diagnostic; a frontend can keep its own bounded display history.
     Record(Record),
+    /// Local status retained on screen without adding a line to the plain console.
+    Notice(Record),
     /// The engine accepted a new attempt.
     AttemptStarted,
     /// Open controls appropriate for the actual worker state.
     Interrupted { active: bool },
 }
 
+/// One nonblocking input step, keeping navigation separate from application commands.
+pub(crate) enum Input {
+    /// No input is currently available.
+    Idle,
+    /// An input event was consumed without requesting an application action.
+    Handled,
+    /// The engine must authorize and execute this action.
+    Command(Command),
+}
+
 /// Minimal presentation boundary shared by graphical and line-oriented frontends.
 /// Implementations must not execute servicing or power commands themselves.
 pub(crate) trait Frontend {
+    /// Open presentation after the autorun worker starts, matching console startup ordering.
+    fn open(&mut self) -> Result<(), Error>;
     /// Whether an operator can provide recovery input.
     fn interactive(&self) -> bool;
     /// Observe state and diagnostics; changing display filters must not mutate engine state.
     fn update(&mut self, state: &State, update: Update);
     /// Refresh output without changing servicing state.
     fn draw(&mut self, state: &State) -> Result<(), Error>;
-    /// Return one requested command or None; must not block waiting for input.
-    fn poll(&mut self, state: &State, active: bool) -> Result<Option<Command>, Error>;
+    /// Consume at most one ready input event; must not block waiting for input.
+    fn poll(&mut self, state: &State, active: bool) -> Result<Input, Error>;
     /// Give an external shell ownership of the display; engine event processing continues.
     fn suspend(&mut self) -> Result<(), Error>;
     /// Restore display ownership after the shell, without changing its installation result.
@@ -112,10 +128,16 @@ impl Session {
 
     /// Rejects overlapping attempts; uncertainty is passed to the client for idle confirmation.
     fn start(&mut self, request: Request) -> Result<(), Error> {
+        self.launch(request.clone())?;
+        self.state.begin(request);
+        Ok(())
+    }
+
+    /// Starts a worker without resetting the initial autorun state.
+    fn launch(&mut self, request: Request) -> Result<(), Error> {
         if self.active() {
             bail!("An installer operation is still active. Wait for it to finish.");
         }
-        self.state.begin(request.clone());
         self.worker = Some(attempt::spawn(
             self.config_path.clone(),
             request,
@@ -123,6 +145,13 @@ impl Session {
             self.tx.clone(),
         ));
         Ok(())
+    }
+
+    /// Local status uses the existing display and serial paths, not worker-event persistence.
+    fn announce(&mut self, event: Event, frontend: &mut impl Frontend, output: &mut Output) {
+        let record = self.state.event(diagnostics::redact_event(event));
+        output.announce(&record, self.state.serial_verbosity);
+        frontend.update(&self.state, Update::Notice(record));
     }
 
     /// Redact before every sink; persistence always receives the complete event.
@@ -157,6 +186,7 @@ impl Session {
             };
             self.publish(event, frontend, output)?;
         }
+        output.flush_mirrors();
         // Check task completion first: no new terminal event can arrive after this queue check.
         if self.worker.as_ref().is_some_and(JoinHandle::is_finished) && self.rx.is_empty() {
             if let Some(worker) = self.worker.take() {
@@ -166,18 +196,17 @@ impl Session {
                     Err(error) => Some(format!("Installer worker terminated: {error}")),
                 };
                 if let Some(details) = error {
-                    self.publish(
+                    self.announce(
                         Event::Error {
                             details,
                             uncertain: true,
                         },
                         frontend,
                         output,
-                    )?;
+                    );
                 }
             }
         }
-        output.flush_mirrors();
         Ok(())
     }
 
@@ -187,11 +216,7 @@ impl Session {
     }
 
     /// Explain a rejected power request without allowing presentation to clear uncertainty.
-    fn block_power(
-        &mut self,
-        frontend: &mut impl Frontend,
-        output: &mut Output,
-    ) -> Result<(), Error> {
+    fn block_power(&mut self, frontend: &mut impl Frontend, output: &mut Output) {
         frontend.update(
             &self.state,
             Update::Interrupted {
@@ -199,7 +224,7 @@ impl Session {
             },
         );
         self.state.activity = "Servicing may still be active; power actions are unavailable until Trident confirms it is idle".into();
-        self.publish(
+        self.announce(
             Event::InstallerLog {
                 level: Level::Warn,
                 message: self.state.activity.clone(),
@@ -224,7 +249,8 @@ pub(crate) async fn run(
     let mut interrupts = unix::signal(SignalKind::interrupt())?;
     let mut termination = unix::signal(SignalKind::terminate())?;
     let mut session = Session::new(config_path);
-    session.start(Request::Autorun)?;
+    session.launch(Request::Autorun)?;
+    frontend.open()?;
     frontend.update(&session.state, Update::AttemptStarted);
     let mut shell: Option<JoinHandle<Result<(), Error>>> = None;
     loop {
@@ -242,27 +268,26 @@ pub(crate) async fn run(
                 .state
                 .reboot_at
                 .is_some_and(|deadline| Instant::now() >= deadline)
-                && session.can_power()
             {
                 session.state.reboot_at = None;
-                session.publish(
+                session.announce(
                     Event::InstallerLog {
                         level: Level::Info,
                         message: "Rebooting after successful installation".into(),
                     },
                     frontend,
                     &mut output,
-                )?;
+                );
                 match systemd::reboot() {
                     Ok(()) => return Ok(()),
-                    Err(error) => session.publish(
+                    Err(error) => session.announce(
                         Event::Error {
                             details: format!("Failed to reboot: {error:#}"),
                             uncertain: false,
                         },
                         frontend,
                         &mut output,
-                    )?,
+                    ),
                 }
             }
             if !frontend.interactive() {
@@ -281,7 +306,12 @@ pub(crate) async fn run(
                 }
             } else {
                 frontend.draw(&session.state)?;
-                if let Some(command) = frontend.poll(&session.state, session.active())? {
+                for _ in 0..INPUT_EVENTS_PER_TICK {
+                    let command = match frontend.poll(&session.state, session.active())? {
+                        Input::Idle => break,
+                        Input::Handled => continue,
+                        Input::Command(command) => command,
+                    };
                     match command {
                         Command::Start(_) | Command::Retry => {
                             let request = match command {
@@ -290,32 +320,32 @@ pub(crate) async fn run(
                             };
                             match session.start(request) {
                                 Ok(()) => frontend.update(&session.state, Update::AttemptStarted),
-                                Err(error) => session.publish(
+                                Err(error) => session.announce(
                                     Event::Error {
                                         details: format!("{error:#}"),
                                         uncertain: true,
                                     },
                                     frontend,
                                     &mut output,
-                                )?,
+                                ),
                             }
                         }
-                        Command::InvalidInput(details) => session.publish(
-                            Event::Error {
+                        Command::InvalidInput(details) => {
+                            let record = session.state.event(Event::Error {
                                 details,
                                 uncertain: false,
-                            },
-                            frontend,
-                            &mut output,
-                        )?,
+                            });
+                            frontend.update(&session.state, Update::Notice(record));
+                        }
                         Command::Shell => {
                             frontend.suspend()?;
                             let tty = OpenOptions::new().read(true).write(true).open("/dev/tty")?;
                             shell = Some(task::spawn_blocking(move || terminal::shell(&tty)));
+                            break;
                         }
                         Command::Reboot | Command::Poweroff => {
                             if !session.can_power() {
-                                session.block_power(frontend, &mut output)?;
+                                session.block_power(frontend, &mut output);
                             } else {
                                 let reboot = command == Command::Reboot;
                                 let message = if reboot {
@@ -323,14 +353,14 @@ pub(crate) async fn run(
                                 } else {
                                     "Shutdown requested"
                                 };
-                                session.publish(
+                                session.announce(
                                     Event::InstallerLog {
                                         level: Level::Info,
                                         message: message.into(),
                                     },
                                     frontend,
                                     &mut output,
-                                )?;
+                                );
                                 let result = if reboot {
                                     systemd::reboot()
                                 } else {
@@ -338,7 +368,7 @@ pub(crate) async fn run(
                                 };
                                 match result {
                                     Ok(()) => return Ok(()),
-                                    Err(error) => session.publish(
+                                    Err(error) => session.announce(
                                         Event::Error {
                                             details: format!(
                                                 "Failed to {}: {error:#}",
@@ -348,7 +378,7 @@ pub(crate) async fn run(
                                         },
                                         frontend,
                                         &mut output,
-                                    )?,
+                                    ),
                                 }
                             }
                         }
@@ -386,7 +416,7 @@ fn shell_result_event(result: Result<Result<(), Error>, JoinError>) -> Option<Ev
 mod tests {
     use super::*;
 
-    use std::fs;
+    use std::fs::{self, File};
 
     use tempfile::TempDir;
 
@@ -401,9 +431,15 @@ mod tests {
     #[derive(Default)]
     struct RecordingFrontend {
         records: Vec<Record>,
+        notices: Vec<Record>,
     }
 
     impl Frontend for RecordingFrontend {
+        /// No display is needed for a terminal-free controller.
+        fn open(&mut self) -> Result<(), Error> {
+            Ok(())
+        }
+
         /// Tests have no operator input or presentation-side recovery loop.
         fn interactive(&self) -> bool {
             false
@@ -411,8 +447,10 @@ mod tests {
 
         /// Save only observable diagnostics, not the engine's mutable state.
         fn update(&mut self, _: &State, update: Update) {
-            if let Update::Record(record) = update {
-                self.records.push(record);
+            match update {
+                Update::Record(record) => self.records.push(record),
+                Update::Notice(record) => self.notices.push(record),
+                _ => {}
             }
         }
 
@@ -422,8 +460,8 @@ mod tests {
         }
 
         /// A headless adapter has no commands.
-        fn poll(&mut self, _: &State, _: bool) -> Result<Option<Command>, Error> {
-            Ok(None)
+        fn poll(&mut self, _: &State, _: bool) -> Result<Input, Error> {
+            Ok(Input::Idle)
         }
 
         /// No display is owned by this adapter.
@@ -443,6 +481,39 @@ mod tests {
             log: None,
             mirrors: SerialMirrors::default(),
         }
+    }
+
+    /// Local status must not silently become persisted worker output during extraction.
+    #[test]
+    fn local_notices_preserve_existing_output_routes() {
+        let root = TempDir::new().unwrap();
+        let path = root.path().join("installer.log");
+        let mut output = Output {
+            log: Some(File::create(&path).unwrap()),
+            ..output()
+        };
+        let mut session = Session::new("unused.toml".into());
+        let mut frontend = RecordingFrontend::default();
+        session.announce(
+            Event::InstallerLog {
+                level: Level::Info,
+                message: "Local status".into(),
+            },
+            &mut frontend,
+            &mut output,
+        );
+        session
+            .publish(
+                Event::Preparing("Worker event".into()),
+                &mut frontend,
+                &mut output,
+            )
+            .unwrap();
+        let saved = fs::read_to_string(path).unwrap();
+        assert!(saved.contains("Worker event"), "{saved}");
+        assert!(!saved.contains("Local status"), "{saved}");
+        assert_eq!(frontend.notices[0].message, "Local status");
+        assert_eq!(frontend.records[0].message, "Worker event");
     }
 
     /// A valid terminal response whose reboot is deliberately caller-managed.
@@ -553,7 +624,7 @@ mod tests {
         assert!(!session.can_power());
         assert!(session.state.details.contains("worker failed"));
         assert_eq!(
-            frontend.records.last().unwrap().result,
+            frontend.notices.last().unwrap().result,
             Some(ResultKind::Failure)
         );
     }

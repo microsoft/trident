@@ -10,8 +10,7 @@ use std::{
 use anyhow::{Context, Error};
 use clap::Parser;
 use log::{warn, LevelFilter, Record};
-use tokio::runtime::Builder;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::{runtime::Builder, sync::mpsc::UnboundedSender};
 
 use osutils::systemd;
 
@@ -22,6 +21,8 @@ mod config;
 mod diagnostics;
 mod engine;
 mod ipmi;
+#[cfg(feature = "ui-preview")]
+mod preview;
 mod serial;
 mod source;
 mod terminal;
@@ -58,7 +59,7 @@ struct Args {
     /// Replay success or error events without root, a daemon, or machine actions.
     #[cfg(feature = "ui-preview")]
     #[arg(long, value_enum, conflicts_with_all = ["config", "plain", "system_console"])]
-    ui_preview: Option<ui::PreviewScenario>,
+    ui_preview: Option<preview::Scenario>,
 }
 
 /// Starts logging and the installer runtime, returning a failing exit code on startup errors.
@@ -160,7 +161,7 @@ async fn run(args: Args) -> Result<(), Error> {
             }
         }
     }
-    let mut console = ui::Console::new(args.plain, linux_vt)?;
+    let mut console = ui::Console::new(args.plain, linux_vt);
     engine::run(args.config, &mut console, output).await
 }
 

@@ -14,13 +14,15 @@ source-selection and screen flows.
 | `engine` | Attempt lifecycle, current installation state, retries, power guards, reboot timing, and the shared application loop. |
 | `diagnostics` | Redacted records, plain formatting, private logging, and serial output. It does not depend on the UI. |
 | `ui` | Terminal ownership, screens, keyboard navigation, rendering, and display-only history and filters. |
+| `preview` | Feature-gated sample events and simulated commands, presented by the same UI without live machine actions. |
 | `client`, `source`, `ipmi` | Trident communication, input preparation, and best-effort lifecycle reporting. |
 
 The engine sends state snapshots and diagnostics through its `Frontend`
 interface; a frontend returns typed commands, never executes servicing or
 power actions. Plain and headless runs use the same engine as the TUI.
-Terminal colors and wrapped display history stay in `ui`; complete
-diagnostics reach the private log and serial filters first.
+Terminal colors and wrapped display history stay in `ui`. Worker events retain
+their existing private-log and serial paths; local notices retain their existing
+display and serial behavior.
 
 ## Local UI preview (development only)
 

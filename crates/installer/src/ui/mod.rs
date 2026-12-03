@@ -19,7 +19,7 @@ use ratatui::{backend::CrosstermBackend, Terminal};
 
 use crate::{
     diagnostics,
-    engine::{Command, Frontend, State, Update},
+    engine::{Frontend, Input, State, Update},
     terminal as installer_terminal,
 };
 
@@ -31,11 +31,8 @@ mod theme;
 
 use model::{Model, Screen};
 #[cfg(feature = "ui-preview")]
-pub(super) use preview::{run as run_preview, Scenario as PreviewScenario};
+pub(super) use preview::run as run_preview;
 use theme::VERBOSITY_LEVELS;
-
-/// Bound each input batch so pasted text cannot starve the engine's next tick.
-const INPUT_EVENTS_PER_FRAME: usize = 256;
 
 /// Owns the alternate screen and restores terminal state even on early exit.
 struct Display {
@@ -126,31 +123,37 @@ pub(crate) struct Console {
     suspended: bool,
     /// Avoid repeating unchanged menus in the line-oriented frontend.
     printed_screen: Option<(Screen, bool)>,
+    /// Plain output never opens an alternate screen.
+    plain: bool,
 }
 
 impl Console {
-    /// Opens a display only for an interactive terminal when `plain` is false.
+    /// Builds presentation state; `open` claims the terminal after autorun startup.
     /// No source discovery, servicing task, logger, or power operation is started here.
-    pub(crate) fn new(plain: bool, linux_vt: bool) -> Result<Self, Error> {
-        let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
-        let display = if interactive && !plain {
-            Some(Display::new(linux_vt)?)
-        } else {
-            None
-        };
+    pub(crate) fn new(plain: bool, linux_vt: bool) -> Self {
         let mut model = Model::new();
         model.linux_vt = linux_vt;
-        Ok(Self {
+        Self {
             model,
-            display,
-            interactive,
+            display: None,
+            interactive: false,
             suspended: false,
             printed_screen: None,
-        })
+            plain,
+        }
     }
 }
 
 impl Frontend for Console {
+    /// Claim the display only after live autorun startup, as before the module split.
+    fn open(&mut self) -> Result<(), Error> {
+        self.interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
+        if self.interactive && !self.plain {
+            self.display = Some(Display::new(self.model.linux_vt)?);
+        }
+        Ok(())
+    }
+
     /// Headless sessions cannot supply recovery commands.
     fn interactive(&self) -> bool {
         self.interactive
@@ -158,20 +161,15 @@ impl Frontend for Console {
 
     /// Observe engine output without changing its state; filters affect only this display.
     fn update(&mut self, state: &State, update: Update) {
-        self.model.state = state.clone();
-        match update {
-            Update::Record(record) => {
-                if self.display.is_none()
-                    && !self.suspended
-                    && diagnostics::log_visible(record.level, self.model.verbosity)
-                {
-                    println!("{}", record.plain());
-                }
-                self.model.record(state, record);
+        if let Update::Record(record) = &update {
+            if self.display.is_none()
+                && !self.suspended
+                && diagnostics::log_visible(record.level, self.model.verbosity)
+            {
+                println!("{}", record.plain());
             }
-            Update::AttemptStarted => self.model.begin_attempt(),
-            Update::Interrupted { active } => self.model.interrupt(active),
         }
+        self.model.update(state, update);
     }
 
     /// Paint the snapshot or print a changed line-oriented menu.
@@ -207,20 +205,18 @@ impl Frontend for Console {
         Ok(())
     }
 
-    /// Consume ready keys until one command is requested; navigation has no side effects.
-    fn poll(&mut self, state: &State, active: bool) -> Result<Option<Command>, Error> {
+    /// Translate one ready key without executing servicing or power actions.
+    fn poll(&mut self, state: &State, active: bool) -> Result<Input, Error> {
         self.model.state = state.clone();
-        for _ in 0..INPUT_EVENTS_PER_FRAME {
-            if !event::poll(Duration::ZERO)? {
-                break;
-            }
-            if let TerminalEvent::Key(key) = event::read()? {
-                if let Some(command) = self.model.key(key, active) {
-                    return Ok(Some(command));
-                }
+        if !event::poll(Duration::ZERO)? {
+            return Ok(Input::Idle);
+        }
+        if let TerminalEvent::Key(key) = event::read()? {
+            if let Some(command) = self.model.key(key, active) {
+                return Ok(Input::Command(command));
             }
         }
-        Ok(None)
+        Ok(Input::Handled)
     }
 
     /// Release drawing while the engine runs the recovery shell.
