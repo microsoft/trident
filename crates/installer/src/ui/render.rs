@@ -222,37 +222,53 @@ fn log_window<'a>(lines: &[Line<'a>], width: u16, height: u16, scroll: usize) ->
 }
 
 /// Wraps at word boundaries where possible, without deleting spaces or splitting graphemes.
-/// The ranges are consecutive source bytes, measured exactly as Ratatui paints each grapheme.
 fn wrapped_ranges(line: &Line<'_>, columns: usize) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
-    let mut row_start = 0;
-    let mut position = 0;
-    let mut used_columns = 0;
+    let mut start = 0;
+    while let Some(end) = wrapped_row_end(line, start, columns) {
+        ranges.push(start..end);
+        start = end;
+    }
+    if ranges.is_empty() {
+        ranges.push(0..0);
+    }
+    ranges
+}
+
+/// Finds one row's end: prefer a space, otherwise split the word at a complete grapheme.
+/// Each row starts fresh, so a carried word needs no saved width or backtracking state.
+fn wrapped_row_end(line: &Line<'_>, start: usize, columns: usize) -> Option<usize> {
+    let mut skip = start;
+    let mut end = start;
+    let mut row_width = 0;
     let mut word_break = None;
     let mut has_text = false;
-    for grapheme in line.styled_graphemes(Style::default()) {
-        // Measuring the entire string can disagree with the painter for emoji variation sequences.
-        let grapheme_columns = Span::raw(grapheme.symbol).width();
-        while used_columns > 0 && used_columns + grapheme_columns > columns {
-            let (end, consumed_columns) = word_break.take().unwrap_or((position, used_columns));
-            ranges.push(row_start..end);
-            row_start = end;
-            used_columns -= consumed_columns;
-            has_text = used_columns > 0;
+    for span in &line.spans {
+        if skip >= span.content.len() {
+            skip -= span.content.len();
+            continue;
         }
-        position += grapheme.symbol.len();
-        used_columns += grapheme_columns;
-        if grapheme.symbol == " " {
-            // Leading indentation alone is not a word break: keep it attached to the following text.
-            if has_text {
-                word_break = Some((position, used_columns));
+        let remaining = Span::raw(&span.content[skip..]);
+        skip = 0;
+        for grapheme in remaining.styled_graphemes(Style::default()) {
+            // Use the painter's per-grapheme width, including emoji variation sequences.
+            let width = Span::raw(grapheme.symbol).width();
+            if row_width > 0 && row_width + width > columns {
+                return Some(word_break.unwrap_or(end));
             }
-        } else {
-            has_text = true;
+            end += grapheme.symbol.len();
+            row_width += width;
+            if grapheme.symbol == " " {
+                // Indentation alone must not become an empty row before the first word.
+                if has_text {
+                    word_break = Some(end);
+                }
+            } else {
+                has_text = true;
+            }
         }
     }
-    ranges.push(row_start..position);
-    ranges
+    (end > start).then_some(end)
 }
 
 /// Reapplies the original span colors to a row whose byte boundaries follow complete graphemes.
@@ -991,6 +1007,27 @@ mod tests {
                 .iter()
                 .flat_map(|row| &row.spans)
                 .all(|span| { span.style.fg == Some(COLOR_ERROR) }));
+        }
+    }
+
+    /// Word wrapping keeps every space and splits long words without losing indentation.
+    #[test]
+    fn word_wrapping_keeps_spaces_and_splits_long_words() {
+        for (text, columns, expected) in [
+            ("one two three", 8, vec!["one two ", "three"]),
+            ("one abcdefghi", 8, vec!["one ", "abcdefgh", "i"]),
+            ("    abcdefghi", 8, vec!["    abcd", "efghi"]),
+            ("one    two", 8, vec!["one    ", "two"]),
+            ("    ", 2, vec!["  ", "  "]),
+            ("", 8, vec![""]),
+        ] {
+            let line = Line::from(text);
+            let rows = log_window(slice::from_ref(&line), columns, 4, usize::MAX);
+            assert_eq!(
+                rows.iter().map(Line::to_string).collect::<Vec<_>>(),
+                expected,
+                "{text:?}"
+            );
         }
     }
 
