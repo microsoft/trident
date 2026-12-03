@@ -1,12 +1,19 @@
 params:
   prefix: trident-
-rpmSources: [../../../../bin/RPMS]
+rpmSources:
+  - ../../../../bin/RPMS
 config:
   os:
     packages:
-      install: [binutils, trident-service, trident-static-pcrlock-files, selinux-policy-devel]
+      install:
+        - binutils
+        - trident-service
+        - trident-static-pcrlock-files
+        - selinux-policy-devel
     services:
-      enable: [trident, tridentd.socket]
+      enable:
+        - trident
+        - tridentd.socket
     additionalFiles:
-      - source: "${repo}/tests/images/trident-verity-testimage/usr/files/use-grpc-client-commit.conf"
+      - source: ${repo}/tests/images/trident-verity-testimage/usr/files/use-grpc-client-commit.conf
         destination: /etc/systemd/system/trident.service.d/override.conf

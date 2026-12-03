@@ -11,19 +11,20 @@ tailor build stream-installer -s arch=amd64
 tailor build vm -s arch=amd64,scenario=usr-verity
 ```
 
-| Image | Legacy definitions | Axes / outputs |
+| Directory | Images | Consuming tests |
 |---|---|---|
-| `functest` | `trident-functest` | QCOW2 |
-| `testimage` | regular/container test images, including root verity | arch, runtime, verity / COSI |
-| `usrverity` | native/container usr-verity test images | runtime / signed COSI |
-| `installer` | native, split and container installers | arch, variant / ISO |
-| `stream-installer` | direct-streaming installers | arch / ISO |
-| `azl-installer` | attended Azure Linux installer | ISO, embeds the native regular COSI |
-| `stream` | Azure Linux direct-streaming test images | arch / baremetal-image |
-| `convert` | Ubuntu 22.04/24.04 and GB200 24.04 direct-streaming images | arch, source / baremetal-image |
-| `vm` | every VM base and update recipe, including Azure and ACL-agent | arch, scenario, stage / QCOW2, fixed VHD or COSI |
-| `acl` | native ACL and MSHV base/update images | kernel / QCOW2 and COSI |
-| `mos`, `mos-container` | native and containerhost MOS recipes | ISO |
+| `e2e/` | `installer`, `testimage`, `usrverity` | Installation E2E, host and container |
+| `servicing/` | `acl`, `vm` | Native ACL/MSHV, VM servicing, rollback and ACL-agent |
+| `stream/` | `stream`, `convert`, `stream-installer` | Azure Linux, Ubuntu and GB200 direct streaming |
+| `functest/` | `functest` | Functional tests |
+| `azl-installer/` | `azl-installer` | Attended/unattended Azure Linux installer tests |
+| `mos/`, `mos-container/` | `mos`, `mos-container` | Standalone netlaunch MOS recipes |
+
+Image names and cell slugs do not depend on these directories. The `bm-*`
+base-image catalogue entries stay shared: E2E, functional and streaming images
+all consume them. Suite ownership follows the corresponding `testing_e2e`,
+`testing_servicing`, `testing_acl` and `azl_installer` pipeline stages and
+`.pipelines/templates/direct-streaming-test.yml`.
 
 Selectors omit unsupported combinations. `stage=base` builds a bootable VM disk;
 `stage=update` builds its COSI. Artifact names are Tailor cell slugs, not legacy

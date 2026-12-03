@@ -1,0 +1,5 @@
+outputs:
+  $replace:
+    - format: qcow2
+params:
+  overlayService: etc-mount-mic.service

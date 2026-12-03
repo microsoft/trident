@@ -1,4 +1,4 @@
 config:
   scripts:
     postCustomization:
-      - path: "${repo}/tests/images/trident-verity-testimage/base/trident-debug-log.sh"
+      - path: ${repo}/tests/images/trident-verity-testimage/base/trident-debug-log.sh

@@ -1,0 +1,6 @@
+params:
+  prepareMode: ''
+config:
+  os:
+    hostname:
+      $set: trident-vm-verity-testimg

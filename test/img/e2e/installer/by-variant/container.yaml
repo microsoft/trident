@@ -2,20 +2,30 @@ config:
   os:
     hostname: trident-container-mos-testimg
     packages:
-      install: [docker-cli, moby-engine, selinux-policy]
+      install:
+        - docker-cli
+        - moby-engine
+        - selinux-policy
     services:
-      enable: [trident-container]
+      enable:
+        - trident-container
     additionalFiles:
-      - {source: "${repo}/tests/images/trident-container-installer/base/files/root.profile", destination: /root/.profile}
-      - {source: "${repo}/tests/images/trident-container-installer/base/files/trident-container.service", destination: /usr/lib/systemd/system/trident-container.service}
-      - {source: "${repo}/tests/images/trident-container-installer/base/files/containerd-mmap-fix.cil", destination: /usr/share/selinux/packages/containerd-mmap-fix.cil}
+      - source: ${repo}/tests/images/trident-container-installer/base/files/root.profile
+        destination: /root/.profile
+      - source: ${repo}/tests/images/trident-container-installer/base/files/trident-container.service
+        destination: /usr/lib/systemd/system/trident-container.service
+      - source: ${repo}/tests/images/trident-container-installer/base/files/containerd-mmap-fix.cil
+        destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
   scripts:
     postCustomization:
-      - path: "${repo}/tests/images/trident-container-installer/base/scripts/post-install.sh"
-      - path: "${repo}/tests/images/trident-container-installer/base/scripts/load-containerd-selinux-fix.sh"
+      - path: ${repo}/tests/images/trident-container-installer/base/scripts/post-install.sh
+      - path: ${repo}/tests/images/trident-container-installer/base/scripts/load-containerd-selinux-fix.sh
   iso:
     additionalFiles:
-      - {source: "${repo}/tests/images/trident-container-installer/base/files/config-placeholder.yaml", destination: /trident-config.yaml}
-      - {source: "${repo}/tests/images/trident-container-installer/base/files/override-placeholder.conf", destination: /trident-override.conf}
+      - source: ${repo}/tests/images/trident-container-installer/base/files/config-placeholder.yaml
+        destination: /trident-config.yaml
+      - source: ${repo}/tests/images/trident-container-installer/base/files/override-placeholder.conf
+        destination: /trident-override.conf
     kernelCommandLine:
-      extraCommandLine: [enforcing=0]
+      extraCommandLine:
+        - enforcing=0

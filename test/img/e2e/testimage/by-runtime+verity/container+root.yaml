@@ -1,5 +1,5 @@
 config:
   os:
     additionalFiles:
-      - source: "${repo}/tests/images/trident-verity-testimage/base/files/trident-container.service"
+      - source: ${repo}/tests/images/trident-verity-testimage/base/files/trident-container.service
         destination: /usr/lib/systemd/system/trident-container.service

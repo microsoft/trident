@@ -1,14 +1,19 @@
 name: mos-container
-base: {ref: bm-amd64}
-outputs: [{format: iso}]
+base:
+  ref: bm-amd64
+outputs:
+  - format: iso
 params:
   repo: ../../..
-extraDependencies: [../../../tests/images/trident-mos]
+extraDependencies:
+  - ../../../tests/images/trident-mos
 config:
-  storage: {$include: ../storage.yaml}
+  storage:
+    $include: ../storage.yaml
   os:
     hostname: trident-containerhost-mos-testimage
-    bootloader: {resetType: hard-reset}
+    bootloader:
+      resetType: hard-reset
     packages:
       install:
         - $include: ../packages.yaml
@@ -17,18 +22,29 @@ config:
         - squashfs-tools
         - tar
     services:
-      enable: [download-trident-container]
+      enable:
+        - download-trident-container
     additionalFiles:
-      - {source: "${repo}/tests/images/trident-mos/files/getty@.service", destination: /usr/lib/systemd/system/getty@.service}
-      - {source: "${repo}/tests/images/trident-mos/files/serial-getty@.service", destination: /usr/lib/systemd/system/serial-getty@.service}
-      - {source: "${repo}/tests/images/trident-mos/files/root.profile", destination: /root/.profile}
-      - {source: "${repo}/tests/images/trident-mos/files/download-trident-container.service", destination: /usr/lib/systemd/system/download-trident-container.service}
+      - source: ${repo}/tests/images/trident-mos/files/getty@.service
+        destination: /usr/lib/systemd/system/getty@.service
+      - source: ${repo}/tests/images/trident-mos/files/serial-getty@.service
+        destination: /usr/lib/systemd/system/serial-getty@.service
+      - source: ${repo}/tests/images/trident-mos/files/root.profile
+        destination: /root/.profile
+      - source: ${repo}/tests/images/trident-mos/files/download-trident-container.service
+        destination: /usr/lib/systemd/system/download-trident-container.service
   scripts:
     postCustomization:
-      - path: "${repo}/tests/images/trident-mos/post-install.sh"
+      - path: ${repo}/tests/images/trident-mos/post-install.sh
   iso:
     additionalFiles:
-      - {source: "${repo}/tests/images/trident-mos/files/config-placeholder.yaml", destination: /trident-config.yaml}
-      - {source: "${repo}/tests/images/trident-mos/files/pre-trident-script.sh", destination: /pre-trident-script.sh}
+      - source: ${repo}/tests/images/trident-mos/files/config-placeholder.yaml
+        destination: /trident-config.yaml
+      - source: ${repo}/tests/images/trident-mos/files/pre-trident-script.sh
+        destination: /pre-trident-script.sh
     kernelCommandLine:
-      extraCommandLine: [console=tty0, console=ttyS0, rd.luks=0, selinux=0]
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.luks=0
+        - selinux=0

@@ -1,0 +1,68 @@
+name: azl-installer
+base:
+  ref: bm-amd64
+outputs:
+  - format: iso
+params:
+  repo: ../../..
+rpmSources:
+  - ../../../bin/RPMS
+extraDependencies:
+  - ../../../tests/images/azl-installer
+  - ../../../bin/liveinstaller
+inputs:
+  - name: payload
+    image: testimage
+    cell:
+      arch: amd64
+      runtime: native
+      verity: none
+config:
+  storage:
+    $include: ../storage.yaml
+  os:
+    hostname: azl-installer
+    bootloader:
+      resetType: hard-reset
+    selinux:
+      mode: disabled
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.info
+        - log_buf_len=1M
+    packages:
+      install:
+        - $include: ../packages.yaml
+        - jq
+        - nano
+        - squashfs-tools
+        - tar
+        - trident-provisioning
+        - pcaudiolib
+    additionalFiles:
+      - source: ${repo}/tests/images/azl-installer/mos/files/getty@.service
+        destination: /usr/lib/systemd/system/getty@.service
+      - source: ${repo}/tests/images/azl-installer/mos/files/serial-getty@.service
+        destination: /usr/lib/systemd/system/serial-getty@.service
+      - source: ${repo}/tests/images/azl-installer/mos/scripts/installation.sh
+        destination: /root/installer/installation.sh
+  iso:
+    initramfsType: full-os
+    additionalFiles:
+      - source: ${inputs.payload}
+        destination: /images/azure-linux-core.cosi
+      - source: ${repo}/bin/liveinstaller
+        destination: /installer/liveinstaller
+      - source: ${repo}/tests/images/azl-installer/iso/files/config-placeholder.yaml
+        destination: /installer/trident-config.yaml.tmpl
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=tty1
+        - console=ttyS0
+        - loglevel=6
+  scripts:
+    postCustomization:
+      - path: ${repo}/tests/images/azl-installer/mos/scripts/startup-command.sh

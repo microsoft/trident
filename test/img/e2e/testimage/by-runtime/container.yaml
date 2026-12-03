@@ -3,6 +3,12 @@ params:
 config:
   os:
     packages:
-      install: [docker-cli, moby-engine, selinux-policy, squashfs-tools, tar]
+      install:
+        - docker-cli
+        - moby-engine
+        - selinux-policy
+        - squashfs-tools
+        - tar
     services:
-      enable: [trident-container]
+      enable:
+        - trident-container

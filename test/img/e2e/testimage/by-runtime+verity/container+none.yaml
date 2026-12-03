@@ -1,10 +1,10 @@
 config:
   os:
     additionalFiles:
-      - source: "${repo}/tests/images/trident-container-testimage/base/files/trident-container.service"
+      - source: ${repo}/tests/images/trident-container-testimage/base/files/trident-container.service
         destination: /usr/lib/systemd/system/trident-container.service
-      - source: "${repo}/tests/images/trident-container-testimage/base/files/containerd-mmap-fix.cil"
+      - source: ${repo}/tests/images/trident-container-testimage/base/files/containerd-mmap-fix.cil
         destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
   scripts:
     postCustomization:
-      - path: "${repo}/tests/images/trident-container-testimage/base/scripts/load-containerd-selinux-fix.sh"
+      - path: ${repo}/tests/images/trident-container-testimage/base/scripts/load-containerd-selinux-fix.sh

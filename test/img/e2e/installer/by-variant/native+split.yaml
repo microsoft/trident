@@ -1,20 +1,32 @@
-rpmSources: [../../../../bin/RPMS]
+rpmSources:
+  - ../../../../bin/RPMS
 config:
   os:
     hostname: trident-mos-testimage
-    selinux: {mode: enforcing}
+    selinux:
+      mode: enforcing
     packages:
-      install: [binutils, trident, trident-static-pcrlock-files, selinux-policy, selinux-policy-devel]
+      install:
+        - binutils
+        - trident
+        - trident-static-pcrlock-files
+        - selinux-policy
+        - selinux-policy-devel
     services:
-      enable: [trident-install, tridentd.socket]
+      enable:
+        - trident-install
+        - tridentd.socket
     additionalFiles:
-      - {source: "${repo}/tests/images/trident-installer/base/files/root.profile", destination: /root/.profile}
-      - source: "${repo}/tests/images/trident-installer/base/files/${installService}"
+      - source: ${repo}/tests/images/trident-installer/base/files/root.profile
+        destination: /root/.profile
+      - source: ${repo}/tests/images/trident-installer/base/files/${installService}
         destination: /usr/lib/systemd/system/trident-install.service
   scripts:
     postCustomization:
-      - path: "${repo}/tests/images/trident-installer/base/post-install.sh"
+      - path: ${repo}/tests/images/trident-installer/base/post-install.sh
   iso:
     additionalFiles:
-      - {source: "${repo}/tests/images/trident-installer/base/files/config-placeholder.yaml", destination: /trident-config.yaml}
-      - {source: "${repo}/tests/images/trident-installer/base/files/override-placeholder.conf", destination: /trident-override.conf}
+      - source: ${repo}/tests/images/trident-installer/base/files/config-placeholder.yaml
+        destination: /trident-config.yaml
+      - source: ${repo}/tests/images/trident-installer/base/files/override-placeholder.conf
+        destination: /trident-override.conf
