@@ -49,7 +49,6 @@ os:
       - efibootmgr
       - iproute
       - iptables
-      - iputils
       - lsof
       - mdadm
       - netplan
@@ -73,21 +72,11 @@ os:
       - sshd
       - trident
       - tridentd.socket
-      - network-to-serial
       - netplan-runtime-labels
 
   additionalFiles:
     - source: files/netplan-runtime-labels.service
       destination: /usr/lib/systemd/system/netplan-runtime-labels.service
-    - source: files/network-to-serial.service
-      destination: /usr/lib/systemd/system/network-to-serial.service
-    - source: files/network-to-serial.sh
-      destination: /usr/local/bin/network-to-serial.sh
-      permissions: "755"
-    - source: files/network-debug.conf
-      destination: /etc/systemd/system/systemd-networkd.service.d/90-network-diagnostics.conf
-    - source: files/network-debug.conf
-      destination: /etc/systemd/system/systemd-udevd.service.d/90-network-diagnostics.conf
     # For tests, override the public trident.service behavior and use
     # grpc-client commit.
     - source: files/use-grpc-client-commit.conf
