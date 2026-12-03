@@ -229,6 +229,8 @@ stages:
                     --oam-gateway "$(baremetal_controller.oam_gateway)" \
                     --interface-name "$(baremetal_controller.oam_interface)" \
                     --oam-mac "$(baremetal_controller.oam_mac)" \
+                    --os-disk "$(baremetal_controller.os_disk)" \
+                    --secondary-disk "$(baremetal_controller.secondary_disk)" \
                     --https-proxy "$(baremetal_controller.https_proxy)"
               cat $(TRIDENT_SOURCE_DIR)/$(TRIDENT_CONFIG_FILE)
             env:
@@ -394,6 +396,7 @@ stages:
               tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
               buildPurpose: ${{ parameters.buildPurpose }}
               deploymentEnvironment: bareMetal
+              raidDisk: "$(baremetal_controller.secondary_disk)"
               tridentConfigurationName: $(TRIDENT_CONFIGURATION_NAME)
               hostIp: "$(baremetal_controller.oam_ip)"
               tridentConfigPath: $(TRIDENT_SOURCE_DIR)/$(TRIDENT_CONFIG_PATH)
