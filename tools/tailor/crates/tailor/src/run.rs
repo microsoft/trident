@@ -609,14 +609,20 @@ fn matrix(
     } else {
         format
     };
-    if matches!(format, MatrixFormat::Ado | MatrixFormat::Github) {
-        if let Some(var) = ado_var
-            && !ado::is_valid_var_name(var)
-        {
-            return Err(AppError::Request(format!(
-                "invalid --ado variable name `{var}` (expected [A-Za-z_][A-Za-z0-9_]*)"
-            )));
-        }
+    if let Some(var) = ado_var
+        && !ado::is_valid_var_name(var)
+    {
+        return Err(AppError::Request(format!(
+            "invalid --ado variable name `{var}` (expected [A-Za-z_][A-Za-z0-9_]*)"
+        )));
+    }
+    let job_output = matches!(format, MatrixFormat::Ado | MatrixFormat::Github);
+    if max_jobs.is_some() && !job_output {
+        return Err(AppError::Request(
+            "--max-jobs requires --ado or --format ado|github".to_owned(),
+        ));
+    }
+    if job_output {
         let members = all_member_targets(workspace)?;
         for name in names {
             if !members.iter().any(|target| target.name() == name) {
@@ -675,11 +681,6 @@ fn matrix(
             );
         }
         return Ok(());
-    }
-    if max_jobs.is_some() {
-        return Err(AppError::Request(
-            "--max-jobs requires --ado or --format ado|github".to_owned(),
-        ));
     }
     let mut cells = Vec::new();
     for target in build_targets(workspace, names)? {
