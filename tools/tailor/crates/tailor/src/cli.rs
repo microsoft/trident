@@ -347,7 +347,8 @@ pub(crate) struct MatrixArgs {
     #[arg(long, value_name = "VAR_NAME", conflicts_with = "format")]
     pub(crate) ado: Option<String>,
 
-    /// Pack whole dependency components into at most N jobs (ADO or GitHub output).
+    /// Emit at most N jobs, keeping each group of interdependent images in the same job
+    /// (ADO or GitHub output).
     #[arg(long, value_name = "N")]
     pub(crate) max_jobs: Option<NonZeroUsize>,
 }

@@ -46,10 +46,12 @@ tailor matrix --format ado
 tailor matrix --ado BUILD_MATRIX --max-jobs 4
 ```
 
-Job output groups connected dependencies automatically. `--max-jobs` packs whole components
-into at most N jobs, largest-first by scheduled-cell count. Components are never split, shared
-producers stay together, and cells run serially within each job. JSON/slugs remain cell
-inventories; the cap requires ADO or GitHub job output. No generated-file mode or grouping opt-in is needed.
+Job output keeps each group of interdependent images in the same job automatically.
+`--max-jobs` combines independent groups into at most N jobs, largest-first by scheduled-cell
+count. Groups are never split, shared producers stay together, and cells run serially within
+each job. See [Job grouping](../reference/work-order.md#job-grouping).
+JSON/slugs remain cell inventories; the cap requires ADO or GitHub job output.
+No generated-file mode or grouping opt-in is needed.
 
 Legs carry scalar JSON `TAILOR_WORK_ORDER`, replacing old per-cell `image`, `slug`, `format`,
 optional `baseImage`, and `axis_*` variables. This ADO integration remains

@@ -85,4 +85,15 @@ enabled prerequisite cells independent of consumer filters, retaining fragment s
 Dependencies expand transitively and shared cells are deduplicated. Order-only outputs do not
 become consumer fingerprint inputs.
 
+## Job grouping
+
+Job output keeps each group of interdependent images in the same job. These groups are the
+**weakly connected components** of the effective image-dependency graph: scheduled images are
+vertices, and base, input and `dependsOn` relationships connect them, ignoring edge direction.
+Dependency relationships form a directed acyclic graph, not necessarily a tree.
+
+All scheduled cells of an image stay together. For example, `base-os` and `derived` share a job
+when `derived` depends on `base-os`; an unrelated `appliance` image forms a separate group.
+`--max-jobs` can combine independent groups into fewer jobs, but never splits a group.
+
 See [Build work orders](../how-to/build-work-orders.md) and the [CLI reference](cli.md).
