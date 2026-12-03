@@ -12,101 +12,100 @@
 # ensure that e2e-template waits for the base image artifact to be created.
 #
 parameters:
-  - name: testDistros
-    type: object
-    default: [azl3, azl4]
-  - name: composeImageGroups
-    type: boolean
-    default: true
+- name: testDistros
+  type: object
+  default:
+  - azl3
+  - azl4
+- name: composeImageGroups
+  type: boolean
+  default: true
 
   # Define which service connection to use for accessing ACR.
   #   `maritimus-dev-acr-write-umi` is the service connection for the Polar SC
   #   `trident-dev-acr-write-umi-ECF` is the service connection for the ECF SC
-  - name: acrServiceConnectionName
-    type: string
-    default: trident-dev-acr-write-umi-ECF
-    values:
-      - maritimus-dev-acr-write-umi
-      - trident-dev-acr-write-umi-ECF
-
-  - name: "stageType"
-    displayName: "Pipeline configuration type"
-    type: string
-    default: ci
-    values:
-      - pr-e2e
-      - pr-e2e-azure
-      - ci
-      - pre
-      - rel
-      - full-validation
-      - azl-validation
-
-  - name: blockPublishing
-    displayName: "Block publishing to artifact feed"
-    type: boolean
-    default: false
+- name: acrServiceConnectionName
+  type: string
+  default: trident-dev-acr-write-umi-ECF
+  values:
+  - maritimus-dev-acr-write-umi
+  - trident-dev-acr-write-umi-ECF
+- name: "stageType"
+  displayName: "Pipeline configuration type"
+  type: string
+  default: ci
+  values:
+  - pr-e2e
+  - pr-e2e-azure
+  - ci
+  - pre
+  - rel
+  - full-validation
+  - azl-validation
+- name: blockPublishing
+  displayName: "Block publishing to artifact feed"
+  type: boolean
+  default: false
 
   # We have three options for how to handle the Trident binaries artifact in this pipeline:
   # 1) default: use the default behavior for this pipeline
   # 2) forceBuild: force this pipeline to build the Trident binaries artifact
   # 3) prebuilt: the Trident binaries artifact already exists
-  - name: tridentBuildOptions
-    displayName: "Trident Build Options"
-    type: string
-    default: default
-    values:
-      - default
-      - forceBuild
-      - prebuilt
+- name: tridentBuildOptions
+  displayName: "Trident Build Options"
+  type: string
+  default: default
+  values:
+  - default
+  - forceBuild
+  - prebuilt
+- name: includeAzure
+  displayName: "Include Azure testing"
+  type: boolean
+  default: false
 
-  - name: includeAzure
-    displayName: "Include Azure testing"
-    type: boolean
-    default: false
+- name: micBuildType
+  displayName: MIC Build Type
+  type: string
+  values:
+  - dev
+  - preview
+  - release
+  default: release
 
-  - name: micBuildType
-    displayName: MIC Build Type
-    type: string
-    values:
-      - dev
-      - preview
-      - release
-    default: release
+- name: micVersion
+  displayName: MIC Version
+  type: string
+  default: "*.*.*"
 
-  - name: micVersion
-    displayName: MIC Version
-    type: string
-    default: "*.*.*"
+- name: numberOfUpdateIterations
+  displayName: Number of times each worker invokes A/B Update
+  type: number
+  default: 3
 
-  - name: numberOfUpdateIterations
-    displayName: Number of times each worker invokes A/B Update
-    type: number
-    default: 3
+- name: aclAgentTestParallelJobs
+  displayName: Number of parallel ACL-agent test jobs
+  type: number
+  default: 1
 
-  - name: aclAgentTestParallelJobs
-    displayName: Number of parallel ACL-agent test jobs
-    type: number
-    default: 1
+- name: baremetalTestsEnabled
+  type: boolean
+  default: true
 
-  - name: baremetalTestsEnabled
-    type: boolean
-    default: true
+- name: forceFunctionalTestImageRebuild
+  type: boolean
+  default: false
 
-  - name: forceFunctionalTestImageRebuild
-    type: boolean
-    default: false
-
-  - name: baseImageArtifactStage
-    type: string
-    default: ""
+- name: baseImageArtifactStage
+  type: string
+  default: ""
 
   # Define whether to run tests using SecureBoot or not. This impacts both
   # which tests run (many encryption-related tests only run with SecureBoot enabled) and
   # how the test machines are configured.
-  - name: testSecureBoot
-    type: boolean
-    default: true
+- name: testSecureBoot
+  type: boolean
+  default: true
 
   # dom0 is failing for not known reasons ... comment out for now to unblock.
   # If this stage is re-enabled later, update the disabled template first to finish
@@ -157,7 +156,9 @@ stages:
       parameters:
         ${{ if eq(parameters.stageType, 'ci') }}:
           runCodeql: true
-- ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), or(eq(parameters.stageType, 'pr-e2e'), eq(parameters.stageType, 'ci'), eq(parameters.stageType, 'pr-e2e-azure'), eq(parameters.stageType, 'azl-validation'))) }}
+- ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), or(eq(parameters.stageType, 'pr-e2e'),
+    eq(parameters.stageType, 'ci'), eq(parameters.stageType, 'pr-e2e-azure'), eq(parameters.stageType,
+    'azl-validation'))) }}
   : - template: stages/azl_installer/azl-installer.yml
       parameters:
         micBuildType: ${{ parameters.micBuildType }}
@@ -244,39 +245,6 @@ stages:
       micVersion: ${{ parameters.micVersion }}
       imageStage: BuildACLImages
       buildImages: false
-- ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
-  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
-    - template: stages/testing_vm/netlaunch-testing.yml
-      parameters:
-        ${{ if eq(parameters.stageType, 'pr-e2e') }}:
-          buildPurpose: pullrequest
-        ${{ elseif eq(parameters.stageType, 'ci') }}:
-          buildPurpose: post_merge
-        ${{ elseif eq(parameters.stageType, 'pre') }}:
-          buildPurpose: daily
-        ${{ else }}:
-          buildPurpose: weekly
-        runtimeEnv: host
-        distro: azl4
-        stageSuffix: _azl4
-        testSecureBoot: ${{ parameters.testSecureBoot }}
-        imageStage: BuildE2EImages
-  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
-    - template: stages/testing_vm/netlaunch-testing.yml
-      parameters:
-        ${{ if eq(parameters.stageType, 'pr-e2e') }}:
-          buildPurpose: pullrequest
-        ${{ elseif eq(parameters.stageType, 'ci') }}:
-          buildPurpose: post_merge
-        ${{ elseif eq(parameters.stageType, 'pre') }}:
-          buildPurpose: daily
-        ${{ else }}:
-          buildPurpose: weekly
-        runtimeEnv: container
-        distro: azl4
-        stageSuffix: _azl4
-        testSecureBoot: ${{ parameters.testSecureBoot }}
-        imageStage: BuildE2EImages
 - ${{ if eq(parameters.stageType, 'pre') }}:
   - template: stages/testing_functional/functional-testing.yml
     parameters:
@@ -285,12 +253,6 @@ stages:
       ${{ if parameters.forceFunctionalTestImageRebuild }}:
         downloadPrebuiltImage: false
       imageStage: BuildServicingImages
-  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-    - template: stages/testing_vm/netlaunch-testing.yml
-      parameters:
-        buildPurpose: daily
-        runtimeEnv: host
-        imageStage: BuildE2EImages
   - ${{ if parameters.baremetalTestsEnabled }}:
     - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
       - template: stages/testing_baremetal/baremetal-testing.yml
@@ -307,12 +269,6 @@ stages:
           extraDependsOn: BaremetalDeploymentTesting_host
           acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
           imageStage: BuildE2EImages
-  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-    - template: stages/testing_vm/netlaunch-testing.yml
-      parameters:
-        buildPurpose: daily
-        runtimeEnv: container
-        imageStage: BuildE2EImages
 - ${{ if eq(parameters.stageType, 'full-validation') }}:
   - template: stages/testing_functional/functional-testing.yml
     parameters:
@@ -321,18 +277,6 @@ stages:
       ${{ if parameters.forceFunctionalTestImageRebuild }}:
         downloadPrebuiltImage: false
       imageStage: BuildServicingImages
-  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-    - template: stages/testing_vm/netlaunch-testing.yml
-      parameters:
-        buildPurpose: weekly
-        runtimeEnv: host
-        imageStage: BuildE2EImages
-  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-    - template: stages/testing_vm/netlaunch-testing.yml
-      parameters:
-        buildPurpose: weekly
-        runtimeEnv: container
-        imageStage: BuildE2EImages
   - ${{ if parameters.baremetalTestsEnabled }}:
     - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
       - template: stages/testing_baremetal/baremetal-testing.yml
@@ -356,18 +300,6 @@ stages:
       downloadPrebuiltImage: false
       dependsOnStage: ${{ parameters.baseImageArtifactStage }}
       imageStage: BuildServicingImages
-  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-    - template: stages/testing_vm/netlaunch-testing.yml
-      parameters:
-        buildPurpose: post_merge
-        runtimeEnv: host
-        imageStage: BuildE2EImages
-  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-    - template: stages/testing_vm/netlaunch-testing.yml
-      parameters:
-        buildPurpose: post_merge
-        runtimeEnv: container
-        imageStage: BuildE2EImages
 - ${{ if eq(parameters.stageType, 'pr-e2e') }}:
   - template: stages/testing_functional/functional-testing.yml
     parameters:
@@ -377,35 +309,7 @@ stages:
       ${{ if parameters.forceFunctionalTestImageRebuild }}:
         downloadPrebuiltImage: false
       imageStage: BuildServicingImages
-  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-    - template: stages/testing_vm/netlaunch-testing.yml
-      parameters:
-        buildPurpose: pullrequest
-        runtimeEnv: host
-        imageStage: BuildE2EImages
-  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-    - template: stages/testing_vm/netlaunch-testing.yml
-      parameters:
-        buildPurpose: pullrequest
-        runtimeEnv: container
-        imageStage: BuildE2EImages
 - ${{ if eq(parameters.stageType, 'azl-validation') }}:
-  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-    - template: stages/testing_vm/netlaunch-testing.yml
-      parameters:
-        buildPurpose: post_merge
-        runtimeEnv: host
-        acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
-        testSecureBoot: ${{ parameters.testSecureBoot }}
-        imageStage: BuildE2EImages
-  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
-    - template: stages/testing_vm/netlaunch-testing.yml
-      parameters:
-        buildPurpose: post_merge
-        runtimeEnv: container
-        acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
-        testSecureBoot: ${{ parameters.testSecureBoot }}
-        imageStage: BuildE2EImages
   - ${{ if parameters.baremetalTestsEnabled }}:
     - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
       - template: stages/testing_baremetal/baremetal-testing.yml
@@ -428,3 +332,4 @@ stages:
       - template: stages/publishing/publish.yml
         parameters:
           stageType: ${{ parameters.stageType }}
+          testDistros: ${{ parameters.testDistros }}

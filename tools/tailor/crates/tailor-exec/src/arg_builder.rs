@@ -1279,6 +1279,7 @@ mod tests {
             arch: Arch::Amd64,
             output: OutputSpec {
                 format: OutputFormat::Cosi,
+                skip: false,
                 cosi_compression_level: Some(7),
                 compression: None,
             },

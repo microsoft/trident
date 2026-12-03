@@ -2,6 +2,9 @@ module tridenttools
 
 go 1.25.0
 
+// Remove this temporary fork once digitalocean/go-libvirt#241 is fixed upstream.
+replace github.com/digitalocean/go-libvirt => github.com/frhuelsz/go-libvirt v0.0.0-20261126004752-9a29f57bce2b
+
 require (
 	github.com/bmc-toolbox/bmclib/v2 v2.0.1-0.20230530141715-da28e42c453f
 	github.com/digitalocean/go-libvirt v0.0.0-20250512231903-57024326652b

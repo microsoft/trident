@@ -769,14 +769,14 @@ pub fn select_node_cells(
     Ok(chosen)
 }
 
-/// Drop cells with a fragment-level `skip` (non-empty `skip_pins`) unless the selector specifically
-/// requests them (`meta/docs/2026-07-22-fragment-skip.md`). Image-wide `skip` carries no pins and is
-/// handled during image selection, so it is never dropped here.
+/// Output skips require an exact slug; fragment skips also allow pinning their skipped coordinate.
+/// Image-wide skips are handled during image selection.
 fn drop_skipped(cells: Vec<Cell>, selector: &Selector) -> Vec<Cell> {
     cells
         .into_iter()
         .filter(|cell| {
-            !(cell.skip && !cell.skip_pins.is_empty() && !selector.requests_skip_cell(cell))
+            (!cell.output.skip || selector.requests_exact_cell(cell))
+                && !(cell.skip && !cell.skip_pins.is_empty() && !selector.requests_skip_cell(cell))
         })
         .collect()
 }
@@ -1369,6 +1369,7 @@ mod tests {
             dir: tmp.path().to_path_buf(),
             default_outputs: vec![OutputSpec {
                 format: OutputFormat::Cosi,
+                skip: false,
                 cosi_compression_level: None,
                 compression: None,
             }],
@@ -1511,6 +1512,7 @@ mod tests {
             dir: tmp.path().to_path_buf(),
             default_outputs: vec![OutputSpec {
                 format: OutputFormat::Cosi,
+                skip: false,
                 cosi_compression_level: None,
                 compression: None,
             }],

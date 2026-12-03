@@ -114,7 +114,7 @@ jobs:
           else
             echo "no root cargo config found; nothing to neutralize"
           fi
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+      - uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
         with:
           manifest-path: tools/tailor/Cargo.toml
           command: check
@@ -176,7 +176,7 @@ jobs:
 
   e2e:
     name: e2e (sample image builds)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
       # Absolute path to the binary built below; the e2e steps run from the e2e
@@ -207,6 +207,22 @@ jobs:
         with:
           toolchain: "1.98.1"
           cache-workspaces: tools/tailor
+      # https://github.com/microsoft/azure-linux-image-tools/issues/953
+      - name: Allow lsblk to inspect loop devices
+        shell: python3 {0}
+        run: |
+          import subprocess
+
+          subprocess.run(
+              ["sudo", "tee", "-a", "/etc/apparmor.d/local/lsblk"],
+              input="/dev/loop@{int} rk,\n/dev/loop@{int}p@{int} rk,\n",
+              text=True,
+              check=True,
+          )
+          subprocess.run(
+              ["sudo", "apparmor_parser", "-r", "/etc/apparmor.d/lsblk"],
+              check=True,
+          )
       - name: Confirm Docker is available
         run: docker version
       - name: Build the tailor binary
@@ -241,15 +257,19 @@ jobs:
           fi
           echo "ok: iso embeds appliance_net_amd64_cosi.cosi (resolved offline)"
 
-      - name: Build the images (real Image Customizer run)
+      - name: Build the images (real Image Customizer run, custom scratch base)
         working-directory: tools/tailor/e2e
-        run: '"$TAILOR_BIN" build'
+        env:
+          # A dedicated scratch base OUTSIDE the workspace: exercises the host-bound per-cell
+          # `--build-dir-base` path and the base-isolation guard (reaped and asserted below).
+          SCRATCH: ${{ runner.temp }}/tailor-scratch
+        run: '"$TAILOR_BIN" build --build-dir-base "$SCRATCH"'
 
       - name: Assert the artifacts were produced and owned by the runner (janitor worked)
         working-directory: tools/tailor/e2e
         run: |
           set -euxo pipefail
-          # `net` keeps the default cosi output; `min` produces a zstd-compressed raw.
+          # `net` produces cosi; `min` produces a zstd-compressed raw.
           cosi="artifacts/appliance_net_amd64_cosi.cosi"
           test -s "$cosi" || { echo "missing or empty artifact: $cosi" >&2; exit 1; }
           owner=$(stat -c '%U' "$cosi")
@@ -281,6 +301,55 @@ jobs:
           zstd -t "$zst"
           echo "ok: $zst ($(stat -c '%s' "$zst") bytes, owner $owner, zstd frame verified)"
 
+      - name: Verify the optional output was selectable but not built
+        working-directory: tools/tailor/e2e
+        shell: python3 {0}
+        run: |
+          import os
+          from pathlib import Path
+          import subprocess
+
+          command = [os.environ["TAILOR_BIN"], "matrix", "--format", "slugs"]
+          selected = set(subprocess.check_output(command, text=True).splitlines())
+          expected = {"appliance_net_amd64_cosi", "appliance_min_amd64_raw"}
+          if selected != expected:
+              raise RuntimeError(f"unexpected default cells: {selected}")
+          for image, skipped in [
+              ("appliance", "appliance_net_amd64_vhd"),
+              ("optional-output", "optional-output_amd64_vhd"),
+          ]:
+              explicit = subprocess.check_output(command + [image, "--cell", skipped], text=True)
+              if explicit.splitlines() != [skipped]:
+                  raise RuntimeError(f"the optional VHD cannot be selected explicitly: {skipped}")
+              if Path(f"artifacts/{skipped}.vhd").exists():
+                  raise RuntimeError(f"the default build produced the skipped VHD: {skipped}")
+              print(f"ok: {skipped} is selectable but absent from the default build")
+
+      - name: Assert the per-cell build scratch was reaped (nothing left, nothing root-owned)
+        working-directory: tools/tailor/e2e
+        env:
+          SCRATCH: ${{ runner.temp }}/tailor-scratch
+        run: |
+          set -euxo pipefail
+          # tailor reaps `<build-dir-base>/<slug>` after each cell. The base and its `.tailor-lock`
+          # coordination subdir may remain, but no per-cell scratch should survive the build, and
+          # nothing under the base may be root-owned (the sudo-free janitor removed IC's scratch).
+          if [ -d "$SCRATCH" ]; then
+            leftover=$(find "$SCRATCH" -mindepth 1 -maxdepth 1 ! -name '.tailor-lock')
+            if [ -n "$leftover" ]; then
+              echo "per-cell build scratch was not reaped:" >&2
+              ls -laR "$SCRATCH" >&2
+              exit 1
+            fi
+            root_owned=$(find "$SCRATCH" ! -user "$(id -un)" 2>/dev/null)
+            if [ -n "$root_owned" ]; then
+              echo "root-owned leftovers survive under the scratch base:" >&2
+              echo "$root_owned" >&2
+              exit 1
+            fi
+          fi
+          echo "ok: per-cell build scratch reaped under $SCRATCH"
+
       - name: Build the inter-image base-of chain (base-os → derived)
         working-directory: tools/tailor/e2e
         run: |
@@ -310,3 +379,20 @@ jobs:
             echo "consumer $consumer is older than producer $producer — wrong build order" >&2
             exit 1
           fi
+
+      - name: Clean runs sudo-free and honors the custom scratch base
+        working-directory: tools/tailor/e2e
+        env:
+          SCRATCH: ${{ runner.temp }}/tailor-scratch
+        run: |
+          set -euxo pipefail
+          # `clean` must accept the same --build-dir-base the build used and remove the produced
+          # artifacts (the uncompressed cosi here) without needing sudo.
+          cosi="artifacts/appliance_net_amd64_cosi.cosi"
+          test -s "$cosi"
+          "$TAILOR_BIN" clean --build-dir-base "$SCRATCH"
+          if [ -e "$cosi" ]; then
+            echo "clean did not remove the artifact $cosi" >&2
+            exit 1
+          fi
+          echo "ok: clean removed the artifacts (custom scratch base honored)"

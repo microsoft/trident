@@ -810,6 +810,9 @@ pub struct AzureLinuxBase {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OutputSpec {
     pub format: OutputFormat,
+    /// Omit this output from ordinary selection; exact cells and paired dependencies opt in.
+    #[serde(default)]
+    pub skip: bool,
     #[serde(default)]
     pub cosi_compression_level: Option<u8>,
     /// Post-build compression tailor applies to the artifact (e.g. `zstd` ⇒ `img.vhd.zst`). Invalid

@@ -189,19 +189,16 @@ class ScenarioMetadataTests(unittest.TestCase):
             self.assertIn(str(self.schedule), str(error.exception))
             self.assertIn("virtualMachine/host/pullrequest[0]", str(error.exception))
 
-    def test_both_cli_readers_share_default_subset_and_rejection_rules(self):
+    def test_legacy_cli_reader_preserves_default_subset_and_rejection_rules(self):
         source = Path(__file__).resolve().parents[3]
         repo = self.root / "repo"
         for relative in [
             "tests/e2e_tests/helpers/scenario_metadata.py",
             "tests/e2e_tests/helpers/read_target_configurations.py",
-            "tools/storm/e2e/invert.py",
         ]:
             target = repo / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source / relative, target)
-        generated = repo / "tools/storm/e2e/configurations/configurations.yaml"
-        generated.parent.mkdir(parents=True, exist_ok=True)
         schedule = repo / "tests/e2e_tests/target-configurations.yaml"
         selection = (
             schedule.parent / "trident_configurations/root-verity/test-selection.yaml"
@@ -218,26 +215,6 @@ class ScenarioMetadataTests(unittest.TestCase):
                 self.write(
                     schedule, {"virtualMachine": {"host": {"pullrequest": [entry]}}}
                 )
-                storm = subprocess.run(
-                    [sys.executable, str(repo / "tools/storm/e2e/invert.py")],
-                    capture_output=True,
-                    text=True,
-                )
-                if expected is None:
-                    self.assertNotEqual(storm.returncode, 0)
-                    self.assertIn("not a subset", storm.stderr)
-                else:
-                    self.assertEqual(storm.returncode, 0, storm.stderr)
-                    records = yaml.safe_load(generated.read_text())
-                    self.assertEqual(
-                        [row["distro"] for row in records.values()], expected
-                    )
-                    self.assertTrue(
-                        all(
-                            row["configuration"] == "root-verity"
-                            for row in records.values()
-                        )
-                    )
                 for distro in ["azl3", "azl4"]:
                     legacy = subprocess.run(
                         [

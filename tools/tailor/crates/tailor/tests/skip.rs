@@ -1,5 +1,4 @@
-//! Integration tests for image-level `skip:` — excluding an image from bulk selection so the
-//! pipeline never grabs it, while still allowing an explicit build. No Docker or network.
+//! Image, fragment and output skip selection. No Docker or network.
 
 use std::{fs, path::Path};
 
@@ -134,4 +133,243 @@ fn naming_a_skip_cell_keeps_it() {
         .assert()
         .success()
         .stdout(predicate::str::contains("gadget_full_amd64_cosi"));
+}
+
+fn workspace_with_output_skip() -> TempDir {
+    let tmp = TempDir::new().unwrap();
+    fs::write(
+        tmp.path().join("tailor.yaml"),
+        "schemaVersion: 1\ntoolchains:\n  default: ic\n  entries:\n    - name: ic\n      container: registry.example/ic\n",
+    )
+    .unwrap();
+    let image = tmp.path().join("gadget");
+    fs::create_dir(&image).unwrap();
+    fs::write(
+        image.join("image.yaml"),
+        "name: gadget\nbase: {path: ./base.raw}\nmatrix:\n  channel: [stable, edge]\n\
+         outputs:\n  - format: cosi\n  - format: vhd\n    skip: true\nconfig: {}\n",
+    )
+    .unwrap();
+    tmp
+}
+
+#[test]
+fn output_skip_is_shared_by_default_and_exact_cell_selection() {
+    let ws = workspace_with_output_skip();
+    for args in [
+        vec!["slugs"],
+        vec!["slugs", "gadget"],
+        vec!["matrix", "gadget", "--format", "slugs"],
+        vec!["slugs", "gadget", "-s", "channel=stable"],
+        vec!["build", "--dry-run"],
+        vec!["build", "gadget", "--dry-run"],
+    ] {
+        tailor_in(ws.path()).args(args).assert().success().stdout(
+            predicate::str::contains("gadget_stable_amd64_cosi")
+                .and(predicate::str::contains("_vhd").not()),
+        );
+    }
+    for args in [
+        vec!["slugs", "gadget", "--cell", "gadget_edge_amd64_vhd"],
+        vec!["matrix", "gadget", "--cell", "gadget_edge_amd64_vhd"],
+        vec![
+            "build",
+            "gadget",
+            "--cell",
+            "gadget_edge_amd64_vhd",
+            "--dry-run",
+        ],
+        vec!["build", "gadget_edge_amd64_vhd", "--dry-run"],
+    ] {
+        tailor_in(ws.path()).args(args).assert().success().stdout(
+            predicate::str::contains("gadget_edge_amd64_vhd")
+                .and(predicate::str::contains("_cosi").not())
+                .and(predicate::str::contains("gadget_stable_").not()),
+        );
+    }
+    for args in [
+        vec!["validate", "gadget"],
+        vec!["validate", "gadget", "--cell", "gadget_edge_amd64_vhd"],
+    ] {
+        let count = if args.len() == 2 { 2 } else { 1 };
+        tailor_in(ws.path())
+            .args(args)
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(format!("{count} cell(s) valid")));
+    }
+    for args in [
+        vec!["slugs", "gadget", "--cell", "gadget_typo_amd64_vhd"],
+        vec!["build", "gadget", "-s", "unknown=value", "--dry-run"],
+    ] {
+        tailor_in(ws.path()).args(args).assert().code(2);
+    }
+}
+
+#[test]
+fn output_skip_is_retained_by_render_and_export() {
+    let ws = workspace_with_output_skip();
+    tailor_in(ws.path())
+        .args(["render", "gadget"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("_vhd").not());
+    let rendered = ws.path().join("gadget/.rendered");
+    assert!(rendered.join("gadget_stable_amd64_cosi.yaml").exists());
+    assert!(!rendered.join("gadget_edge_amd64_vhd.yaml").exists());
+    for extra in [vec![], vec!["--cell", "gadget_edge_amd64_vhd"]] {
+        tailor_in(ws.path())
+            .args(["export", "gadget", "--output-dir", "exported"])
+            .args(&extra)
+            .assert()
+            .success();
+        let files = fs::read_dir(ws.path().join("exported"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        if extra.is_empty() {
+            assert_eq!(files.len(), 2);
+            assert!(files.iter().all(|name| name.ends_with("_cosi.yaml")));
+        } else {
+            assert_eq!(files, ["gadget_edge_amd64_vhd.yaml"]);
+        }
+    }
+}
+
+#[test]
+fn fragment_opt_in_does_not_opt_in_skipped_outputs() {
+    let ws = workspace_with_output_skip();
+    let fragments = ws.path().join("gadget/by-channel");
+    fs::create_dir(&fragments).unwrap();
+    fs::write(fragments.join("edge.yaml"), "skip: true\n").unwrap();
+    for (extra, expected) in [
+        (vec![], "gadget_stable_amd64_cosi\n"),
+        (vec!["-s", "channel=edge"], "gadget_edge_amd64_cosi\n"),
+        (
+            vec!["--cell", "gadget_edge_amd64_vhd"],
+            "gadget_edge_amd64_vhd\n",
+        ),
+    ] {
+        tailor_in(ws.path())
+            .args(["slugs", "gadget"])
+            .args(extra)
+            .assert()
+            .success()
+            .stdout(expected);
+    }
+}
+
+#[test]
+fn paired_dependencies_opt_in_skipped_outputs_but_order_only_dependencies_do_not() {
+    let ws = workspace_with_output_skip();
+    let image = ws.path().join("gadget/image.yaml");
+    let original = fs::read_to_string(&image).unwrap();
+    fs::write(&image, format!("skip: true\n{original}")).unwrap();
+    let fragments = ws.path().join("gadget/by-channel");
+    fs::create_dir(&fragments).unwrap();
+    fs::write(fragments.join("edge.yaml"), "skip: true\n").unwrap();
+    let consumer = ws.path().join("consumer");
+    fs::create_dir(&consumer).unwrap();
+    for (definition, producer) in [
+        (
+            "base: {image: gadget, output: vhd, cell: {channel: edge}}\nconfig: {}\n",
+            "gadget_edge_amd64_vhd",
+        ),
+        (
+            concat!(
+                "base: {path: ./base.raw}\ninputs:\n",
+                "  - name: disk\n    image: gadget\n    output: vhd\n",
+                "    cell: {channel: edge}\nconfig:\n  os:\n    additionalFiles:\n",
+                "      - source: '${inputs.disk}'\n        destination: /payload.vhd\n",
+            ),
+            "gadget_edge_amd64_vhd",
+        ),
+        (
+            "base: {path: ./base.raw}\ndependsOn: [gadget]\nconfig: {}\n",
+            "gadget_stable_amd64_cosi",
+        ),
+    ] {
+        fs::write(
+            consumer.join("image.yaml"),
+            format!("name: consumer\n{definition}"),
+        )
+        .unwrap();
+        let output = tailor_in(ws.path())
+            .args(["build", "consumer", "--dry-run"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(output.matches("docker run").count(), 2, "{output}");
+        assert!(
+            output.find(producer).unwrap() < output.find("consumer_amd64_cosi").unwrap(),
+            "{output}"
+        );
+        for excluded in [
+            "gadget_stable_amd64_cosi",
+            "gadget_edge_amd64_cosi",
+            "gadget_stable_amd64_vhd",
+            "gadget_edge_amd64_vhd",
+        ] {
+            if excluded != producer {
+                assert!(!output.contains(excluded), "{output}");
+            }
+        }
+    }
+    fs::write(
+        consumer.join("image.yaml"),
+        "name: consumer\nbase: {image: gadget, output: qcow2}\nconfig: {}\n",
+    )
+    .unwrap();
+    tailor_in(ws.path())
+        .args(["build", "consumer", "--dry-run"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("qcow2"));
+}
+
+#[test]
+fn output_skips_work_in_workspace_defaults_and_fragments() {
+    for in_defaults in [true, false] {
+        let ws = workspace_with_output_skip();
+        let image = ws.path().join("gadget/image.yaml");
+        let original = fs::read_to_string(&image).unwrap();
+        let outputs = "outputs:\n  - format: cosi\n  - format: vhd\n    skip: true\n";
+        assert!(original.contains(outputs));
+        if in_defaults {
+            fs::write(&image, original.replace(outputs, "")).unwrap();
+            let manifest = ws.path().join("tailor.yaml");
+            let original = fs::read_to_string(&manifest).unwrap();
+            fs::write(
+                manifest,
+                format!("{original}defaults:\n  outputs:\n    - format: cosi\n      skip: false\n    - format: vhd\n      skip: true\n"),
+            )
+            .unwrap();
+        } else {
+            fs::write(
+                &image,
+                original.replace(outputs, "outputs: [{format: cosi}]\n"),
+            )
+            .unwrap();
+            let fragments = ws.path().join("gadget/by-channel");
+            fs::create_dir(&fragments).unwrap();
+            fs::write(
+                fragments.join("edge.yaml"),
+                "outputs: [{format: vhd, skip: true}]\n",
+            )
+            .unwrap();
+        }
+        tailor_in(ws.path())
+            .args(["slugs", "gadget"])
+            .assert()
+            .success()
+            .stdout("gadget_stable_amd64_cosi\ngadget_edge_amd64_cosi\n");
+        tailor_in(ws.path())
+            .args(["slugs", "gadget", "--cell", "gadget_edge_amd64_vhd"])
+            .assert()
+            .success()
+            .stdout("gadget_edge_amd64_vhd\n");
+    }
 }
