@@ -168,10 +168,9 @@ stages:
           runCodeql: true
         imageStage: BuildE2EImages
         buildImages: false
-- ${{ if gt(length(parameters.testDistros), 0) }}:
+- ${{ if containsValue(parameters.testDistros, 'azl3') }}:
   - template: stages/testing_rollback/vm-testing.yml
     parameters:
-      includeAzl4: ${{ containsValue(parameters.testDistros, 'azl4') }}
       includeQemu: ${{ containsValue(parameters.testDistros, 'azl3') }}
       includeUKI: ${{ containsValue(parameters.testDistros, 'azl3') }}
       micBuildType: ${{ parameters.micBuildType }}
@@ -181,10 +180,9 @@ stages:
       testSecureBoot: ${{ parameters.testSecureBoot }}
       includeQemuGrub: false
       imageStage: BuildServicingImages
-- ${{ if gt(length(parameters.testDistros), 0) }}:
+- ${{ if containsValue(parameters.testDistros, 'azl3') }}:
   - template: stages/testing_servicing/vm-testing.yml
     parameters:
-      includeAzl4: ${{ containsValue(parameters.testDistros, 'azl4') }}
       includeQemu: ${{ containsValue(parameters.testDistros, 'azl3') }}
       includeUKI: ${{ containsValue(parameters.testDistros, 'azl3') }}
       includeAzure: ${{ and(parameters.includeAzure, containsValue(parameters.testDistros, 'azl3')) }}

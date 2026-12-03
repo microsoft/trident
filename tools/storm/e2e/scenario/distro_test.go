@@ -48,9 +48,7 @@ func TestRejectUnsupportedDistroCoverage(t *testing.T) {
 		runtime  trident.RuntimeType
 	}{
 		{"unknown", TridentE2EHostConfigParams{Distro: "typo"}, HardwareTypeVM, trident.RuntimeTypeHost},
-		{"azl4-container-uki", TridentE2EHostConfigParams{Distro: "azl4", IsUki: true}, HardwareTypeVM, trident.RuntimeTypeContainer},
 		{"azl4-baremetal", TridentE2EHostConfigParams{Distro: "azl4"}, HardwareTypeBM, trident.RuntimeTypeHost},
-		{"azl4-uki", TridentE2EHostConfigParams{Distro: "azl4", IsUki: true}, HardwareTypeVM, trident.RuntimeTypeHost},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := NewTridentE2EScenario("test", nil, hc, tc.params,
@@ -75,5 +73,28 @@ func TestAzl4GrubVmContainerAccepted(t *testing.T) {
 	}
 	if s.Distro() != "azl4" || s.RuntimeType() != trident.RuntimeTypeContainer || s.secureBootEnabled() {
 		t.Fatal("incorrect AZL4 GRUB container defaults")
+	}
+}
+
+func TestAzl4UkiVmRuntimesKeepSecureBootAndCertificateRequirements(t *testing.T) {
+	hc, err := hostconfig.NewHostConfigFromYaml([]byte("storage: {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, runtime := range []trident.RuntimeType{trident.RuntimeTypeHost, trident.RuntimeTypeContainer} {
+		t.Run(runtime.ToString(), func(t *testing.T) {
+			s, err := NewTridentE2EScenario("usr-verity-azl4", nil, hc,
+				TridentE2EHostConfigParams{Distro: "azl4", IsUki: true},
+				HardwareTypeVM, runtime, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.Distro() != "azl4" || !s.configParams.IsUki || !s.secureBootEnabled() {
+				t.Fatal("AZL4 UKI defaults must retain Secure Boot")
+			}
+			if _, err := s.signingCertFile(); err == nil {
+				t.Fatal("AZL4 UKI must require the image signing certificate")
+			}
+		})
 	}
 }

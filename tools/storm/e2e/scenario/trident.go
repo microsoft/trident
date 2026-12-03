@@ -148,8 +148,8 @@ func NewTridentE2EScenario(
 		return nil, fmt.Errorf("unsupported E2E distro %q", configParams.Distro)
 	}
 	if configParams.Distro == "azl4" &&
-		(hardware != HardwareTypeVM || (runtime != trident.RuntimeTypeHost && runtime != trident.RuntimeTypeContainer) || configParams.IsUki) {
-		return nil, fmt.Errorf("AZL4 E2E currently supports GRUB VM scenarios only")
+		(hardware != HardwareTypeVM || (runtime != trident.RuntimeTypeHost && runtime != trident.RuntimeTypeContainer)) {
+		return nil, fmt.Errorf("AZL4 E2E currently supports VM host/container scenarios only")
 	}
 	originalClone, err := config.Clone()
 	if err != nil {

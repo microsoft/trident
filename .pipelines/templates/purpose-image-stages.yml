@@ -210,12 +210,13 @@ stages:
         - ${{ parameters.baseImageArtifactStage }}
       jobs:
       - ${{ if parameters.includeAmd64ImageGroups }}:
-        - template: stages/trident_images/tailor-vm-jobs.yml
-          parameters:
-            distros: ${{ parameters.testDistros }}
-            micBuildType: ${{ parameters.micBuildType }}
-            micVersion: ${{ parameters.micVersion }}
-            jobPrefix: VM
+        - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+          - template: stages/trident_images/tailor-vm-jobs.yml
+            parameters:
+              distros: [azl3]
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+              jobPrefix: VM
         - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
           - template: stages/testing_servicing/image-jobs.yml
             parameters:

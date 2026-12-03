@@ -32,7 +32,6 @@ parameters:
     type: string
     values:
       - qemu-grub
-      - grubazl4
       - qemu
       - uki
 
@@ -106,21 +105,14 @@ jobs:
       - task: DownloadPipelineArtifact@2
         inputs:
           buildType: current
-          ${{ if eq(parameters.flavor, 'grubazl4') }}:
-            artifactName: image-trident-vm-grub-azl4-testimage-qcow2
-          ${{ else }}:
-            artifactName: image-${{ parameters.flavor }}-base${{ parameters.artifactSuffix }}
+          artifactName: image-${{ parameters.flavor }}-base${{ parameters.artifactSuffix }}
           targetPath: "$(Build.ArtifactStagingDirectory)/"
         displayName: Download Base Image
 
       - task: DownloadPipelineArtifact@2
         inputs:
           buildType: current
-          ${{ if eq(parameters.flavor, 'grubazl4') }}:
-            artifactName: trident-vm-grub-azl4-testimage
-            patterns: "*_0.cosi"
-          ${{ else }}:
-            artifactName: image-${{ parameters.flavor }}-update-a${{ parameters.artifactSuffix }}
+          artifactName: image-${{ parameters.flavor }}-update-a${{ parameters.artifactSuffix }}
           targetPath: "$(Build.ArtifactStagingDirectory)"
         displayName: Download Update Image
 
@@ -173,36 +165,33 @@ jobs:
           if [ "${{ parameters.verboseLogging }}" == "True" ]; then
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --verbose"
           fi
-          if [[ "${{ parameters.flavor }}" == "grubazl4" ]]; then
-            STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --distro azl4"
-          else
-            STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --distro ${{ parameters.distro }}"
-          fi
+          STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --distro ${{ parameters.distro }}"
           if [ "${{ parameters.flavor }}" != "uki" ]; then
             if [[ "${{ parameters.testSecureBoot }}" == 'True' ]]; then
               STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --secure-boot"
             fi
           fi
-          if [ "${{ parameters.skipManualRollbackTesting }}" == "true" ]; then
+          # String-valued switches can arrive from Azure as True or true.
+          if [[ "${{ parameters.skipManualRollbackTesting }}" == [Tt]rue ]]; then
             # skip manual rollback testing
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --skip-manual-rollbacks"
           fi
-          if [ "${{ parameters.skipRuntimeUpdateTesting }}" == "true" ]; then
+          if [[ "${{ parameters.skipRuntimeUpdateTesting }}" == [Tt]rue ]]; then
             # skip runtime update testing
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --skip-runtime-updates"
           fi
-          if [ "${{ parameters.skipExtensionTesting }}" == "true" ]; then
+          if [[ "${{ parameters.skipExtensionTesting }}" == [Tt]rue ]]; then
             # Allow testing for non-extension scenarios
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --skip-extension-testing"
           fi
-          if [ "${{ parameters.skipNetplanRuntimeTesting }}" == "true" ]; then
+          if [[ "${{ parameters.skipNetplanRuntimeTesting }}" == [Tt]rue ]]; then
             # skip netplan runtime testing
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --skip-netplan-runtime-testing"
           fi
           if [[ "${{ parameters.micBuildType }}" == "dev" ]]; then
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --image-customizer-image imagecustomizer:dev"
           fi
-          if [[ "${{ parameters.isUki }}" == "true" ]]; then
+          if [[ "${{ parameters.isUki }}" == [Tt]rue ]]; then
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --uki"
           fi
 
@@ -215,10 +204,7 @@ jobs:
             --force-cleanup
         displayName: "Rollback test (${{ parameters.platform }})"
         workingDirectory: $(TRIDENT_SOURCE_DIR)
-        ${{ if eq(parameters.flavor, 'grubazl4') }}:
-          timeoutInMinutes: 20
-        ${{ else }}:
-          timeoutInMinutes: 10
+        timeoutInMinutes: 10
 
       - bash: |
           set -eux

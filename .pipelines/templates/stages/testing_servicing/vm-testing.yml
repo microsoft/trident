@@ -68,11 +68,6 @@ parameters:
     type: boolean
     default: false
 
-  - name: includeAzl4
-    displayName: "Include qemu azl4 testing"
-    type: boolean
-    default: false
-
   - name: includeAzure
     displayName: "Include Azure testing"
     type: boolean
@@ -278,7 +273,7 @@ stages:
                   useStagedSshKeys: true
 
   - stage: ServicingTesting${{ parameters.stageSuffix }}
-    displayName: Servicing Testing
+    displayName: Servicing Testing (${{ parameters.distro }})
     dependsOn:
     - ${{ if and(ne(parameters.imageStage, ''), not(parameters.testingRun)) }}:
       - ${{ parameters.imageStage }}
@@ -296,9 +291,6 @@ stages:
       - ${{ if eq(parameters.includeUKI, true) }}:
         - ${{ if eq(parameters.imageStage, '') }}:
           - BuildImagesUKI${{ parameters.stageSuffix }}
-      - ${{ if eq(parameters.includeAzl4, true) }}:
-        - ${{ if eq(parameters.imageStage, '') }}:
-          - BuildTailorVMImages
     variables:
       - group: servicing_testing_params
       - name: SSH_PRIVATE_KEY_PATH
@@ -309,21 +301,6 @@ stages:
         value: "trident-vm-grub-verity-testimage-$(System.DefinitionId)${{ parameters.artifactSuffix }}"
 
     jobs:
-      - ${{ if eq(parameters.includeAzl4, true) }}:
-          - ${{ each batch in parameters.workerBatches }}:
-              - template: testing-template.yml
-                parameters:
-                  artifactSuffix: ${{ parameters.artifactSuffix }}
-                  updateIterationCount: ${{ parameters.updateIterationCount }}
-                  rollbackTesting: ${{ parameters.rollbackTesting }}
-                  workers: ${{ batch.size }}
-                  batchId: ${{ batch.id }}
-                  updateCheckTimeoutInMinutes: ${{ parameters.updateCheckTimeoutInMinutes }}
-                  verboseLogging: ${{ parameters.verboseLogging }}
-                  platform: qemu
-                  flavor: grubazl4
-                  testSecureBoot: ${{ parameters.testSecureBoot }}
-
       - ${{ if eq(parameters.includeQemu, true) }}:
           - ${{ each batch in parameters.workerBatches }}:
               - template: testing-template.yml

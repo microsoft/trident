@@ -46,11 +46,6 @@ parameters:
     type: boolean
     default: false
 
-  - name: includeAzl4
-    displayName: "Include qemu azl4 testing"
-    type: boolean
-    default: false
-
   - name: includeUKI
     displayName: "Include UKI testing"
     type: boolean
@@ -124,7 +119,7 @@ stages:
                   useStagedSshKeys: true
 
   - stage: RuntimeUpdateAndRollbackTesting${{ parameters.stageSuffix }}
-    displayName: Runtime Update and Rollback Testing
+    displayName: Runtime Update and Rollback Testing (${{ parameters.distro }})
     dependsOn:
     - ${{ if and(ne(parameters.imageStage, ''), not(parameters.testingRun)) }}:
       - ${{ parameters.imageStage }}
@@ -134,9 +129,6 @@ stages:
       - BuildingTools
       - ${{ if eq(parameters.includeQemuGrub, true) }}:
         - BuildImagesQemuGrub${{ parameters.stageSuffix }}
-      - ${{ if eq(parameters.includeAzl4, true) }}:
-        - ${{ if eq(parameters.imageStage, '') }}:
-          - BuildTailorVMImages
       - ${{ if eq(parameters.includeQemu, true) }}:
         - ${{ if eq(parameters.imageStage, '') }}:
           - BuildImagesQemu
@@ -165,18 +157,6 @@ stages:
               micBuildType: ${{ parameters.micBuildType }}
               micVersion: ${{ parameters.micVersion }}
               testSecureBoot: ${{ parameters.testSecureBoot }}
-      - ${{ if eq(parameters.includeAzl4, true) }}:
-          - template: testing-template.yml
-            parameters:
-              distro: ${{ parameters.distro }}
-              artifactSuffix: ${{ parameters.artifactSuffix }}
-              updateCheckTimeoutInMinutes: ${{ parameters.updateCheckTimeoutInMinutes }}
-              verboseLogging: ${{ parameters.verboseLogging }}
-              platform: qemu
-              flavor: grubazl4
-              micBuildType: ${{ parameters.micBuildType }}
-              micVersion: ${{ parameters.micVersion }}
-              testSecureBoot: ${{ parameters.testSecureBoot }}
       - ${{ if eq(parameters.includeQemu, true) }}:
           - template: testing-template.yml
             parameters:
@@ -195,7 +175,6 @@ stages:
               skipNetplanRuntimeTesting: true
               micBuildType: ${{ parameters.micBuildType }}
               micVersion: ${{ parameters.micVersion }}
-              isUki: true
               testSecureBoot: ${{ parameters.testSecureBoot }}
       - ${{ if eq(parameters.includeUKI, true) }}:
           - template: testing-template.yml

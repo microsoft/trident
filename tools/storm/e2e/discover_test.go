@@ -3,6 +3,7 @@ package e2e
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"tridenttools/storm/e2e/scenario"
@@ -13,37 +14,47 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-func TestDiscoverAzl4GrubVmScenarios(t *testing.T) {
+func TestAzl4ScenarioCoverageMatchesAzl3(t *testing.T) {
 	scenarios, err := DiscoverTridentScenarios(logrus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := map[string]trident.RuntimeType{
-		"split-azl4_vm-host":            trident.RuntimeTypeHost,
-		"base-azl4_vm-host":             trident.RuntimeTypeHost,
-		"root-verity-azl4_vm-host":      trident.RuntimeTypeHost,
-		"root-verity-azl4_vm-container": trident.RuntimeTypeContainer,
+	byDistro := map[string]map[string]*scenario.TridentE2EScenario{
+		"azl3": {},
+		"azl4": {},
 	}
-	for _, s := range scenarios {
-		if s.Distro() != "azl4" {
-			continue
+	for i := range scenarios {
+		s := &scenarios[i]
+		entries, ok := byDistro[s.Distro()]
+		if !ok {
+			t.Fatalf("unexpected distro %q", s.Distro())
 		}
-		runtime, found := expected[s.Name()]
-		if !found || s.HardwareType() != scenario.HardwareTypeVM || s.RuntimeType() != runtime {
-			t.Fatalf("unexpected AZL4 scenario: %s", s.Name())
+		key := s.ConfigurationName() + "_" + s.HardwareType().ToString() + "-" + s.RuntimeType().ToString()
+		if entries[key] != nil {
+			t.Fatalf("duplicate %s execution for %s", s.Distro(), key)
 		}
-		delete(expected, s.Name())
+		entries[key] = s
+	}
+	if len(byDistro["azl3"]) == 0 || len(byDistro["azl3"]) != len(byDistro["azl4"]) {
+		t.Fatalf("distro coverage differs: AZL3=%d AZL4=%d", len(byDistro["azl3"]), len(byDistro["azl4"]))
+	}
+	for key, baseline := range byDistro["azl3"] {
+		native4 := byDistro["azl4"][key]
+		if native4 == nil {
+			t.Fatalf("missing AZL4 execution for %s", key)
+		}
+		expectedName := strings.Replace(baseline.Name(), "_", "-azl4_", 1)
+		if native4.Name() != expectedName {
+			t.Errorf("AZL4 execution %q should be named %q", native4.Name(), expectedName)
+		}
 		for _, ring := range []testrings.TestRing{
 			testrings.TestRingPrE2e, testrings.TestRingCi,
 			testrings.TestRingPre, testrings.TestRingFullValidation,
 		} {
-			if !s.TestRings().Contains(ring) {
-				t.Errorf("AZL4 scenario missing from %s", ring)
+			if native4.TestRings().Contains(ring) != baseline.TestRings().Contains(ring) {
+				t.Errorf("ring %s differs for %s", ring, key)
 			}
 		}
-	}
-	if len(expected) != 0 {
-		t.Fatalf("missing AZL4 scenarios: %v", expected)
 	}
 }
 
@@ -84,20 +95,25 @@ func TestMatrixSelectionDoesNotMixDistros(t *testing.T) {
 	for i := range discovered {
 		suite.scenarios = append(suite.scenarios, &discovered[i])
 	}
-	azl4 := GetScenariosByHardwareAndRuntime(suite, scenario.HardwareTypeVM,
-		trident.RuntimeTypeHost, testrings.TestRingPrE2e, "azl4")
-	slices.Sort(azl4)
-	if !slices.Equal(azl4, []string{"base-azl4_vm-host", "root-verity-azl4_vm-host", "split-azl4_vm-host"}) {
-		t.Fatalf("AZL4 matrix contains wrong scenarios: %v", azl4)
-	}
-	azl3 := GetScenariosByHardwareAndRuntime(suite, scenario.HardwareTypeVM,
-		trident.RuntimeTypeHost, testrings.TestRingPrE2e, "azl3")
-	if !slices.Contains(azl3, "base_vm-host") || slices.Contains(azl3, "base-azl4_vm-host") || slices.Contains(azl3, "root-verity-azl4_vm-host") {
-		t.Fatalf("legacy AZL3 matrix changed: %v", azl3)
-	}
-	unsupported := GetScenariosByHardwareAndRuntime(suite, scenario.HardwareTypeVM,
-		trident.RuntimeTypeContainer, testrings.TestRingPrE2e, "azl4")
-	if !slices.Equal(unsupported, []string{"root-verity-azl4_vm-container"}) {
-		t.Fatalf("incorrect AZL4 container scenarios selected: %v", unsupported)
+	for _, runtime := range []trident.RuntimeType{trident.RuntimeTypeHost, trident.RuntimeTypeContainer} {
+		azl3 := GetScenariosByHardwareAndRuntime(suite, scenario.HardwareTypeVM,
+			runtime, testrings.TestRingPrE2e, "azl3")
+		azl4 := GetScenariosByHardwareAndRuntime(suite, scenario.HardwareTypeVM,
+			runtime, testrings.TestRingPrE2e, "azl4")
+		if len(azl3) == 0 {
+			t.Fatalf("no baseline scenarios for runtime %s", runtime)
+		}
+		expected := make([]string, 0, len(azl3))
+		for _, name := range azl3 {
+			if strings.Contains(name, "-azl4_") {
+				t.Fatalf("AZL4 scenario in AZL3 matrix: %s", name)
+			}
+			expected = append(expected, strings.Replace(name, "_", "-azl4_", 1))
+		}
+		slices.Sort(expected)
+		slices.Sort(azl4)
+		if !slices.Equal(azl4, expected) {
+			t.Fatalf("runtime %s: AZL4=%v, expected=%v", runtime, azl4, expected)
+		}
 	}
 }

@@ -43,7 +43,6 @@ parameters:
     displayName: Image flavor
     type: string
     values:
-      - grubazl4
       - qemu
       - azure
       - uki
@@ -97,47 +96,23 @@ jobs:
           - task: DownloadPipelineArtifact@2
             inputs:
               buildType: current
-              ${{ if eq(parameters.flavor, 'grubazl4') }}:
-                artifactName: image-trident-vm-grub-azl4-testimage-qcow2
-              ${{ else }}:
-                artifactName: image-${{ parameters.flavor }}-base${{ parameters.artifactSuffix }}
+              artifactName: image-${{ parameters.flavor }}-base${{ parameters.artifactSuffix }}
               targetPath: "$(Build.ArtifactStagingDirectory)/"
             displayName: Download Base Image
 
       - task: DownloadPipelineArtifact@2
         inputs:
           buildType: current
-          ${{ if eq(parameters.flavor, 'grubazl4') }}:
-            artifactName: trident-vm-grub-azl4-testimage
-            patterns: "*_0.cosi"
-          ${{ else }}:
-            artifactName: image-${{ parameters.flavor }}-update-a${{ parameters.artifactSuffix }}
+          artifactName: image-${{ parameters.flavor }}-update-a${{ parameters.artifactSuffix }}
           targetPath: "$(Build.ArtifactStagingDirectory)/update-a"
         displayName: Download Update Image A
 
       - task: DownloadPipelineArtifact@2
         inputs:
           buildType: current
-          ${{ if eq(parameters.flavor, 'grubazl4') }}:
-            artifactName: trident-vm-grub-azl4-testimage
-            patterns: "*_1.cosi"
-          ${{ else }}:
-            artifactName: image-${{ parameters.flavor }}-update-b${{ parameters.artifactSuffix }}
+          artifactName: image-${{ parameters.flavor }}-update-b${{ parameters.artifactSuffix }}
           targetPath: "$(Build.ArtifactStagingDirectory)/update-b"
         displayName: Download Update Image B
-
-      - ${{ if eq(parameters.flavor, 'grubazl4') }}:
-          - bash: |
-              set -euo pipefail
-              # Storm uses one basename for both update-server URLs.
-              name=trident-vm-grub-azl4-testimage
-              mv -- "$ARTIFACT_DIRECTORY/update-a/${name}_0.cosi" \
-                "$ARTIFACT_DIRECTORY/update-a/$name.cosi"
-              mv -- "$ARTIFACT_DIRECTORY/update-b/${name}_1.cosi" \
-                "$ARTIFACT_DIRECTORY/update-b/$name.cosi"
-            env:
-              ARTIFACT_DIRECTORY: $(Build.ArtifactStagingDirectory)
-            displayName: Preserve the shared servicing COSI basename
 
       - task: DownloadPipelineArtifact@2
         inputs:
