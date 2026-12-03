@@ -809,6 +809,7 @@ variants:
       - {$select: native-systemd-confext}
       - {$select: native-systemd-dissect}
       - sudo
+      - openssh-clients
   grub-verity-package-options:
     axes:
     - distro
@@ -1837,6 +1838,7 @@ variants:
       - {$select: native-systemd-confext}
       - {$select: native-systemd-dissect}
       - sudo
+      - openssh-clients
   azure-package-options:
     axes:
     - distro

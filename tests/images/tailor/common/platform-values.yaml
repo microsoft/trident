@@ -72,3 +72,11 @@ variants:
     values:
       amd64: $unset
       arm64: ["ahci ata_piix sata_sil"]
+  live-networking-files:
+    axes:
+    - distro
+    values:
+      azl3: []
+      azl4:
+      - source: ../common/files/live-networkd-dbus.conf
+        destination: /usr/lib/systemd/system/systemd-networkd.service.d/10-live-dbus-ordering.conf

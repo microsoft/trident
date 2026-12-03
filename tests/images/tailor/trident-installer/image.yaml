@@ -70,6 +70,7 @@ config:
     - {$select: service-file}
     - {$select: 'platform::networking#/files'}
     - {$select: extra-files}
+    - {$select: platform::live-networking-files}
     services:
       enable:
       - {$select: role#/services}

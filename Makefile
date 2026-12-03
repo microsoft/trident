@@ -506,7 +506,8 @@ functional-test: $(FUNCTIONAL_TEST_IMAGE)
 # A target for pipelines that skips all setup and building steps that are not
 # required in the pipeline environment.
 .PHONY: functional-test-core
-functional-test-core: build-functional-test-cc generate-functional-test-manifest $(FUNCTIONAL_TEST_IMAGE) bin/virtdeploy
+functional-test-core: build-functional-test-cc generate-functional-test-manifest bin/virtdeploy
+	@test -s "$(FUNCTIONAL_TEST_IMAGE)" || { echo "Stage the functional test image at $(FUNCTIONAL_TEST_IMAGE) before running functional-test-core." >&2; exit 1; }
 	python3 -u -m \
 		pytest --color=yes \
 		--log-level=INFO \

@@ -156,6 +156,7 @@ stages:
       - ${{ if eq(parameters.includeQemuGrub, true) }}:
           - template: testing-template.yml
             parameters:
+              distro: ${{ parameters.distro }}
               artifactSuffix: ${{ parameters.artifactSuffix }}
               updateCheckTimeoutInMinutes: ${{ parameters.updateCheckTimeoutInMinutes }}
               verboseLogging: ${{ parameters.verboseLogging }}
@@ -167,6 +168,7 @@ stages:
       - ${{ if eq(parameters.includeAzl4, true) }}:
           - template: testing-template.yml
             parameters:
+              distro: ${{ parameters.distro }}
               artifactSuffix: ${{ parameters.artifactSuffix }}
               updateCheckTimeoutInMinutes: ${{ parameters.updateCheckTimeoutInMinutes }}
               verboseLogging: ${{ parameters.verboseLogging }}
@@ -178,6 +180,7 @@ stages:
       - ${{ if eq(parameters.includeQemu, true) }}:
           - template: testing-template.yml
             parameters:
+              distro: ${{ parameters.distro }}
               artifactSuffix: ${{ parameters.artifactSuffix }}
               updateCheckTimeoutInMinutes: ${{ parameters.updateCheckTimeoutInMinutes }}
               verboseLogging: ${{ parameters.verboseLogging }}
@@ -197,6 +200,7 @@ stages:
       - ${{ if eq(parameters.includeUKI, true) }}:
           - template: testing-template.yml
             parameters:
+              distro: ${{ parameters.distro }}
               artifactSuffix: ${{ parameters.artifactSuffix }}
               updateCheckTimeoutInMinutes: ${{ parameters.updateCheckTimeoutInMinutes }}
               verboseLogging: ${{ parameters.verboseLogging }}

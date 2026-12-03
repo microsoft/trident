@@ -89,6 +89,7 @@ config:
     - source: ../common/files/rcp-agent.service
       destination: /usr/lib/systemd/system/rcp-agent.service
     - {$select: extras#/files}
+    - {$select: platform::live-networking-files}
     selinux:
       mode: enforcing
   scripts:
