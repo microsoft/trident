@@ -39,11 +39,7 @@ parameters:
   - azl4
 - name: scenario
   type: string
-  values:
-  - ''
-  - base
-  - update
-  - split
+  default: ''
 - name: clones
   type: number
   default: 1
@@ -199,6 +195,10 @@ steps:
     set -euo pipefail
     [[ "$IMAGE_NAME" =~ ^[A-Za-z0-9_-]+$ ]]
     [[ "$CLONES" =~ ^[1-9][0-9]*$ ]]
+    case "$SCENARIO" in
+      ''|base|update|split) ;;
+      *) echo "Unsupported Tailor scenario: $SCENARIO" >&2; exit 1 ;;
+    esac
     mkdir -p "$SOURCE_DIRECTORY/bin" "$OUTPUT_DIRECTORY"
     if [[ "${STAGE_TRIDENT_RPMS,,}" == true ]]; then
       mkdir -p "$SOURCE_DIRECTORY/bin/RPMS"

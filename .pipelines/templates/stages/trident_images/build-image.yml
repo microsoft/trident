@@ -8,7 +8,6 @@ parameters:
   - name: tailorScenario
     type: string
     default: ''
-    values: ['', base, update]
   - name: tailorOutputName
     type: string
     default: ''
