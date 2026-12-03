@@ -29,19 +29,24 @@ use osutils::systemd;
 use trident_client::{LogLevel, ServicingEvent};
 
 use crate::{
-    client::{self, Event},
+    client::{self, AttemptOutcome, Event},
     config::Config,
+    ipmi::LiveAttemptReporter,
     source::{self, Request},
     terminal as installer_terminal, INSTALLER_LOG_TX,
 };
 
 mod model;
 mod output;
+#[cfg(feature = "ui-preview")]
+mod preview;
 mod render;
 mod theme;
 
 use model::{Action, LogSource, Model, Screen};
 pub(super) use output::Output;
+#[cfg(feature = "ui-preview")]
+pub(super) use preview::{run as run_preview, Scenario as PreviewScenario};
 use theme::VERBOSITY_LEVELS;
 
 /// Refresh often enough to show progress without busy-polling the terminal.
@@ -128,18 +133,28 @@ impl Drop for Display {
     }
 }
 
-/// Reloads live configuration for each installation attempt.
-/// Configuration read errors are reported as events rather than worker failures.
+/// Runs one live attempt and emits best-effort IPMI start and terminal events.
+///
+/// Configuration and servicing errors produce handled `Failed` outcomes. If the worker exits
+/// without a handled outcome, dropping its reporter emits `Failed`.
 fn spawn_operation(
     config_path: PathBuf,
     request: Request,
     uncertain: bool,
     tx: mpsc::Sender<Event>,
-) -> JoinHandle<Result<(), Error>> {
+) -> JoinHandle<Result<AttemptOutcome, Error>> {
     task::spawn(async move {
+        let mut attempt = LiveAttemptReporter::new();
+        attempt.start();
         match Config::read(config_path) {
-            Ok(settings) => client::execute(settings, request, uncertain, tx).await,
+            Ok(settings) => {
+                client::execute(settings, request, uncertain, tx, |outcome| {
+                    attempt.finish(outcome);
+                })
+                .await
+            }
             Err(error) => {
+                attempt.finish(AttemptOutcome::Failed);
                 client::send(
                     &tx,
                     Event::Error {
@@ -147,7 +162,8 @@ fn spawn_operation(
                         uncertain,
                     },
                 )
-                .await
+                .await?;
+                Ok(AttemptOutcome::Failed)
             }
         }
     })
@@ -244,11 +260,12 @@ pub(super) async fn run(
                 println!("{}", entry.plain());
             }
         }
+        output.flush_mirrors();
         // A finished worker cannot enqueue a terminal event after the queue check.
         if worker.as_ref().is_some_and(JoinHandle::is_finished) && rx.is_empty() {
             if let Some(finished) = worker.take() {
                 let failure = match finished.await {
-                    Ok(Ok(())) => None,
+                    Ok(Ok(_)) => None,
                     Ok(Err(error)) => {
                         Some(model.fail(format!("Installer worker failed: {error:#}"), true))
                     }
@@ -475,9 +492,11 @@ mod tests {
         let root = TempDir::new().unwrap();
         let diagnostic = root.path().join("installer.log");
         let serial = root.path().join("serial.log");
+        let mut mirrors = crate::serial::SerialMirrors::default();
+        mirrors.push(&serial, File::create(&serial).unwrap());
         let mut output = Output {
             log: Some(File::create(&diagnostic).unwrap()),
-            mirrors: vec![(serial.clone(), File::create(&serial).unwrap())],
+            mirrors,
         };
         let mut model = Model::new();
         for message in [

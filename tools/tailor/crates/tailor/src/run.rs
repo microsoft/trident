@@ -13,6 +13,9 @@ use std::{
 
 use indexmap::IndexMap;
 use serde::Serialize;
+use tokio_util::sync::CancellationToken;
+use tracing::warn;
+
 use tailor_config::{
     Arch, BaseImageCatalogue, BaseSource, ImageDefinition, Operation, OutputArtifactsPolicy,
     OutputFormat, OutputSpec, PreviewFeature, PullPolicy, RenderedCell, Runtime, ToolConfig,
@@ -29,10 +32,10 @@ use tailor_core::{
     verify,
 };
 use tailor_exec::{
-    BollardRuntime, IcExecutor, NoopRuntime, ResolveInputs, WorktreeLock, ca_cert_name, resolve,
+    BollardRuntime, IcExecutor, NoopRuntime, ResolveInputs, WorktreeLock, ca_cert_name,
+    ensure_build_dir_base_isolated, resolve,
 };
 use tailor_resolve::{OciFetcher, OciResolver};
-use tokio_util::sync::CancellationToken;
 
 use crate::{
     cli::{
@@ -178,6 +181,8 @@ pub(crate) async fn dispatch(cli: Cli) -> Result<(), AppError> {
                 &workspace,
                 &args.images,
                 &selector(&args.select, &[])?,
+                args.output_dir.as_deref(),
+                args.build_dir_base.as_deref(),
                 &engine,
             )
             .await
@@ -1041,13 +1046,14 @@ fn preflight_toolchain_cell_arch(
 
 async fn resolve_tools_dir_sources<R: ContainerRuntime, S: BaseResolver>(
     targets: &[Arc<Target>],
+    selection: &BuildSelection<'_>,
     runtime: &R,
     resolver: &S,
     lock: &Lockfile,
 ) -> Result<BTreeMap<String, ResolvedToolsDirSource>, AppError> {
     let mut images = BTreeMap::new();
     for target in targets {
-        for cell in cells_selected(target, &Selector::default())? {
+        for cell in selection.cells_for(target)? {
             let Some(tools_dir) = &cell.tools_dir else {
                 continue;
             };
@@ -1286,6 +1292,23 @@ async fn convert(args: &ConvertArgs, engine: &EngineOverride) -> Result<(), AppE
         .clone()
         .map(|dir| tailor_config::absolutize(dir, &cwd));
 
+    // The per-cell scratch dir is `<build_dir_base>/<slug>`, where the convert slug is the output
+    // stem. Reject stems that would make scratch escape the base (`.`/`..`) or collide with the
+    // scratch-lock subdir, which the recursive reap would otherwise delete. (The executor re-checks
+    // the resolved dir as a safety backstop; this gives a clear CLI error.) Build cell slugs always
+    // carry an arch/format suffix, so only a convert output stem can hit this.
+    if build_dir_base.is_some() && (slug == "." || slug == ".." || slug == SCRATCH_LOCK_SUBDIR) {
+        return Err(AppError::Message(format!(
+            "output name `{slug}` is reserved when `--build-dir-base` is set; \
+             choose a different output file name"
+        )));
+    }
+    // The reap removes `<base>/<slug>` recursively, so the scratch base must not contain the input's
+    // directory (bound read-only) or the output directory.
+    if let Some(base) = &build_dir_base {
+        ensure_build_dir_base_isolated(base, &input_parent, &output_parent)?;
+    }
+
     let container = args
         .container
         .clone()
@@ -1328,6 +1351,15 @@ async fn convert(args: &ConvertArgs, engine: &EngineOverride) -> Result<(), AppE
         "Converting",
         &format!("{} → {}", input.display(), args.to.as_str()),
     );
+    // convert's execute path reaps its own `--build-dir-base` scratch, so hold the same scratch lock
+    // build()/clean() take — otherwise a concurrent build/clean/convert sharing the base could remove
+    // each other's per-cell scratch. Held through execution and the staging cleanup below.
+    let _scratch_lock = context
+        .runtime
+        .build_dir_base
+        .as_deref()
+        .map(acquire_scratch_lock)
+        .transpose()?;
     let cancel = cancel_on_signal();
     let executor = IcExecutor::new(
         establish_runtime(engine, &tailor_config::defaults::default_tool_config()).await?,
@@ -1344,7 +1376,9 @@ async fn convert(args: &ConvertArgs, engine: &EngineOverride) -> Result<(), AppE
         }),
         _ => Ok(()),
     };
-    let _ = fs::remove_dir_all(&staging);
+    if let Err(err) = fs::remove_dir_all(&staging) {
+        warn!(path = %staging.display(), error = %err, "failed to remove convert staging directory");
+    }
     let result = result.map_err(AppError::from)?;
     if result.exit_code != 0 {
         return Err(AppError::Message(format!(
@@ -1407,6 +1441,7 @@ fn convert_cell(input: &Path, dir: &Path, arch: Arch, format: OutputFormat, slug
     };
     let output = OutputSpec {
         format,
+        skip: false,
         cosi_compression_level: None,
         compression: None,
     };
@@ -1465,16 +1500,22 @@ async fn build(
     // drops (or errors on) a producer's paired cell (`inter-image-dependencies.md` §4).
     let requested: BTreeSet<String> = targets.iter().map(|t| t.name().to_owned()).collect();
     let mut required: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut scheduled_targets = Vec::new();
     for node in ordered.iter().rev() {
         let apply_selector = requested.contains(node.name());
         let node_cells =
             select_node_cells(node, &selection, apply_selector, required.get(node.name()))?;
+        if !node_cells.is_empty() {
+            scheduled_targets.push(Arc::clone(node));
+        }
         for cell in &node_cells {
             for (producer, slug) in imagedep::required_producers(cell, &all_members)? {
                 required.entry(producer).or_default().insert(slug);
             }
         }
     }
+    scheduled_targets.reverse();
+    let ordered = scheduled_targets;
     let build_selection = BuildSelection {
         selector: &selection,
         requested,
@@ -1501,7 +1542,7 @@ async fn build(
             .get_or_insert_with(Runtime::default)
             .build_dir_base = Some(output_dir.join(TAILOR_STATE_DIR).join(BUILD_DIR));
     }
-    let signing = signing_requirements(&targets, tool.signing.as_ref())?;
+    let signing = signing_requirements(&ordered, tool.signing.as_ref())?;
     ensure_signing_preview(&tool, &signing)?;
     // Build one signer per required profile (a shared CA per build); `signer_for` resolves a cell to
     // its signer via the image name (meta/docs/2026-06-29-signing.md §6). Empty when nothing signs.
@@ -1565,6 +1606,26 @@ async fn build(
             )));
         }
     };
+    // Also lock the effective scratch base (`buildDirBase`): a build and a clean (or two builds) that
+    // share a `--build-dir-base` write the same `<base>/<slug>` dirs even when their output
+    // directories differ, which the output lock above cannot protect. Acquire after the output lock
+    // (same order as `clean`) to avoid deadlock.
+    let scratch_base = tool
+        .runtime
+        .as_ref()
+        .and_then(|runtime| runtime.build_dir_base.clone())
+        .map(|base| tailor_config::absolutize(base, &workspace.root));
+    let _scratch_lock = scratch_base
+        .as_deref()
+        .map(acquire_scratch_lock)
+        .transpose()?;
+    // The reap removes `<base>/<slug>` recursively, so the scratch base must not contain the
+    // workspace (every in-workspace input) or the output directory (artifacts, plus the cache/log
+    // dirs that default under it). `--build-dir-base` is contracted to be a dedicated directory;
+    // out-of-workspace inputs parked under it are the user's responsibility.
+    if let Some(base) = &scratch_base {
+        ensure_build_dir_base_isolated(base, &workspace.root, &output_dir)?;
+    }
 
     // Wire Ctrl+C / SIGTERM to a cancellation token so an interrupted build tears down its running
     // container instead of orphaning it in the daemon (the container runtime removes the container on
@@ -1575,17 +1636,16 @@ async fn build(
     // unreachable (`meta/docs/2026-06-29-container-runtimes.md` §4-§5).
     let runtime = establish_runtime(engine, &tool).await?;
     let base_hash_cache_dir = output_dir.join(TAILOR_STATE_DIR).join(BASE_HASH_CACHE_DIR);
-    let _ = fs::create_dir_all(&base_hash_cache_dir);
+    if let Err(err) = fs::create_dir_all(&base_hash_cache_dir) {
+        warn!(path = %base_hash_cache_dir.display(), error = %err, "base hash cache unavailable; files will be rehashed");
+    }
     let resolver = OciResolver::with_cache_dir(base_hash_cache_dir.clone());
     let lock = Lockfile::read(&workspace.root.join(LOCK_FILE))?;
-    // Resolve toolchains and tools-dir sources over the full dependency closure
-    // (`ordered`), not just the explicitly-requested `targets`: planning below walks
-    // the whole closure, so a requested image's transitive producer that uses a
-    // different toolchain (or tools-dir source) must be resolved too. Otherwise the
-    // producer's toolchain is "not resolved before planning" when its node is planned.
+    // Include required producers, but never resolve toolchains for targets with no scheduled cells.
     let toolchains = resolve_toolchains(&ordered, &tool, &runtime, &resolver, &lock).await?;
     preflight_toolchain_arches(&ordered, &tool, &toolchains, &build_selection)?;
-    let tools_dir_sources = resolve_tools_dir_sources(&ordered, &runtime, &resolver, &lock).await?;
+    let tools_dir_sources =
+        resolve_tools_dir_sources(&ordered, &build_selection, &runtime, &resolver, &lock).await?;
     let orchestrator = Orchestrator::new(IcExecutor::new(runtime), resolver);
 
     status("Toolchain", &describe_toolchains(&tool));
@@ -1666,45 +1726,142 @@ async fn clean(
     workspace: &Workspace,
     names: &[String],
     selector: &Selector,
+    output_dir_override: Option<&Path>,
+    build_dir_base_override: Option<&Path>,
     engine: &EngineOverride,
 ) -> Result<(), AppError> {
-    let tool = tool_config(workspace);
+    let mut tool = tool_config(workspace);
     let targets = build_targets(workspace, names)?;
-    let output_dir = workspace.root.join(ARTIFACTS_DIR);
+    // Resolve the scratch locations with the SAME precedence as `build` so clean targets the right
+    // paths when a build overrode them: `--output-dir` (default `<workspace>/artifacts`) and the
+    // `--build-dir-base` override over `runtime.buildDirBase`.
+    let output_dir = tailor_config::absolutize(
+        output_dir_override.map_or_else(|| workspace.root.join(ARTIFACTS_DIR), Path::to_path_buf),
+        &env::current_dir().map_err(|e| AppError::Message(format!("current dir: {e}")))?,
+    );
+    apply_build_dir_base_override(&mut tool, build_dir_base_override)?;
     let lock = Lockfile::read(&workspace.root.join(LOCK_FILE))?;
+    let rt_config = runtime_config(&tool, &lock, &workspace.root);
+    // Per-cell IC build-dir scratch lives under `buildDirBase`, defaulting to the same
+    // `<output>/.tailor/build` the build driver injects (run.rs build path).
+    let build_dir_base = rt_config
+        .build_dir_base
+        .clone()
+        .unwrap_or_else(|| output_dir.join(TAILOR_STATE_DIR).join(BUILD_DIR));
 
-    let mut paths = Vec::new();
-    for target in &targets {
-        // A signed image also drops an enrollable CA cert beside each cell's image (§6); remove it
-        // too. Lenient on config: `validate` surfaces signing errors; cleanup should not fail on them.
-        let signed = tailor_config::resolve_signing(
+    // Hold the same single-writer lock a build takes on the output directory, so clean never deletes
+    // scratch out from under a running build (or a concurrent clean).
+    let _clean_lock = match WorktreeLock::acquire(output_dir.join(TAILOR_STATE_DIR)) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => {
+            return Err(AppError::Message(format!(
+                "a tailor build or clean is already running for output directory `{}`; wait for it \
+                 to finish",
+                output_dir.display()
+            )));
+        }
+        Err(source) => {
+            return Err(AppError::Message(format!(
+                "failed to acquire the build lock under `{}`: {source}",
+                output_dir.join(TAILOR_STATE_DIR).display()
+            )));
+        }
+    };
+    // Also lock the effective scratch base: a build and a clean that share a `--build-dir-base` touch
+    // the same `<base>/<slug>` dirs even when their output directories differ, so the output lock
+    // alone can't stop clean from deleting a running build's scratch. Same acquire order as build.
+    let _scratch_lock = acquire_scratch_lock(&build_dir_base)?;
+    // The reap removes `<base>/<slug>` recursively, so the base must not contain the workspace or the
+    // output directory (see build()).
+    ensure_build_dir_base_isolated(&build_dir_base, &workspace.root, &output_dir)?;
+
+    let (artifacts, scratch) =
+        clean_paths(&targets, &tool, selector, &output_dir, &build_dir_base)?;
+
+    let executor = IcExecutor::new(establish_runtime(engine, &tool).await?);
+    // Scratch goes through the guarded path (each target validated as a strict descendant of the base
+    // before any removal); artifacts are plain output files under the output directory.
+    executor
+        .clean_scratch(
+            &scratch,
+            &build_dir_base,
+            &rt_config,
+            CancellationToken::new(),
+        )
+        .await?;
+    executor
+        .clean(&artifacts, &rt_config, CancellationToken::new())
+        .await?;
+    println!(
+        "cleaned {} path(s)",
+        artifacts.len().saturating_add(scratch.len())
+    );
+    Ok(())
+}
+
+/// The host paths `tailor clean` removes for the selected cells, split into `(artifacts, scratch)`:
+/// artifacts are each cell's output file (plus its enrollable CA cert when the image is signed);
+/// scratch is each cell's IC `--build-dir` directory (root-owned and never reaped by IC). They are
+/// removed by different paths — scratch is guarded (`clean_scratch`), artifacts are plain files.
+fn clean_paths(
+    targets: &[Arc<Target>],
+    tool: &ToolConfig,
+    selector: &Selector,
+    output_dir: &Path,
+    build_dir_base: &Path,
+) -> Result<(Vec<PathBuf>, Vec<PathBuf>), AppError> {
+    let mut artifacts = Vec::new();
+    let mut scratch = Vec::new();
+    for target in targets {
+        // Keep cleanup lenient on invalid signing config, but surface the skipped CA cert.
+        let signed = match tailor_config::resolve_signing(
             target.definition.signing.as_ref(),
             tool.signing.as_ref(),
-        )
-        .ok()
-        .flatten()
-        .is_some();
+        ) {
+            Ok(signing) => signing.is_some(),
+            Err(err) => {
+                warn!(image = target.name(), error = %err, "cannot resolve signing during clean; CA certificate may remain");
+                false
+            }
+        };
         for cell in cells_selected(target, selector)? {
-            paths.push(output_dir.join(tailor_core::artifact_name(
+            artifacts.push(output_dir.join(tailor_core::artifact_name(
                 cell.slug.as_ref(),
                 cell.output.format,
             )));
             if signed {
-                paths.push(output_dir.join(ca_cert_name(cell.slug.as_ref())));
+                artifacts.push(output_dir.join(ca_cert_name(cell.slug.as_ref())));
             }
+            scratch.push(build_dir_base.join(cell.slug.as_ref()));
         }
     }
+    Ok((artifacts, scratch))
+}
 
-    let executor = IcExecutor::new(establish_runtime(engine, &tool).await?);
-    executor
-        .clean(
-            &paths,
-            &runtime_config(&tool, &lock, &workspace.root),
-            CancellationToken::new(),
-        )
-        .await?;
-    println!("cleaned {} artifact path(s)", paths.len());
-    Ok(())
+/// Subdirectory under `buildDirBase` that holds the scratch coordination lock. Keeping it in a
+/// dedicated subdir (not at the base itself) makes the scratch lock file distinct from the output
+/// lock (`<output>/.tailor/build.lock`) even when `--build-dir-base` points at `<output>/.tailor`,
+/// so a command can never deadlock against its own output lock. It is a sibling of the per-cell
+/// `<base>/<slug>` dirs, so clean never removes it.
+const SCRATCH_LOCK_SUBDIR: &str = ".tailor-lock";
+
+/// Acquire the single-writer lock keyed to the effective scratch base (`buildDirBase`). The lock file
+/// sits in a dedicated subdir of the base, outside the per-cell `<base>/<slug>` directories that get
+/// removed and distinct from the output lock, so it is safe across a clean. Shared by `build` and
+/// `clean` with a consistent acquire order (output lock first, then scratch) to avoid deadlock.
+fn acquire_scratch_lock(base: &Path) -> Result<WorktreeLock, AppError> {
+    let lock_dir = base.join(SCRATCH_LOCK_SUBDIR);
+    match WorktreeLock::acquire(&lock_dir) {
+        Ok(Some(lock)) => Ok(lock),
+        Ok(None) => Err(AppError::Message(format!(
+            "another tailor build or clean is using the scratch base `{}`; wait for it to finish",
+            base.display()
+        ))),
+        Err(source) => Err(AppError::Message(format!(
+            "failed to acquire the scratch lock under `{}`: {source}",
+            lock_dir.display()
+        ))),
+    }
 }
 
 /// Gather the connection-resolution inputs (`meta/docs/2026-06-29-container-runtimes.md` §3): the per-invocation
@@ -2202,6 +2359,7 @@ pub(crate) fn init_timestamps(mode: TimestampMode) {
 fn default_cosi() -> Vec<OutputSpec> {
     vec![OutputSpec {
         format: OutputFormat::Cosi,
+        skip: false,
         cosi_compression_level: None,
         compression: None,
     }]
@@ -2641,7 +2799,8 @@ mod tests {
 
     use tailor_config::{AzureLinuxBase, BaseSource, OciBase, defaults::default_tool_config};
     use tailor_core::{
-        ContainerConfig, ContainerResult, DaemonInfo, ExecError, LocalImage, testing::FakeResolver,
+        ContainerConfig, ContainerResult, DaemonInfo, ExecError, LocalImage,
+        testing::{FakeExecutor, FakeResolver},
     };
     use tokio_util::sync::CancellationToken;
 
@@ -3025,24 +3184,159 @@ toolsDirSources:
 
         // The parallel tools-dir resolution has the same closure requirement: the
         // producer's `pull: never` tools-dir source is only reachable via the closure.
-        let td_named =
-            resolve_tools_dir_sources(&selected, &runtime, &FakeResolver, &Lockfile::default())
-                .await
-                .unwrap();
+        let selection = Selector::default();
+        let selection = BuildSelection::from_selector(&selection);
+        let td_named = resolve_tools_dir_sources(
+            &selected,
+            &selection,
+            &runtime,
+            &FakeResolver,
+            &Lockfile::default(),
+        )
+        .await
+        .unwrap();
         assert!(
             !td_named.contains_key("special-tools:local"),
             "named-only resolution should not cover the producer tools-dir source; got {:?}",
             td_named.keys().collect::<Vec<_>>()
         );
-        let td_closure =
-            resolve_tools_dir_sources(&ordered, &runtime, &FakeResolver, &Lockfile::default())
-                .await
-                .unwrap();
+        let td_closure = resolve_tools_dir_sources(
+            &ordered,
+            &selection,
+            &runtime,
+            &FakeResolver,
+            &Lockfile::default(),
+        )
+        .await
+        .unwrap();
         assert!(
             td_closure.contains_key("special-tools:local"),
             "closure resolution must cover the producer tools-dir source; got {:?}",
             td_closure.keys().collect::<Vec<_>>()
         );
+    }
+
+    #[tokio::test]
+    async fn plans_optional_tools_dir_outputs_selected_exactly_or_as_paired_dependencies() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(
+            tmp.path().join("tailor.yaml"),
+            concat!(
+                "schemaVersion: 1\ntoolchains:\n  default: ic\n  entries:\n",
+                "    - name: ic\n      container: registry.example/ic\n",
+                "runtime:\n  buildDirBase: ./scratch\n",
+            ),
+        )
+        .unwrap();
+        let producer = tmp.path().join("producer");
+        fs::create_dir(&producer).unwrap();
+        fs::write(
+            producer.join("image.yaml"),
+            concat!(
+                "name: producer\nbase: {path: ./base.raw}\n",
+                "outputs: [{format: vhd, skip: true}]\n",
+                "toolsDir:\n  source: {container: registry.example/tools}\n",
+                "config:\n  previewFeatures: [tools-dir]\n",
+            ),
+        )
+        .unwrap();
+        let consumer = tmp.path().join("consumer");
+        fs::create_dir(&consumer).unwrap();
+        let output_dir = tmp.path().join("artifacts");
+        fs::create_dir(&output_dir).unwrap();
+        fs::write(output_dir.join("producer_amd64_vhd.vhd"), "synthetic input").unwrap();
+
+        for (exact, definition) in [
+            (true, "base: {path: ./base.raw}\nconfig: {}\n"),
+            (false, "base: {image: producer, output: vhd}\nconfig: {}\n"),
+            (
+                false,
+                concat!(
+                    "base: {path: ./base.raw}\ninputs:\n",
+                    "  - name: disk\n    image: producer\n    output: vhd\n",
+                    "config:\n  os:\n    additionalFiles:\n",
+                    "      - source: '${inputs.disk}'\n        destination: /payload.vhd\n",
+                ),
+            ),
+        ] {
+            fs::write(
+                consumer.join("image.yaml"),
+                format!("name: consumer\n{definition}"),
+            )
+            .unwrap();
+            let workspace = discover(tmp.path()).unwrap();
+            let members = all_member_targets(&workspace).unwrap();
+            let name = if exact { "producer" } else { "consumer" };
+            let targets = build_targets(&workspace, &[name.to_owned()]).unwrap();
+            let closure = imagedep::dependency_closure(&targets, &members).unwrap();
+            let ordered = imagedep::topological_order(&closure, &members).unwrap();
+            let slugs = if exact {
+                vec!["producer_amd64_vhd".to_owned()]
+            } else {
+                Vec::new()
+            };
+            let selector = Selector::parse(&[], &slugs, &[]).unwrap();
+            let mut required: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for cell in cells_selected(&targets[0], &selector).unwrap() {
+                for (producer, slug) in imagedep::required_producers(&cell, &members).unwrap() {
+                    required.entry(producer).or_default().insert(slug);
+                }
+            }
+            let selection = BuildSelection {
+                selector: &selector,
+                requested: BTreeSet::from([name.to_owned()]),
+                required,
+            };
+            let tool = tool_config(&workspace);
+            let runtime = MockRuntime::default();
+            let lock = Lockfile::default();
+            let toolchains = resolve_toolchains(&ordered, &tool, &runtime, &FakeResolver, &lock)
+                .await
+                .unwrap();
+            if exact {
+                let defaults = resolve_tools_dir_sources(
+                    &ordered,
+                    &BuildSelection::from_selector(&Selector::default()),
+                    &runtime,
+                    &FakeResolver,
+                    &lock,
+                )
+                .await
+                .unwrap();
+                assert!(
+                    defaults.is_empty(),
+                    "unselected outputs must not resolve tools"
+                );
+            }
+            let sources =
+                resolve_tools_dir_sources(&ordered, &selection, &runtime, &FakeResolver, &lock)
+                    .await
+                    .unwrap();
+            let plan = Orchestrator::new(FakeExecutor::default(), FakeResolver)
+                .plan(
+                    &ordered,
+                    &members,
+                    &tool,
+                    &lock,
+                    &toolchains,
+                    &sources,
+                    &selection,
+                    &output_dir,
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(plan.cells.len(), if exact { 1 } else { 2 });
+            let producer = plan
+                .cells
+                .iter()
+                .find(|planned| planned.cell.slug.as_ref() == "producer_amd64_vhd")
+                .unwrap();
+            assert_eq!(
+                producer.tools_dir.as_ref().unwrap().digest,
+                "sha256:faketoolsdir"
+            );
+        }
     }
 
     #[tokio::test]
@@ -3096,6 +3390,58 @@ toolsDirSources:
                 && err.to_string().contains("arm64"),
             "got {err:?}"
         );
+    }
+
+    #[test]
+    fn clean_includes_each_cell_build_dir_scratch() {
+        // `tailor clean` must sweep every selected cell's IC `--build-dir` scratch, not just its
+        // output artifact — IC leaves that dir root-owned and never removes it.
+        let workspace = discover(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join("fixtures")
+                .join("workspace"),
+        )
+        .unwrap();
+        let tool = tool_config(&workspace);
+        let targets = build_targets(&workspace, &[]).unwrap();
+        let selector = Selector::parse(&[], &[], &[]).unwrap();
+        let output_dir = PathBuf::from("/ws/artifacts");
+        let build_dir_base = output_dir.join(".tailor").join("build");
+
+        let (artifacts, scratch) =
+            clean_paths(&targets, &tool, &selector, &output_dir, &build_dir_base).unwrap();
+
+        let mut expected_scratch = Vec::new();
+        let mut expected_artifacts = Vec::new();
+        for target in &targets {
+            for cell in cells_selected(target, &selector).unwrap() {
+                expected_scratch.push(build_dir_base.join(cell.slug.as_ref()));
+                expected_artifacts.push(output_dir.join(tailor_core::artifact_name(
+                    cell.slug.as_ref(),
+                    cell.output.format,
+                )));
+            }
+        }
+        assert!(!expected_scratch.is_empty(), "fixture should yield cells");
+        // Every cell's build-dir scratch must be in the (guarded) scratch set, and never mixed into
+        // the artifacts set.
+        for dir in &expected_scratch {
+            assert!(
+                scratch.contains(dir),
+                "clean must remove build-dir scratch {dir:?}; got {scratch:?}"
+            );
+            assert!(
+                !artifacts.contains(dir),
+                "scratch {dir:?} must not be in the artifact set {artifacts:?}"
+            );
+        }
+        for artifact in &expected_artifacts {
+            assert!(
+                artifacts.contains(artifact),
+                "clean must remove artifact {artifact:?}; got {artifacts:?}"
+            );
+        }
     }
 
     #[test]
