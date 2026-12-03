@@ -7,7 +7,7 @@ sidebar_position: 8
 Rollback tests validate manual rollback and runtime update workflows using
 `storm-trident run rollback`. Like [servicing tests](Servicing-Tests.md),
 they start from a pre-built VM image defined in
-`tests/images/trident-vm-testimage/`, but focus specifically on the rollback
+`tests/images/tailor/trident-vm-testimage/image.yaml`, but focus specifically on the rollback
 chain: A/B updates, runtime updates (sysexts and netplan), and rolling each
 back in sequence.
 
@@ -21,10 +21,10 @@ extensions:
 | `trident-vm-usr-verity-testimage` | systemd-boot | `/usr` verity | Yes | Sysexts supported | Required |
 | `trident-vm-grub-verity-testimage` | grub2 | Root verity | No | Not supported | Not needed |
 
-All image configs live under `tests/images/trident-vm-testimage/base/`. The
-base image is `qemu_guest` (see
-[Servicing Tests — Download the qemu\_guest Base Image](Servicing-Tests.md#4-download-the-qemu_guest-base-image)
-for how to download it from the publicly available `minimal-os` image on MCR).
+The typed VM family defines explicit base/update scenarios for each distro.
+AZL3 base and update roles retain genuine `qemu_guest`.
+See [provider acquisition](Servicing-Tests.md#4-download-the-qemu_guest-base-image).
+AZL4 uses its native catalogue and separate artifacts.
 
 **`trident-vm-usr-verity-testimage`** (recommended) uses systemd-boot with a
 Unified Kernel Image (UKI) and `/usr` dm-verity. This is the only image type
@@ -68,7 +68,7 @@ only A/B update and A/B rollback:
 - **Linux host** with root access
 - **libvirt and QEMU** installed and configured
 - **Docker** (for building images with Image Customizer)
-- **[oras](https://oras.land/)** CLI (for downloading base images from MCR)
+- **Azure CLI** with feed access for AZL3 inputs; **oras** for the AZL4 catalogue
 - **Go 1.24+** (for building Go tools)
 - **Rust** (latest stable, for building Trident)
 

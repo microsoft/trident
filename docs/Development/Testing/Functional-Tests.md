@@ -39,15 +39,15 @@ Functional tests run inside a libvirt/QEMU virtual machine. You need:
 
 ## Building the Test VM Image
 
-The functional test VM image is an Azure Linux 3 QCOW2 image built with
+The functional-test family builds native Azure Linux 3 and 4 QCOW2 images with
 [Image Customizer](https://github.com/microsoft/azure-linux-image-tools). The
 build uses a container from MCR (`mcr.microsoft.com/azurelinux/imagecustomizer:latest`)
-and a base image also from MCR.
+and the canonical Azure Linux base provider.
 
 1. **Download the base image:**
 
    ```bash
-   # Downloads baremetal.vhdx from mcr.microsoft.com/azurelinux/3.0/image/baremetal:latest
+   # Downloads the genuine AZL3 baremetal package from the Azure DevOps feed
    ./tests/images/testimages.py download-image baremetal
    ```
 
@@ -58,7 +58,7 @@ and a base image also from MCR.
    ```
 
    This produces `artifacts/trident-functest.qcow2`. The image configuration is
-   defined in `tests/images/trident-functest/base/baseimg.yaml`.
+   defined in `tests/images/tailor/trident-functest/image.yaml`.
 
 ## Building Test Dependencies
 

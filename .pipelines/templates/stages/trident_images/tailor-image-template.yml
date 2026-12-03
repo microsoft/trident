@@ -204,6 +204,8 @@ steps:
       mkdir -p "$SOURCE_DIRECTORY/bin/RPMS"
       mapfile -t rpms < <(find artifacts/tailor-inputs/rpms -type f -name "*.${DISTRO}.*.rpm")
       [[ "${#rpms[@]}" -gt 0 ]]
+      mapfile -d "" -t stale < <(find "$SOURCE_DIRECTORY/bin/RPMS" -type f -name "*.rpm" -print0)
+      if [[ "${#stale[@]}" -gt 0 ]]; then rm -- "${stale[@]}"; fi
       cp -- "${rpms[@]}" "$SOURCE_DIRECTORY/bin/RPMS/"
     fi
     if [[ "${STAGE_SSH_KEYS,,}" == true ]]; then
