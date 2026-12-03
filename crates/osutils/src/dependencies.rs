@@ -1,10 +1,12 @@
 use std::{
     borrow::Cow,
     ffi::{OsStr, OsString},
-    io::{self, Write},
+    io::{Error as IoError, ErrorKind, Result as IoResult, Write},
     os::unix::process::ExitStatusExt,
     path::PathBuf,
     process::{Command as StdCommand, Output, Stdio},
+    thread,
+    time::Duration,
 };
 
 use log::trace;
@@ -16,6 +18,7 @@ use trident_api::error::{
 
 #[cfg(feature = "run-interactive")]
 mod interactive;
+mod timeout;
 
 #[cfg(feature = "run-interactive")]
 pub use interactive::set_foreground_group;
@@ -33,7 +36,28 @@ pub enum DependencyError {
     CouldNotExecute {
         dependency: Dependency,
         #[source]
-        inner: io::Error,
+        inner: IoError,
+    },
+
+    #[error(
+        "Dependency '{dependency}' timed out after {timeout:?}\nCmdline: {rendered_command}\n{output}{cleanup}"
+    )]
+    /// The configured deadline expired before the process exited.
+    TimedOut {
+        /// Executable selected from the central dependency registry.
+        dependency: Dependency,
+        /// Human-readable command line, excluding environment values and stdin contents.
+        rendered_command: String,
+        /// Configured execution limit.
+        timeout: Duration,
+        /// Standard output captured before termination.
+        stdout: String,
+        /// Standard error captured before termination.
+        stderr: String,
+        /// Combined output formatted for diagnostics.
+        output: String,
+        /// Cleanup failure, including its leading separator, or an empty string.
+        cleanup: String,
     },
 
     #[error("Dependency '{dependency}' finished unsuccessfully: {explanation}\nCmdline: {rendered_command}\n{output}")]
@@ -65,6 +89,23 @@ impl From<DependencyError> for TridentError {
                 },
                 inner.into(),
             ),
+            error @ DependencyError::TimedOut { .. } => {
+                let (dependency, timeout) = match &error {
+                    DependencyError::TimedOut {
+                        dependency,
+                        timeout,
+                        ..
+                    } => (*dependency, *timeout),
+                    _ => unreachable!(),
+                };
+                TridentError::with_source(
+                    ServicingError::CommandFailed {
+                        binary: dependency.name(),
+                        explanation: format!("timed out after {timeout:?}"),
+                    },
+                    error.into(),
+                )
+            }
             DependencyError::ExecutionFailed {
                 dependency,
                 explanation,
@@ -218,15 +259,19 @@ impl Dependency {
             args: vec![],
             envs: vec![],
             stdin_data: None,
+            timeout: None,
         }
     }
 }
 
+/// Configures and executes one dependency from the central registry.
 pub struct Command {
     dependency: Dependency,
     args: Vec<OsString>,
     envs: Vec<(OsString, OsString)>,
     stdin_data: Option<Vec<u8>>,
+    /// Optional execution deadline; `None` preserves the existing process runner.
+    timeout: Option<Duration>,
 }
 
 impl Command {
@@ -270,6 +315,21 @@ impl Command {
     /// Owned-builder variant of [`stdin`](Self::stdin).
     pub fn with_stdin(mut self, data: impl Into<Vec<u8>>) -> Self {
         self.stdin(data);
+        self
+    }
+
+    /// Limit how long the command may run.
+    ///
+    /// On expiry, the directly spawned process is killed and reaped, and output captured before
+    /// termination is included in [`DependencyError::TimedOut`]. This does not provide
+    /// process-group or descendant termination guarantees, or hard real-time cancellation for
+    /// uninterruptible kernel I/O. Timed commands route standard streams through anonymous files
+    /// so descendants retaining inherited descriptors do not block result collection. These
+    /// streams are seekable rather than pipes; truncating `/dev/stdout` or `/dev/stderr` is rejected
+    /// to prevent captured output corruption. A descendant that outlives the direct child can
+    /// continue growing the anonymous output files until it exits.
+    pub fn timeout(&mut self, timeout: Duration) -> &mut Self {
+        self.timeout = Some(timeout);
         self
     }
 
@@ -325,13 +385,37 @@ impl Command {
     }
 
     pub fn output(&self) -> Result<CommandOutput, Box<DependencyError>> {
-        let mut cmd = StdCommand::new(self.dependency.path()?);
-        cmd.args(&self.args);
-        cmd.envs(self.envs.clone());
         let rendered_command = self.render_command();
         trace!("Executing '{rendered_command}'");
 
-        let output = if let Some(ref stdin_data) = self.stdin_data {
+        // Keep the established std::process implementation completely unchanged for callers that
+        // do not opt into a timeout.
+        let output = if let Some(timeout) = self.timeout {
+            self.output_with_timeout(timeout, &rendered_command)?
+        } else {
+            self.output_without_timeout()?
+        };
+
+        let output = CommandOutput {
+            rendered_command: rendered_command.clone(),
+            dependency: self.dependency,
+            inner: output,
+        };
+        trace!(
+            "Executed '{rendered_command}': {}. Report:\n{}",
+            output.explain_exit(),
+            output.output_report(),
+        );
+        Ok(output)
+    }
+
+    /// Runs through the original `std::process::Command` path without a deadline.
+    fn output_without_timeout(&self) -> Result<Output, Box<DependencyError>> {
+        let mut cmd = StdCommand::new(self.dependency.path()?);
+        cmd.args(&self.args);
+        cmd.envs(self.envs.clone());
+
+        if let Some(ref stdin_data) = self.stdin_data {
             cmd.stdin(Stdio::piped());
             cmd.stdout(Stdio::piped());
             cmd.stderr(Stdio::piped());
@@ -350,8 +434,8 @@ impl Command {
             let child_stdin = child.stdin.take();
             let dep = self.dependency;
 
-            std::thread::scope(|s| {
-                let writer = s.spawn(|| -> io::Result<()> {
+            Ok(thread::scope(|s| {
+                let writer = s.spawn(|| -> IoResult<()> {
                     if let Some(mut handle) = child_stdin {
                         handle.write_all(stdin_data)?;
                         // handle is dropped here, closing stdin so the child sees EOF
@@ -374,8 +458,7 @@ impl Command {
                 match writer.join().expect("stdin writer thread panicked") {
                     Ok(()) => {}
                     Err(write_err) => {
-                        if write_err.kind() != io::ErrorKind::BrokenPipe && output.status.success()
-                        {
+                        if write_err.kind() != ErrorKind::BrokenPipe && output.status.success() {
                             return Err(Box::new(DependencyError::CouldNotExecute {
                                 dependency: dep,
                                 inner: write_err,
@@ -385,27 +468,34 @@ impl Command {
                 }
 
                 Ok(output)
-            })?
+            })?)
         } else {
-            cmd.output()
+            Ok(cmd
+                .output()
                 .map_err(|inner| DependencyError::CouldNotExecute {
                     dependency: self.dependency,
                     inner,
-                })?
-        };
-
-        let output = CommandOutput {
-            rendered_command: rendered_command.clone(),
-            dependency: self.dependency,
-            inner: output,
-        };
-        trace!(
-            "Executed '{rendered_command}': {}. Report:\n{}",
-            output.explain_exit(),
-            output.output_report(),
-        );
-        Ok(output)
+                })?)
+        }
     }
+}
+
+/// Formats captured streams consistently for execution and timeout errors.
+pub(super) fn format_output_report(stdout: &str, stderr: &str) -> String {
+    let mut report = String::with_capacity(stdout.len() + stderr.len() + 20);
+    if !stdout.is_empty() {
+        report += &format!("stdout:\n{stdout}\n");
+    }
+
+    if !stderr.is_empty() {
+        if !report.is_empty() {
+            report += "\n";
+        }
+
+        report += &format!("stderr:\n{stderr}\n");
+    }
+
+    report
 }
 
 #[derive(Debug)]
@@ -445,21 +535,7 @@ impl CommandOutput {
     pub fn output_report(&self) -> String {
         let stdout = self.output();
         let stderr = self.error_output();
-
-        let mut res = String::with_capacity(stdout.len() + stderr.len() + 20);
-
-        if !stdout.is_empty() {
-            res += &format!("stdout:\n{stdout}\n");
-        }
-
-        if !stderr.is_empty() {
-            if !res.is_empty() {
-                res += "\n";
-            }
-            res += &format!("stderr:\n{stderr}\n");
-        }
-
-        res
+        format_output_report(&stdout, &stderr)
     }
 
     /// Checks if the process exited successfully, otherwise produces an error
