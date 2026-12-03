@@ -225,58 +225,20 @@ jobs:
           fi
           echo "ok: iso embeds appliance_net_amd64_cosi.cosi (resolved offline)"
 
-      - name: Generate jobs and verify schedule coverage
+      - name: Generate job matrix
         id: plan
         working-directory: tools/tailor/e2e
         shell: python3 {0}
         run: |
-          import json
           import os
           import subprocess
 
-          binary = os.environ["TAILOR_BIN"]
-          command = [binary, "matrix", "appliance", "derived", "--format", "github"]
-          expected = {
-              "appliance_min_amd64_raw",
-              "appliance_net_amd64_cosi",
-              "base-os_amd64_raw",
-              "derived_amd64_cosi",
-          }
-          expected_groups = {
-              frozenset({"appliance"}),
-              frozenset({"base-os", "derived"}),
-          }
-
-          def coverage(matrix):
-              scheduled = set()
-              groups = set()
-              for row in matrix["include"]:
-                  plan = json.loads(subprocess.check_output(
-                      [binary, "build", "--work-order-inline", row["TAILOR_WORK_ORDER"],
-                       "--plan", "--format", "json"],
-                      text=True,
-                  ))
-                  slugs = {cell["slug"] for cell in plan["cells"]}
-                  if len(slugs) != len(plan["cells"]) or scheduled & slugs:
-                      raise RuntimeError("generated jobs duplicate scheduled cells")
-                  scheduled |= slugs
-                  groups.add(frozenset(cell["image"] for cell in plan["cells"]))
-              if scheduled != expected:
-                  raise RuntimeError(f"unexpected schedule coverage: {scheduled}")
-              return groups
-
-          matrix = json.loads(subprocess.check_output(command, text=True))
-          if len(matrix["include"]) != 2 or coverage(matrix) != expected_groups:
-              raise RuntimeError("expected two independent dependency components")
-          packed = json.loads(subprocess.check_output(
-              command + ["--max-jobs", "1"], text=True,
-          ))
-          if len(packed["include"]) != 1 or coverage(packed) != {
-              frozenset({"appliance", "base-os", "derived"})
-          }:
-              raise RuntimeError("expected one equivalent packed work order")
+          matrix = subprocess.check_output(
+              [os.environ["TAILOR_BIN"], "matrix", "appliance", "derived", "--format", "github"],
+              text=True,
+          )
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("matrix=" + json.dumps(matrix, separators=(",", ":")) + "\n")
+              output.write("matrix=" + matrix.strip() + "\n")
 
   e2e:
     name: e2e (${{ matrix.job }})

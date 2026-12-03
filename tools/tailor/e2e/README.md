@@ -9,14 +9,15 @@ The static binary is built once and shared as an artifact. A planning job runs t
 validates/renders the offline `iso` input example, then generates a GitHub matrix for
 `appliance` and `derived`.
 
-The planner asserts exact cell coverage without duplicates and two independent components:
+The [CLI integration tests](../crates/tailor/tests/cli.rs) verify exact cell coverage without
+duplicates, two independent groups, and equivalent packing with `--max-jobs 1`.
+The workflow only generates and publishes the matrix:
 
 | Matrix job | Real builds and assertions |
 | --- | --- |
 | `appliance` | `min` raw+zstd and `net` COSI; nonempty, runner-owned artifacts, removed raw original, zstd magic and frame integrity. |
 | `base-os` + `derived` | Raw producer followed by its COSI consumer; both artifacts nonempty and runner-owned, consumer not older than producer. |
 
-It also verifies that `--max-jobs 1` combines those components into one equivalent work order.
 The uncapped matrix is published through `$GITHUB_OUTPUT`; two independent runners receive
 `TAILOR_WORK_ORDER`, pass its value through `--work-order-inline`, preview it, then build it.
 Each applies the scoped Ubuntu 26.04 lsblk AppArmor workaround. Cells stay serial within each job.
@@ -52,6 +53,6 @@ tailor build appliance derived
 
 ## Extend coverage
 
-Keep real-build counts small. When adding an image or cell, update the planner's expected coverage
-and each component's artifact assertions in the workflow. Preserve independent components if the
-test is intended to keep exercising multi-runner fan-out.
+Keep real-build counts small. When adding an image or cell, update the CLI integration test's
+expected coverage and each group's artifact assertions in the workflow. Preserve independent
+groups if the test is intended to keep exercising multi-runner fan-out.

@@ -1,7 +1,8 @@
 //! End-to-end CLI integration tests.
 //!
 //! These drive the real `tailor` binary (no Docker, no network — only the pure verbs) against the
-//! synthetic fixture tree under `tests/fixtures/`. The fixtures are purpose-built test artifacts,
+//! synthetic fixture tree under `tests/fixtures/` and check offline scheduling of the real E2E workspace.
+//! The synthetic fixtures are purpose-built test artifacts,
 //! NOT real Image Customizer configs:
 //!
 //! - `workspace/`  — a two-image workspace (discovery, per-image toolchain override, defaults).
@@ -687,6 +688,63 @@ fn github_jobs_match_ado_orders_and_round_trip_capped_selections() {
         .args(["matrix", "--ado", "MATRIX", "--format", "github"])
         .assert()
         .code(2);
+}
+
+#[test]
+fn github_e2e_fixture_has_exact_default_and_packed_schedules() {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../e2e");
+    let expected_cells = BTreeSet::from([
+        "appliance_min_amd64_raw".to_owned(),
+        "appliance_net_amd64_cosi".to_owned(),
+        "base-os_amd64_raw".to_owned(),
+        "derived_amd64_cosi".to_owned(),
+    ]);
+    for cap in [None, Some("1")] {
+        let mut command = tailor();
+        command.current_dir(&workspace).args([
+            "matrix",
+            "appliance",
+            "derived",
+            "--format",
+            "github",
+        ]);
+        if let Some(cap) = cap {
+            command.args(["--max-jobs", cap]);
+        }
+        let output = command.assert().success().get_output().stdout.clone();
+        let matrix: JsonValue = serde_json::from_slice(&output).unwrap();
+        let rows = matrix["include"].as_array().unwrap();
+        let expected_groups = if cap.is_some() {
+            BTreeSet::from([BTreeSet::from([
+                "appliance".to_owned(),
+                "base-os".to_owned(),
+                "derived".to_owned(),
+            ])])
+        } else {
+            BTreeSet::from([
+                BTreeSet::from(["appliance".to_owned()]),
+                BTreeSet::from(["base-os".to_owned(), "derived".to_owned()]),
+            ])
+        };
+        assert_eq!(rows.len(), expected_groups.len());
+        let mut scheduled = BTreeSet::new();
+        let mut groups = BTreeSet::new();
+        for row in rows {
+            let plan = work_order_plan_in(&workspace, row["TAILOR_WORK_ORDER"].as_str().unwrap());
+            let cells = plan["cells"].as_array().unwrap();
+            let images: BTreeSet<String> = cells
+                .iter()
+                .map(|cell| cell["image"].as_str().unwrap().to_owned())
+                .collect();
+            groups.insert(images);
+            for cell in cells {
+                let slug = cell["slug"].as_str().unwrap();
+                assert!(scheduled.insert(slug.to_owned()), "duplicate cell: {slug}");
+            }
+        }
+        assert_eq!(scheduled, expected_cells);
+        assert_eq!(groups, expected_groups);
+    }
 }
 
 #[test]
