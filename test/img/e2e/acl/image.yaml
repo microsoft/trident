@@ -1,0 +1,33 @@
+name: acl
+toolchain: acl
+matrix:
+  kernel: [standard, mshv]
+base: {ref: acl}
+outputs: [{format: qcow2}, {format: cosi}]
+params:
+  repo: ../../../..
+rpmSources: [../../../../bin/RPMS]
+extraDependencies: [../../../../tests/images/acl, ../../../../artifacts/id_rsa.pub]
+config:
+  previewFeatures: [preview-distro-version, package-manifest, uki, reinitialize-verity, acl-oem-id, acl-regenerate-usr-fs-uuid]
+  acl: {oemId: metal, regenerateUsrFsUuid: true}
+  storage: {reinitializeVerity: all}
+  os:
+    uki: {mode: create}
+    kernelCommandLine:
+      extraCommandLine: ["console=ttyS0,115200n8"]
+    packages:
+      manifest: {mode: create}
+      remove: [trident-acl, trident-selinux, trident-static-pcrlock-files, trident]
+      install: [trident, trident-acl, trident-selinux, trident-static-pcrlock-files, sudo]
+    users:
+      - name: testuser
+        sshPublicKeyPaths: ["${repo}/artifacts/id_rsa.pub"]
+        secondaryGroups: [wheel]
+    services:
+      enable: [sshd, systemd-networkd]
+      disable: [trident-acl-agent]
+    additionalFiles:
+      - {source: "${repo}/tests/images/acl/files/10-dhcp.network", destination: /etc/systemd/network/10-dhcp.network}
+      - {source: "${repo}/tests/images/acl/files/sshd.conf", destination: /etc/ssh/sshd_config.d/90-acl-test.conf}
+      - {source: "${repo}/tests/images/acl/files/sudoers-wheel", destination: /etc/sudoers.d/wheel, permissions: "440"}

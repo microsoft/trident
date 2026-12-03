@@ -1,0 +1,3 @@
+config:
+  os:
+    hostname: {$set: trident-vm-usr-verity-testimg}

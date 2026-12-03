@@ -1,0 +1,14 @@
+params:
+  prepareScript: prepare-update-config-verity.sh
+  prepareMode: uki
+config:
+  previewFeatures: [uki]
+  os:
+    uki: {mode: create}
+    kernelCommandLine:
+      extraCommandLine: [rd.hostonly=0]
+    packages:
+      remove: [grub2-efi-binary]
+      install: [kexec-tools, systemd-boot, systemd-udev]
+    services:
+      enable: [kdump]

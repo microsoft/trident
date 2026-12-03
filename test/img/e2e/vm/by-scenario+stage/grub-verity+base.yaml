@@ -1,0 +1,4 @@
+params:
+  espSize: 512M
+  srvSize: 128M
+config: {$include: grub-verity-base.yaml}

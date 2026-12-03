@@ -1,0 +1,30 @@
+name: mos
+matrix:
+  runtime: [native, container]
+base: {ref: bm-amd64}
+outputs: [{format: iso}]
+params:
+  repo: ../../..
+extraDependencies: [../../../tests/images/trident-mos, ../../../packaging, ../../../bin/rcp-agent, ../../../tools/cmd/rcp-agent/rcp-agent.service]
+config:
+  storage: {$include: ../storage.yaml}
+  os:
+    bootloader: {resetType: hard-reset}
+    packages:
+      install:
+        - $include: ../packages.yaml
+        - squashfs-tools
+        - tar
+    additionalFiles:
+      - {source: "${repo}/tests/images/trident-mos/files/getty@.service", destination: /usr/lib/systemd/system/getty@.service}
+      - {source: "${repo}/tests/images/trident-mos/files/serial-getty@.service", destination: /usr/lib/systemd/system/serial-getty@.service}
+      - {source: "${repo}/tests/images/trident-mos/files/root.profile", destination: /root/.profile}
+  scripts:
+    postCustomization:
+      - path: "${repo}/tests/images/trident-mos/post-install.sh"
+  iso:
+    additionalFiles:
+      - {source: "${repo}/tests/images/trident-mos/files/config-placeholder.yaml", destination: /trident-config.yaml}
+      - {source: "${repo}/tests/images/trident-mos/files/pre-trident-script.sh", destination: /pre-trident-script.sh}
+    kernelCommandLine:
+      extraCommandLine: [console=tty0, console=ttyS0, rd.luks=0]

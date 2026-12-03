@@ -1,0 +1,12 @@
+base: {$set: {ref: azure}}
+params:
+  prepareMode: eth0
+config:
+  os:
+    selinux: {mode: {$set: permissive}}
+    packages:
+      install: [selinux-policy, WALinuxAgent]
+    users:
+      $replace:
+        - name: testuser
+          secondaryGroups: [wheel]
