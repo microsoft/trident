@@ -22,6 +22,21 @@ fn run(device_path: impl AsRef<Path>, tag: &str) -> Result<String, Error> {
     Ok(output.trim_end_matches(['\n', '\r']).to_owned())
 }
 
+pub fn probe_uuid_encoded(device: &Path) -> Result<Option<String>, Error> {
+    let output = Dependency::Timeout
+        .cmd()
+        .args(["--signal=KILL", "2s", "blkid", "-p", "-o", "udev", "--"])
+        .arg(device)
+        .output_and_check()
+        .with_context(|| format!("Failed to probe '{}'", device.display()))?;
+
+    Ok(output
+        .lines()
+        .find_map(|line| line.strip_prefix("ID_FS_UUID_ENC="))
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned))
+}
+
 fn get_filesystem_uuid_raw(device_path: impl AsRef<Path>) -> Result<String, Error> {
     run(device_path, "UUID")
 }

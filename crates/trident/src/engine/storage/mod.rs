@@ -5,11 +5,12 @@ use sysdefs::filesystems::{KernelFilesystemType, RealFilesystemType};
 use trident_api::{
     constants::internal_params::PRE_REBOOT_CHECKS,
     error::{ReportError, ServicingError, TridentError, TridentResultExt},
-    status::HostStatus,
+    status::{HostStatus, ServicingType},
 };
 
 use crate::io_utils::hashing_reader::compute_file_hash;
 
+mod aliases;
 mod common;
 pub mod encryption;
 mod filesystem;
@@ -19,6 +20,8 @@ pub mod raid;
 pub mod rebuild;
 mod swap;
 pub mod verity;
+
+pub(crate) use aliases::reconcile_uuid_aliases;
 
 use super::EngineContext;
 
@@ -74,17 +77,20 @@ pub(super) fn initialize_block_devices(ctx: &EngineContext) -> Result<(), Triden
     // assemble the verity devices.
     verity::setup_verity_devices(ctx).structured(ServicingError::CreateVerity)?;
 
-    // Force the kernel to rescan all block devices and wait for udev to process the events.
-    // This clears stale partition UUIDs from previous installations that may still be in
-    // the device table. Without this, dracut (called later during initrd regeneration) can
-    // embed references to old UUIDs, causing initramfs to hang at boot waiting for devices
-    // that no longer exist (bug 15086).
-    info!("Triggering udev rescan after block device setup to clear stale device entries");
-    if let Err(e) = udevadm::trigger() {
-        warn!("udevadm trigger failed: {e}");
-    }
-    if let Err(e) = udevadm::settle() {
-        warn!("udevadm settle failed: {e}");
+    info!("Refreshing udev state after block device setup");
+    let trigger_result = udevadm::trigger();
+    let settle_result = udevadm::settle();
+
+    if ctx.servicing_type == ServicingType::CleanInstall && !ctx.is_stream_image {
+        trigger_result.structured(ServicingError::ReconcileUuidAliases)?;
+        settle_result.structured(ServicingError::ReconcileUuidAliases)?;
+    } else {
+        if let Err(e) = trigger_result {
+            warn!("udevadm trigger failed: {e}");
+        }
+        if let Err(e) = settle_result {
+            warn!("udevadm settle failed: {e}");
+        }
     }
 
     Ok(())
