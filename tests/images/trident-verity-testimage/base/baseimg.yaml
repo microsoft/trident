@@ -109,6 +109,7 @@ os:
       - mdadm
       - netplan
       - openssh-server
+      - policycoreutils
       - systemd-udev
       - tpm2-tools
       - trident-service
@@ -116,6 +117,8 @@ os:
       - vim
 
   additionalFiles:
+    - source: files/netplan-runtime-labels.service
+      destination: /usr/lib/systemd/system/netplan-runtime-labels.service
     # Early boot one shot service to activate secondary rw /etc overlay
     - source: etc-mount.service
       destination: /etc/systemd/system/etc-mount.service
@@ -138,6 +141,7 @@ os:
       - sshd
       - trident
       - tridentd.socket
+      - netplan-runtime-labels
 
 scripts:
   postCustomization:
