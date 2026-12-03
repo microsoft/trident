@@ -396,6 +396,7 @@ stages:
               tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
               buildPurpose: ${{ parameters.buildPurpose }}
               deploymentEnvironment: bareMetal
+              raidDisk: "$(baremetal_controller.secondary_disk)"
               tridentConfigurationName: $(TRIDENT_CONFIGURATION_NAME)
               hostIp: "$(baremetal_controller.oam_ip)"
               tridentConfigPath: $(TRIDENT_SOURCE_DIR)/$(TRIDENT_CONFIG_PATH)
