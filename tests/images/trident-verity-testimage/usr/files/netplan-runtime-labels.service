@@ -1,0 +1,16 @@
+[Unit]
+Description=Restore SELinux labels on generated Netplan network files
+# Generators have finished; do not wait for sysinit, which needs udev.
+DefaultDependencies=no
+Before=systemd-udevd.service systemd-udev-trigger.service systemd-networkd.service
+ConditionSecurity=selinux
+ConditionPathIsDirectory=/run/systemd/network
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/restorecon -RFv /run/systemd/network
+TimeoutStartSec=30s
+RemainAfterExit=yes
+
+[Install]
+WantedBy=systemd-udevd.service systemd-udev-trigger.service systemd-networkd.service

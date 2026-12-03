@@ -54,6 +54,7 @@ os:
       - mdadm
       - netplan
       - openssh-server
+      - policycoreutils
       - tpm2-tools
       - trident-service
       - vim
@@ -73,8 +74,11 @@ os:
       - trident
       - tridentd.socket
       - network-to-serial
+      - netplan-runtime-labels
 
   additionalFiles:
+    - source: files/netplan-runtime-labels.service
+      destination: /usr/lib/systemd/system/netplan-runtime-labels.service
     - source: files/network-to-serial.service
       destination: /usr/lib/systemd/system/network-to-serial.service
     - source: files/network-to-serial.sh
