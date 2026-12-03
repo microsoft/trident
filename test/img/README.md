@@ -43,8 +43,8 @@ Prepare the existing `tests/images/trident-vm-testimage/base/files/id_rsa.pub`
 and `tests/images/acl/files/id_rsa.pub` inputs for VM/ACL images.
 `make artifacts/id_rsa` creates a keypair; copy its public key into the selected
 image's existing asset directory. Azure VM images do not require a key.
-Installer streaming and native
-MOS need `bin/rcp-agent`; the attended installer needs `bin/liveinstaller`.
+Installer streaming and native MOS need `bin/rcp-agent` built for the selected
+architecture; the attended installer needs `bin/liveinstaller`.
 Generate these with the existing Make targets.
 
 Scripts and files are reused in place from `tests/images`, `packaging` and

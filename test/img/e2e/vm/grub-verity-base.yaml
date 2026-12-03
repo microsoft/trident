@@ -34,7 +34,9 @@ storage:
 os:
   hostname: {$set: trident-vm-verity-testimg}
   packages:
-    install: [grub2-efi-binary, trident]
+    install:
+      $remove: [dracut-overlayfs]
+      $append: [grub2-efi-binary, trident]
   additionalFiles:
     - {source: "${vm}/files/sshd-keygen.service", destination: /usr/lib/systemd/system/sshd-keygen.service}
 scripts:
