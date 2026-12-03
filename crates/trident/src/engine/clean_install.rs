@@ -217,6 +217,7 @@ fn stage_clean_install(
     debug!("Preparing storage to mount new root");
     storage::create_block_devices(&mut ctx)?;
     storage::initialize_block_devices(&ctx)?;
+    storage::reconcile_uuid_aliases(&ctx).structured(ServicingError::ReconcileUuidAliases)?;
     let newroot_mount = NewrootMount::create_and_mount(
         host_config,
         &ctx.partition_paths,
