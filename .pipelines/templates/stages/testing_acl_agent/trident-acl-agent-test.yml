@@ -69,7 +69,7 @@ parameters:
 stages:
   - ${{ if parameters.buildImages }}:
     - stage: BuildImagesAclAgent${{ parameters.stageSuffix }}
-      displayName: Build Base and Update Images for trident-acl-agent
+      displayName: Build Base and Update Images for trident-acl-agent (${{ parameters.distro }})
       dependsOn:
         - PrepareSSHKeys
         - GetTridentBinaries_rpms_amd64
@@ -84,7 +84,7 @@ stages:
             baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
             distros: ["${{ parameters.distro }}"]
   - stage: TridentAclAgentTest${{ parameters.stageSuffix }}
-    displayName: Validate trident-acl-agent
+    displayName: Validate trident-acl-agent (${{ parameters.distro }})
     dependsOn:
     - ${{ if ne(parameters.imageStage, '') }}:
       - ${{ parameters.imageStage }}

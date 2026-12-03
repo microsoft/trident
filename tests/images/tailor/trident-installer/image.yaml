@@ -159,6 +159,7 @@ variants:
           - ntfsprogs
           - {$select: host-tooling}
           - {$select: host-package-extras}
+          - {$select: platform::pcrlock-packages}
 
       container:
         hostname: trident-container-mos-testimg

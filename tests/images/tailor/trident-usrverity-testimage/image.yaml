@@ -104,6 +104,7 @@ config:
         - rd.info
         - log_buf_len=1M
         - rd.hostonly=0
+        - {$select: platform::storage-discovery-kernel-arguments}
 
     packages:
       remove: {$select: distro-packages#/remove}

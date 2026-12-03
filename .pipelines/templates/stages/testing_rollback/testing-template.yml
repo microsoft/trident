@@ -204,7 +204,8 @@ jobs:
             --force-cleanup
         displayName: "Rollback test (${{ parameters.platform }})"
         workingDirectory: $(TRIDENT_SOURCE_DIR)
-        timeoutInMinutes: 10
+        # Full UKI sequences include multiple boots and can exceed ten minutes.
+        timeoutInMinutes: 20
 
       - bash: |
           set -eux

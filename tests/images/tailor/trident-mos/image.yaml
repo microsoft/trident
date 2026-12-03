@@ -172,6 +172,7 @@ variants:
           - selinux-policy-devel
           - setools-console
           - {$select: host-package-extras}
+          - {$select: platform::pcrlock-packages}
 
       container:
         hostname: trident-containerhost-mos-testimage

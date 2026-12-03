@@ -60,6 +60,7 @@ config:
         - rd.info
         - log_buf_len=1M
         - {$select: boot-extras}
+        - {$select: platform::storage-discovery-kernel-arguments}
 
     packages:
       remove: {$select: removed-packages}
