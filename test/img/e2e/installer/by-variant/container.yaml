@@ -6,6 +6,7 @@ config:
     services:
       enable: [trident-container]
     additionalFiles:
+      - {source: "${repo}/tests/images/trident-container-installer/base/files/root.profile", destination: /root/.profile}
       - {source: "${repo}/tests/images/trident-container-installer/base/files/trident-container.service", destination: /usr/lib/systemd/system/trident-container.service}
       - {source: "${repo}/tests/images/trident-container-installer/base/files/containerd-mmap-fix.cil", destination: /usr/share/selinux/packages/containerd-mmap-fix.cil}
   scripts:

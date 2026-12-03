@@ -12,7 +12,7 @@ params:
   repo: ../../../..
   vm: "${repo}/tests/images/trident-vm-testimage/base"
 rpmSources: [../../../../bin/RPMS, ../../../../artifacts/rpm-overrides]
-extraDependencies: [../../../../tests/images/trident-vm-testimage, ../../../../artifacts/id_rsa.pub]
+extraDependencies: [../../../../tests/images/trident-vm-testimage]
 config:
   os:
     hostname: trident-vm-testimg
@@ -28,7 +28,7 @@ config:
       enable: [sshd, tridentd.socket]
     users:
       - name: testuser
-        sshPublicKeyPaths: ["${repo}/artifacts/id_rsa.pub"]
+        sshPublicKeyPaths: ["${vm}/files/id_rsa.pub"]
         secondaryGroups: [wheel]
     additionalFiles:
       - {source: "${vm}/files/99-dhcp-eth0.network", destination: /etc/systemd/network/99-dhcp-eth0.network}

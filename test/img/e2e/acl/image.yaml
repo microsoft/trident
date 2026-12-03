@@ -7,7 +7,7 @@ outputs: [{format: qcow2}, {format: cosi}]
 params:
   repo: ../../../..
 rpmSources: [../../../../bin/RPMS]
-extraDependencies: [../../../../tests/images/acl, ../../../../artifacts/id_rsa.pub]
+extraDependencies: [../../../../tests/images/acl]
 config:
   previewFeatures: [preview-distro-version, package-manifest, uki, reinitialize-verity, acl-oem-id, acl-regenerate-usr-fs-uuid]
   acl: {oemId: metal, regenerateUsrFsUuid: true}
@@ -22,7 +22,7 @@ config:
       install: [trident, trident-acl, trident-selinux, trident-static-pcrlock-files, sudo]
     users:
       - name: testuser
-        sshPublicKeyPaths: ["${repo}/artifacts/id_rsa.pub"]
+        sshPublicKeyPaths: ["${repo}/tests/images/acl/files/id_rsa.pub"]
         secondaryGroups: [wheel]
     services:
       enable: [sshd, systemd-networkd]

@@ -1,9 +1,14 @@
+rpmSources: [../../../../bin/RPMS]
 config:
   os:
     hostname: trident-mos-testimage
+    selinux: {mode: enforcing}
+    packages:
+      install: [binutils, trident, trident-static-pcrlock-files, selinux-policy, selinux-policy-devel]
     services:
-      enable: [trident-install]
+      enable: [trident-install, tridentd.socket]
     additionalFiles:
+      - {source: "${repo}/tests/images/trident-installer/base/files/root.profile", destination: /root/.profile}
       - source: "${repo}/tests/images/trident-installer/base/files/${installService}"
         destination: /usr/lib/systemd/system/trident-install.service
   scripts:

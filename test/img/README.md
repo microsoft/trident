@@ -7,7 +7,7 @@ builder or pipelines. Run from this directory with the existing `tailor` binary:
 tailor validate
 tailor matrix
 tailor build testimage -s arch=amd64,runtime=native,verity=none
-tailor build installer -s arch=amd64,variant=stream
+tailor build stream-installer -s arch=amd64
 tailor build vm -s arch=amd64,scenario=usr-verity
 ```
 
@@ -16,13 +16,14 @@ tailor build vm -s arch=amd64,scenario=usr-verity
 | `functest` | `trident-functest` | QCOW2 |
 | `testimage` | regular/container test images, including root verity | arch, runtime, verity / COSI |
 | `usrverity` | native/container usr-verity test images | runtime / signed COSI |
-| `installer` | native, split, direct-streaming and container installers | arch, variant / ISO |
+| `installer` | native, split and container installers | arch, variant / ISO |
+| `stream-installer` | direct-streaming installers | arch / ISO |
 | `azl-installer` | attended Azure Linux installer | ISO, embeds the native regular COSI |
 | `stream` | Azure Linux direct-streaming test images | arch / baremetal-image |
 | `convert` | Ubuntu 22.04/24.04 and GB200 24.04 direct-streaming images | arch, source / baremetal-image |
 | `vm` | every VM base and update recipe, including Azure and ACL-agent | arch, scenario, stage / QCOW2, fixed VHD or COSI |
 | `acl` | native ACL and MSHV base/update images | kernel / QCOW2 and COSI |
-| `mos` | native and containerhost MOS recipes | runtime / ISO |
+| `mos`, `mos-container` | native and containerhost MOS recipes | ISO |
 
 Selectors omit unsupported combinations. `stage=base` builds a bootable VM disk;
 `stage=update` builds its COSI. Artifact names are Tailor cell slugs, not legacy
@@ -38,8 +39,11 @@ Azure Linux base. See `tests/images/acl/README.md`.
 
 Native images consume `bin/RPMS`. VM images also consume
 `artifacts/rpm-overrides`; MSHV uses that directory for efitreeloader.
-Prepare `artifacts/id_rsa.pub` for VM/ACL images (the existing
-`make artifacts/id_rsa` target creates a keypair). Installer streaming and native
+Prepare the existing `tests/images/trident-vm-testimage/base/files/id_rsa.pub`
+and `tests/images/acl/files/id_rsa.pub` inputs for VM/ACL images.
+`make artifacts/id_rsa` creates a keypair; copy its public key into the selected
+image's existing asset directory. Azure VM images do not require a key.
+Installer streaming and native
 MOS need `bin/rcp-agent`; the attended installer needs `bin/liveinstaller`.
 Generate these with the existing Make targets.
 

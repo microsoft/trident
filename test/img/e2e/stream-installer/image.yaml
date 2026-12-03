@@ -1,0 +1,48 @@
+name: stream-installer
+matrix:
+  arch: [amd64, arm64]
+base: {ref: "bm-${arch}"}
+outputs: [{format: iso}]
+params:
+  repo: ../../../..
+rpmSources: [../../../../bin/RPMS]
+extraDependencies: [../../../../tests/images/trident-installer, ../../../../bin/rcp-agent, ../../../../tools/cmd/rcp-agent/rcp-agent.service]
+config:
+  storage: {$include: ../../storage.yaml}
+  os:
+    hostname: trident-direct-streaming-mos-testimage
+    bootloader: {resetType: hard-reset}
+    selinux: {mode: enforcing}
+    packages:
+      update: [systemd]
+      install:
+        - $include: ../../packages.yaml
+        - binutils
+        - squashfs-tools
+        - tar
+        - trident
+        - trident-static-pcrlock-files
+        - selinux-policy
+        - selinux-policy-devel
+        - setools-console
+        - trident-selinux
+        - trident-install-service
+    services:
+      enable: [sshd, rcp-agent, tridentd.socket]
+      disable: [trident-install]
+    additionalFiles:
+      - {source: "${repo}/tests/images/trident-installer/base/files/getty@.service", destination: /usr/lib/systemd/system/getty@.service}
+      - {source: "${repo}/tests/images/trident-installer/base/files/serial-getty@.service", destination: /usr/lib/systemd/system/serial-getty@.service}
+      - {source: "${repo}/tests/images/trident-installer/base/files/root.profile", destination: /root/.profile}
+      - {source: "${repo}/bin/rcp-agent", destination: /usr/bin/rcp-agent}
+      - {source: "${repo}/tools/cmd/rcp-agent/rcp-agent.service", destination: /usr/lib/systemd/system/rcp-agent.service}
+  scripts:
+    postCustomization:
+      - path: "${repo}/tests/images/trident-installer/base/post-install.sh"
+        arguments: [stream-image-test]
+  iso:
+    additionalFiles:
+      - {source: "${repo}/tests/images/trident-installer/base/files/pre-trident-script.sh", destination: /pre-trident-script.sh}
+      - {source: "${repo}/tests/images/trident-installer/base/files/rcp-agent.yaml", destination: /rcp-agent.yaml}
+    kernelCommandLine:
+      extraCommandLine: [console=tty0, console=ttyS0, rd.luks=0, selinux=1]

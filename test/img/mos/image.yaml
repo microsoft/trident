@@ -1,6 +1,4 @@
 name: mos
-matrix:
-  runtime: [native, container]
 base: {ref: bm-amd64}
 outputs: [{format: iso}]
 params:
@@ -9,16 +7,34 @@ extraDependencies: [../../../tests/images/trident-mos, ../../../packaging, ../..
 config:
   storage: {$include: ../storage.yaml}
   os:
+    hostname: trident-mos-testimage
     bootloader: {resetType: hard-reset}
     packages:
       install:
         - $include: ../packages.yaml
         - squashfs-tools
         - tar
+        - binutils
+        - selinux-policy-devel
+        - setools-console
+      update: [systemd]
+    services:
+      enable: [rcp-agent, tridentd.socket]
+      disable: [trident-install]
+    additionalDirs:
+      - {source: "${repo}/packaging/static-pcrlock-files", destination: /var/lib/pcrlock.d/}
     additionalFiles:
       - {source: "${repo}/tests/images/trident-mos/files/getty@.service", destination: /usr/lib/systemd/system/getty@.service}
       - {source: "${repo}/tests/images/trident-mos/files/serial-getty@.service", destination: /usr/lib/systemd/system/serial-getty@.service}
       - {source: "${repo}/tests/images/trident-mos/files/root.profile", destination: /root/.profile}
+      - {source: "${repo}/packaging/systemd/trident-install.service", destination: /usr/lib/systemd/system/trident-install.service}
+      - {source: "${repo}/packaging/selinux-policy-trident/trident.if", destination: /usr/share/selinux/packages/trident/trident.if}
+      - {source: "${repo}/packaging/selinux-policy-trident/trident.fc", destination: /usr/share/selinux/packages/trident/trident.fc}
+      - {source: "${repo}/packaging/selinux-policy-trident/trident.te", destination: /usr/share/selinux/packages/trident/trident.te}
+      - {source: "${repo}/packaging/systemd/tridentd.socket", destination: /usr/lib/systemd/system/tridentd.socket}
+      - {source: "${repo}/packaging/systemd/tridentd.service", destination: /usr/lib/systemd/system/tridentd.service}
+      - {source: "${repo}/bin/rcp-agent", destination: /usr/bin/rcp-agent}
+      - {source: "${repo}/tools/cmd/rcp-agent/rcp-agent.service", destination: /usr/lib/systemd/system/rcp-agent.service}
   scripts:
     postCustomization:
       - path: "${repo}/tests/images/trident-mos/post-install.sh"
@@ -26,5 +42,6 @@ config:
     additionalFiles:
       - {source: "${repo}/tests/images/trident-mos/files/config-placeholder.yaml", destination: /trident-config.yaml}
       - {source: "${repo}/tests/images/trident-mos/files/pre-trident-script.sh", destination: /pre-trident-script.sh}
+      - {source: "${repo}/tests/images/trident-mos/files/rcp-agent.yaml", destination: /rcp-agent.yaml}
     kernelCommandLine:
-      extraCommandLine: [console=tty0, console=ttyS0, rd.luks=0]
+      extraCommandLine: [console=tty0, console=ttyS0, rd.luks=0, selinux=1, enforcing=0]
