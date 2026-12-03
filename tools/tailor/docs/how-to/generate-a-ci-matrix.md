@@ -20,7 +20,7 @@ tailor matrix appliance --ado BUILD_MATRIX
 
 The first emits a JSON job matrix. The second wraps it in one ADO output-variable line and
 fails on an empty selection. Legs carry scalar JSON `TAILOR_WORK_ORDER`; consume it with
-`tailor build --work-order-env TAILOR_WORK_ORDER`, not the sanitized leg key.
+`tailor build --work-order-inline "$TAILOR_WORK_ORDER"`, not the sanitized leg key.
 Dependencies stay together automatically. `--ado` and `--format` cannot be combined.
 
 For GitHub Actions:

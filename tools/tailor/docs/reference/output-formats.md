@@ -25,11 +25,36 @@ Optional output fields:
 
 | Field | Meaning |
 | --- | --- |
+| `skip` | Default `false`. Omit this output unless an exact cell or paired dependency requests it; see below. |
 | `cosiCompressionLevel` | COSI compression level. tailor passes IC `--cosi-compression-level` when set. |
 | `compression` | Post-build compression tailor applies to the artifact (`zstd` ⇒ `<slug>.<ext>.zst`). Not an IC feature; see below. |
 
 There is no `name` output field: filenames come from the cell slug. Both `vhd` and `vhd-fixed`
 use `.vhd`; select a producer output by **format**, not extension.
+
+## Optional outputs
+
+Keep an intermediate format available without building it by default:
+
+```yaml
+outputs:
+  - format: cosi
+  - format: vhd
+    skip: true
+```
+
+`tailor build gadget` and bulk builds select only COSI. Pinning axes does not opt in to VHD;
+request its exact cell instead, for example `tailor build gadget --cell gadget_amd64_vhd`
+or `tailor build gadget_amd64_vhd` for an image with no matrix.
+
+The same filtering applies to matrix, slugs, dry-run, validate, render, export and clean.
+A paired `base: {image: gadget, output: vhd}` or `inputs:` reference still schedules the required
+VHD before its consumer. Order-only `dependsOn` selects the producer's enabled outputs only.
+Unknown selectors and invalid dependency references remain errors.
+
+Output skip is independent of image/fragment skip: naming an image or pinning a skipped fragment
+does not opt in to its skipped outputs. An exact cell opts in to both. See
+[Skip experimental cells](../how-to/skip-experimental-cells.md).
 
 ### Compression
 

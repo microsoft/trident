@@ -145,7 +145,7 @@ pub(crate) enum Command {
         field: Option<String>,
     },
     /// Remove generated artifacts and build stamps (sudo-free via the janitor).
-    Clean(ImagesArgs),
+    Clean(CleanArgs),
     /// Resolve digests/hashes without building.
     Resolve(ImagesArgs),
     /// Freeze `tailor.lock`: pin any new inputs, keeping already-locked digests unchanged.
@@ -262,6 +262,26 @@ pub(crate) struct ImagesArgs {
     pub(crate) select: SelectArgs,
 }
 
+/// Args for `tailor clean`. Mirrors the build directory overrides so cleanup can target the scratch
+/// a build left under `--output-dir`/`--build-dir-base` (resolved with the same precedence as build).
+#[derive(Debug, Args)]
+pub(crate) struct CleanArgs {
+    /// Image names to clean (default: all in the workspace).
+    pub(crate) images: Vec<String>,
+
+    #[command(flatten)]
+    pub(crate) select: SelectArgs,
+
+    /// Where the build wrote artifacts (default: `<workspace>/artifacts`). Must match the build.
+    #[arg(long)]
+    pub(crate) output_dir: Option<PathBuf>,
+
+    /// The `runtime.buildDirBase` override the build used, so clean removes the per-cell build
+    /// scratch from the same location.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) build_dir_base: Option<PathBuf>,
+}
+
 /// Args for `tailor export`. With an `export:` block in `tailor.yaml`, all fields are optional, so
 /// `tailor export` and `tailor export --check` run with no arguments (ideal for a pre-commit/CI gate).
 #[derive(Debug, Args)]
@@ -353,17 +373,18 @@ pub(crate) struct BuildArgs {
         short = 'w',
         long,
         value_name = "PATH",
-        conflicts_with_all = ["work_order_env", "images", "select", "cell", "arch"]
+        conflicts_with_all = ["work_order_inline", "images", "select", "cell", "arch"]
     )]
     pub(crate) work_order: Option<PathBuf>,
 
-    /// Read a YAML or JSON work order from the named environment variable.
+    /// Read a YAML or JSON work order directly from this argument.
     #[arg(
         long,
-        value_name = "NAME",
+        value_name = "YAML_OR_JSON",
+        allow_hyphen_values = true,
         conflicts_with_all = ["work_order", "images", "select", "cell", "arch"]
     )]
-    pub(crate) work_order_env: Option<String>,
+    pub(crate) work_order_inline: Option<String>,
 
     /// Print the dependency-complete schedule without engine access or writes.
     #[arg(long, conflicts_with = "dry_run")]
@@ -390,9 +411,11 @@ pub(crate) struct BuildArgs {
     #[arg(long)]
     pub(crate) output_dir: Option<PathBuf>,
 
-    /// Override `runtime.buildDirBase`: place each cell's build scratch under this directory (which
-    /// must not be `/` or on the same filesystem as `/`). Lets CI point scratch at a pool-specific
-    /// filesystem without editing the committed `tailor.yaml`.
+    /// Override `runtime.buildDirBase`: place each cell's build scratch under this directory. Lets CI
+    /// point scratch at a pool-specific filesystem without editing the committed `tailor.yaml`. Must
+    /// be a dedicated directory outside the workspace (or under the output dir), must not contain the
+    /// workspace or output (cleanup removes `<base>/<cell-slug>`), and should not be nested inside
+    /// another concurrent build's base.
     #[arg(long, value_name = "PATH")]
     pub(crate) build_dir_base: Option<PathBuf>,
 
@@ -473,7 +496,7 @@ mod tests {
     #[test]
     fn work_order_sources_conflict_with_each_other_and_cli_selection() {
         for extra in [
-            vec!["--work-order-env", "ORDER"],
+            vec!["--work-order-inline", "schemaVersion: 1\nimages: [image]"],
             vec!["image"],
             vec!["--cell", "image_amd64_cosi"],
             vec!["--select", "arch=amd64"],
@@ -483,7 +506,21 @@ mod tests {
             args.extend(extra);
             Cli::try_parse_from(args).unwrap_err();
         }
-        Cli::try_parse_from(["tailor", "build", "--work-order-env", "ORDER", "image"]).unwrap_err();
+        for extra in [
+            vec!["image"],
+            vec!["--cell", "image_amd64_cosi"],
+            vec!["--select", "arch=amd64"],
+            vec!["--arch", "amd64"],
+        ] {
+            let mut args = vec![
+                "tailor",
+                "build",
+                "--work-order-inline",
+                "schemaVersion: 1\nimages: [image]",
+            ];
+            args.extend(extra);
+            Cli::try_parse_from(args).unwrap_err();
+        }
     }
 
     #[test]

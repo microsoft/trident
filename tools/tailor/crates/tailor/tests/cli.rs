@@ -18,7 +18,7 @@ use std::{
 
 use assert_cmd::Command;
 use predicates::prelude::*;
-use serde_json::Value as JsonValue;
+use serde_json::{Value as JsonValue, json};
 use tempfile::TempDir;
 
 fn fixtures() -> PathBuf {
@@ -160,11 +160,10 @@ fn dry_run_in(dir: &Path, args: &[&str]) -> String {
 fn work_order_plan_in(dir: &Path, order: &str) -> JsonValue {
     let output = tailor()
         .current_dir(dir)
-        .env("TAILOR_WORK_ORDER", order)
         .args([
             "build",
-            "--work-order-env",
-            "TAILOR_WORK_ORDER",
+            "--work-order-inline",
+            order,
             "--plan",
             "--format",
             "json",
@@ -175,6 +174,36 @@ fn work_order_plan_in(dir: &Path, order: &str) -> JsonValue {
         .stdout
         .clone();
     serde_json::from_slice(&output).unwrap()
+}
+
+#[test]
+fn inline_work_orders_preserve_payloads_and_match_file_input() {
+    let ws = order_only_workspace();
+    let order = json!({
+        "schemaVersion": 1,
+        "description": "\"double\", 'single', \\slashes\\, $(), `text`, and\nnewlines",
+        "images": ["consumer"],
+        "select": {"channel": ["stable"]},
+    });
+    for input in [
+        serde_json::to_string(&order).unwrap(),
+        serde_yaml_ng::to_string(&order).unwrap(),
+        format!("---\n{}", serde_yaml_ng::to_string(&order).unwrap()),
+    ] {
+        let inline = work_order_plan_in(ws.path(), &input);
+        assert_eq!(inline["requested"], json!(["consumer_stable_amd64_cosi"]));
+        fs::write(ws.path().join("order.yaml"), &input).unwrap();
+        let output = tailor()
+            .current_dir(ws.path())
+            .args(["build", "-w", "order.yaml", "--plan", "--format", "json"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let file: JsonValue = serde_json::from_slice(&output).unwrap();
+        assert_eq!(inline, file);
+    }
 }
 
 #[test]
@@ -467,13 +496,7 @@ fn work_order_execution_cannot_add_unscheduled_cross_image_slug_aliases() {
     assert_eq!(plan["cells"].as_array().unwrap().len(), 2);
     let output = tailor()
         .current_dir(ws.path())
-        .env("TAILOR_WORK_ORDER", order)
-        .args([
-            "build",
-            "--work-order-env",
-            "TAILOR_WORK_ORDER",
-            "--dry-run",
-        ])
+        .args(["build", "--work-order-inline", order, "--dry-run"])
         .assert()
         .success()
         .get_output()
@@ -530,19 +553,21 @@ fn invalid_work_orders_report_their_source_and_fail_as_usage_errors() {
             .code(2)
             .stderr(predicate::str::contains("invalid.yaml"));
     }
-    for value in [None, Some(" ")] {
-        let mut command = tailor();
-        command
+    for input in [
+        "",
+        " ",
+        "payload-marker malformed [",
+        "schemaVersion: 1\nimages: null",
+    ] {
+        tailor()
             .current_dir(ws.path())
-            .env_remove("MISSING_WORK_ORDER");
-        if let Some(value) = value {
-            command.env("MISSING_WORK_ORDER", value);
-        }
-        command
-            .args(["build", "--work-order-env", "MISSING_WORK_ORDER", "--plan"])
+            .args(["build", "--work-order-inline", input, "--plan"])
             .assert()
             .code(2)
-            .stderr(predicate::str::contains("MISSING_WORK_ORDER"));
+            .stderr(
+                predicate::str::contains("inline work order")
+                    .and(predicate::str::contains("payload-marker").not()),
+            );
     }
 }
 

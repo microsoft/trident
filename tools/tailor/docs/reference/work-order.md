@@ -2,7 +2,7 @@
 
 A work order selects cells from the current workspace. It does not replace `tailor.yaml` or
 `image.yaml`, configure the runtime, or freeze inputs across revisions.
-Read it with `build -w PATH` or `build --work-order-env NAME`.
+Read it with `build -w PATH` or `build --work-order-inline YAML_OR_JSON`.
 
 YAML and JSON use the same [structural schema](work-order.schema.json).
 Workspace names, axes, values and selection results are validated separately.

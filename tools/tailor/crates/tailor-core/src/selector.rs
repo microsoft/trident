@@ -92,7 +92,7 @@ impl Selector {
     /// selector that merely *matches* the cell without pinning a skip coordinate (e.g. `-s arch=…`)
     /// does **not** count.
     pub fn requests_skip_cell(&self, cell: &Cell) -> bool {
-        if self.slugs.iter().any(|slug| slug == cell.slug.as_ref()) {
+        if self.requests_exact_cell(cell) {
             return true;
         }
         cell.skip_pins.iter().any(|(axis, value)| {
@@ -100,6 +100,10 @@ impl Selector {
                 .get(axis)
                 .is_some_and(|values| values.iter().any(|v| v == value))
         })
+    }
+
+    pub(crate) fn requests_exact_cell(&self, cell: &Cell) -> bool {
+        self.slugs.iter().any(|slug| slug == cell.slug.as_ref())
     }
 }
 
@@ -165,6 +169,7 @@ mod tests {
             arch: Arch::Amd64,
             output: OutputSpec {
                 format: OutputFormat::Cosi,
+                skip: false,
                 cosi_compression_level: None,
                 compression: None,
             },

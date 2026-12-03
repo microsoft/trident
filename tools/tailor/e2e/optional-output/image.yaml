@@ -1,0 +1,11 @@
+name: optional-output
+toolchain:
+  name: optional-ic
+  container: tailor-e2e-unavailable-ic
+  tag: local
+  pull: never
+base: {path: ./unused.raw}
+outputs:
+  - format: vhd
+    skip: true
+config: {}

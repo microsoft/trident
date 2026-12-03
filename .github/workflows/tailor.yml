@@ -252,9 +252,8 @@ jobs:
               groups = set()
               for row in matrix["include"]:
                   plan = json.loads(subprocess.check_output(
-                      [binary, "build", "--work-order-env", "TAILOR_WORK_ORDER",
+                      [binary, "build", "--work-order-inline", row["TAILOR_WORK_ORDER"],
                        "--plan", "--format", "json"],
-                      env=os.environ | {"TAILOR_WORK_ORDER": row["TAILOR_WORK_ORDER"]},
                       text=True,
                   ))
                   slugs = {cell["slug"] for cell in plan["cells"]}
@@ -304,6 +303,8 @@ jobs:
           from pathlib import Path
 
           Path(os.environ["TAILOR_BIN"]).chmod(0o755)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
+              output.write("SCRATCH=" + str(Path(os.environ["RUNNER_TEMP"]) / "tailor-scratch") + "\n")
       # https://github.com/microsoft/azure-linux-image-tools/issues/953
       - name: Allow lsblk to inspect loop devices
         shell: python3 {0}
@@ -330,9 +331,25 @@ jobs:
           import subprocess
 
           command = [os.environ["TAILOR_BIN"], "build",
-                     "--work-order-env", "TAILOR_WORK_ORDER"]
+                     "--work-order-inline", os.environ["TAILOR_WORK_ORDER"],
+                     "--build-dir-base", os.environ["SCRATCH"]]
           subprocess.run(command + ["--plan"], check=True)
           subprocess.run(command, check=True)
+
+      - name: Verify default selection ignores optional-only toolchains
+        working-directory: tools/tailor/e2e
+        shell: python3 {0}
+        run: |
+          import os
+          from pathlib import Path
+          import subprocess
+
+          if Path("artifacts/appliance_net_amd64_cosi.cosi").exists():
+              subprocess.run(
+                  [os.environ["TAILOR_BIN"], "build",
+                   "--build-dir-base", os.environ["SCRATCH"]],
+                  check=True,
+              )
 
       - name: Verify the job's artifacts, ownership, compression and dependency order
         working-directory: tools/tailor/e2e
@@ -344,7 +361,7 @@ jobs:
           import subprocess
 
           plan = json.loads(subprocess.check_output(
-              [os.environ["TAILOR_BIN"], "build", "--work-order-env", "TAILOR_WORK_ORDER",
+              [os.environ["TAILOR_BIN"], "build", "--work-order-inline", os.environ["TAILOR_WORK_ORDER"],
                "--plan", "--format", "json"],
               text=True,
           ))
@@ -376,6 +393,52 @@ jobs:
               consumer = Path("artifacts/derived_amd64_cosi.cosi")
               if consumer.stat().st_mtime_ns < producer.stat().st_mtime_ns:
                   raise RuntimeError("consumer predates its prerequisite")
+
+      - name: Verify skipped outputs and reclaimed scratch
+        working-directory: tools/tailor/e2e
+        shell: python3 {0}
+        run: |
+          import os
+          from pathlib import Path
+          import subprocess
+
+          command = [os.environ["TAILOR_BIN"], "matrix", "--format", "slugs"]
+          selected = set(subprocess.check_output(command, text=True).splitlines())
+          if selected != {"appliance_net_amd64_cosi", "appliance_min_amd64_raw"}:
+              raise RuntimeError(f"unexpected default cells: {selected}")
+          for image, skipped in [
+              ("appliance", "appliance_net_amd64_vhd"),
+              ("optional-output", "optional-output_amd64_vhd"),
+          ]:
+              explicit = subprocess.check_output(command + [image, "--cell", skipped], text=True)
+              if explicit.splitlines() != [skipped]:
+                  raise RuntimeError(f"optional output is not selectable: {skipped}")
+              if Path(f"artifacts/{skipped}.vhd").exists():
+                  raise RuntimeError(f"default build produced skipped output: {skipped}")
+          scratch = Path(os.environ["SCRATCH"])
+          if scratch.exists():
+              if any(path.name != ".tailor-lock" for path in scratch.iterdir()):
+                  raise RuntimeError("per-cell build scratch was not reaped")
+              if any(path.stat().st_uid != os.getuid() for path in [scratch, *scratch.rglob("*")]):
+                  raise RuntimeError("scratch contains files not owned by the runner")
+
+      - name: Verify default clean honors the custom scratch base
+        working-directory: tools/tailor/e2e
+        shell: python3 {0}
+        run: |
+          import os
+          from pathlib import Path
+          import subprocess
+
+          artifact = Path("artifacts/appliance_net_amd64_cosi.cosi")
+          if artifact.exists():
+              subprocess.run(
+                  [os.environ["TAILOR_BIN"], "clean",
+                   "--build-dir-base", os.environ["SCRATCH"]],
+                  check=True,
+              )
+              if artifact.exists():
+                  raise RuntimeError("clean did not remove the artifact")
 
   e2e-complete:
     name: e2e (sample image builds)

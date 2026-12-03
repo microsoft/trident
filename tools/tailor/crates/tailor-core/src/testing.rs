@@ -47,6 +47,7 @@ impl WorkOrderWorkspace {
             root: self.0.path().to_path_buf(),
             default_outputs: vec![OutputSpec {
                 format: OutputFormat::Cosi,
+                skip: false,
                 cosi_compression_level: None,
                 compression: None,
             }],

@@ -15,6 +15,9 @@ tailor build -w release.yaml
 ```
 
 The file path is relative to invocation CWD, even with `--manifest` elsewhere.
+Pass an existing YAML/JSON value directly with `tailor build --work-order-inline "$TAILOR_WORK_ORDER"`.
+In a shell, quote the variable expansion; in Python, pass the value as one argument-list item.
+The file and inline sources are mutually exclusive.
 Order sources conflict with positional images/slugs, `--cell`, `--select` and `--arch`.
 Runtime flags (`--output-dir`, `--build-dir-base`, `--force`, `--clones`) stay on the CLI.
 See the [schema reference](../reference/work-order.md) for all forms.
@@ -83,8 +86,9 @@ jobs:
     inputs:
       scriptSource: inline
       script: |
+        import os
         import subprocess
-        command = ["tailor", "build", "--work-order-env", "TAILOR_WORK_ORDER"]
+        command = ["tailor", "build", "--work-order-inline", os.environ["TAILOR_WORK_ORDER"]]
         subprocess.run(command + ["--plan"], check=True)
         subprocess.run(command, check=True)
 ```
@@ -144,9 +148,10 @@ jobs:
       - uses: actions/checkout@v7
       - shell: python3 {0}
         run: |
+          import os
           import subprocess
 
-          command = ["tailor", "build", "--work-order-env", "TAILOR_WORK_ORDER"]
+          command = ["tailor", "build", "--work-order-inline", os.environ["TAILOR_WORK_ORDER"]]
           subprocess.run(command + ["--plan"], check=True)
           subprocess.run(command, check=True)
 ```

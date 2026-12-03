@@ -18,8 +18,14 @@ The planner asserts exact cell coverage without duplicates and two independent c
 
 It also verifies that `--max-jobs 1` combines those components into one equivalent work order.
 The uncapped matrix is published through `$GITHUB_OUTPUT`; two independent runners receive
-`TAILOR_WORK_ORDER`, preview it, then build it. Each applies the scoped Ubuntu 26.04 lsblk
-AppArmor workaround. Cells stay serial within each job.
+`TAILOR_WORK_ORDER`, pass its value through `--work-order-inline`, preview it, then build it.
+Each applies the scoped Ubuntu 26.04 lsblk AppArmor workaround. Cells stay serial within each job.
+Workers use a custom scratch base and check per-cell reaping and runner ownership. The appliance
+worker also checks incremental default build and sudo-free clean.
+
+The optional VHDs on `appliance.net` and `optional-output` remain exactly selectable but are absent
+from default inventory and real artifacts. `optional-output` has an unavailable `pull: never`
+toolchain; the default build must never resolve it.
 
 The aggregate `e2e (sample image builds)` status succeeds only when planning and every worker
 succeed. This exercises GitHub's actual dynamic-matrix hand-off, not just local JSON conversion.

@@ -54,7 +54,7 @@ With `--cell`, name the owning image: an unqualified flag can fail on other work
 | `-s`, `--select AXIS=VALUE` | Constrain matrix axes. Repeatable. Comma-separated axis pairs are accepted, for example `-s variant=full,arch=amd64`. |
 | `--cell SLUG` | Select exact cells by slug. Repeatable. |
 | `-w`, `--work-order PATH` | Read YAML/JSON selection from a file relative to invocation CWD. |
-| `--work-order-env NAME` | Read selection from the named environment variable; missing/blank values fail. |
+| `--work-order-inline YAML_OR_JSON` | Read a YAML/JSON selection directly from the argument; blank values fail. |
 | `--plan` | Print the dependency-complete offline schedule without writes; conflicts with `--dry-run`. |
 | `--format text\|json` | Plan format (default text); explicit use requires `--plan`. |
 | `--force` | Ignore incremental up-to-date checks. |

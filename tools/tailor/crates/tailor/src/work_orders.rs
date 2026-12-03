@@ -1,6 +1,5 @@
 use std::{
     collections::BTreeSet,
-    env::{self, VarError},
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -23,31 +22,24 @@ pub(super) fn requested(
     args: &BuildArgs,
     members: &[Arc<Target>],
 ) -> Result<Option<Vec<Cell>>, AppError> {
-    let (context, input) = match (&args.work_order, &args.work_order_env) {
+    let (context, input) = match (&args.work_order, &args.work_order_inline) {
         (Some(path), None) => (
             format!("work order {}", path.display()),
             fs::read_to_string(path).map_err(|source| {
                 AppError::Message(format!("read work order {}: {source}", path.display()))
             })?,
         ),
-        (None, Some(name)) => {
-            let context = format!("work-order environment variable {name}");
-            let input = env::var(name).map_err(|source| {
-                let detail = match source {
-                    VarError::NotPresent => "is missing",
-                    VarError::NotUnicode(_) => "is not UTF-8",
-                };
-                AppError::Request(format!("{context} {detail}"))
-            })?;
+        (None, Some(input)) => {
+            let context = "inline work order".to_owned();
             if input.trim().is_empty() {
                 return Err(AppError::Request(format!("{context} is empty")));
             }
-            (context, input)
+            (context, input.clone())
         }
         (None, None) => return Ok(None),
         (Some(_), Some(_)) => {
             return Err(AppError::Request(
-                "work-order file and environment sources are mutually exclusive".to_owned(),
+                "work-order file and inline sources are mutually exclusive".to_owned(),
             ));
         }
     };

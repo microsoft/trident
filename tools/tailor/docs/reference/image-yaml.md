@@ -10,7 +10,7 @@ An image definition lives in an `image.yaml`. The top level belongs to tailor. T
 | `toolsDir` | `{source}` | no | Tailor-managed IC `--tools-dir`. `source` is a `toolsDirSources` name or inline `{container, tag?, pull?}`. Always bound writable as a per-cell copy under `runtime.buildDirBase` (which defaults to `<output>/.tailor/build`). |
 | `matrix` | ordered map `axis: [values]` | no | User-defined axes; their cartesian product is the candidate cells. Omit for one cell. Declaration order controls slug order and fragment precedence — order axes widest → most-specific (so `arch` is first). |
 | `selectors` | `{ include?, exclude? }` | no | Which cells of the `matrix:` product to build. Lists of **selectors** (sub-cubes); `include` is an allowlist, `exclude` a denylist. Requires `matrix:`; omitted ⇒ the full product. |
-| `outputs` | list of `{format, cosiCompressionLevel?, compression?}` | no | Defaults from workspace or built-in `cosi`. One artifact per cell × output. |
+| `outputs` | list of `{format, skip?, cosiCompressionLevel?, compression?}` | no | Defaults from workspace or built-in `cosi`. One artifact per cell × output; `skip: true` makes that output opt-in. |
 | `base` | one of `path`, `oci`, `azureLinux`, `ref`, `image` | conditional | Exactly one base resolves per cell. `ref: <name>` references a `baseImages:` slot; `image: <name>` bases on another workspace image's output (see [Inter-image dependencies](#inter-image-dependencies)). |
 | `features` | string list | no | Enables matching `by-feature/<name>.yaml` fragments. Does not multiply cells. |
 | `params` | scalar map | no | Values interpolated into `config:` strings with `${name}`. Params may reference other params. |
@@ -355,6 +355,14 @@ outputs:
 
 `format` is required. `cosiCompressionLevel` and `compression` are optional; there is no output
 `name` field. The cell slug determines the artifact name.
+
+### `skip`
+
+Default `false`. An output with `skip: true` is omitted from ordinary selection, even when the image
+is named explicitly or axes are pinned. Select its exact slug with `--cell` (or `build <slug>`) to
+opt in. Paired `base`/`inputs` dependencies also opt in; order-only `dependsOn` does not.
+The same rule applies to workspace `defaults.outputs` and outputs added by fragments.
+See [Optional outputs](output-formats.md#optional-outputs).
 
 ### `compression`
 
