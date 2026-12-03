@@ -425,6 +425,11 @@ func (h *AbUpdateHelper) checkTridentService(tc storm.TestCase) error {
 				return nil, err
 			}
 
+			if !stop() {
+				client.Close()
+				return nil, fmt.Errorf("SSH validation attempt canceled: %w", attemptCtx.Err())
+			}
+
 			return client, nil
 		},
 	)
