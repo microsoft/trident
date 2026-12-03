@@ -18,7 +18,7 @@ params:
   shellDollar: $
 imports:
   platform: ../common/platform-values.yaml
-base: {$select: base-source}
+base: {$select: platform::live-base}
 rpmSources: {$select: role#/rpm-sources}
 config:
   storage:
@@ -89,24 +89,44 @@ config:
       - console=ttyS0
       - rd.info
       - log_buf_len=1M
-    packages: {$select: packages}
+    packages:
+      remove: {$select: distro-packages#/remove}
+      install:
+      - curl
+      - device-mapper
+      - dosfstools
+      - efibootmgr
+      - iproute
+      - {$select: 'platform::packages#/firewall'}
+      - lsof
+      - lvm2
+      - mdadm
+      - netplan
+      - openssh-server
+      - systemd-udev
+      - tpm2-tools
+      - veritysetup
+      - vim
+      - {$select: role#/packages}
+      - {$select: distro-packages#/install}
     additionalFiles:
+    - source: ../common/files/verity-etc-mount.service
+      destination: /etc/systemd/system/etc-mount.service
+    - source: ../common/files/verity-etc-mount.sh
+      destination: /usr/local/bin/etc-mount.sh
+    - source: ../common/files/sudoers-wheel
+      destination: /etc/sudoers.d/wheel
     - {$select: role#/files}
     - {$select: 'platform::networking#/files'}
     services:
       enable:
+      - etc-mount
+      - sshd
       - {$select: role#/services}
       - {$select: 'platform::networking#/services'}
   scripts: {$select: customization}
   previewFeatures: {$select: preview-features}
 variants:
-  base-source:
-    axes:
-    - distro
-    values:
-      azl3:
-        path: ../../../../artifacts/baremetal.vhdx
-      azl4: {$select: 'platform::azl4-base'}
   geometry:
     axes:
     - distro
@@ -123,159 +143,61 @@ variants:
         hostname: trident-verity-testimg
         rpm-sources: {$select: 'platform::rpms'}
         services:
-        - etc-mount
-        - sshd
         - trident
         - tridentd.socket
         files:
-        - source: ../common/files/verity-etc-mount.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: ../common/files/verity-etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
         - source: ../common/files/use-grpc-client-commit.conf
           destination: /etc/systemd/system/trident.service.d/override.conf
+        packages:
+        - trident-service
+        - {$select: host-package-extras}
       container:
         hostname: trident-container-verity-testimg
         rpm-sources: []
         services:
-        - etc-mount
-        - sshd
         - trident-container
         files:
-        - source: ../common/files/verity-etc-mount.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: ../common/files/verity-etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
         - source: ../common/files/verity-root-container.service
           destination: /usr/lib/systemd/system/trident-container.service
-  packages:
+        packages:
+        - {$select: 'platform::packages#/manager'}
+        - docker-cli
+        - moby-engine
+        - squashfs-tools
+        - tar
+  host-package-extras:
     axes:
-    - runtime
     - distro
     values:
-      host:
-        azl3:
-          remove:
-          - grub2-efi-binary
-          install:
-          - grub2-efi-binary-noprefix
-          - curl
-          - device-mapper
-          - dosfstools
-          - dracut-overlayfs
-          - efibootmgr
-          - iproute
-          - {$select: 'platform::packages#/firewall'}
-          - lsof
-          - lvm2
-          - mdadm
-          - netplan
-          - openssh-server
-          - systemd-udev
-          - tpm2-tools
-          - trident-service
-          - veritysetup
-          - vim
-        azl4:
-          remove: []
-          install:
-          - grub2-efi-x64
-          - grub2-efi-x64-modules
-          - grub2-tools
-          - grub2-tools-efi
-          - shim
-          - curl
-          - device-mapper
-          - dosfstools
-          - dracut
-          - efibootmgr
-          - iproute
-          - {$select: 'platform::packages#/firewall'}
-          - lsof
-          - lvm2
-          - mdadm
-          - netplan
-          - openssh-server
-          - systemd-udev
-          - tpm2-tools
-          - trident-service
-          - selinux-policy
-          - veritysetup
-          - vim
-          - attr
-          - sudo
-          - openssh-clients
-          - hostname
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-default-backend-networkd
-      container:
-        azl3:
-          remove:
-          - grub2-efi-binary
-          install:
-          - grub2-efi-binary-noprefix
-          - curl
-          - device-mapper
-          - {$select: 'platform::packages#/manager'}
-          - docker-cli
-          - dosfstools
-          - dracut-overlayfs
-          - efibootmgr
-          - iproute
-          - {$select: 'platform::packages#/firewall'}
-          - lsof
-          - lvm2
-          - mdadm
-          - moby-engine
-          - netplan
-          - openssh-server
-          - systemd-udev
-          - tpm2-tools
-          - veritysetup
-          - squashfs-tools
-          - tar
-          - vim
-        azl4:
-          remove: []
-          install:
-          - grub2-efi-x64
-          - grub2-efi-x64-modules
-          - grub2-tools
-          - grub2-tools-efi
-          - shim
-          - curl
-          - device-mapper
-          - {$select: 'platform::packages#/manager'}
-          - docker-cli
-          - dosfstools
-          - dracut
-          - efibootmgr
-          - iproute
-          - {$select: 'platform::packages#/firewall'}
-          - lsof
-          - lvm2
-          - mdadm
-          - moby-engine
-          - netplan
-          - openssh-server
-          - systemd-udev
-          - tpm2-tools
-          - veritysetup
-          - squashfs-tools
-          - tar
-          - vim
-          - attr
-          - sudo
-          - openssh-clients
-          - hostname
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-default-backend-networkd
+      azl3: []
+      azl4:
+      - selinux-policy
+  distro-packages:
+    axes:
+    - distro
+    values:
+      azl3:
+        install:
+        - grub2-efi-binary-noprefix
+        - dracut-overlayfs
+        remove:
+        - grub2-efi-binary
+      azl4:
+        install:
+        - grub2-efi-x64
+        - grub2-efi-x64-modules
+        - grub2-tools
+        - grub2-tools-efi
+        - shim
+        - dracut
+        - attr
+        - sudo
+        - openssh-clients
+        - hostname
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-default-backend-networkd
+        remove: []
   customization:
     axes:
     - runtime

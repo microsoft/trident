@@ -17,7 +17,7 @@ params:
 signing: usr-test-ca
 imports:
   platform: ../common/platform-values.yaml
-base: {$select: base-source}
+base: {$select: platform::live-base}
 rpmSources: {$select: role#/rpm-sources}
 config:
   storage:
@@ -78,7 +78,26 @@ config:
       - rd.info
       - log_buf_len=1M
       - rd.hostonly=0
-    packages: {$select: packages}
+    packages:
+      remove: {$select: distro-packages#/remove}
+      install:
+      - curl
+      - device-mapper
+      - efibootmgr
+      - iproute
+      - {$select: 'platform::packages#/firewall'}
+      - lvm2
+      - mdadm
+      - netplan
+      - openssh-server
+      - systemd-udev
+      - tpm2-tools
+      - veritysetup
+      - vim
+      - systemd-ukify
+      - systemd-boot
+      - {$select: role#/packages}
+      - {$select: distro-packages#/install}
     services:
       enable:
       - {$select: role#/services}
@@ -89,16 +108,12 @@ config:
     - {$select: role#/files}
     - {$select: 'platform::networking#/files'}
   output: {$select: output-artifacts}
-  previewFeatures: {$select: preview-features}
+  previewFeatures:
+  - uki
+  - output-artifacts
+  - {$select: preview-features}
   scripts: {$select: customization}
 variants:
-  base-source:
-    axes:
-    - distro
-    values:
-      azl3:
-        path: ../../../../artifacts/baremetal.vhdx
-      azl4: {$select: 'platform::azl4-base'}
   geometry:
     axes:
     - runtime
@@ -132,6 +147,13 @@ variants:
           destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
         - source: ../common/files/use-grpc-client-commit.conf
           destination: /etc/systemd/system/trident.service.d/override.conf
+        packages:
+        - binutils
+        - trident-service
+        - trident-static-pcrlock-files
+        - audit
+        - selinux-policy-devel
+        - {$select: host-package-extras}
       container:
         hostname: trident-container-usrverity-testimg
         rpm-sources: []
@@ -145,128 +167,38 @@ variants:
           destination: /etc/sudoers.d/wheel
         - source: ../common/files/verity-root-container.service
           destination: /usr/lib/systemd/system/trident-container.service
-  packages:
+        packages:
+        - docker-cli
+        - moby-engine
+        - squashfs-tools
+        - tar
+  host-package-extras:
     axes:
-    - runtime
     - distro
     values:
-      host:
-        azl3:
-          remove:
-          - grub2-efi-binary
-          install:
-          - binutils
-          - curl
-          - device-mapper
-          - efibootmgr
-          - iproute
-          - {$select: 'platform::packages#/firewall'}
-          - lvm2
-          - mdadm
-          - netplan
-          - openssh-server
-          - systemd-udev
-          - tpm2-tools
-          - trident-service
-          - trident-static-pcrlock-files
-          - veritysetup
-          - vim
-          - systemd-ukify
-          - systemd-boot
-          - efibootmgr
-          - audit
-          - selinux-policy-devel
-        azl4:
-          remove: []
-          install:
-          - binutils
-          - curl
-          - device-mapper
-          - efibootmgr
-          - efivar
-          - iproute
-          - {$select: 'platform::packages#/firewall'}
-          - lvm2
-          - mdadm
-          - netplan
-          - openssh-server
-          - systemd-udev
-          - tpm2-tools
-          - trident-service
-          - trident-static-pcrlock-files
-          - veritysetup
-          - vim
-          - systemd-ukify
-          - systemd-boot
-          - efibootmgr
-          - audit
-          - selinux-policy-devel
-          - attr
-          - sudo
-          - openssh-clients
-          - hostname
-          - selinux-policy
-          - policycoreutils
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-default-backend-networkd
-      container:
-        azl3:
-          remove:
-          - grub2-efi-binary
-          install:
-          - curl
-          - device-mapper
-          - docker-cli
-          - efibootmgr
-          - iproute
-          - {$select: 'platform::packages#/firewall'}
-          - lvm2
-          - mdadm
-          - moby-engine
-          - netplan
-          - openssh-server
-          - systemd-udev
-          - tpm2-tools
-          - veritysetup
-          - vim
-          - systemd-ukify
-          - systemd-boot
-          - efibootmgr
-          - squashfs-tools
-          - tar
-        azl4:
-          remove: []
-          install:
-          - curl
-          - device-mapper
-          - docker-cli
-          - efibootmgr
-          - iproute
-          - {$select: 'platform::packages#/firewall'}
-          - lvm2
-          - mdadm
-          - moby-engine
-          - netplan
-          - openssh-server
-          - systemd-udev
-          - tpm2-tools
-          - veritysetup
-          - vim
-          - systemd-ukify
-          - systemd-boot
-          - efibootmgr
-          - squashfs-tools
-          - tar
-          - attr
-          - sudo
-          - openssh-clients
-          - hostname
-          - selinux-policy
-          - policycoreutils
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-default-backend-networkd
+      azl3: []
+      azl4:
+      - efivar
+  distro-packages:
+    axes:
+    - distro
+    values:
+      azl3:
+        install: []
+        remove:
+        - grub2-efi-binary
+      azl4:
+        install:
+        - attr
+        - sudo
+        - openssh-clients
+        - hostname
+        - selinux-policy
+        - policycoreutils
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-default-backend-networkd
+        remove: []
   customization:
     axes:
     - distro
@@ -292,12 +224,8 @@ variants:
     axes:
     - distro
     values:
-      azl3:
-      - uki
-      - output-artifacts
+      azl3: []
       azl4:
-      - uki
-      - output-artifacts
       - preview-distro-version
   output-artifacts:
     axes:

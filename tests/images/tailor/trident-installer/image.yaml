@@ -54,7 +54,16 @@ config:
     bootloader:
       resetType: hard-reset
     hostname: {$select: role#/hostname}
-    packages: {$select: packages}
+    packages:
+      install:
+      - curl
+      - device-mapper
+      - {$select: 'platform::packages#/manager'}
+      - {$select: 'platform::network-tools'}
+      - mdadm
+      - openssh-server
+      - {$select: role#/packages}
+      - {$select: distro-packages}
     additionalFiles:
     - {$select: console-files}
     - {$select: role#/console-profile}
@@ -107,6 +116,15 @@ variants:
         selinux:
           mode: enforcing
         iso-prefix: []
+        packages:
+        - dosfstools
+        - efibootmgr
+        - lsof
+        - netplan
+        - ntfs-3g
+        - ntfsprogs
+        - {$select: host-tooling}
+        - {$select: host-package-extras}
       container:
         hostname: trident-container-mos-testimg
         console-profile:
@@ -119,137 +137,70 @@ variants:
         selinux: $unset
         iso-prefix:
         - enforcing=0
-  packages:
+        packages:
+        - docker-cli
+        - moby-engine
+        - selinux-policy
+        - squashfs-tools
+        - tar
+        - vim
+        - {$select: container-package-extras}
+  host-package-extras-base:
     axes:
-    - scenario
-    - runtime
     - distro
     values:
+      azl3:
+      - binutils
+      - trident-static-pcrlock-files
+      - selinux-policy
+      - selinux-policy-devel
+      - audit
+      azl4:
+      - binutils
+      - efivar
+      - trident-static-pcrlock-files
+      - selinux-policy
+      - selinux-policy-devel
+      - container-selinux
+      - audit
+      - policycoreutils
+  host-package-extras-split:
+    axes:
+    - distro
+    values:
+      azl3: []
+      azl4:
+      - efivar
+      - selinux-policy
+      - selinux-policy-devel
+      - container-selinux
+      - audit
+  host-package-extras:
+    axes:
+    - scenario
+    values:
       base:
-        host:
-          azl3:
-            install:
-            - binutils
-            - curl
-            - device-mapper
-            - {$select: 'platform::packages#/manager'}
-            - dosfstools
-            - efibootmgr
-            - {$select: 'platform::network-tools'}
-            - lsof
-            - mdadm
-            - netplan
-            - ntfs-3g
-            - ntfsprogs
-            - openssh-server
-            - trident-static-pcrlock-files
-            - {$select: host-tooling}
-            - selinux-policy
-            - selinux-policy-devel
-            - audit
-          azl4:
-            install:
-            - binutils
-            - curl
-            - device-mapper
-            - {$select: 'platform::packages#/manager'}
-            - dracut-live
-            - dosfstools
-            - efibootmgr
-            - efivar
-            - {$select: 'platform::network-tools'}
-            - lsof
-            - mdadm
-            - netplan
-            - netplan-default-backend-networkd
-            - ntfs-3g
-            - ntfsprogs
-            - openssh-server
-            - trident-static-pcrlock-files
-            - {$select: host-tooling}
-            - selinux-policy
-            - selinux-policy-devel
-            - container-selinux
-            - audit
-            - policycoreutils
-            - systemd-networkd
-            - systemd-resolved
-        container:
-          azl3:
-            install:
-            - curl
-            - device-mapper
-            - {$select: 'platform::packages#/manager'}
-            - docker-cli
-            - {$select: 'platform::network-tools'}
-            - mdadm
-            - moby-engine
-            - openssh-server
-            - selinux-policy
-            - squashfs-tools
-            - tar
-            - vim
-          azl4:
-            install:
-            - curl
-            - device-mapper
-            - {$select: 'platform::packages#/manager'}
-            - dracut-live
-            - docker-cli
-            - {$select: 'platform::network-tools'}
-            - mdadm
-            - moby-engine
-            - openssh-server
-            - selinux-policy
-            - squashfs-tools
-            - tar
-            - vim
-            - netplan
-            - netplan-default-backend-networkd
-            - policycoreutils
-            - systemd-networkd
-            - systemd-resolved
+      - {$select: host-package-extras-base}
       split:
-        host:
-          azl3:
-            install:
-            - curl
-            - device-mapper
-            - {$select: 'platform::packages#/manager'}
-            - dosfstools
-            - efibootmgr
-            - {$select: 'platform::network-tools'}
-            - lsof
-            - mdadm
-            - netplan
-            - ntfs-3g
-            - ntfsprogs
-            - openssh-server
-            - {$select: host-tooling}
-          azl4:
-            install:
-            - curl
-            - device-mapper
-            - {$select: 'platform::packages#/manager'}
-            - dosfstools
-            - efibootmgr
-            - {$select: 'platform::network-tools'}
-            - lsof
-            - mdadm
-            - netplan
-            - ntfs-3g
-            - ntfsprogs
-            - openssh-server
-            - {$select: host-tooling}
-            - dracut-live
-            - efivar
-            - selinux-policy
-            - selinux-policy-devel
-            - container-selinux
-            - audit
-            - systemd-networkd
-            - systemd-resolved
-            - netplan-default-backend-networkd
+      - {$select: host-package-extras-split}
+  container-package-extras:
+    axes:
+    - distro
+    values:
+      azl3: []
+      azl4:
+      - netplan
+      - policycoreutils
+  distro-packages:
+    axes:
+    - distro
+    values:
+      azl3: []
+      azl4:
+      - dracut-live
+      - netplan-default-backend-networkd
+      - systemd-networkd
+      - systemd-resolved
   console-files:
     value:
     - source: ../common/files/live-getty@.service

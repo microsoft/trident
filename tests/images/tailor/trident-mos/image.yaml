@@ -46,9 +46,18 @@ config:
     hostname: {$select: role#/hostname}
     packages:
       update: {$select: role#/package-updates}
-      install: {$select: package-install}
+      install:
+      - curl
+      - device-mapper
+      - openssh-server
+      - squashfs-tools
+      - tar
+      - vim
+      - {$select: role#/packages}
+      - {$select: distro-packages}
     additionalDirs: {$select: role#/payload-dirs}
     additionalFiles:
+    - {$select: console-files}
     - {$select: role#/files}
     - {$select: 'platform::networking#/files'}
     - {$select: role#/extra-files}
@@ -60,9 +69,18 @@ config:
   scripts:
     postCustomization: {$select: role#/customization}
   iso:
-    additionalFiles: {$select: role#/iso-files}
+    additionalFiles:
+    - source: ../common/files/live-config-placeholder.yaml
+      destination: /trident-config.yaml
+    - source: ../common/files/live-pre-trident-script.sh
+      destination: /pre-trident-script.sh
+    - {$select: role#/iso-files}
     kernelCommandLine:
-      extraCommandLine: {$select: role#/iso-arguments}
+      extraCommandLine:
+      - console=tty0
+      - console=ttyS0
+      - rd.luks=0
+      - {$select: role#/iso-arguments}
   previewFeatures: {$select: preview-features}
 variants:
   geometry:
@@ -95,22 +113,29 @@ variants:
           interpreter: /bin/bash
           arguments: {$select: 'platform::selinux-build-arguments'}
         iso-files:
-        - source: ../common/files/live-config-placeholder.yaml
-          destination: /trident-config.yaml
-        - source: ../common/files/live-pre-trident-script.sh
-          destination: /pre-trident-script.sh
         - source: ../common/files/live-rcp-agent.yaml
           destination: /rcp-agent.yaml
         iso-arguments:
-        - console=tty0
-        - console=ttyS0
-        - rd.luks=0
         - selinux=1
         - enforcing=0
         files:
-        - {$select: console-files}
         - {$select: host-inputs}
         extra-files: []
+        packages:
+        - binutils
+        - dosfstools
+        - efibootmgr
+        - {$select: 'platform::network-tools'}
+        - lsof
+        - mdadm
+        - netplan
+        - ntfs-3g
+        - ntfsprogs
+        - tpm2-tools
+        - veritysetup
+        - selinux-policy-devel
+        - setools-console
+        - {$select: host-package-extras}
       container:
         hostname: trident-containerhost-mos-testimage
         package-updates: []
@@ -122,100 +147,44 @@ variants:
         - interpreter: /bin/bash
           content:
             $include: ../common/scripts.yaml#/mos-container-post-install
-        iso-files:
-        - source: ../common/files/live-config-placeholder.yaml
-          destination: /trident-config.yaml
-        - source: ../common/files/live-pre-trident-script.sh
-          destination: /pre-trident-script.sh
+        iso-files: []
         iso-arguments:
-        - console=tty0
-        - console=ttyS0
-        - rd.luks=0
         - selinux=0
         files:
-        - {$select: console-files}
         - source: ../common/files/mos-container-download-trident.service
           destination: /usr/lib/systemd/system/download-trident-container.service
         extra-files: {$select: container-files}
-  package-install:
+        packages:
+        - moby-engine
+        - {$select: container-package-extras}
+  host-package-extras:
     axes:
-    - runtime
     - distro
     values:
-      host:
-        azl3:
-        - binutils
-        - curl
-        - device-mapper
-        - dnf
-        - dosfstools
-        - efibootmgr
-        - {$select: 'platform::network-tools'}
-        - lsof
-        - mdadm
-        - netplan
-        - ntfs-3g
-        - ntfsprogs
-        - openssh-server
-        - squashfs-tools
-        - tar
-        - tpm2-tools
-        - veritysetup
-        - vim
-        - selinux-policy-devel
-        - setools-console
-        azl4:
-        - binutils
-        - curl
-        - device-mapper
-        - dnf5
-        - dracut-live
-        - dosfstools
-        - efibootmgr
-        - {$select: 'platform::network-tools'}
-        - lsof
-        - mdadm
-        - netplan
-        - netplan-default-backend-networkd
-        - ntfs-3g
-        - ntfsprogs
-        - openssh-server
-        - squashfs-tools
-        - tar
-        - tpm2-tools
-        - veritysetup
-        - vim
-        - selinux-policy-devel
-        - setools-console
-        - policycoreutils
-        - systemd-networkd
-        - systemd-resolved
-      container:
-        azl3:
-        - curl
-        - device-mapper
-        - dnf
-        - moby-engine
-        - moby-cli
-        - openssh-server
-        - squashfs-tools
-        - tar
-        - vim
-        azl4:
-        - curl
-        - device-mapper
-        - dnf5
-        - dracut-live
-        - moby-engine
-        - docker-cli
-        - openssh-server
-        - squashfs-tools
-        - tar
-        - vim
-        - netplan
-        - netplan-default-backend-networkd
-        - systemd-networkd
-        - systemd-resolved
+      azl3: []
+      azl4:
+      - policycoreutils
+  container-package-extras:
+    axes:
+    - distro
+    values:
+      azl3:
+      - moby-cli
+      azl4:
+      - docker-cli
+      - netplan
+  distro-packages:
+    axes:
+    - distro
+    values:
+      azl3:
+      - dnf
+      azl4:
+      - dnf5
+      - dracut-live
+      - netplan-default-backend-networkd
+      - systemd-networkd
+      - systemd-resolved
   console-files:
     value:
     - source: ../common/files/live-getty@.service

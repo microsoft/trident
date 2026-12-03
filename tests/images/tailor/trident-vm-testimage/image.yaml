@@ -51,34 +51,31 @@ variants:
         azl4:
           esp-size: 16M
   azl3-packages:
+    value:
+      remove: {$select: azl3-scenario-packages#/remove}
+      install:
+      - dnf
+      - efibootmgr
+      - $select: platform::network-tools
+      - jq
+      - openssh-server
+      - trident-service
+      - vim
+      - netplan
+      - {$select: azl3-scenario-packages#/install}
+  azl3-scenario-packages:
     axes:
     - scenario
     values:
       base:
         install:
-        - dnf
-        - efibootmgr
         - grub2-efi-binary
-        - $select: platform::network-tools
-        - jq
-        - openssh-server
-        - trident-service
-        - vim
-        - netplan
+        remove: $unset
       update:
         install:
         - curl
-        - dnf
-        - efibootmgr
         - grub2-efi-binary-noprefix
-        - $select: platform::network-tools
-        - jq
         - lsof
-        - netplan
-        - openssh-server
-        - trident-service
-        - vim
-        - netplan
         remove:
         - grub2-efi-binary
   azl3-services:
@@ -742,118 +739,92 @@ variants:
       - $select: platform::native-serial-console
       - net.ifnames=0
   grub-verity-packages:
+    value:
+      install:
+      - device-mapper
+      - efibootmgr
+      - iproute
+      - jq
+      - kexec-tools
+      - lvm2
+      - openssh-server
+      - systemd-udev
+      - veritysetup
+      - vim
+      - netplan
+      - {$select: grub-verity-scenario-packages}
+      - {$select: grub-verity-distro-packages}
+      remove: {$select: grub-verity-package-options#/remove}
+  grub-verity-base-package-extras:
+    axes:
+    - distro
+    values:
+      azl3:
+      - grub2-efi-binary
+      - trident
+      azl4:
+      - trident-service
+  grub-verity-update-package-extras:
+    axes:
+    - distro
+    values:
+      azl3:
+      - dracut-overlayfs
+      - grub2-efi-binary-noprefix
+      azl4:
+      - dracut
+  grub-verity-scenario-packages:
+    axes:
+    - scenario
+    values:
+      base:
+      - {$select: grub-verity-base-package-extras}
+      update:
+      - curl
+      - lsof
+      - trident-service
+      - {$select: grub-verity-update-package-extras}
+  grub-verity-distro-packages:
+    axes:
+    - distro
+    values:
+      azl3:
+      - dnf
+      - iptables
+      azl4:
+      - dnf5
+      - $select: native-grub-efi
+      - $select: native-grub-efi-modules
+      - grub2-tools
+      - $select: native-grub-efi-tools
+      - $select: native-shim
+      - iptables-nft
+      - attr
+      - selinux-policy
+      - policycoreutils
+      - netplan-default-backend-networkd
+      - systemd-networkd
+      - systemd-resolved
+      - {$select: native-systemd-sysext}
+      - {$select: native-systemd-confext}
+      - {$select: native-systemd-dissect}
+      - sudo
+  grub-verity-package-options:
     axes:
     - distro
     - scenario
     values:
       azl3:
         base:
-          install:
-          - device-mapper
-          - dnf
-          - efibootmgr
-          - grub2-efi-binary
-          - iproute
-          - iptables
-          - jq
-          - kexec-tools
-          - lvm2
-          - openssh-server
-          - systemd-udev
-          - trident
-          - veritysetup
-          - vim
-          - netplan
+          remove: $unset
         update:
-          install:
-          - curl
-          - device-mapper
-          - dnf
-          - dracut-overlayfs
-          - efibootmgr
-          - grub2-efi-binary-noprefix
-          - iproute
-          - iptables
-          - jq
-          - kexec-tools
-          - lsof
-          - lvm2
-          - netplan
-          - openssh-server
-          - systemd-udev
-          - trident-service
-          - veritysetup
-          - vim
-          - netplan
           remove:
           - grub2-efi-binary
       azl4:
         base:
-          install:
-          - device-mapper
-          - dnf5
-          - efibootmgr
-          - $select: native-grub-efi
-          - $select: native-grub-efi-modules
-          - grub2-tools
-          - $select: native-grub-efi-tools
-          - $select: native-shim
-          - iproute
-          - iptables-nft
-          - jq
-          - kexec-tools
-          - lvm2
-          - openssh-server
-          - systemd-udev
-          - trident-service
-          - veritysetup
-          - vim
-          - netplan
-          - attr
-          - selinux-policy
-          - policycoreutils
-          - netplan-default-backend-networkd
-          - systemd-networkd
-          - systemd-resolved
-          - {$select: native-systemd-sysext}
-          - {$select: native-systemd-confext}
-          - {$select: native-systemd-dissect}
-          - sudo
+          remove: $unset
         update:
-          install:
-          - curl
-          - device-mapper
-          - dnf5
-          - dracut
-          - efibootmgr
-          - $select: native-grub-efi
-          - $select: native-grub-efi-modules
-          - grub2-tools
-          - $select: native-grub-efi-tools
-          - $select: native-shim
-          - iproute
-          - iptables-nft
-          - jq
-          - kexec-tools
-          - lsof
-          - lvm2
-          - netplan
-          - openssh-server
-          - systemd-udev
-          - trident-service
-          - veritysetup
-          - vim
-          - netplan
-          - attr
-          - selinux-policy
-          - policycoreutils
-          - netplan-default-backend-networkd
-          - systemd-networkd
-          - systemd-resolved
-          - {$select: native-systemd-sysext}
-          - {$select: native-systemd-confext}
-          - {$select: native-systemd-dissect}
-          - sudo
+          remove: $unset
   grub-verity-files:
     axes:
     - distro
@@ -1293,45 +1264,37 @@ variants:
       dataDeviceMountIdType: uuid
       hashDeviceMountIdType: uuid
   uki-packages:
+    value:
+      remove: {$select: uki-distro-packages#/remove}
+      install:
+      - device-mapper
+      - efibootmgr
+      - iproute
+      - jq
+      - kexec-tools
+      - lvm2
+      - openssh-server
+      - systemd-boot
+      - systemd-udev
+      - trident-service
+      - veritysetup
+      - vim
+      - netplan
+      - {$select: uki-distro-packages#/install}
+  uki-distro-packages:
     axes:
     - distro
     values:
       azl3:
         install:
-        - device-mapper
         - dnf
-        - efibootmgr
-        - iproute
         - iptables
-        - jq
-        - kexec-tools
-        - lvm2
-        - openssh-server
-        - systemd-boot
-        - systemd-udev
-        - trident-service
-        - veritysetup
-        - vim
-        - netplan
         remove:
         - grub2-efi-binary
       azl4:
         install:
-        - device-mapper
         - dnf5
-        - efibootmgr
-        - iproute
         - iptables-nft
-        - jq
-        - kexec-tools
-        - lvm2
-        - openssh-server
-        - systemd-boot
-        - systemd-udev
-        - trident-service
-        - veritysetup
-        - vim
-        - netplan
         - systemd-ukify
         - binutils
         - attr
@@ -1595,45 +1558,37 @@ variants:
       dataDeviceMountIdType: uuid
       hashDeviceMountIdType: uuid
   acl-agent-packages:
+    value:
+      remove: {$select: acl-agent-distro-packages#/remove}
+      install:
+      - device-mapper
+      - efibootmgr
+      - iproute
+      - jq
+      - kexec-tools
+      - lvm2
+      - openssh-server
+      - systemd-boot
+      - systemd-udev
+      - trident-acl
+      - veritysetup
+      - vim
+      - netplan
+      - {$select: acl-agent-distro-packages#/install}
+  acl-agent-distro-packages:
     axes:
     - distro
     values:
       azl3:
         install:
-        - device-mapper
         - dnf
-        - efibootmgr
-        - iproute
         - iptables
-        - jq
-        - kexec-tools
-        - lvm2
-        - openssh-server
-        - systemd-boot
-        - systemd-udev
-        - trident-acl
-        - veritysetup
-        - vim
-        - netplan
         remove:
         - grub2-efi-binary
       azl4:
         install:
-        - device-mapper
         - dnf5
-        - efibootmgr
-        - iproute
         - iptables-nft
-        - jq
-        - kexec-tools
-        - lvm2
-        - openssh-server
-        - systemd-boot
-        - systemd-udev
-        - trident-acl
-        - veritysetup
-        - vim
-        - netplan
         - systemd-ukify
         - binutils
         - attr
@@ -1810,122 +1765,94 @@ variants:
       base: trident-vm-verity-testimg
       update: trident-vm-testimg
   azure-packages:
+    value:
+      install:
+      - device-mapper
+      - efibootmgr
+      - iproute
+      - jq
+      - kexec-tools
+      - lvm2
+      - openssh-server
+      - selinux-policy
+      - systemd-udev
+      - veritysetup
+      - vim
+      - WALinuxAgent
+      - {$select: azure-scenario-packages}
+      - {$select: azure-distro-packages}
+      remove: {$select: azure-package-options#/remove}
+  azure-base-package-extras:
+    axes:
+    - distro
+    values:
+      azl3:
+      - grub2-efi-binary
+      - trident
+      azl4:
+      - trident-service
+      - netplan
+  azure-update-package-extras:
+    axes:
+    - distro
+    values:
+      azl3:
+      - dracut-overlayfs
+      - grub2-efi-binary-noprefix
+      azl4:
+      - dracut
+  azure-scenario-packages:
+    axes:
+    - scenario
+    values:
+      base:
+      - {$select: azure-base-package-extras}
+      update:
+      - curl
+      - lsof
+      - netplan
+      - trident-service
+      - {$select: azure-update-package-extras}
+  azure-distro-packages:
+    axes:
+    - distro
+    values:
+      azl3:
+      - dnf
+      - iptables
+      azl4:
+      - dnf5
+      - $select: native-grub-efi
+      - $select: native-grub-efi-modules
+      - grub2-tools
+      - $select: native-grub-efi-tools
+      - $select: native-shim
+      - iptables-nft
+      - attr
+      - policycoreutils
+      - netplan-default-backend-networkd
+      - systemd-networkd
+      - systemd-resolved
+      - {$select: native-systemd-sysext}
+      - {$select: native-systemd-confext}
+      - {$select: native-systemd-dissect}
+      - sudo
+  azure-package-options:
     axes:
     - distro
     - scenario
     values:
       azl3:
         base:
-          install:
-          - device-mapper
-          - dnf
-          - efibootmgr
-          - grub2-efi-binary
-          - iproute
-          - iptables
-          - jq
-          - kexec-tools
-          - lvm2
-          - openssh-server
-          - selinux-policy
-          - systemd-udev
-          - trident
-          - veritysetup
-          - vim
-          - WALinuxAgent
+          remove: $unset
         update:
-          install:
-          - curl
-          - device-mapper
-          - dnf
-          - dracut-overlayfs
-          - efibootmgr
-          - grub2-efi-binary-noprefix
-          - iproute
-          - iptables
-          - jq
-          - kexec-tools
-          - lsof
-          - lvm2
-          - netplan
-          - openssh-server
-          - selinux-policy
-          - systemd-udev
-          - trident-service
-          - veritysetup
-          - vim
-          - WALinuxAgent
           remove:
           - grub2-efi-binary
       azl4:
         base:
-          install:
-          - device-mapper
-          - dnf5
-          - efibootmgr
-          - $select: native-grub-efi
-          - $select: native-grub-efi-modules
-          - grub2-tools
-          - $select: native-grub-efi-tools
-          - $select: native-shim
-          - iproute
-          - iptables-nft
-          - jq
-          - kexec-tools
-          - lvm2
-          - openssh-server
-          - systemd-udev
-          - trident-service
-          - veritysetup
-          - vim
-          - netplan
-          - attr
-          - selinux-policy
-          - policycoreutils
-          - netplan-default-backend-networkd
-          - systemd-networkd
-          - systemd-resolved
-          - {$select: native-systemd-sysext}
-          - {$select: native-systemd-confext}
-          - {$select: native-systemd-dissect}
-          - sudo
-          - WALinuxAgent
+          remove: $unset
         update:
-          install:
-          - curl
-          - device-mapper
-          - dnf5
-          - dracut
-          - efibootmgr
-          - $select: native-grub-efi
-          - $select: native-grub-efi-modules
-          - grub2-tools
-          - $select: native-grub-efi-tools
-          - $select: native-shim
-          - iproute
-          - iptables-nft
-          - jq
-          - kexec-tools
-          - lsof
-          - lvm2
-          - netplan
-          - openssh-server
-          - systemd-udev
-          - trident-service
-          - veritysetup
-          - vim
-          - netplan
-          - attr
-          - selinux-policy
-          - policycoreutils
-          - netplan-default-backend-networkd
-          - systemd-networkd
-          - systemd-resolved
-          - {$select: native-systemd-sysext}
-          - {$select: native-systemd-confext}
-          - {$select: native-systemd-dissect}
-          - sudo
-          - WALinuxAgent
+          remove: $unset
   azure-files:
     axes:
     - distro

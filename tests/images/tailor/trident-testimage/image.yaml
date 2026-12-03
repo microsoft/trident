@@ -52,10 +52,34 @@ config:
     hostname: {$select: profile#/hostname}
     selinux: {$select: selinux}
     kernelCommandLine:
-      extraCommandLine: {$select: boot-arguments}
+      extraCommandLine:
+      - console=tty0
+      - {$select: platform::native-serial-console}
+      - rd.info
+      - log_buf_len=1M
+      - {$select: boot-extras}
     packages:
       remove: {$select: removed-packages}
-      install: {$select: packages}
+      install:
+      - curl
+      - efibootmgr
+      - iproute
+      - lsof
+      - mdadm
+      - netplan
+      - openssh-server
+      - tpm2-tools
+      - {$select: profile#/agent-packages}
+      - vim
+      - {$select: profile#/audit-packages}
+      - device-mapper
+      - dosfstools
+      - lvm2
+      - veritysetup
+      - ntfs-3g
+      - ntfsprogs
+      - {$select: profile#/container-packages}
+      - {$select: distro-packages}
     services:
       enable: {$select: profile#/services}
     additionalFiles: {$select: profile#/files}
@@ -86,37 +110,14 @@ variants:
       azl3: $unset
       azl4:
         mode: enforcing
-  boot-arguments:
+  boot-extras:
     axes:
-    - arch
     - distro
     values:
-      amd64:
-        azl3:
-        - console=tty0
-        - console=ttyS0
-        - rd.info
-        - log_buf_len=1M
-        azl4:
-        - console=tty0
-        - console=ttyS0
-        - rd.info
-        - log_buf_len=1M
-        - loglevel=6
-        - systemd.journald.forward_to_console=1
-      arm64:
-        azl3:
-        - console=tty0
-        - console=ttyS0
-        - rd.info
-        - log_buf_len=1M
-        azl4:
-        - console=tty0
-        - console=ttyAMA0
-        - rd.info
-        - log_buf_len=1M
-        - loglevel=6
-        - systemd.journald.forward_to_console=1
+      azl3: []
+      azl4:
+      - loglevel=6
+      - systemd.journald.forward_to_console=1
   removed-packages:
     axes:
     - distro
@@ -141,50 +142,24 @@ variants:
         - grub2-efi-aa64-modules
         - grub2-tools
         shim: shim-aa64
-  packages:
+  distro-packages:
     axes:
     - distro
     values:
       azl3:
       - grub2-efi-binary-noprefix
-      - curl
       - dnf
-      - efibootmgr
-      - iproute
       - iptables
-      - lsof
-      - mdadm
-      - netplan
-      - openssh-server
-      - tpm2-tools
-      - {$select: profile#/agent-packages}
-      - vim
-      - {$select: profile#/audit-packages}
-      - device-mapper
-      - dosfstools
-      - lvm2
-      - veritysetup
-      - ntfs-3g
-      - ntfsprogs
-      - {$select: profile#/container-packages}
       azl4:
       - attr
       - cryptsetup
-      - curl
       - dnf5
-      - efibootmgr
       - {$select: architecture-packages#/grub}
-      - iproute
       - iptables-nft
-      - lsof
-      - mdadm
-      - netplan
       - netplan-default-backend-networkd
       - openssh-clients
-      - openssh-server
       - policycoreutils
       - selinux-policy
-      - tpm2-tools
       - {$select: architecture-packages#/shim}
       - sudo
       - systemd-networkd
@@ -192,16 +167,6 @@ variants:
       - systemd-sysext
       - systemd-confext
       - systemd-dissect
-      - {$select: profile#/agent-packages}
-      - vim
-      - {$select: profile#/audit-packages}
-      - device-mapper
-      - dosfstools
-      - lvm2
-      - veritysetup
-      - ntfs-3g
-      - ntfsprogs
-      - {$select: profile#/container-packages}
   profile:
     axes:
     - runtime
