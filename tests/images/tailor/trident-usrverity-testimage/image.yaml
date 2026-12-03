@@ -1,249 +1,310 @@
+# E2E COSI profiles with verified /usr and locally signed UKIs.
 name: trident-usrverity-testimage
+
 matrix:
   arch:
-  - amd64
+    - amd64
   scenario:
-  - base
+    - base
   runtime:
-  - host
-  - container
+    - host
+    - container
   distro:
-  - azl3
-  - azl4
+    - azl3
+    - azl4
+
 outputs:
-- format: cosi
+  - format: cosi
+
 params:
+  # Leave shell ${...} substitutions for the generated script, not Tailor.
   shellDollar: $
+
+# The install/update clone pair shares the test CA enrolled by Secure Boot tests.
 signing: usr-test-ca
+
 imports:
   platform: ../common/platform-values.yaml
+
 base: {$select: platform::live-base}
+
 rpmSources: {$select: role#/rpm-sources}
+
 config:
   storage:
     disks:
-    - partitionTableType: gpt
-      maxSize: 5G
-      partitions:
-      - id: esp
-        type: esp
-        size: 500M
-        label: esp
-      - id: boot
-        size: 150M
-      - id: root
-        size: 2G
-      - id: usr-data
-        label: usr
-        size: {$select: geometry#/usr-size}
-      - id: usr-hash
-        label: usr-hash
-        size: 128M
+      - partitionTableType: gpt
+        maxSize: 5G
+        partitions:
+          - id: esp
+            type: esp
+            size: 500M
+            label: esp
+
+          - id: boot
+            size: 150M
+
+          - id: root
+            size: 2G
+
+          - id: usr-data
+            label: usr
+            size: {$select: geometry#/usr-size}
+
+          - id: usr-hash
+            label: usr-hash
+            size: 128M
+
     bootType: efi
+
     verity:
-    - id: usr
-      name: usr
-      dataDeviceId: usr-data
-      hashDeviceId: usr-hash
-      dataDeviceMountIdType: uuid
-      hashDeviceMountIdType: uuid
+      - id: usr
+        name: usr
+        dataDeviceId: usr-data
+        hashDeviceId: usr-hash
+        dataDeviceMountIdType: uuid
+        hashDeviceMountIdType: uuid
+
     filesystems:
-    - deviceId: esp
-      type: fat32
-      mountPoint:
-        path: /boot/efi
-        options: umask=0077
-    - deviceId: boot
-      type: ext4
-      mountPoint:
-        path: /boot
-    - deviceId: root
-      type: ext4
-      mountPoint:
-        path: /
-    - deviceId: usr
-      type: ext4
-      mountPoint:
-        path: /usr
-        options: defaults,ro
+      - deviceId: esp
+        type: fat32
+        mountPoint:
+          path: /boot/efi
+          options: umask=0077
+
+      - deviceId: boot
+        type: ext4
+        mountPoint:
+          path: /boot
+
+      - deviceId: root
+        type: ext4
+        mountPoint:
+          path: /
+
+      - deviceId: usr
+        type: ext4
+        mountPoint:
+          path: /usr
+          options: defaults,ro
+
   os:
     bootloader:
       resetType: hard-reset
+
     hostname: {$select: role#/hostname}
+
     selinux: {$select: selinux}
+
+    # Keep console and early-boot diagnostics that customization would otherwise replace.
     kernelCommandLine:
       extraCommandLine:
-      - console=tty0
-      - console=ttyS0
-      - rd.info
-      - log_buf_len=1M
-      - rd.hostonly=0
+        - console=tty0
+        - console=ttyS0
+        - rd.info
+        - log_buf_len=1M
+        - rd.hostonly=0
+
     packages:
       remove: {$select: distro-packages#/remove}
+
       install:
-      - curl
-      - device-mapper
-      - efibootmgr
-      - iproute
-      - {$select: 'platform::packages#/firewall'}
-      - lvm2
-      - mdadm
-      - netplan
-      - openssh-server
-      - systemd-udev
-      - tpm2-tools
-      - veritysetup
-      - vim
-      - systemd-ukify
-      - systemd-boot
-      - {$select: role#/packages}
-      - {$select: distro-packages#/install}
+        - curl
+        - device-mapper
+        - efibootmgr
+        - iproute
+        - {$select: 'platform::packages#/firewall'}
+        - lvm2
+        - mdadm
+        - netplan
+        - openssh-server
+        - systemd-udev
+        - tpm2-tools
+        - veritysetup
+        - vim
+        - systemd-ukify
+        - systemd-boot
+        - {$select: role#/packages}
+        - {$select: distro-packages#/install}
+
     services:
       enable:
-      - {$select: role#/services}
-      - {$select: 'platform::networking#/services'}
+        - {$select: role#/services}
+        - {$select: 'platform::networking#/services'}
+
     uki:
       mode: create
+
     additionalFiles:
-    - {$select: role#/files}
-    - {$select: 'platform::networking#/files'}
+      - {$select: role#/files}
+      - {$select: 'platform::networking#/files'}
+
   output: {$select: output-artifacts}
+
   previewFeatures:
-  - uki
-  - output-artifacts
-  - {$select: preview-features}
+    - uki
+    - output-artifacts
+    - {$select: preview-features}
+
   scripts: {$select: customization}
+
 variants:
   geometry:
     axes:
-    - runtime
-    - distro
+      - runtime
+      - distro
     values:
       host:
         azl3:
           usr-size: 1G
+
         azl4:
           usr-size: 1G
+
       container:
         azl3:
           usr-size: 1G
+
         azl4:
           usr-size: 1200M
+
   role:
     axes:
-    - runtime
+      - runtime
     values:
       host:
         hostname: trident-usrverity-testimg
+
         rpm-sources: {$select: 'platform::rpms'}
+
         services:
-        - sshd
-        - trident
-        - tridentd.socket
+          - sshd
+          - trident
+          - tridentd.socket
+
         files:
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/dracut-nohostonly.conf
-          destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
-        - source: ../common/files/use-grpc-client-commit.conf
-          destination: /etc/systemd/system/trident.service.d/override.conf
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/dracut-nohostonly.conf
+            destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
+          - source: ../common/files/use-grpc-client-commit.conf
+            destination: /etc/systemd/system/trident.service.d/override.conf
+
         packages:
-        - binutils
-        - trident-service
-        - trident-static-pcrlock-files
-        - audit
-        - selinux-policy-devel
-        - {$select: host-package-extras}
+          - binutils
+          - trident-service
+          - trident-static-pcrlock-files
+          - audit
+          - selinux-policy-devel
+          - {$select: host-package-extras}
+
       container:
         hostname: trident-container-usrverity-testimg
+
         rpm-sources: []
+
         services:
-        - trident-container
-        - sshd
+          - trident-container
+          - sshd
+
         files:
-        - source: ../common/files/dracut-nohostonly.conf
-          destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/verity-root-container.service
-          destination: /usr/lib/systemd/system/trident-container.service
+          - source: ../common/files/dracut-nohostonly.conf
+            destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/verity-root-container.service
+            destination: /usr/lib/systemd/system/trident-container.service
+
         packages:
-        - docker-cli
-        - moby-engine
-        - squashfs-tools
-        - tar
+          - docker-cli
+          - moby-engine
+          - squashfs-tools
+          - tar
+
   host-package-extras:
     axes:
-    - distro
+      - distro
     values:
       azl3: []
+
       azl4:
-      - efivar
+        - efivar
+
   distro-packages:
     axes:
-    - distro
+      - distro
     values:
       azl3:
         install: []
         remove:
-        - grub2-efi-binary
+          - grub2-efi-binary
+
       azl4:
         install:
-        - attr
-        - sudo
-        - openssh-clients
-        - hostname
-        - selinux-policy
-        - policycoreutils
-        - systemd-networkd
-        - systemd-resolved
-        - netplan-default-backend-networkd
+          - attr
+          - sudo
+          - openssh-clients
+          - hostname
+          - selinux-policy
+          - policycoreutils
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-default-backend-networkd
         remove: []
+
   customization:
     axes:
-    - distro
+      - distro
     values:
       azl3: $unset
       azl4:
         postCustomization:
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+
   selinux:
     axes:
-    - distro
+      - distro
     values:
       azl3:
         mode: disabled
+
       azl4:
         mode: enforcing
+
   preview-features:
     axes:
-    - distro
+      - distro
     values:
       azl3: []
+
       azl4:
-      - preview-distro-version
+        - preview-distro-version
+
+  # Extract boot artifacts for signing, then reinject them into the final COSI.
   output-artifacts:
     axes:
-    - distro
+      - distro
     values:
       azl3:
         artifacts:
           items:
-          - ukis
+            - ukis
           path: ./output
+
       azl4:
         artifacts:
           items:
-          - ukis
-          - bootloader
+            - ukis
+            - bootloader
           path: ./output
+
 extraDependencies:
-- image.yaml
-- ../common/scripts.yaml
-- ../common/files
-- ../common/platform-values.yaml
+  - image.yaml
+  - ../common/scripts.yaml
+  - ../common/files
+  - ../common/platform-values.yaml

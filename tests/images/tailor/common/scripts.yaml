@@ -1,3 +1,5 @@
+# Shared customization hooks; callers control their execution order.
+# ${shellDollar} emits '$' so braced shell substitutions survive Tailor interpolation.
 mos-post-install: |-
   set -e
   if [ "$#" -ne 1 ]; then
@@ -37,6 +39,7 @@ mos-post-install: |-
   M4PARAM="${shellDollar}{M4PARAM:+${shellDollar}M4PARAM }-D trident_azl_major=$1" \
       make -B -f /usr/share/selinux/devel/Makefile trident.pp
   semodule -i trident.pp
+
 mos-container-post-install: |+
   # Use more intuitive path for the ISO mount
   ln -s /run/initramfs/live /trident_cdrom
@@ -79,6 +82,7 @@ installer-host-post-install: |-
 
   # Link rcp-agent config from the ISO
   ln -s -T /trident_cdrom/rcp-agent.yaml /etc/rcp-agent/config.yaml
+
 installer-container-post-install: |-
   # Add the necessary directories for the audit logs so that auditd can start
   mkdir -p /var/log/audit
@@ -95,6 +99,7 @@ installer-container-post-install: |-
       mkdir /etc/systemd/system/trident-container.service.d
   fi
   ln -s -T /trident_cdrom/trident-override.conf /etc/systemd/system/trident-container.service.d/override.conf
+
 azl3-load-containerd-selinux-fix: |
   #!/bin/bash
   # Load SELinux policy module that grants the 'map' permission on
@@ -102,11 +107,15 @@ azl3-load-containerd-selinux-fix: |
   # 2.2+ MountManager bbolt mmap() denials under enforcing mode.
   semodule -i /usr/share/selinux/packages/containerd-mmap-fix.cil
 
+
 audit-directory: |-
   # Add the necessary directories for the audit logs so that auditd can start
   mkdir -p /var/log/audit
+
+# Run after image boot files and service defaults are in place.
 offline-initialize: |
   trident offline-initialize
+
 vm-prepare-update-config: |-
   CONFIG_PATH=/var/lib/trident/update-config.yaml
   DOWNLOAD_URL_PREFIX="http://192.168.122.1:8000"
@@ -117,6 +126,7 @@ vm-prepare-update-config: |-
     url: $DOWNLOAD_URL_PREFIX/regular.cosi
     sha384: ignored
   EOF
+
 ssh-configure-host-keys: |
   # Move the SSH host keys off the read-only /etc directory, so that sshd can run.
   SSH_VAR_DIR="/srv/etc/ssh/"
@@ -127,11 +137,14 @@ ssh-configure-host-keys: |
   HostKey $SSH_VAR_DIR/ssh_host_ecdsa_key
   HostKey $SSH_VAR_DIR/ssh_host_ed25519_key
   EOF
+
 ssh-create-host-key-directory: |
   # Move the SSH host keys off the read-only /etc directory, so that sshd can run.
   SSH_VAR_DIR="/srv/etc/ssh/"
   mkdir -p "$SSH_VAR_DIR"
+
 network-duid-link-layer: sed -i 's/#DUIDType=vendor/DUIDType=link-layer/' /etc/systemd/networkd.conf
+
 azl4-move-host-keys: |
   #!/bin/bash
   # AZL4-compatible variant of ssh-move-host-keys.sh.
@@ -146,6 +159,7 @@ azl4-move-host-keys: |
   HostKey ${shellDollar}{SSH_VAR_DIR}/ssh_host_ecdsa_key
   HostKey ${shellDollar}{SSH_VAR_DIR}/ssh_host_ed25519_key
   EOC
+
 azl4-rebuild-initrd: |
   #!/bin/bash
   # Regenerate initrd with --no-hostonly so all storage drivers are
@@ -210,9 +224,11 @@ azl4-rebuild-initrd: |
 
   echo "Regenerated initramfs:"
   ls -lh /boot/initramfs-*
+
 test-update-os-release-date: |-
   printf -v DATE '%(%Y%m%d)T' -1
   sed -i "s/VERSION=\".*\"/VERSION=\"$DATE\"/" /etc/os-release
+
 
 azl4-separate-boot-bls: |
   #!/bin/bash
@@ -236,6 +252,7 @@ azl4-separate-boot-bls: |
       done < "$entry"
   done
   test "$found" = true
+
 
 azl4-trident-etc-overlay: |
   #!/bin/bash
@@ -293,15 +310,19 @@ azl4-trident-etc-overlay: |
   HOOK
   chmod 0755 "$module/module-setup.sh" "$module/mount-trident-overlay.sh"
 
+
 verity-create-web-directory: |-
   # Create the web directory for testing
   mkdir -p /web
+
 
 verity-debug-trident-service: |-
   #!/bin/bash
 
   sed -i 's/--verbosity INFO/--verbosity DEBUG/' /usr/lib/systemd/system/trident.service
 
+
+# Prepare the shim chain before offline initialization snapshots the ESP.
 azl4-systemd-boot-shim-chain: |
   #!/bin/bash
   set -euxo pipefail
@@ -322,9 +343,11 @@ azl4-systemd-boot-shim-chain: |
   echo "Missing native systemd-boot EFI binary" >&2
   exit 1
 
+
 vm-create-rw-overlay-directories: |-
   mkdir -p /var/lib/trident-overlay/etc-rw/upper
   mkdir -p /var/lib/trident-overlay/etc-rw/work
+
 vm-prepare-verity-update-config: |
   CONFIG_PATH=/var/lib/trident/update-config.yaml
   DOWNLOAD_URL_PREFIX="http://192.168.122.1:8000"

@@ -1,1113 +1,1360 @@
+# Installed VM images for servicing/rollback, ACL-agent and Azure tests.
 name: vm
+
 matrix:
   arch:
-  - amd64
-  - arm64
+    - amd64
+    - arm64
   variant:
-  - grub
-  - grub-verity
-  - root-verity
-  - usr-verity
-  - acl-agent
-  - azure-grub-verity
+    - grub
+    - grub-verity
+    - root-verity
+    - usr-verity
+    - acl-agent
+    - azure-grub-verity
   scenario:
-  - base
-  - update
+    - base
+    - update
   distro:
-  - azl3
-  - azl4
+    - azl3
+    - azl4
+
 imports:
   platform: ../common/platform-values.yaml
+
 base:
   $select: variant-base
+
+# Base disks use QCOW2 (fixed VHD for Azure); updates are published as COSI.
 outputs:
   $select: layout#/outputs
+
 rpmSources:
   $select: rpm-sources
+
 params:
+  # Leave shell ${...} substitutions for the generated script, not Tailor.
   shellDollar: $
+
 variants:
   vm-base:
     axes:
-    - arch
+      - arch
     values:
       amd64:
         $select: amd64-vm-base
+
       arm64:
         $select: platform::arm64-live-base
+
+  # Retain the validated EFI payload capacity for each distro and scenario.
   geometry:
     axes:
-    - scenario
-    - distro
+      - scenario
+      - distro
     values:
       base:
         azl3:
           esp-size: 16M
+
         azl4:
           esp-size: 32M
+
       update:
         azl3:
           esp-size: 8M
+
         azl4:
           esp-size: 16M
+
   azl3-packages:
     value:
       remove: {$select: azl3-scenario-packages#/remove}
       install:
-      - dnf
-      - efibootmgr
-      - $select: platform::network-tools
-      - jq
-      - openssh-server
-      - trident-service
-      - vim
-      - netplan
-      - {$select: azl3-scenario-packages#/install}
+        - dnf
+        - efibootmgr
+        - $select: platform::network-tools
+        - jq
+        - openssh-server
+        - trident-service
+        - vim
+        - netplan
+        - {$select: azl3-scenario-packages#/install}
+
   azl3-scenario-packages:
     axes:
-    - scenario
+      - scenario
     values:
       base:
         install:
-        - grub2-efi-binary
+          - grub2-efi-binary
         remove: $unset
+
       update:
         install:
-        - curl
-        - grub2-efi-binary-noprefix
-        - lsof
+          - curl
+          - grub2-efi-binary-noprefix
+          - lsof
         remove:
-        - grub2-efi-binary
+          - grub2-efi-binary
+
   azl3-services:
     axes:
-    - scenario
+      - scenario
     values:
       base:
         enable:
-        - tridentd.socket
+          - tridentd.socket
+
       update:
         enable:
-        - trident
-        - tridentd.socket
+          - trident
+          - tridentd.socket
+
   azl3-files:
     axes:
-    - scenario
+      - scenario
     values:
       base:
-      - source: ../common/files/sshd-keygen.service
-        destination: /usr/lib/systemd/system/sshd-keygen.service
-      - source: ../common/files/99-dhcp-eth0.network
-        destination: /etc/systemd/network/99-dhcp-eth0.network
-      - source: ../common/files/sudoers-wheel
-        destination: /etc/sudoers.d/wheel
+        - source: ../common/files/sshd-keygen.service
+          destination: /usr/lib/systemd/system/sshd-keygen.service
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+
       update:
-      - source: ../common/files/sudoers-wheel
-        destination: /etc/sudoers.d/wheel
-      - source: ../common/files/99-dhcp-eth0.network
-        destination: /etc/systemd/network/99-dhcp-eth0.network
-      - source: ../common/files/use-grpc-client-commit.conf
-        destination: /etc/systemd/system/trident.service.d/override.conf
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/use-grpc-client-commit.conf
+          destination: /etc/systemd/system/trident.service.d/override.conf
+
+  # Initialize Trident state only after package and boot-file customization is complete.
   initialization:
     value:
-    - content:
-        $include: ../common/scripts.yaml#/audit-directory
-      interpreter: /bin/bash
-    - content:
-        $include: ../common/scripts.yaml#/offline-initialize
-      interpreter: /bin/bash
-    - content:
-        $include: ../common/scripts.yaml#/vm-prepare-update-config
-      interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts.yaml#/audit-directory
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts.yaml#/offline-initialize
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts.yaml#/vm-prepare-update-config
+        interpreter: /bin/bash
+
   layout:
     axes:
-    - arch
-    - variant
-    - scenario
+      - arch
+      - variant
+      - scenario
     values:
       amd64:
         grub:
           base:
             disk-size: 10G
+
             outputs:
-            - format: qcow2
+              - format: qcow2
+
             partitions:
-            - id: esp
-              type: esp
-              size:
-                $select: geometry#/esp-size
-            - id: root-a
-              size: 4G
-            - id: root-b
-              size: 4G
-            - id: trident
-              size: 1G
-            - id: srv
-              size: grow
+              - id: esp
+                type: esp
+                size:
+                  $select: geometry#/esp-size
+
+              - id: root-a
+                size: 4G
+
+              - id: root-b
+                size: 4G
+
+              - id: trident
+                size: 1G
+
+              - id: srv
+                size: grow
+
             filesystems:
-            - deviceId: root-a
-              type: ext4
-              mountPoint: /
-            - deviceId: trident
-              type: ext4
-              mountPoint: /var/lib/trident
-            - deviceId: srv
-              type: ext4
-              mountPoint: /srv
+              - deviceId: root-a
+                type: ext4
+                mountPoint: /
+
+              - deviceId: trident
+                type: ext4
+                mountPoint: /var/lib/trident
+
+              - deviceId: srv
+                type: ext4
+                mountPoint: /srv
+
           update: &vm-grub-update-layout
             disk-size: 5G
+
             outputs:
-            - format: cosi
+              - format: cosi
+
             partitions:
-            - id: esp
-              type: esp
-              size:
-                $select: geometry#/esp-size
-            - id: root
-              size: 4G
+              - id: esp
+                type: esp
+                size:
+                  $select: geometry#/esp-size
+
+              - id: root
+                size: 4G
+
             filesystems:
-            - deviceId: root
-              mountPoint: /
-              type: ext4
+              - deviceId: root
+                mountPoint: /
+                type: ext4
+
         grub-verity:
           base: &vm-grub-verity-base-layout
             disk-size: $unset
+
             partitions:
-            - id: esp
-              type: esp
-              size:
-                $select: grub-verity-geometry#/esp-size
-            - id: boot-a
-              size: 256M
-            - id: boot-b
-              size: 256M
-            - id: root-a
-              size: 4G
-            - id: root-b
-              size: 4G
-            - id: root-hash-a
-              size: 128M
-            - id: root-hash-b
-              size: 128M
-            - id: var-a
-              size: 1G
-            - id: var-b
-              size: 1G
-            - id: trident-overlay-a
-              size: 32M
-            - id: trident-overlay-b
-              size: 32M
-            - id: trident
-              size: 512M
-            - id: home
-              size: 1G
-            - id: srv
-              size: 128M
+              - id: esp
+                type: esp
+                size:
+                  $select: grub-verity-geometry#/esp-size
+
+              - id: boot-a
+                size: 256M
+
+              - id: boot-b
+                size: 256M
+
+              - id: root-a
+                size: 4G
+
+              - id: root-b
+                size: 4G
+
+              - id: root-hash-a
+                size: 128M
+
+              - id: root-hash-b
+                size: 128M
+
+              - id: var-a
+                size: 1G
+
+              - id: var-b
+                size: 1G
+
+              - id: trident-overlay-a
+                size: 32M
+
+              - id: trident-overlay-b
+                size: 32M
+
+              - id: trident
+                size: 512M
+
+              - id: home
+                size: 1G
+
+              - id: srv
+                size: 128M
+
             filesystems:
-            - deviceId: boot-a
-              type: ext4
-              mountPoint: /boot
-            - deviceId: rootverity
-              type: ext4
-              mountPoint:
-                path: /
-                options: defaults,ro
-            - deviceId: var-a
-              type: ext4
-              mountPoint: /var
-            - deviceId: trident-overlay-a
-              type: ext4
-              mountPoint: /var/lib/trident-overlay
-            - deviceId: trident
-              type: ext4
-              mountPoint: /var/lib/trident
-            - deviceId: home
-              type: ext4
-              mountPoint: /home
-            - deviceId: srv
-              type: ext4
-              mountPoint: /srv
+              - deviceId: boot-a
+                type: ext4
+                mountPoint: /boot
+
+              - deviceId: rootverity
+                type: ext4
+                mountPoint:
+                  path: /
+                  options: defaults,ro
+
+              - deviceId: var-a
+                type: ext4
+                mountPoint: /var
+
+              - deviceId: trident-overlay-a
+                type: ext4
+                mountPoint: /var/lib/trident-overlay
+
+              - deviceId: trident
+                type: ext4
+                mountPoint: /var/lib/trident
+
+              - deviceId: home
+                type: ext4
+                mountPoint: /home
+
+              - deviceId: srv
+                type: ext4
+                mountPoint: /srv
+
             outputs:
-            - format: qcow2
+              - format: qcow2
+
           update: &vm-grub-verity-update-layout
             disk-size: $unset
+
             partitions:
-            - id: esp
-              type: esp
-              size:
-                $select: grub-verity-geometry#/esp-size
-            - id: boot
-              size: 256M
-            - id: root
-              size: 4G
-            - id: root-hash
-              size: 128M
-            - id: var
-              size: 1G
-            - id: trident-overlay
-              size: 32M
-            - id: srv
-              size: 1G
-            - id: home
-              size: 32M
+              - id: esp
+                type: esp
+                size:
+                  $select: grub-verity-geometry#/esp-size
+
+              - id: boot
+                size: 256M
+
+              - id: root
+                size: 4G
+
+              - id: root-hash
+                size: 128M
+
+              - id: var
+                size: 1G
+
+              - id: trident-overlay
+                size: 32M
+
+              - id: srv
+                size: 1G
+
+              - id: home
+                size: 32M
+
             filesystems:
-            - deviceId: boot
-              type: ext4
-              mountPoint: /boot
-            - deviceId: rootverity
-              type: ext4
-              mountPoint:
-                path: /
-                options: defaults,ro
-            - deviceId: var
-              type: ext4
-              mountPoint: /var
-            - deviceId: trident-overlay
-              type: ext4
-              mountPoint: /var/lib/trident-overlay
-            - deviceId: srv
-              type: ext4
-              mountPoint: /srv
-            - deviceId: home
-              type: ext4
-              mountPoint: /home
+              - deviceId: boot
+                type: ext4
+                mountPoint: /boot
+
+              - deviceId: rootverity
+                type: ext4
+                mountPoint:
+                  path: /
+                  options: defaults,ro
+
+              - deviceId: var
+                type: ext4
+                mountPoint: /var
+
+              - deviceId: trident-overlay
+                type: ext4
+                mountPoint: /var/lib/trident-overlay
+
+              - deviceId: srv
+                type: ext4
+                mountPoint: /srv
+
+              - deviceId: home
+                type: ext4
+                mountPoint: /home
+
             outputs:
-            - format: cosi
+              - format: cosi
+
         root-verity:
           base:
             disk-size: $unset
+
             partitions:
               $select: root-verity-partitions
+
             filesystems:
               $select: root-verity-filesystems
+
             outputs:
-            - format: qcow2
+              - format: qcow2
+
           update:
             disk-size: $unset
+
             partitions:
               $select: root-verity-partitions
+
             filesystems:
               $select: root-verity-filesystems
+
             outputs:
-            - format: cosi
+              - format: cosi
+
         usr-verity:
           base:
             disk-size: $unset
+
             partitions:
               $select: usr-verity-partitions
+
             filesystems:
               $select: usr-verity-filesystems
+
             outputs:
-            - format: qcow2
+              - format: qcow2
+
           update:
             disk-size: $unset
+
             partitions:
               $select: usr-verity-partitions
+
             filesystems:
               $select: usr-verity-filesystems
+
             outputs:
-            - format: cosi
+              - format: cosi
+
         acl-agent:
           base:
             disk-size: $unset
+
             partitions:
               $select: acl-agent-partitions
+
             filesystems:
               $select: acl-agent-filesystems
+
             outputs:
-            - format: qcow2
+              - format: qcow2
+
           update:
             disk-size: $unset
+
             partitions:
               $select: acl-agent-partitions
+
             filesystems:
               $select: acl-agent-filesystems
+
             outputs:
-            - format: cosi
+              - format: cosi
+
         azure-grub-verity:
           base:
             disk-size: 15G
+
             partitions:
-            - id: esp
-              type: esp
-              size:
-                $select: azure-geometry
-            - id: boot-a
-              size: 256M
-            - id: boot-b
-              size: 256M
-            - id: root-a
-              size: 4G
-            - id: root-b
-              size: 4G
-            - id: root-hash-a
-              size: 128M
-            - id: root-hash-b
-              size: 128M
-            - id: var-a
-              size: 1G
-            - id: var-b
-              size: 1G
-            - id: trident-overlay-a
-              size: 32M
-            - id: trident-overlay-b
-              size: 32M
-            - id: trident
-              size: 512M
-            - id: home
-              size: 1G
-            - id: srv
-              size: grow
+              - id: esp
+                type: esp
+                size:
+                  $select: azure-geometry
+
+              - id: boot-a
+                size: 256M
+
+              - id: boot-b
+                size: 256M
+
+              - id: root-a
+                size: 4G
+
+              - id: root-b
+                size: 4G
+
+              - id: root-hash-a
+                size: 128M
+
+              - id: root-hash-b
+                size: 128M
+
+              - id: var-a
+                size: 1G
+
+              - id: var-b
+                size: 1G
+
+              - id: trident-overlay-a
+                size: 32M
+
+              - id: trident-overlay-b
+                size: 32M
+
+              - id: trident
+                size: 512M
+
+              - id: home
+                size: 1G
+
+              - id: srv
+                size: grow
+
             filesystems:
-            - deviceId: boot-a
-              type: ext4
-              mountPoint: /boot
-            - deviceId: rootverity
-              type: ext4
-              mountPoint:
-                path: /
-                options: defaults,ro
-            - deviceId: var-a
-              type: ext4
-              mountPoint: /var
-            - deviceId: trident-overlay-a
-              type: ext4
-              mountPoint: /var/lib/trident-overlay
-            - deviceId: trident
-              type: ext4
-              mountPoint: /var/lib/trident
-            - deviceId: home
-              type: ext4
-              mountPoint: /home
-            - deviceId: srv
-              type: ext4
-              mountPoint: /srv
+              - deviceId: boot-a
+                type: ext4
+                mountPoint: /boot
+
+              - deviceId: rootverity
+                type: ext4
+                mountPoint:
+                  path: /
+                  options: defaults,ro
+
+              - deviceId: var-a
+                type: ext4
+                mountPoint: /var
+
+              - deviceId: trident-overlay-a
+                type: ext4
+                mountPoint: /var/lib/trident-overlay
+
+              - deviceId: trident
+                type: ext4
+                mountPoint: /var/lib/trident
+
+              - deviceId: home
+                type: ext4
+                mountPoint: /home
+
+              - deviceId: srv
+                type: ext4
+                mountPoint: /srv
+
             outputs:
-            - format: vhd-fixed
+              - format: vhd-fixed
+
           update:
             disk-size: 7G
+
             partitions:
-            - id: esp
-              type: esp
-              size:
-                $select: azure-geometry
-            - id: boot
-              size: 256M
-            - id: root
-              size: 4G
-            - id: root-hash
-              size: 128M
-            - id: var
-              size: 1G
-            - id: trident-overlay
-              size: 32M
-            - id: srv
-              size: 1G
-            - id: home
-              size: 32M
+              - id: esp
+                type: esp
+                size:
+                  $select: azure-geometry
+
+              - id: boot
+                size: 256M
+
+              - id: root
+                size: 4G
+
+              - id: root-hash
+                size: 128M
+
+              - id: var
+                size: 1G
+
+              - id: trident-overlay
+                size: 32M
+
+              - id: srv
+                size: 1G
+
+              - id: home
+                size: 32M
+
             filesystems:
-            - deviceId: boot
-              type: ext4
-              mountPoint:
-                path: /boot
-            - deviceId: rootverity
-              type: ext4
-              mountPoint:
-                path: /
-                options: defaults,ro
-            - deviceId: var
-              type: ext4
-              mountPoint:
-                path: /var
-            - deviceId: trident-overlay
-              type: ext4
-              mountPoint:
-                path: /var/lib/trident-overlay
-            - deviceId: srv
-              type: ext4
-              mountPoint:
-                path: /srv
-            - deviceId: home
-              type: ext4
-              mountPoint:
-                path: /home
+              - deviceId: boot
+                type: ext4
+                mountPoint:
+                  path: /boot
+
+              - deviceId: rootverity
+                type: ext4
+                mountPoint:
+                  path: /
+                  options: defaults,ro
+
+              - deviceId: var
+                type: ext4
+                mountPoint:
+                  path: /var
+
+              - deviceId: trident-overlay
+                type: ext4
+                mountPoint:
+                  path: /var/lib/trident-overlay
+
+              - deviceId: srv
+                type: ext4
+                mountPoint:
+                  path: /srv
+
+              - deviceId: home
+                type: ext4
+                mountPoint:
+                  path: /home
+
             outputs:
-            - format: cosi
+              - format: cosi
+
       arm64:
         grub:
           base: *vm-grub-verity-base-layout
+
           update: *vm-grub-update-layout
+
         grub-verity:
           update: *vm-grub-verity-update-layout
+
   grub-packages:
     axes:
-    - distro
+      - distro
     values:
       azl3:
         $select: azl3-packages
+
       azl4:
         install:
-        - attr
-        - cryptsetup
-        - curl
-        - dnf5
-        - efibootmgr
-        - $select: native-grub-efi
-        - $select: native-grub-efi-modules
-        - grub2-tools
-        - $select: native-grub-efi-tools
-        - $select: platform::network-tools
-        - jq
-        - lsof
-        - netplan
-        - netplan-default-backend-networkd
-        - openssh-clients
-        - openssh-server
-        - policycoreutils
-        - selinux-policy
-        - $select: native-shim
-        - sudo
-        - systemd-networkd
-        - systemd-resolved
-        - vim
-        - {$select: native-systemd-sysext}
-        - {$select: native-systemd-confext}
-        - {$select: native-systemd-dissect}
-        - trident-service
+          - attr
+          - cryptsetup
+          - curl
+          - dnf5
+          - efibootmgr
+          - $select: native-grub-efi
+          - $select: native-grub-efi-modules
+          - grub2-tools
+          - $select: native-grub-efi-tools
+          - $select: platform::network-tools
+          - jq
+          - lsof
+          - netplan
+          - netplan-default-backend-networkd
+          - openssh-clients
+          - openssh-server
+          - policycoreutils
+          - selinux-policy
+          - $select: native-shim
+          - sudo
+          - systemd-networkd
+          - systemd-resolved
+          - vim
+          - {$select: native-systemd-sysext}
+          - {$select: native-systemd-confext}
+          - {$select: native-systemd-dissect}
+          - trident-service
+
   packages:
     axes:
-    - arch
+      - arch
     values:
       amd64:
         $select: amd64-packages
+
       arm64:
         $select: arm64-packages
+
   grub-files:
     axes:
-    - distro
+      - distro
     values:
       azl3:
         $select: azl3-files
+
       azl4:
-      - source: ../common/files/hostname-shim.sh
-        destination: /usr/local/bin/hostname
-        permissions: '755'
-      - source: ../common/files/sudoers-wheel
-        destination: /etc/sudoers.d/wheel
-      - source: ../common/files/99-dhcp-eth0.network
-        destination: /etc/systemd/network/99-dhcp-eth0.network
-      - source: ../common/files/regen-sshd-keys.service
-        destination: /etc/systemd/system/regen-sshd-keys.service
+        - source: ../common/files/hostname-shim.sh
+          destination: /usr/local/bin/hostname
+          permissions: '755'
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/regen-sshd-keys.service
+          destination: /etc/systemd/system/regen-sshd-keys.service
+
   files:
     axes:
-    - arch
+      - arch
     values:
       amd64:
         $select: amd64-files
+
       arm64:
         $select: arm64-files
+
   grub-services:
     axes:
-    - distro
+      - distro
     values:
       azl3:
         $select: azl3-services
+
       azl4:
         enable:
-        - sshd
-        - systemd-networkd
-        - systemd-resolved
-        - netplan-configure.service
-        - trident
-        - tridentd.socket
-        - regen-sshd-keys.service
+          - sshd
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-configure.service
+          - trident
+          - tridentd.socket
+          - regen-sshd-keys.service
+
   services:
     axes:
-    - arch
+      - arch
     values:
       amd64:
         $select: amd64-services
+
       arm64:
         $select: arm64-services
+
   grub-customization:
     axes:
-    - distro
-    - scenario
+      - distro
+      - scenario
     values:
       azl3:
         base:
-        - $select: initialization
-        - content:
-            $include: ../common/scripts.yaml#/ssh-configure-host-keys
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/ssh-create-host-key-directory
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/network-duid-link-layer
-          interpreter: /bin/bash
+          - $select: initialization
+          - content:
+              $include: ../common/scripts.yaml#/ssh-configure-host-keys
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/ssh-create-host-key-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/network-duid-link-layer
+            interpreter: /bin/bash
+
         update:
-        - content:
-            $include: ../common/scripts.yaml#/audit-directory
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/ssh-configure-host-keys
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/network-duid-link-layer
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/test-update-os-release-date
-          interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/ssh-configure-host-keys
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/network-duid-link-layer
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/test-update-os-release-date
+            interpreter: /bin/bash
+
       azl4:
         base:
-        - $select: initialization
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-move-host-keys
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-rebuild-initrd
-          arguments:
-            $select: platform::native-initrd-driver-arguments
+          - $select: initialization
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-move-host-keys
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments:
+              $select: platform::native-initrd-driver-arguments
+
         update:
-        - content:
-            $include: ../common/scripts.yaml#/audit-directory
-          interpreter: /bin/bash
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-move-host-keys
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-rebuild-initrd
-          arguments:
-            $select: platform::native-initrd-driver-arguments
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-move-host-keys
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments:
+              $select: platform::native-initrd-driver-arguments
+
   customization:
     axes:
-    - arch
+      - arch
     values:
       amd64:
         $select: amd64-customization
+
       arm64:
         $select: arm64-customization
+
   grub-boot-arguments:
     axes:
-    - distro
-    - scenario
+      - distro
+      - scenario
     values:
       azl3:
         base:
-        - console=tty0
-        - console=tty1
-        - $select: platform::native-serial-console
+          - console=tty0
+          - console=tty1
+          - $select: platform::native-serial-console
+
         update:
-        - console=tty0
-        - console=tty1
-        - $select: platform::native-serial-console
+          - console=tty0
+          - console=tty1
+          - $select: platform::native-serial-console
+
       azl4:
         base:
-        - console=tty0
-        - console=tty1
-        - $select: platform::native-serial-console
-        - net.ifnames=0
+          - console=tty0
+          - console=tty1
+          - $select: platform::native-serial-console
+          - net.ifnames=0
+
         update:
-        - console=tty0
-        - $select: platform::native-serial-console
-        - net.ifnames=0
+          - console=tty0
+          - $select: platform::native-serial-console
+          - net.ifnames=0
+
   boot-arguments:
     axes:
-    - variant
+      - variant
     values:
       grub:
         $select: grub-boot-arguments
+
       grub-verity:
         $select: grub-verity-boot-arguments
+
       root-verity:
         $select: grub-verity-boot-arguments
+
       usr-verity:
         $select: grub-verity-boot-arguments
+
       acl-agent:
         $select: grub-verity-boot-arguments
+
       azure-grub-verity:
         $select: grub-verity-boot-arguments
+
   grub-verity-geometry:
     axes:
-    - scenario
-    - distro
+      - scenario
+      - distro
     values:
       base:
         azl3:
           esp-size: 512M
+
         azl4:
           esp-size: 512M
+
       update:
         azl3:
           esp-size: 8M
+
         azl4:
           esp-size: 16M
+
   verity:
     axes:
-    - arch
-    - variant
-    - scenario
+      - arch
+      - variant
+      - scenario
     values:
       amd64:
         grub:
           base: $unset
           update: $unset
+
         grub-verity:
           base:
-          - id: rootverity
-            name: root
-            dataDeviceId: root-a
-            hashDeviceId: root-hash-a
-            dataDeviceMountIdType: uuid
-            hashDeviceMountIdType: uuid
+            - id: rootverity
+              name: root
+              dataDeviceId: root-a
+              hashDeviceId: root-hash-a
+              dataDeviceMountIdType: uuid
+              hashDeviceMountIdType: uuid
+
           update:
-          - id: rootverity
-            name: root
-            dataDeviceId: root
-            hashDeviceId: root-hash
-            dataDeviceMountIdType: uuid
-            hashDeviceMountIdType: uuid
+            - id: rootverity
+              name: root
+              dataDeviceId: root
+              hashDeviceId: root-hash
+              dataDeviceMountIdType: uuid
+              hashDeviceMountIdType: uuid
+
         root-verity:
           base:
             $select: root-verity-verity
+
           update:
             $select: root-verity-verity
+
         usr-verity:
           base:
             $select: usr-verity-verity
+
           update:
             $select: usr-verity-verity
+
         acl-agent:
           base:
             $select: acl-agent-verity
+
           update:
             $select: acl-agent-verity
+
         azure-grub-verity:
           base:
-          - id: rootverity
-            name: root
-            dataDeviceId: root-a
-            hashDeviceId: root-hash-a
-            dataDeviceMountIdType: uuid
-            hashDeviceMountIdType: uuid
+            - id: rootverity
+              name: root
+              dataDeviceId: root-a
+              hashDeviceId: root-hash-a
+              dataDeviceMountIdType: uuid
+              hashDeviceMountIdType: uuid
+
           update:
-          - id: rootverity
-            name: root
-            dataDeviceId: root
-            hashDeviceId: root-hash
-            dataDeviceMountIdType: uuid
-            hashDeviceMountIdType: uuid
+            - id: rootverity
+              name: root
+              dataDeviceId: root
+              hashDeviceId: root-hash
+              dataDeviceMountIdType: uuid
+              hashDeviceMountIdType: uuid
+
       arm64:
         grub:
           base:
-          - id: rootverity
-            name: root
-            dataDeviceId: root-a
-            hashDeviceId: root-hash-a
-            dataDeviceMountIdType: uuid
-            hashDeviceMountIdType: uuid
+            - id: rootverity
+              name: root
+              dataDeviceId: root-a
+              hashDeviceId: root-hash-a
+              dataDeviceMountIdType: uuid
+              hashDeviceMountIdType: uuid
           update: $unset
+
         grub-verity:
           update:
-          - id: rootverity
-            name: root
-            dataDeviceId: root
-            hashDeviceId: root-hash
-            dataDeviceMountIdType: uuid
-            hashDeviceMountIdType: uuid
+            - id: rootverity
+              name: root
+              dataDeviceId: root
+              hashDeviceId: root-hash
+              dataDeviceMountIdType: uuid
+              hashDeviceMountIdType: uuid
+
   hostname:
     axes:
-    - arch
+      - arch
     values:
       amd64:
         $select: amd64-hostname
+
       arm64:
         $select: arm64-hostname
+
   grub-verity-boot-arguments:
     axes:
-    - distro
+      - distro
     values:
       azl3:
-      - console=tty0
-      - console=tty1
-      - $select: platform::native-serial-console
+        - console=tty0
+        - console=tty1
+        - $select: platform::native-serial-console
+
       azl4:
-      - console=tty0
-      - console=tty1
-      - $select: platform::native-serial-console
-      - net.ifnames=0
+        - console=tty0
+        - console=tty1
+        - $select: platform::native-serial-console
+        - net.ifnames=0
+
   grub-verity-packages:
     value:
       install:
-      - device-mapper
-      - efibootmgr
-      - iproute
-      - jq
-      - kexec-tools
-      - lvm2
-      - openssh-server
-      - systemd-udev
-      - veritysetup
-      - vim
-      - netplan
-      - {$select: grub-verity-scenario-packages}
-      - {$select: grub-verity-distro-packages}
+        - device-mapper
+        - efibootmgr
+        - iproute
+        - jq
+        - kexec-tools
+        - lvm2
+        - openssh-server
+        - systemd-udev
+        - veritysetup
+        - vim
+        - netplan
+        - {$select: grub-verity-scenario-packages}
+        - {$select: grub-verity-distro-packages}
       remove: {$select: grub-verity-package-options#/remove}
+
   grub-verity-base-package-extras:
     axes:
-    - distro
+      - distro
     values:
       azl3:
-      - grub2-efi-binary
-      - trident
+        - grub2-efi-binary
+        - trident
+
       azl4:
-      - trident-service
+        - trident-service
+
   grub-verity-update-package-extras:
     axes:
-    - distro
+      - distro
     values:
       azl3:
-      - dracut-overlayfs
-      - grub2-efi-binary-noprefix
+        - dracut-overlayfs
+        - grub2-efi-binary-noprefix
+
       azl4:
-      - dracut
+        - dracut
+
   grub-verity-scenario-packages:
     axes:
-    - scenario
+      - scenario
     values:
       base:
-      - {$select: grub-verity-base-package-extras}
+        - {$select: grub-verity-base-package-extras}
+
       update:
-      - curl
-      - lsof
-      - trident-service
-      - {$select: grub-verity-update-package-extras}
+        - curl
+        - lsof
+        - trident-service
+        - {$select: grub-verity-update-package-extras}
+
   grub-verity-distro-packages:
     axes:
-    - distro
+      - distro
     values:
       azl3:
-      - dnf
-      - iptables
+        - dnf
+        - iptables
+
       azl4:
-      - dnf5
-      - $select: native-grub-efi
-      - $select: native-grub-efi-modules
-      - grub2-tools
-      - $select: native-grub-efi-tools
-      - $select: native-shim
-      - iptables-nft
-      - attr
-      - selinux-policy
-      - policycoreutils
-      - netplan-default-backend-networkd
-      - systemd-networkd
-      - systemd-resolved
-      - {$select: native-systemd-sysext}
-      - {$select: native-systemd-confext}
-      - {$select: native-systemd-dissect}
-      - sudo
-      - openssh-clients
+        - dnf5
+        - $select: native-grub-efi
+        - $select: native-grub-efi-modules
+        - grub2-tools
+        - $select: native-grub-efi-tools
+        - $select: native-shim
+        - iptables-nft
+        - attr
+        - selinux-policy
+        - policycoreutils
+        - netplan-default-backend-networkd
+        - systemd-networkd
+        - systemd-resolved
+        - {$select: native-systemd-sysext}
+        - {$select: native-systemd-confext}
+        - {$select: native-systemd-dissect}
+        - sudo
+        - openssh-clients
+
   grub-verity-package-options:
     axes:
-    - distro
-    - scenario
+      - distro
+      - scenario
     values:
       azl3:
         base:
           remove: $unset
+
         update:
           remove:
-          - grub2-efi-binary
+            - grub2-efi-binary
+
       azl4:
         base:
           remove: $unset
+
         update:
           remove: $unset
+
   grub-verity-files:
     axes:
-    - distro
-    - scenario
+      - distro
+      - scenario
     values:
       azl3:
         base:
-        - source: files/etc-mount-mic.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: files/etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sshd-keygen.service
-          destination: /usr/lib/systemd/system/sshd-keygen.service
-        - source: ../common/files/99-dhcp-eth0.network
-          destination: /etc/systemd/network/99-dhcp-eth0.network
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
+          - source: files/etc-mount-mic.service
+            destination: /etc/systemd/system/etc-mount.service
+          - source: files/etc-mount.sh
+            destination: /usr/local/bin/etc-mount.sh
+          - source: ../common/files/sshd-keygen.service
+            destination: /usr/lib/systemd/system/sshd-keygen.service
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+
         update:
-        - source: files/etc-mount.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: files/etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/99-dhcp-eth0.network
-          destination: /etc/systemd/network/99-dhcp-eth0.network
-        - source: ../common/files/use-grpc-client-commit.conf
-          destination: /etc/systemd/system/trident.service.d/override.conf
+          - source: files/etc-mount.service
+            destination: /etc/systemd/system/etc-mount.service
+          - source: files/etc-mount.sh
+            destination: /usr/local/bin/etc-mount.sh
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/use-grpc-client-commit.conf
+            destination: /etc/systemd/system/trident.service.d/override.conf
+
       azl4:
         base:
-        - source: files/etc-mount-mic.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: files/etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sshd-keygen.service
-          destination: /usr/lib/systemd/system/sshd-keygen.service
-        - source: ../common/files/99-dhcp-eth0.network
-          destination: /etc/systemd/network/99-dhcp-eth0.network
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/hostname-shim.sh
-          destination: /usr/local/bin/hostname
-          permissions: '755'
-        - source: ../common/files/regen-sshd-keys.service
-          destination: /etc/systemd/system/regen-sshd-keys.service
+          - source: files/etc-mount-mic.service
+            destination: /etc/systemd/system/etc-mount.service
+          - source: files/etc-mount.sh
+            destination: /usr/local/bin/etc-mount.sh
+          - source: ../common/files/sshd-keygen.service
+            destination: /usr/lib/systemd/system/sshd-keygen.service
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/regen-sshd-keys.service
+            destination: /etc/systemd/system/regen-sshd-keys.service
+
         update:
-        - source: files/etc-mount.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: files/etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/99-dhcp-eth0.network
-          destination: /etc/systemd/network/99-dhcp-eth0.network
-        - source: ../common/files/use-grpc-client-commit.conf
-          destination: /etc/systemd/system/trident.service.d/override.conf
-        - source: ../common/files/hostname-shim.sh
-          destination: /usr/local/bin/hostname
-          permissions: '755'
-        - source: ../common/files/regen-sshd-keys.service
-          destination: /etc/systemd/system/regen-sshd-keys.service
+          - source: files/etc-mount.service
+            destination: /etc/systemd/system/etc-mount.service
+          - source: files/etc-mount.sh
+            destination: /usr/local/bin/etc-mount.sh
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/use-grpc-client-commit.conf
+            destination: /etc/systemd/system/trident.service.d/override.conf
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/regen-sshd-keys.service
+            destination: /etc/systemd/system/regen-sshd-keys.service
+
   grub-verity-services:
     axes:
-    - distro
-    - scenario
+      - distro
+      - scenario
     values:
       azl3:
         base:
           enable:
-          - etc-mount
-          - kdump
-          - tridentd.socket
+            - etc-mount
+            - kdump
+            - tridentd.socket
+
         update:
           enable:
-          - etc-mount
-          - kdump
-          - trident
-          - tridentd.socket
+            - etc-mount
+            - kdump
+            - trident
+            - tridentd.socket
+
       azl4:
         base:
           enable:
-          - etc-mount
-          - kdump
-          - tridentd.socket
-          - sshd
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-configure.service
-          - trident
-          - regen-sshd-keys.service
+            - etc-mount
+            - kdump
+            - tridentd.socket
+            - sshd
+            - systemd-networkd
+            - systemd-resolved
+            - netplan-configure.service
+            - trident
+            - regen-sshd-keys.service
+
         update:
           enable:
-          - etc-mount
-          - kdump
-          - trident
-          - tridentd.socket
-          - sshd
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-configure.service
-          - regen-sshd-keys.service
+            - etc-mount
+            - kdump
+            - trident
+            - tridentd.socket
+            - sshd
+            - systemd-networkd
+            - systemd-resolved
+            - netplan-configure.service
+            - regen-sshd-keys.service
+
   grub-verity-customization:
     axes:
-    - distro
-    - scenario
+      - distro
+      - scenario
     values:
       azl3:
         base:
-        - content:
-            $include: ../common/scripts.yaml#/audit-directory
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/vm-create-rw-overlay-directories
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/offline-initialize
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/ssh-configure-host-keys
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/ssh-create-host-key-directory
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/network-duid-link-layer
-          interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/vm-create-rw-overlay-directories
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/offline-initialize
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/ssh-configure-host-keys
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/ssh-create-host-key-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/network-duid-link-layer
+            interpreter: /bin/bash
+
         update:
-        - content:
-            $include: ../common/scripts.yaml#/audit-directory
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/ssh-configure-host-keys
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/test-update-os-release-date
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/network-duid-link-layer
-          interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/ssh-configure-host-keys
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/test-update-os-release-date
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/network-duid-link-layer
+            interpreter: /bin/bash
+
       azl4:
         base:
-        - content:
-            $include: ../common/scripts.yaml#/audit-directory
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/vm-create-rw-overlay-directories
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/offline-initialize
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
-          interpreter: /bin/bash
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-move-host-keys
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-rebuild-initrd
-          arguments:
-            $select: platform::native-initrd-driver-arguments
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-separate-boot-bls
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/vm-create-rw-overlay-directories
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/offline-initialize
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
+            interpreter: /bin/bash
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-move-host-keys
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments:
+              $select: platform::native-initrd-driver-arguments
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-separate-boot-bls
+
         update:
-        - content:
-            $include: ../common/scripts.yaml#/audit-directory
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/test-update-os-release-date
-          interpreter: /bin/bash
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-move-host-keys
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-rebuild-initrd
-          arguments:
-            $select: platform::native-initrd-driver-arguments
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-separate-boot-bls
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/test-update-os-release-date
+            interpreter: /bin/bash
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-move-host-keys
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments:
+              $select: platform::native-initrd-driver-arguments
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-separate-boot-bls
+
   rpm-sources:
     axes:
-    - variant
+      - variant
     values:
       grub:
         $select: platform::rpms
+
       grub-verity:
-      - ../../../../bin/RPMS
-      - ../../../../artifacts/rpm-overrides
+        - ../../../../bin/RPMS
+        - ../../../../artifacts/rpm-overrides
+
       root-verity:
-      - ../../../../bin/RPMS
-      - ../../../../artifacts/rpm-overrides
+        - ../../../../bin/RPMS
+        - ../../../../artifacts/rpm-overrides
+
       usr-verity:
-      - ../../../../bin/RPMS
-      - ../../../../artifacts/rpm-overrides
+        - ../../../../bin/RPMS
+        - ../../../../artifacts/rpm-overrides
+
       acl-agent:
-      - ../../../../bin/RPMS
-      - ../../../../artifacts/rpm-overrides
+        - ../../../../bin/RPMS
+        - ../../../../artifacts/rpm-overrides
+
       azure-grub-verity:
-      - ../../../../bin/RPMS
-      - ../../../../artifacts/rpm-overrides
+        - ../../../../bin/RPMS
+        - ../../../../artifacts/rpm-overrides
+
   variant-base:
     axes:
-    - variant
-    - scenario
+      - variant
+      - scenario
     values:
       grub:
         base:
           $select: vm-base
+
         update:
           $select: vm-base
+
       grub-verity:
         base:
           $select: vm-base
+
         update:
           $select: vm-base
+
       root-verity:
         base:
           $select: vm-base
+
         update:
           $select: vm-base
+
       usr-verity:
         base:
           $select: vm-base
+
         update:
           $select: vm-base
+
       acl-agent:
         base:
           $select: vm-base
+
         update:
           $select: vm-base
+
       azure-grub-verity:
         base:
           $select: azure-base
+
         update:
           $select: azure-base
+
   grub-preview-features:
     axes:
-    - distro
+      - distro
     values:
       azl3: $unset
       azl4:
-      - preview-distro-version
+        - preview-distro-version
+
   preview-features:
     axes:
-    - variant
+      - variant
     values:
       grub:
         $select: grub-preview-features
+
       grub-verity:
         $select: grub-preview-features
+
       root-verity:
         $select: uki-preview-features
+
       usr-verity:
         $select: uki-preview-features
+
       acl-agent:
         $select: uki-preview-features
+
       azure-grub-verity:
         $select: grub-preview-features
+
   uki-preview-features:
     axes:
-    - distro
+      - distro
     values:
       azl3:
-      - uki
+        - uki
+
       azl4:
-      - uki
-      - preview-distro-version
+        - uki
+        - preview-distro-version
+
   esp-filesystem:
     axes:
-    - variant
+      - variant
     values:
       grub:
         deviceId: esp
@@ -1115,12 +1362,14 @@ variants:
         mountPoint:
           path: /boot/efi
           options: umask=0077
+
       grub-verity:
         deviceId: esp
         type: fat32
         mountPoint:
           path: /boot/efi
           options: umask=0077
+
       root-verity:
         deviceId: esp
         type: fat32
@@ -1128,6 +1377,7 @@ variants:
           idType: part-label
           path: /boot/efi
           options: umask=0077
+
       usr-verity:
         deviceId: esp
         type: fat32
@@ -1135,6 +1385,7 @@ variants:
           idType: part-label
           path: /boot/efi
           options: umask=0077
+
       acl-agent:
         deviceId: esp
         type: fat32
@@ -1142,15 +1393,17 @@ variants:
           idType: part-label
           path: /boot/efi
           options: umask=0077
+
       azure-grub-verity:
         deviceId: esp
         type: fat32
         mountPoint:
           path: /boot/efi
           options: umask=0077
+
   uki:
     axes:
-    - variant
+      - variant
     values:
       grub: $unset
       grub-verity: $unset
@@ -1161,540 +1414,577 @@ variants:
       acl-agent:
         mode: create
       azure-grub-verity: $unset
+
   overlays:
     axes:
-    - variant
+      - variant
     values:
       grub: $unset
       grub-verity: $unset
       root-verity:
-      - mountPoint: /etc
-        lowerDirs:
-        - /etc
-        upperDir: /var/lib/overlays/etc/upper
-        workDir: /var/lib/overlays/etc/work
-        mountDependencies:
-        - /var
-        isInitrdOverlay: true
+        - mountPoint: /etc
+          lowerDirs:
+            - /etc
+          upperDir: /var/lib/overlays/etc/upper
+          workDir: /var/lib/overlays/etc/work
+          mountDependencies:
+            - /var
+          isInitrdOverlay: true
       usr-verity: $unset
       acl-agent: $unset
       azure-grub-verity: $unset
+
   kernel-suffix:
     axes:
-    - variant
+      - variant
     values:
       grub: []
+
       grub-verity: []
+
       root-verity:
-      - rd.hostonly=0
+        - rd.hostonly=0
+
       usr-verity:
-      - rd.hostonly=0
+        - rd.hostonly=0
+
       acl-agent:
-      - rd.hostonly=0
+        - rd.hostonly=0
+
       azure-grub-verity: []
+
   root-verity-partitions:
     value:
-    - id: esp
-      type: esp
-      label: esp
-      size: 512M
-    - id: boot-a
-      size: 256M
-    - id: boot-b
-      size: 256M
-    - id: root-a
-      size: 4G
-    - id: root-b
-      size: 4G
-    - id: root-hash-a
-      size: 128M
-    - id: root-hash-b
-      size: 128M
-    - id: var-a
-      size: 1G
-    - id: var-b
-      size: 1G
-    - id: trident
-      label: trident
-      size: 512M
-    - id: home
-      label: home
-      size: 1G
-    - id: srv
-      label: srv
-      size: 128M
+      - id: esp
+        type: esp
+        label: esp
+        size: 512M
+      - id: boot-a
+        size: 256M
+      - id: boot-b
+        size: 256M
+      - id: root-a
+        size: 4G
+      - id: root-b
+        size: 4G
+      - id: root-hash-a
+        size: 128M
+      - id: root-hash-b
+        size: 128M
+      - id: var-a
+        size: 1G
+      - id: var-b
+        size: 1G
+      - id: trident
+        label: trident
+        size: 512M
+      - id: home
+        label: home
+        size: 1G
+      - id: srv
+        label: srv
+        size: 128M
+
   root-verity-filesystems:
     value:
-    - deviceId: boot-a
-      type: ext4
-      mountPoint:
-        idType: uuid
-        path: /boot
-    - deviceId: rootverity
-      type: ext4
-      mountPoint:
-        path: /
-        options: defaults,ro
-    - deviceId: var-a
-      type: ext4
-      mountPoint:
-        idType: uuid
-        path: /var
-        options: defaults,x-initrd.mount
-    - deviceId: trident
-      type: ext4
-      mountPoint:
-        idType: part-label
-        path: /var/lib/trident
-    - deviceId: home
-      type: ext4
-      mountPoint:
-        idType: part-label
-        path: /home
-    - deviceId: srv
-      type: ext4
-      mountPoint:
-        idType: part-label
-        path: /srv
+      - deviceId: boot-a
+        type: ext4
+        mountPoint:
+          idType: uuid
+          path: /boot
+      - deviceId: rootverity
+        type: ext4
+        mountPoint:
+          path: /
+          options: defaults,ro
+      - deviceId: var-a
+        type: ext4
+        mountPoint:
+          idType: uuid
+          path: /var
+          options: defaults,x-initrd.mount
+      - deviceId: trident
+        type: ext4
+        mountPoint:
+          idType: part-label
+          path: /var/lib/trident
+      - deviceId: home
+        type: ext4
+        mountPoint:
+          idType: part-label
+          path: /home
+      - deviceId: srv
+        type: ext4
+        mountPoint:
+          idType: part-label
+          path: /srv
+
   root-verity-verity:
     value:
-    - id: rootverity
-      name: root
-      dataDeviceId: root-a
-      hashDeviceId: root-hash-a
-      dataDeviceMountIdType: uuid
-      hashDeviceMountIdType: uuid
+      - id: rootverity
+        name: root
+        dataDeviceId: root-a
+        hashDeviceId: root-hash-a
+        dataDeviceMountIdType: uuid
+        hashDeviceMountIdType: uuid
+
   uki-packages:
     value:
       remove: {$select: uki-distro-packages#/remove}
       install:
-      - device-mapper
-      - efibootmgr
-      - iproute
-      - jq
-      - kexec-tools
-      - lvm2
-      - openssh-server
-      - systemd-boot
-      - systemd-udev
-      - trident-service
-      - veritysetup
-      - vim
-      - netplan
-      - {$select: uki-distro-packages#/install}
+        - device-mapper
+        - efibootmgr
+        - iproute
+        - jq
+        - kexec-tools
+        - lvm2
+        - openssh-server
+        - systemd-boot
+        - systemd-udev
+        - trident-service
+        - veritysetup
+        - vim
+        - netplan
+        - {$select: uki-distro-packages#/install}
+
   uki-distro-packages:
     axes:
-    - distro
+      - distro
     values:
       azl3:
         install:
-        - dnf
-        - iptables
+          - dnf
+          - iptables
         remove:
-        - grub2-efi-binary
+          - grub2-efi-binary
+
       azl4:
         install:
-        - dnf5
-        - iptables-nft
-        - systemd-ukify
-        - binutils
-        - attr
-        - sudo
-        - openssh-clients
-        - hostname
-        - efivar
-        - selinux-policy
-        - policycoreutils
-        - systemd-networkd
-        - systemd-resolved
-        - netplan-default-backend-networkd
-        - {$select: native-systemd-sysext}
-        - {$select: native-systemd-confext}
-        - {$select: native-systemd-dissect}
+          - dnf5
+          - iptables-nft
+          - systemd-ukify
+          - binutils
+          - attr
+          - sudo
+          - openssh-clients
+          - hostname
+          - efivar
+          - selinux-policy
+          - policycoreutils
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-default-backend-networkd
+          - {$select: native-systemd-sysext}
+          - {$select: native-systemd-confext}
+          - {$select: native-systemd-dissect}
         remove: []
+
   uki-files:
     axes:
-    - distro
+      - distro
     values:
       azl3:
-      - source: ../common/files/99-dhcp-eth0.network
-        destination: /etc/systemd/network/99-dhcp-eth0.network
-      - source: ../common/files/sudoers-wheel
-        destination: /etc/sudoers.d/wheel
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+
       azl4:
-      - source: ../common/files/99-dhcp-eth0.network
-        destination: /etc/systemd/network/99-dhcp-eth0.network
-      - source: ../common/files/sudoers-wheel
-        destination: /etc/sudoers.d/wheel
-      - source: ../common/files/hostname-shim.sh
-        destination: /usr/local/bin/hostname
-        permissions: '755'
-      - source: ../common/files/regen-sshd-keys.service
-        destination: /etc/systemd/system/regen-sshd-keys.service
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/hostname-shim.sh
+          destination: /usr/local/bin/hostname
+          permissions: '755'
+        - source: ../common/files/regen-sshd-keys.service
+          destination: /etc/systemd/system/regen-sshd-keys.service
+
   uki-services:
     axes:
-    - distro
+      - distro
     values:
       azl3:
         enable:
-        - kdump
-        - trident
-        - tridentd.socket
+          - kdump
+          - trident
+          - tridentd.socket
+
       azl4:
         enable:
-        - kdump
-        - trident
-        - tridentd.socket
-        - sshd
-        - regen-sshd-keys.service
-        - systemd-networkd
-        - systemd-resolved
-        - netplan-configure.service
+          - kdump
+          - trident
+          - tridentd.socket
+          - sshd
+          - regen-sshd-keys.service
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-configure.service
+
   uki-customization:
     axes:
-    - distro
+      - distro
     values:
       azl3:
-      - content:
-          $include: ../common/scripts.yaml#/audit-directory
-        interpreter: /bin/bash
-      - content:
-          $include: ../common/scripts.yaml#/offline-initialize
-        interpreter: /bin/bash
-      - arguments:
-        - uki
-        content:
-          $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
-        interpreter: /bin/bash
-      - content:
-          $include: ../common/scripts.yaml#/network-duid-link-layer
-        interpreter: /bin/bash
+        - content:
+            $include: ../common/scripts.yaml#/audit-directory
+          interpreter: /bin/bash
+        - content:
+            $include: ../common/scripts.yaml#/offline-initialize
+          interpreter: /bin/bash
+        - arguments:
+            - uki
+          content:
+            $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
+          interpreter: /bin/bash
+        - content:
+            $include: ../common/scripts.yaml#/network-duid-link-layer
+          interpreter: /bin/bash
+
       azl4:
-      - content:
-          $include: ../common/scripts.yaml#/audit-directory
-        interpreter: /bin/bash
-      - interpreter: /bin/bash
-        content:
-          $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
-      - content:
-          $include: ../common/scripts.yaml#/offline-initialize
-        interpreter: /bin/bash
-      - arguments:
-        - uki
-        content:
-          $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
-        interpreter: /bin/bash
-      - interpreter: /bin/bash
-        content:
-          $include: ../common/scripts.yaml#/azl4-move-host-keys
-      - interpreter: /bin/bash
-        content:
-          $include: ../common/scripts.yaml#/azl4-rebuild-initrd
-        arguments:
-          $select: platform::native-initrd-driver-arguments
+        - content:
+            $include: ../common/scripts.yaml#/audit-directory
+          interpreter: /bin/bash
+        - interpreter: /bin/bash
+          content:
+            $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
+        - content:
+            $include: ../common/scripts.yaml#/offline-initialize
+          interpreter: /bin/bash
+        - arguments:
+            - uki
+          content:
+            $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
+          interpreter: /bin/bash
+        - interpreter: /bin/bash
+          content:
+            $include: ../common/scripts.yaml#/azl4-move-host-keys
+        - interpreter: /bin/bash
+          content:
+            $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+          arguments:
+            $select: platform::native-initrd-driver-arguments
+
   usr-verity-partitions:
     value:
-    - id: esp
-      type: esp
-      label: esp
-      size: 512M
-    - id: boot-a
-      size: 256M
-    - id: boot-b
-      size: 256M
-    - id: root-a
-      size: 4G
-    - id: root-b
-      size: 4G
-    - id: usr-a
-      size: 1G
-    - id: usr-b
-      size: 1G
-    - id: usr-hash-a
-      size: 128M
-    - id: usr-hash-b
-      size: 128M
-    - id: trident
-      label: trident
-      size: 512M
-    - id: home
-      label: home
-      size: 1G
-    - id: srv
-      label: srv
-      size: 128M
+      - id: esp
+        type: esp
+        label: esp
+        size: 512M
+      - id: boot-a
+        size: 256M
+      - id: boot-b
+        size: 256M
+      - id: root-a
+        size: 4G
+      - id: root-b
+        size: 4G
+      - id: usr-a
+        size: 1G
+      - id: usr-b
+        size: 1G
+      - id: usr-hash-a
+        size: 128M
+      - id: usr-hash-b
+        size: 128M
+      - id: trident
+        label: trident
+        size: 512M
+      - id: home
+        label: home
+        size: 1G
+      - id: srv
+        label: srv
+        size: 128M
+
   usr-verity-filesystems:
     value:
-    - deviceId: boot-a
-      type: ext4
-      mountPoint:
-        idType: uuid
-        path: /boot
-    - deviceId: usrverity
-      type: ext4
-      mountPoint:
-        path: /usr
-        options: defaults,ro
-    - deviceId: root-a
-      type: ext4
-      mountPoint:
-        idType: uuid
-        path: /
-    - deviceId: trident
-      type: ext4
-      mountPoint:
-        idType: part-label
-        path: /var/lib/trident
-    - deviceId: home
-      type: ext4
-      mountPoint:
-        idType: part-label
-        path: /home
-    - deviceId: srv
-      type: ext4
-      mountPoint:
-        idType: part-label
-        path: /srv
+      - deviceId: boot-a
+        type: ext4
+        mountPoint:
+          idType: uuid
+          path: /boot
+      - deviceId: usrverity
+        type: ext4
+        mountPoint:
+          path: /usr
+          options: defaults,ro
+      - deviceId: root-a
+        type: ext4
+        mountPoint:
+          idType: uuid
+          path: /
+      - deviceId: trident
+        type: ext4
+        mountPoint:
+          idType: part-label
+          path: /var/lib/trident
+      - deviceId: home
+        type: ext4
+        mountPoint:
+          idType: part-label
+          path: /home
+      - deviceId: srv
+        type: ext4
+        mountPoint:
+          idType: part-label
+          path: /srv
+
   usr-verity-verity:
     value:
-    - id: usrverity
-      name: usr
-      dataDeviceId: usr-a
-      hashDeviceId: usr-hash-a
-      dataDeviceMountIdType: uuid
-      hashDeviceMountIdType: uuid
+      - id: usrverity
+        name: usr
+        dataDeviceId: usr-a
+        hashDeviceId: usr-hash-a
+        dataDeviceMountIdType: uuid
+        hashDeviceMountIdType: uuid
+
   acl-agent-partitions:
     value:
-    - id: esp
-      type: esp
-      label: esp
-      size: 512M
-    - id: boot-a
-      size: 256M
-    - id: boot-b
-      size: 256M
-    - id: root-a
-      size: 4G
-    - id: root-b
-      size: 4G
-    - id: usr-a
-      size: 1G
-    - id: usr-b
-      size: 1G
-    - id: usr-hash-a
-      size: 128M
-    - id: usr-hash-b
-      size: 128M
-    - id: trident
-      label: trident
-      size: 512M
-    - id: trident-acl-agent
-      label: trident-acl-agent
-      size: 128M
-    - id: kubelet
-      label: kubelet
-      size: 128M
-    - id: etc-trident
-      label: etc-trident
-      size: 128M
-    - id: home
-      label: home
-      size: 1G
-    - id: srv
-      label: srv
-      size: 128M
+      - id: esp
+        type: esp
+        label: esp
+        size: 512M
+      - id: boot-a
+        size: 256M
+      - id: boot-b
+        size: 256M
+      - id: root-a
+        size: 4G
+      - id: root-b
+        size: 4G
+      - id: usr-a
+        size: 1G
+      - id: usr-b
+        size: 1G
+      - id: usr-hash-a
+        size: 128M
+      - id: usr-hash-b
+        size: 128M
+      - id: trident
+        label: trident
+        size: 512M
+      - id: trident-acl-agent
+        label: trident-acl-agent
+        size: 128M
+      - id: kubelet
+        label: kubelet
+        size: 128M
+      - id: etc-trident
+        label: etc-trident
+        size: 128M
+      - id: home
+        label: home
+        size: 1G
+      - id: srv
+        label: srv
+        size: 128M
+
   acl-agent-filesystems:
     value:
-    - deviceId: boot-a
-      type: ext4
-      mountPoint:
-        idType: uuid
-        path: /boot
-    - deviceId: usrverity
-      type: ext4
-      mountPoint:
-        path: /usr
-        options: defaults,ro
-    - deviceId: root-a
-      type: ext4
-      mountPoint:
-        idType: uuid
-        path: /
-    - deviceId: trident
-      type: ext4
-      mountPoint:
-        idType: part-label
-        path: /var/lib/trident
-    - deviceId: trident-acl-agent
-      type: ext4
-      mountPoint:
-        idType: part-label
-        path: /var/lib/trident-acl-agent
-    - deviceId: kubelet
-      type: ext4
-      mountPoint:
-        idType: part-label
-        path: /var/lib/kubelet
-    - deviceId: etc-trident
-      type: ext4
-      mountPoint:
-        idType: part-label
-        path: /etc/trident
-    - deviceId: home
-      type: ext4
-      mountPoint:
-        idType: part-label
-        path: /home
-    - deviceId: srv
-      type: ext4
-      mountPoint:
-        idType: part-label
-        path: /srv
+      - deviceId: boot-a
+        type: ext4
+        mountPoint:
+          idType: uuid
+          path: /boot
+      - deviceId: usrverity
+        type: ext4
+        mountPoint:
+          path: /usr
+          options: defaults,ro
+      - deviceId: root-a
+        type: ext4
+        mountPoint:
+          idType: uuid
+          path: /
+      - deviceId: trident
+        type: ext4
+        mountPoint:
+          idType: part-label
+          path: /var/lib/trident
+      - deviceId: trident-acl-agent
+        type: ext4
+        mountPoint:
+          idType: part-label
+          path: /var/lib/trident-acl-agent
+      - deviceId: kubelet
+        type: ext4
+        mountPoint:
+          idType: part-label
+          path: /var/lib/kubelet
+      - deviceId: etc-trident
+        type: ext4
+        mountPoint:
+          idType: part-label
+          path: /etc/trident
+      - deviceId: home
+        type: ext4
+        mountPoint:
+          idType: part-label
+          path: /home
+      - deviceId: srv
+        type: ext4
+        mountPoint:
+          idType: part-label
+          path: /srv
+
   acl-agent-verity:
     value:
-    - id: usrverity
-      name: usr
-      dataDeviceId: usr-a
-      hashDeviceId: usr-hash-a
-      dataDeviceMountIdType: uuid
-      hashDeviceMountIdType: uuid
+      - id: usrverity
+        name: usr
+        dataDeviceId: usr-a
+        hashDeviceId: usr-hash-a
+        dataDeviceMountIdType: uuid
+        hashDeviceMountIdType: uuid
+
   acl-agent-packages:
     value:
       remove: {$select: acl-agent-distro-packages#/remove}
       install:
-      - device-mapper
-      - efibootmgr
-      - iproute
-      - jq
-      - kexec-tools
-      - lvm2
-      - openssh-server
-      - systemd-boot
-      - systemd-udev
-      - trident-acl
-      - veritysetup
-      - vim
-      - netplan
-      - {$select: acl-agent-distro-packages#/install}
+        - device-mapper
+        - efibootmgr
+        - iproute
+        - jq
+        - kexec-tools
+        - lvm2
+        - openssh-server
+        - systemd-boot
+        - systemd-udev
+        - trident-acl
+        - veritysetup
+        - vim
+        - netplan
+        - {$select: acl-agent-distro-packages#/install}
+
   acl-agent-distro-packages:
     axes:
-    - distro
+      - distro
     values:
       azl3:
         install:
-        - dnf
-        - iptables
+          - dnf
+          - iptables
         remove:
-        - grub2-efi-binary
+          - grub2-efi-binary
+
       azl4:
         install:
-        - dnf5
-        - iptables-nft
-        - systemd-ukify
-        - binutils
-        - attr
-        - sudo
-        - openssh-clients
-        - hostname
-        - efivar
-        - selinux-policy
-        - policycoreutils
-        - systemd-networkd
-        - systemd-resolved
-        - netplan-default-backend-networkd
-        - {$select: native-systemd-sysext}
-        - {$select: native-systemd-confext}
-        - {$select: native-systemd-dissect}
+          - dnf5
+          - iptables-nft
+          - systemd-ukify
+          - binutils
+          - attr
+          - sudo
+          - openssh-clients
+          - hostname
+          - efivar
+          - selinux-policy
+          - policycoreutils
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-default-backend-networkd
+          - {$select: native-systemd-sysext}
+          - {$select: native-systemd-confext}
+          - {$select: native-systemd-dissect}
         remove: []
+
   acl-agent-files:
     axes:
-    - distro
-    - scenario
+      - distro
+      - scenario
     values:
       azl3:
         base:
-        - source: ../common/files/99-dhcp-eth0.network
-          destination: /etc/systemd/network/99-dhcp-eth0.network
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: files/trident-acl-agent-override.conf
-          destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: files/trident-acl-agent-override.conf
+            destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
+
         update:
-        - source: ../common/files/99-dhcp-eth0.network
-          destination: /etc/systemd/network/99-dhcp-eth0.network
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: files/trident-acl-agent-override.conf
-          destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
-        - source: files/trident-acl-agent-cert-install.service
-          destination: /etc/systemd/system/trident-acl-agent-cert-install.service
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: files/trident-acl-agent-override.conf
+            destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
+          - source: files/trident-acl-agent-cert-install.service
+            destination: /etc/systemd/system/trident-acl-agent-cert-install.service
+
       azl4:
         base:
-        - source: ../common/files/99-dhcp-eth0.network
-          destination: /etc/systemd/network/99-dhcp-eth0.network
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: files/trident-acl-agent-override.conf
-          destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
-        - source: ../common/files/hostname-shim.sh
-          destination: /usr/local/bin/hostname
-          permissions: '755'
-        - source: ../common/files/regen-sshd-keys.service
-          destination: /etc/systemd/system/regen-sshd-keys.service
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: files/trident-acl-agent-override.conf
+            destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/regen-sshd-keys.service
+            destination: /etc/systemd/system/regen-sshd-keys.service
+
         update:
-        - source: ../common/files/99-dhcp-eth0.network
-          destination: /etc/systemd/network/99-dhcp-eth0.network
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: files/trident-acl-agent-override.conf
-          destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
-        - source: files/trident-acl-agent-cert-install.service
-          destination: /etc/systemd/system/trident-acl-agent-cert-install.service
-        - source: ../common/files/hostname-shim.sh
-          destination: /usr/local/bin/hostname
-          permissions: '755'
-        - source: ../common/files/regen-sshd-keys.service
-          destination: /etc/systemd/system/regen-sshd-keys.service
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: files/trident-acl-agent-override.conf
+            destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
+          - source: files/trident-acl-agent-cert-install.service
+            destination: /etc/systemd/system/trident-acl-agent-cert-install.service
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/regen-sshd-keys.service
+            destination: /etc/systemd/system/regen-sshd-keys.service
+
   acl-agent-services:
     axes:
-    - distro
-    - scenario
+      - distro
+      - scenario
     values:
       azl3:
         base:
           enable:
-          - kdump
-          - tridentd.socket
+            - kdump
+            - tridentd.socket
+
         update:
           enable:
-          - kdump
-          - tridentd.socket
-          - trident-acl-agent-cert-install.service
-          - trident-acl-agent.service
+            - kdump
+            - tridentd.socket
+            - trident-acl-agent-cert-install.service
+            - trident-acl-agent.service
+
       azl4:
         base:
           enable:
-          - kdump
-          - tridentd.socket
-          - sshd
-          - regen-sshd-keys.service
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-configure.service
+            - kdump
+            - tridentd.socket
+            - sshd
+            - regen-sshd-keys.service
+            - systemd-networkd
+            - systemd-resolved
+            - netplan-configure.service
+
         update:
           enable:
-          - kdump
-          - tridentd.socket
-          - trident-acl-agent-cert-install.service
-          - trident-acl-agent.service
-          - sshd
-          - regen-sshd-keys.service
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-configure.service
+            - kdump
+            - tridentd.socket
+            - trident-acl-agent-cert-install.service
+            - trident-acl-agent.service
+            - sshd
+            - regen-sshd-keys.service
+            - systemd-networkd
+            - systemd-resolved
+            - netplan-configure.service
+
   selinux-mode:
     axes:
-    - variant
+      - variant
     values:
       grub: disabled
       grub-verity: disabled
@@ -1702,366 +1992,405 @@ variants:
       usr-verity: disabled
       acl-agent: disabled
       azure-grub-verity: permissive
+
   users:
     axes:
-    - variant
+      - variant
     values:
       grub:
-      - name: testuser
-        sshPublicKeyPaths:
-        - files/id_rsa.pub
-        secondaryGroups:
-        - wheel
+        - name: testuser
+          sshPublicKeyPaths:
+            - files/id_rsa.pub
+          secondaryGroups:
+            - wheel
+
       grub-verity:
-      - name: testuser
-        sshPublicKeyPaths:
-        - files/id_rsa.pub
-        secondaryGroups:
-        - wheel
+        - name: testuser
+          sshPublicKeyPaths:
+            - files/id_rsa.pub
+          secondaryGroups:
+            - wheel
+
       root-verity:
-      - name: testuser
-        sshPublicKeyPaths:
-        - files/id_rsa.pub
-        secondaryGroups:
-        - wheel
+        - name: testuser
+          sshPublicKeyPaths:
+            - files/id_rsa.pub
+          secondaryGroups:
+            - wheel
+
       usr-verity:
-      - name: testuser
-        sshPublicKeyPaths:
-        - files/id_rsa.pub
-        secondaryGroups:
-        - wheel
+        - name: testuser
+          sshPublicKeyPaths:
+            - files/id_rsa.pub
+          secondaryGroups:
+            - wheel
+
       acl-agent:
-      - name: testuser
-        sshPublicKeyPaths:
-        - files/id_rsa.pub
-        secondaryGroups:
-        - wheel
+        - name: testuser
+          sshPublicKeyPaths:
+            - files/id_rsa.pub
+          secondaryGroups:
+            - wheel
+
       azure-grub-verity:
-      - name: testuser
-        secondaryGroups:
-        - wheel
+        - name: testuser
+          secondaryGroups:
+            - wheel
+
   azure-base:
     axes:
-    - distro
+      - distro
     values:
       azl3:
         path: ../../../../artifacts/core_selinux.vhdx
+
       azl4:
         $select: platform::azl4-base
+
   azure-geometry:
     axes:
-    - scenario
-    - distro
+      - scenario
+      - distro
     values:
       base:
         azl3: 16M
         azl4: 32M
+
       update:
         azl3: 8M
         azl4: 16M
+
   azure-hostname:
     axes:
-    - scenario
+      - scenario
     values:
       base: trident-vm-verity-testimg
       update: trident-vm-testimg
+
   azure-packages:
     value:
       install:
-      - device-mapper
-      - efibootmgr
-      - iproute
-      - jq
-      - kexec-tools
-      - lvm2
-      - openssh-server
-      - selinux-policy
-      - systemd-udev
-      - veritysetup
-      - vim
-      - WALinuxAgent
-      - {$select: azure-scenario-packages}
-      - {$select: azure-distro-packages}
+        - device-mapper
+        - efibootmgr
+        - iproute
+        - jq
+        - kexec-tools
+        - lvm2
+        - openssh-server
+        - selinux-policy
+        - systemd-udev
+        - veritysetup
+        - vim
+        - WALinuxAgent
+        - {$select: azure-scenario-packages}
+        - {$select: azure-distro-packages}
       remove: {$select: azure-package-options#/remove}
+
   azure-base-package-extras:
     axes:
-    - distro
+      - distro
     values:
       azl3:
-      - grub2-efi-binary
-      - trident
+        - grub2-efi-binary
+        - trident
+
       azl4:
-      - trident-service
-      - netplan
+        - trident-service
+        - netplan
+
   azure-update-package-extras:
     axes:
-    - distro
+      - distro
     values:
       azl3:
-      - dracut-overlayfs
-      - grub2-efi-binary-noprefix
+        - dracut-overlayfs
+        - grub2-efi-binary-noprefix
+
       azl4:
-      - dracut
+        - dracut
+
   azure-scenario-packages:
     axes:
-    - scenario
+      - scenario
     values:
       base:
-      - {$select: azure-base-package-extras}
+        - {$select: azure-base-package-extras}
+
       update:
-      - curl
-      - lsof
-      - netplan
-      - trident-service
-      - {$select: azure-update-package-extras}
+        - curl
+        - lsof
+        - netplan
+        - trident-service
+        - {$select: azure-update-package-extras}
+
   azure-distro-packages:
     axes:
-    - distro
+      - distro
     values:
       azl3:
-      - dnf
-      - iptables
+        - dnf
+        - iptables
+
       azl4:
-      - dnf5
-      - $select: native-grub-efi
-      - $select: native-grub-efi-modules
-      - grub2-tools
-      - $select: native-grub-efi-tools
-      - $select: native-shim
-      - iptables-nft
-      - attr
-      - policycoreutils
-      - netplan-default-backend-networkd
-      - systemd-networkd
-      - systemd-resolved
-      - {$select: native-systemd-sysext}
-      - {$select: native-systemd-confext}
-      - {$select: native-systemd-dissect}
-      - sudo
-      - openssh-clients
+        - dnf5
+        - $select: native-grub-efi
+        - $select: native-grub-efi-modules
+        - grub2-tools
+        - $select: native-grub-efi-tools
+        - $select: native-shim
+        - iptables-nft
+        - attr
+        - policycoreutils
+        - netplan-default-backend-networkd
+        - systemd-networkd
+        - systemd-resolved
+        - {$select: native-systemd-sysext}
+        - {$select: native-systemd-confext}
+        - {$select: native-systemd-dissect}
+        - sudo
+        - openssh-clients
+
   azure-package-options:
     axes:
-    - distro
-    - scenario
+      - distro
+      - scenario
     values:
       azl3:
         base:
           remove: $unset
+
         update:
           remove:
-          - grub2-efi-binary
+            - grub2-efi-binary
+
       azl4:
         base:
           remove: $unset
+
         update:
           remove: $unset
+
   azure-files:
     axes:
-    - distro
-    - scenario
+      - distro
+      - scenario
     values:
       azl3:
         base:
-        - source: files/etc-mount-mic.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: files/etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sshd-keygen.service
-          destination: /usr/lib/systemd/system/sshd-keygen.service
-        - source: ../common/files/99-dhcp-eth0.network
-          destination: /etc/systemd/network/99-dhcp-eth0.network
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
+          - source: files/etc-mount-mic.service
+            destination: /etc/systemd/system/etc-mount.service
+          - source: files/etc-mount.sh
+            destination: /usr/local/bin/etc-mount.sh
+          - source: ../common/files/sshd-keygen.service
+            destination: /usr/lib/systemd/system/sshd-keygen.service
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+
         update:
-        - source: files/etc-mount.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: files/etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/99-dhcp-eth0.network
-          destination: /etc/systemd/network/99-dhcp-eth0.network
-        - source: ../common/files/use-grpc-client-commit.conf
-          destination: /etc/systemd/system/trident.service.d/override.conf
+          - source: files/etc-mount.service
+            destination: /etc/systemd/system/etc-mount.service
+          - source: files/etc-mount.sh
+            destination: /usr/local/bin/etc-mount.sh
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/use-grpc-client-commit.conf
+            destination: /etc/systemd/system/trident.service.d/override.conf
+
       azl4:
         base:
-        - source: files/etc-mount-mic.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: files/etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sshd-keygen.service
-          destination: /usr/lib/systemd/system/sshd-keygen.service
-        - source: ../common/files/99-dhcp-eth0.network
-          destination: /etc/systemd/network/99-dhcp-eth0.network
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/hostname-shim.sh
-          destination: /usr/local/bin/hostname
-          permissions: '755'
-        - source: ../common/files/regen-sshd-keys.service
-          destination: /etc/systemd/system/regen-sshd-keys.service
+          - source: files/etc-mount-mic.service
+            destination: /etc/systemd/system/etc-mount.service
+          - source: files/etc-mount.sh
+            destination: /usr/local/bin/etc-mount.sh
+          - source: ../common/files/sshd-keygen.service
+            destination: /usr/lib/systemd/system/sshd-keygen.service
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/regen-sshd-keys.service
+            destination: /etc/systemd/system/regen-sshd-keys.service
+
         update:
-        - source: files/etc-mount.service
-          destination: /etc/systemd/system/etc-mount.service
-        - source: files/etc-mount.sh
-          destination: /usr/local/bin/etc-mount.sh
-        - source: ../common/files/sudoers-wheel
-          destination: /etc/sudoers.d/wheel
-        - source: ../common/files/99-dhcp-eth0.network
-          destination: /etc/systemd/network/99-dhcp-eth0.network
-        - source: ../common/files/use-grpc-client-commit.conf
-          destination: /etc/systemd/system/trident.service.d/override.conf
-        - source: ../common/files/hostname-shim.sh
-          destination: /usr/local/bin/hostname
-          permissions: '755'
-        - source: ../common/files/regen-sshd-keys.service
-          destination: /etc/systemd/system/regen-sshd-keys.service
+          - source: files/etc-mount.service
+            destination: /etc/systemd/system/etc-mount.service
+          - source: files/etc-mount.sh
+            destination: /usr/local/bin/etc-mount.sh
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/use-grpc-client-commit.conf
+            destination: /etc/systemd/system/trident.service.d/override.conf
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/regen-sshd-keys.service
+            destination: /etc/systemd/system/regen-sshd-keys.service
+
   azure-services:
     axes:
-    - distro
-    - scenario
+      - distro
+      - scenario
     values:
       azl3:
         base:
           enable:
-          - etc-mount
-          - kdump
-          - tridentd.socket
+            - etc-mount
+            - kdump
+            - tridentd.socket
+
         update:
           enable:
-          - etc-mount
-          - kdump
-          - trident
-          - tridentd.socket
+            - etc-mount
+            - kdump
+            - trident
+            - tridentd.socket
+
       azl4:
         base:
           enable:
-          - etc-mount
-          - kdump
-          - tridentd.socket
-          - sshd
-          - regen-sshd-keys.service
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-configure.service
-          - waagent
+            - etc-mount
+            - kdump
+            - tridentd.socket
+            - sshd
+            - regen-sshd-keys.service
+            - systemd-networkd
+            - systemd-resolved
+            - netplan-configure.service
+            - waagent
+
         update:
           enable:
-          - etc-mount
-          - kdump
-          - trident
-          - tridentd.socket
-          - sshd
-          - regen-sshd-keys.service
-          - systemd-networkd
-          - systemd-resolved
-          - netplan-configure.service
-          - waagent
+            - etc-mount
+            - kdump
+            - trident
+            - tridentd.socket
+            - sshd
+            - regen-sshd-keys.service
+            - systemd-networkd
+            - systemd-resolved
+            - netplan-configure.service
+            - waagent
+
   azure-customization:
     axes:
-    - distro
-    - scenario
+      - distro
+      - scenario
     values:
       azl3:
         base:
-        - content:
-            $include: ../common/scripts.yaml#/audit-directory
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/vm-create-rw-overlay-directories
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/offline-initialize
-          interpreter: /bin/bash
-        - arguments:
-          - eth0
-          content:
-            $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/ssh-configure-host-keys
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/ssh-create-host-key-directory
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/network-duid-link-layer
-          interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/vm-create-rw-overlay-directories
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/offline-initialize
+            interpreter: /bin/bash
+          - arguments:
+              - eth0
+            content:
+              $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/ssh-configure-host-keys
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/ssh-create-host-key-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/network-duid-link-layer
+            interpreter: /bin/bash
+
         update:
-        - content:
-            $include: ../common/scripts.yaml#/audit-directory
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/ssh-configure-host-keys
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/test-update-os-release-date
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/network-duid-link-layer
-          interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/ssh-configure-host-keys
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/test-update-os-release-date
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/network-duid-link-layer
+            interpreter: /bin/bash
+
       azl4:
         base:
-        - content:
-            $include: ../common/scripts.yaml#/audit-directory
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/vm-create-rw-overlay-directories
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/offline-initialize
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
-          interpreter: /bin/bash
-          arguments:
-          - eth0
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-move-host-keys
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-rebuild-initrd
-          arguments:
-            $select: platform::native-initrd-driver-arguments
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-separate-boot-bls
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/vm-create-rw-overlay-directories
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/offline-initialize
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
+            interpreter: /bin/bash
+            arguments:
+              - eth0
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-move-host-keys
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments:
+              $select: platform::native-initrd-driver-arguments
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-separate-boot-bls
+
         update:
-        - content:
-            $include: ../common/scripts.yaml#/audit-directory
-          interpreter: /bin/bash
-        - content:
-            $include: ../common/scripts.yaml#/test-update-os-release-date
-          interpreter: /bin/bash
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-move-host-keys
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-rebuild-initrd
-          arguments:
-            $select: platform::native-initrd-driver-arguments
-        - interpreter: /bin/bash
-          content:
-            $include: ../common/scripts.yaml#/azl4-separate-boot-bls
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/test-update-os-release-date
+            interpreter: /bin/bash
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-move-host-keys
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments:
+              $select: platform::native-initrd-driver-arguments
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-separate-boot-bls
+
   amd64-vm-base:
     axes:
-    - distro
+      - distro
     values:
       azl3:
         path: ../../../../artifacts/qemu_guest.vhdx
+
       azl4:
         $select: platform::azl4-base
+
   amd64-hostname:
     axes:
-    - variant
+      - variant
     values:
       grub: trident-vm-testimg
       grub-verity: trident-vm-verity-testimg
@@ -2071,172 +2400,217 @@ variants:
       azure-grub-verity:
         $select: azure-hostname
   # The legacy ARM 'grub' base actually uses the GRUB-verity base configuration.
+
   arm64-hostname:
     axes:
-    - variant
-    - scenario
+      - variant
+      - scenario
     values:
       grub:
         base: trident-vm-verity-testimg
         update: trident-vm-testimg
+
       grub-verity:
         update: trident-vm-verity-testimg
+
   amd64-packages:
     axes:
-    - variant
+      - variant
     values:
       grub:
         $select: grub-packages
+
       grub-verity:
         $select: grub-verity-packages
+
       root-verity:
         $select: uki-packages
+
       usr-verity:
         $select: uki-packages
+
       acl-agent:
         $select: acl-agent-packages
+
       azure-grub-verity:
         $select: azure-packages
+
   arm64-packages:
     axes:
-    - variant
-    - scenario
+      - variant
+      - scenario
     values:
       grub:
         base:
           $select: grub-verity-packages
+
         update:
           $select: grub-packages
+
       grub-verity:
         update:
           $select: grub-verity-packages
+
   amd64-files:
     axes:
-    - variant
+      - variant
     values:
       grub:
         $select: grub-files
+
       grub-verity:
         $select: grub-verity-files
+
       root-verity:
         $select: uki-files
+
       usr-verity:
         $select: uki-files
+
       acl-agent:
         $select: acl-agent-files
+
       azure-grub-verity:
         $select: azure-files
+
   arm64-files:
     axes:
-    - variant
-    - scenario
+      - variant
+      - scenario
     values:
       grub:
         base:
           $select: grub-verity-files
+
         update:
           $select: grub-files
+
       grub-verity:
         update:
           $select: grub-verity-files
+
   amd64-services:
     axes:
-    - variant
+      - variant
     values:
       grub:
         $select: grub-services
+
       grub-verity:
         $select: grub-verity-services
+
       root-verity:
         $select: uki-services
+
       usr-verity:
         $select: uki-services
+
       acl-agent:
         $select: acl-agent-services
+
       azure-grub-verity:
         $select: azure-services
+
   arm64-services:
     axes:
-    - variant
-    - scenario
+      - variant
+      - scenario
     values:
       grub:
         base:
           $select: grub-verity-services
+
         update:
           $select: grub-services
+
       grub-verity:
         update:
           $select: grub-verity-services
+
   amd64-customization:
     axes:
-    - variant
+      - variant
     values:
       grub:
         $select: grub-customization
+
       grub-verity:
         $select: grub-verity-customization
+
       root-verity:
         $select: uki-customization
+
       usr-verity:
         $select: uki-customization
+
       acl-agent:
         $select: uki-customization
+
       azure-grub-verity:
         $select: azure-customization
+
   arm64-customization:
     axes:
-    - variant
-    - scenario
+      - variant
+      - scenario
     values:
       grub:
         base:
           $select: grub-verity-customization
+
         update:
           $select: grub-customization
+
       grub-verity:
         update:
           $select: grub-verity-customization
+
   native-grub-efi:
     axes:
-    - arch
+      - arch
     values:
       amd64: grub2-efi-x64
       arm64: grub2-efi-aa64
+
   native-grub-efi-modules:
     axes:
-    - arch
+      - arch
     values:
       amd64: grub2-efi-x64-modules
       arm64: grub2-efi-aa64-modules
+
   native-grub-efi-tools:
     axes:
-    - arch
+      - arch
     values:
       amd64: grub2-tools-efi
       arm64: []
+
   native-shim:
     axes:
-    - arch
+      - arch
     values:
       amd64: shim
       arm64: shim-aa64
   # ARM bundles sysext/confext in systemd and dissect in systemd-container.
+
   native-systemd-sysext:
     axes:
-    - arch
+      - arch
     values:
       amd64: systemd-sysext
       arm64: systemd
+
   native-systemd-confext:
     axes:
-    - arch
+      - arch
     values:
       amd64: systemd-confext
       arm64: []
+
   native-systemd-dissect:
     axes:
-    - arch
+      - arch
     values:
       amd64: systemd-dissect
       arm64: systemd-container
@@ -2244,66 +2618,85 @@ variants:
 config:
   storage:
     disks:
-    - partitionTableType: gpt
-      maxSize:
-        $select: layout#/disk-size
-      partitions:
-        $select: layout#/partitions
+      - partitionTableType: gpt
+        maxSize:
+          $select: layout#/disk-size
+        partitions:
+          $select: layout#/partitions
+
     bootType: efi
+
     filesystems:
-    - $select: esp-filesystem
-    - $select: layout#/filesystems
+      - $select: esp-filesystem
+
+      - $select: layout#/filesystems
+
     verity:
       $select: verity
+
   os:
     bootloader:
       resetType: hard-reset
+
     hostname:
       $select: hostname
+
     selinux:
       mode:
         $select: selinux-mode
+
     kernelCommandLine:
       extraCommandLine:
-      - $select: boot-arguments
-      - rd.debug
-      - loglevel=6
-      - log_buf_len=1M
-      - systemd.journald.forward_to_console=1
-      - $select: kernel-suffix
+        - $select: boot-arguments
+        - rd.debug
+        - loglevel=6
+        - log_buf_len=1M
+        - systemd.journald.forward_to_console=1
+        - $select: kernel-suffix
+
     packages:
       $select: packages
+
     services:
       $select: services
+
     additionalFiles:
       $select: files
+
     users:
       $select: users
+
     uki:
       $select: uki
+
     overlays:
       $select: overlays
+
   scripts:
     postCustomization:
       $select: customization
+
   previewFeatures:
     $select: preview-features
+
 extraDependencies:
-- image.yaml
-- ../common/platform-values.yaml
-- ../common/scripts.yaml
-- ../common/files
-- files
+  - image.yaml
+  - ../common/platform-values.yaml
+  - ../common/scripts.yaml
+  - ../common/files
+  - files
+
+# Retain the existing architecture, boot-flavor and output combinations.
 selectors:
   exclude:
-  - arch: arm64
-    variant: root-verity
-  - arch: arm64
-    variant: usr-verity
-  - arch: arm64
-    variant: acl-agent
-  - arch: arm64
-    variant: azure-grub-verity
-  - arch: arm64
-    variant: grub-verity
-    scenario: base
+    - arch: arm64
+      variant: root-verity
+    - arch: arm64
+      variant: usr-verity
+    - arch: arm64
+      variant: acl-agent
+    - arch: arm64
+      variant: azure-grub-verity
+    - arch: arm64
+      variant: grub-verity
+      scenario: base

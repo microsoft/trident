@@ -1,148 +1,174 @@
+# Live RCP installers for direct-streaming tests; payload COSIs are defined separately.
 name: trident-streaming-installer
+
 matrix:
   arch:
-  - amd64
-  - arm64
+    - amd64
+    - arm64
   distro:
-  - azl3
-  - azl4
+    - azl3
+    - azl4
+
 imports:
   platform: ../common/platform-values.yaml
+
 base: {$select: 'platform::native-base'}
+
 rpmSources: {$select: 'platform::rpms'}
+
 params:
+  # Leave shell ${...} substitutions for the generated script, not Tailor.
   shellDollar: $
+
 outputs:
-- format: iso
+  - format: iso
+
 config:
   storage:
     bootType: efi
+
     disks:
-    - partitionTableType: gpt
-      maxSize: 4G
-      partitions:
-      - id: esp
-        type: esp
-        size: {$select: extras#/esp-size}
-      - id: rootfs
-        size: grow
+      - partitionTableType: gpt
+        maxSize: 4G
+        partitions:
+          - id: esp
+            type: esp
+            size: {$select: extras#/esp-size}
+
+          - id: rootfs
+            size: grow
+
     filesystems:
-    - deviceId: esp
-      type: fat32
-      mountPoint:
-        path: /boot/efi
-        options: umask=0077
-    - deviceId: rootfs
-      type: ext4
-      mountPoint:
-        path: /
+      - deviceId: esp
+        type: fat32
+        mountPoint:
+          path: /boot/efi
+          options: umask=0077
+
+      - deviceId: rootfs
+        type: ext4
+        mountPoint:
+          path: /
+
   os:
     bootloader:
       resetType: hard-reset
+
     hostname: trident-direct-streaming-mos-testimage
+
     packages:
       update:
-      - systemd
+        - systemd
+
       install:
-      - binutils
-      - curl
-      - device-mapper
-      - {$select: 'platform::packages#/manager'}
-      - dosfstools
-      - efibootmgr
-      - {$select: 'platform::network-tools'}
-      - lsof
-      - mdadm
-      - netplan
-      - {$select: extras#/packages}
-      - ntfs-3g
-      - ntfsprogs
-      - openssh-server
-      - squashfs-tools
-      - tar
-      - tpm2-tools
-      - veritysetup
-      - vim
-      - selinux-policy-devel
-      - setools-console
-      - trident
-      - trident-selinux
-      - trident-install-service
+        - binutils
+        - curl
+        - device-mapper
+        - {$select: 'platform::packages#/manager'}
+        - dosfstools
+        - efibootmgr
+        - {$select: 'platform::network-tools'}
+        - lsof
+        - mdadm
+        - netplan
+        - {$select: extras#/packages}
+        - ntfs-3g
+        - ntfsprogs
+        - openssh-server
+        - squashfs-tools
+        - tar
+        - tpm2-tools
+        - veritysetup
+        - vim
+        - selinux-policy-devel
+        - setools-console
+        - trident
+        - trident-selinux
+        - trident-install-service
+
     services:
       enable:
-      - sshd
-      - rcp-agent
-      - tridentd.socket
-      - {$select: 'platform::networking#/services'}
+        - sshd
+        - rcp-agent
+        - tridentd.socket
+        - {$select: 'platform::networking#/services'}
       disable:
-      - trident-install
+        - trident-install
+
     additionalFiles:
-    - source: ../common/files/live-getty@.service
-      destination: /usr/lib/systemd/system/getty@.service
-    - source: ../common/files/live-serial-getty@.service
-      destination: /usr/lib/systemd/system/serial-getty@.service
-    - source: ../common/files/installer-host-root.profile
-      destination: /root/.profile
-    - source: ../common/files/rcp-agent
-      destination: /usr/bin/rcp-agent
-      permissions: '755'
-    - source: ../common/files/rcp-agent.service
-      destination: /usr/lib/systemd/system/rcp-agent.service
-    - {$select: extras#/files}
-    - {$select: platform::live-networking-files}
+      - source: ../common/files/live-getty@.service
+        destination: /usr/lib/systemd/system/getty@.service
+      - source: ../common/files/live-serial-getty@.service
+        destination: /usr/lib/systemd/system/serial-getty@.service
+      - source: ../common/files/installer-host-root.profile
+        destination: /root/.profile
+      - source: ../common/files/rcp-agent
+        destination: /usr/bin/rcp-agent
+        permissions: '755'
+      - source: ../common/files/rcp-agent.service
+        destination: /usr/lib/systemd/system/rcp-agent.service
+      - {$select: extras#/files}
+      - {$select: platform::live-networking-files}
+
     selinux:
       mode: enforcing
+
   scripts:
     postCustomization:
-    - content: {$include: ../common/scripts.yaml#/installer-host-post-install}
-      arguments:
-      - stream-image-test
-      interpreter: /bin/sh
+      - content: {$include: ../common/scripts.yaml#/installer-host-post-install}
+        arguments:
+          - stream-image-test
+        interpreter: /bin/sh
+
   iso:
     additionalFiles:
-    - source: ../common/files/streaming-pre-trident-script.slot
-      destination: /pre-trident-script.sh
-    - source: ../common/files/streaming-rcp-agent-config.slot
-      destination: /rcp-agent.yaml
+      - source: ../common/files/streaming-pre-trident-script.slot
+        destination: /pre-trident-script.sh
+      - source: ../common/files/streaming-rcp-agent-config.slot
+        destination: /rcp-agent.yaml
     kernelCommandLine:
       extraCommandLine:
-      - console=tty0
-      - {$select: 'platform::native-serial-console'}
-      - rd.luks=0
-      - selinux=1
+        - console=tty0
+        - {$select: 'platform::native-serial-console'}
+        - rd.luks=0
+        - selinux=1
+
   previewFeatures: {$select: extras#/preview-features}
+
 variants:
   extras:
     axes:
-    - distro
+      - distro
     values:
       azl3:
         esp-size: 8M
         preview-features: $unset
         packages: []
         files: []
+
       azl4:
         esp-size: 32M
         preview-features:
-        - preview-distro-version
+          - preview-distro-version
         packages:
-        - dracut-live
-        - efivar
-        - netplan-default-backend-networkd
-        - policycoreutils
-        - selinux-policy
-        - audit
-        - systemd-networkd
-        - systemd-resolved
+          - dracut-live
+          - efivar
+          - netplan-default-backend-networkd
+          - policycoreutils
+          - selinux-policy
+          - audit
+          - systemd-networkd
+          - systemd-resolved
         files:
-        - {$select: 'platform::networking#/files'}
-        - source: ../common/files/hostname-shim.sh
-          destination: /usr/local/bin/hostname
-          permissions: '755'
+          - {$select: 'platform::networking#/files'}
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+
 extraDependencies:
-- image.yaml
-- ../common/platform-values.yaml
-- ../common/scripts.yaml
-- ../common/files
-- ../../../../bin/rcp-agent
-- ../../../../tools/cmd/rcp-agent/rcp-agent.service
+  - image.yaml
+  - ../common/platform-values.yaml
+  - ../common/scripts.yaml
+  - ../common/files
+  - ../../../../bin/rcp-agent
+  - ../../../../tools/cmd/rcp-agent/rcp-agent.service

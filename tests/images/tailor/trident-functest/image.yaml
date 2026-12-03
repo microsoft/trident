@@ -1,135 +1,171 @@
+# Bootable VM disks for the Rust functional-test harness.
 name: trident-functest
+
 matrix:
   arch: [amd64]
   distro: [azl3, azl4]
+
 imports:
   platform: ../common/platform-values.yaml
+
 base: {$select: platform::live-base}
+
 outputs:
-- format: qcow2
+  - format: qcow2
+
 params:
+  # Leave shell ${...} substitutions for the generated script, not Tailor.
   shellDollar: $
+
 config:
   previewFeatures: {$select: extras#/preview-features}
+
   storage:
     bootType: efi
+
     disks:
-    - partitionTableType: gpt
-      maxSize: 15G
-      partitions:
-      - id: esp
-        type: esp
-        size: 50M
-        label: esp
-      - id: root-a
-        size: 4G
-        type: root
-        label: root-a
-      - id: root-b
-        size: 4G
-        type: root
-        label: root-b
-      - id: swap
-        size: 2G
-        type: swap
-        label: swap
-      - id: trident
-        size: 100M
-        type: linux-generic
-        label: trident
+      - partitionTableType: gpt
+        maxSize: 15G
+        partitions:
+          - id: esp
+            type: esp
+            size: 50M
+            label: esp
+
+          - id: root-a
+            size: 4G
+            type: root
+            label: root-a
+
+          - id: root-b
+            size: 4G
+            type: root
+            label: root-b
+
+          - id: swap
+            size: 2G
+            type: swap
+            label: swap
+
+          - id: trident
+            size: 100M
+            type: linux-generic
+            label: trident
+
     filesystems:
-    - deviceId: esp
-      type: fat32
-      mountPoint:
-        path: /boot/efi
-        options: umask=0077
-    - deviceId: root-a
-      type: ext4
-      mountPoint:
-        path: /
-    - deviceId: trident
-      type: ext4
-      mountPoint:
-        path: /var/lib/trident
+      - deviceId: esp
+        type: fat32
+        mountPoint:
+          path: /boot/efi
+          options: umask=0077
+
+      - deviceId: root-a
+        type: ext4
+        mountPoint:
+          path: /
+
+      - deviceId: trident
+        type: ext4
+        mountPoint:
+          path: /var/lib/trident
+
   os:
     bootloader:
       resetType: hard-reset
+
     hostname: trident-functest
+
     selinux:
       mode: permissive
+
     kernelCommandLine:
       extraCommandLine:
-      - console=tty0
-      - console=ttyS0
-      - rd.info
-      - log_buf_len=1M
+        - console=tty0
+        - console=ttyS0
+        - rd.info
+        - log_buf_len=1M
+
     packages:
       install:
-      - curl
-      - {$select: platform::packages#/manager}
-      - efibootmgr
-      - iproute
-      - {$select: platform::packages#/firewall}
-      - lsof
-      - mdadm
-      - netplan
-      - openssh-server
-      - tpm2-tools
-      - vim
-      - audit
-      - device-mapper
-      - dosfstools
-      - lvm2
-      - veritysetup
-      - ntfs-3g
-      - ntfsprogs
-      - {$select: extras#/packages}
+        - curl
+        - {$select: platform::packages#/manager}
+        - efibootmgr
+        - iproute
+        - {$select: platform::packages#/firewall}
+        - lsof
+        - mdadm
+        - netplan
+        - openssh-server
+        - tpm2-tools
+        - vim
+        - audit
+        - device-mapper
+        - dosfstools
+        - lvm2
+        - veritysetup
+        - ntfs-3g
+        - ntfsprogs
+        - {$select: extras#/packages}
+
     additionalFiles: {$select: extras#/files}
+
     services:
       enable:
-      - sshd
-      - {$select: extras#/services}
+        - sshd
+        - {$select: extras#/services}
+
   scripts: {$select: extras#/scripts}
+
 variants:
   extras:
     axes: [distro]
     values:
       azl3:
         preview-features: $unset
+
         packages: []
+
         files: $unset
+
         services: []
+
         scripts: $unset
+
       azl4:
         preview-features: [preview-distro-version]
+
         packages:
-        - attr
-        - cloud-init
-        - cryptsetup
-        - efivar
-        - grub2-efi-x64
-        - grub2-efi-x64-modules
-        - grub2-tools
-        - grub2-tools-efi
-        - netplan-default-backend-networkd
-        - policycoreutils
-        - selinux-policy
-        - shim
-        - sudo
-        - systemd-networkd
-        - systemd-resolved
-        - systemd-sysext
-        - systemd-confext
-        - systemd-dissect
+          - attr
+          - cloud-init
+          - cryptsetup
+          - efivar
+          - grub2-efi-x64
+          - grub2-efi-x64-modules
+          - grub2-tools
+          - grub2-tools-efi
+          - netplan-default-backend-networkd
+          - policycoreutils
+          - selinux-policy
+          - shim
+          - sudo
+          - systemd-networkd
+          - systemd-resolved
+          - systemd-sysext
+          - systemd-confext
+          - systemd-dissect
+
         files: {$select: platform::networking#/files}
+
         services: {$select: platform::networking#/services}
+
         scripts:
           postCustomization:
-          - interpreter: /bin/bash
-            content:
-              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            - interpreter: /bin/bash
+              content:
+                $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+
 extraDependencies:
-- image.yaml
-- ../common/platform-values.yaml
-- ../common/scripts.yaml
-- ../common/files/10-live-ethernet-dhcp.network
+  - image.yaml
+  - ../common/platform-values.yaml
+  - ../common/scripts.yaml
+  - ../common/files/10-live-ethernet-dhcp.network
