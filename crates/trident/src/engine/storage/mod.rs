@@ -5,7 +5,7 @@ use sysdefs::filesystems::{KernelFilesystemType, RealFilesystemType};
 use trident_api::{
     constants::internal_params::PRE_REBOOT_CHECKS,
     error::{ReportError, ServicingError, TridentError, TridentResultExt},
-    status::{HostStatus, ServicingType},
+    status::HostStatus,
 };
 
 use crate::io_utils::hashing_reader::compute_file_hash;
@@ -78,19 +78,11 @@ pub(super) fn initialize_block_devices(ctx: &EngineContext) -> Result<(), Triden
     verity::setup_verity_devices(ctx).structured(ServicingError::CreateVerity)?;
 
     info!("Refreshing udev state after block device setup");
-    let trigger_result = udevadm::trigger();
-    let settle_result = udevadm::settle();
-
-    if ctx.servicing_type == ServicingType::CleanInstall && !ctx.is_stream_image {
-        trigger_result.structured(ServicingError::ReconcileUuidAliases)?;
-        settle_result.structured(ServicingError::ReconcileUuidAliases)?;
-    } else {
-        if let Err(e) = trigger_result {
-            warn!("udevadm trigger failed: {e}");
-        }
-        if let Err(e) = settle_result {
-            warn!("udevadm settle failed: {e}");
-        }
+    if let Err(e) = udevadm::trigger() {
+        warn!("udevadm trigger failed: {e}");
+    }
+    if let Err(e) = udevadm::settle() {
+        warn!("udevadm settle failed: {e}");
     }
 
     Ok(())
