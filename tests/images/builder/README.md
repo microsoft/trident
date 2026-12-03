@@ -49,3 +49,8 @@ artifact. For an explicit local build, use
 `./tests/images/testimages.py build trident-container-installer.iso`.
 The standalone installer keeps `make artifacts/test-image/azl-installer.iso`.
 Run ARM builds on native ARM hosts.
+
+`make recreate-verity-image` rebuilds the current workspace's root-verity
+clones and refreshes `verity.cosi`/`verity_v2.cosi`, including `DISTRO=azl4`.
+The explicit external-image download/copy helpers remain acquisition interfaces;
+they are not used to build the migrated local recipes.

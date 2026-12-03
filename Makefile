@@ -958,10 +958,14 @@ bin/trident-mos.iso: artifacts/trident-mos.iso
 	cp $< $@
 
 .PHONY: recreate-verity-image
-recreate-verity-image: bin/trident-rpms.tar.gz
-	$(MAKE) -C $(TEST_IMAGES_PATH) copy-trident-rpms
-	$(MAKE) -C $(TEST_IMAGES_PATH) trident-verity-testimage
-	make copy-runtime-images
+recreate-verity-image: bin/trident-rpms.tar.gz bin/tailor
+	./tests/images/testimages.py build trident-verity-testimage$(if $(filter azl4,$(DISTRO)),-azl4) \
+		--clones 2 --output-dir artifacts \
+		$(if $(strip $(MIC_CONTAINER_IMAGE)),--container $(MIC_CONTAINER_IMAGE)) \
+		$(if $(strip $(MIC_ARCHITECTURE)),--image-architecture $(MIC_ARCHITECTURE))
+	mkdir -p artifacts/test-image
+	cp artifacts/trident-verity-testimage$(if $(filter azl4,$(DISTRO)),-azl4)_0.cosi artifacts/test-image/verity.cosi
+	cp artifacts/trident-verity-testimage$(if $(filter azl4,$(DISTRO)),-azl4)_1.cosi artifacts/test-image/verity_v2.cosi
 
 .PHONY: website-clear
 website-clear:
