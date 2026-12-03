@@ -243,6 +243,7 @@ variants:
       azl4:
         install:
           - attr
+          - cryptsetup
           - sudo
           - openssh-clients
           - hostname
