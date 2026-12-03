@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Error};
+use log::warn;
 use uuid::Uuid;
 
 use crate::dependencies::Dependency;
@@ -27,7 +28,20 @@ pub fn probe_uuid_encoded(device: &Path) -> Result<Option<String>, Error> {
         .cmd()
         .args(["--signal=KILL", "2s", "blkid", "-p", "-o", "udev", "--"])
         .arg(device)
-        .output_and_check()
+        .output()
+        .with_context(|| format!("Failed to probe '{}'", device.display()))?;
+
+    if output.code() == Some(2) {
+        warn!(
+            "UUID probe inconclusive for '{}': blkid exited with status 2; stderr={:?}",
+            device.display(),
+            output.error_output()
+        );
+        return Ok(None);
+    }
+
+    let output = output
+        .check_output()
         .with_context(|| format!("Failed to probe '{}'", device.display()))?;
 
     Ok(output
