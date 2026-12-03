@@ -1,0 +1,31 @@
+name: installer
+matrix:
+  arch: [amd64, arm64]
+  variant: [native, split, stream, container]
+selectors:
+  include:
+    - {arch: amd64}
+    - {arch: arm64, variant: [native, stream]}
+base: {ref: "bm-${arch}"}
+outputs: [{format: iso}]
+params:
+  repo: ../../../..
+extraDependencies: [../../../../tests/images, ../../../../bin/rcp-agent, ../../../../tools/cmd/rcp-agent/rcp-agent.service]
+config:
+  storage: {$include: ../../storage.yaml}
+  os:
+    bootloader: {resetType: hard-reset}
+    packages:
+      install:
+        - $include: ../../packages.yaml
+        - squashfs-tools
+        - tar
+    services:
+      enable: [sshd]
+    additionalFiles:
+      - {source: "${repo}/tests/images/trident-installer/base/files/getty@.service", destination: /usr/lib/systemd/system/getty@.service}
+      - {source: "${repo}/tests/images/trident-installer/base/files/serial-getty@.service", destination: /usr/lib/systemd/system/serial-getty@.service}
+      - {source: "${repo}/tests/images/trident-installer/base/files/root.profile", destination: /root/.profile}
+  iso:
+    kernelCommandLine:
+      extraCommandLine: [console=tty0, console=ttyS0, rd.luks=0]

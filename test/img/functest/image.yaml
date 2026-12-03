@@ -1,0 +1,29 @@
+name: functest
+base: {ref: bm-amd64}
+outputs: [{format: qcow2}]
+config:
+  storage:
+    bootType: efi
+    disks:
+      - partitionTableType: gpt
+        maxSize: 15G
+        partitions:
+          - {id: esp, type: esp, label: esp, size: 50M}
+          - {id: root-a, type: root, label: root-a, size: 4G}
+          - {id: root-b, type: root, label: root-b, size: 4G}
+          - {id: swap, type: swap, label: swap, size: 2G}
+          - {id: trident, type: linux-generic, label: trident, size: 100M}
+    filesystems:
+      - {deviceId: esp, type: fat32, mountPoint: {path: /boot/efi, options: umask=0077}}
+      - {deviceId: root-a, type: ext4, mountPoint: {path: /}}
+      - {deviceId: trident, type: ext4, mountPoint: {path: /var/lib/trident}}
+  os:
+    hostname: trident-functest
+    bootloader: {resetType: hard-reset}
+    selinux: {mode: permissive}
+    kernelCommandLine:
+      extraCommandLine: [console=tty0, console=ttyS0, rd.info, log_buf_len=1M]
+    packages:
+      install: {$include: ../packages.yaml}
+    services:
+      enable: [sshd]

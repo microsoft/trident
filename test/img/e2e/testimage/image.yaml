@@ -1,0 +1,30 @@
+name: testimage
+matrix:
+  arch: [amd64, arm64]
+  runtime: [native, container]
+  verity: [none, root]
+selectors:
+  include:
+    - {arch: amd64}
+    - {arch: arm64, runtime: native, verity: none}
+base: {ref: "bm-${arch}"}
+params:
+  repo: ../../../..
+extraDependencies: [../../../../tests/images]
+config:
+  storage: {$include: ../../storage.yaml}
+  os:
+    hostname: "${prefix}testimg"
+    bootloader: {resetType: hard-reset}
+    kernelCommandLine:
+      extraCommandLine: [console=tty0, console=ttyS0, rd.info, log_buf_len=1M]
+    packages:
+      remove: [grub2-efi-binary]
+      install:
+        - $include: ../../packages.yaml
+        - grub2-efi-binary-noprefix
+    services:
+      enable: [sshd]
+  scripts:
+    postCustomization:
+      - path: "${repo}/tests/images/trident-testimage/base/post-install.sh"

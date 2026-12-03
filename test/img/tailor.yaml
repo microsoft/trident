@@ -1,0 +1,34 @@
+schemaVersion: 1
+previewFeatures: [signing]
+toolchains:
+  default: ic
+  entries:
+    - name: ic
+      container: mcr.microsoft.com/azurelinux/imagecustomizer
+    - name: acl
+      container: acl-imagecustomizer
+      tag: local
+      pull: never
+runtime:
+  mounts:
+    extraPaths:
+      - path: ../..
+signing:
+  default: test-ca
+  profiles:
+    test-ca:
+      backend: local-test-ca
+baseImages:
+  - {name: bm-amd64, path: ../../artifacts/baremetal.vhdx, arch: amd64}
+  - {name: bm-arm64, path: ../../artifacts/core_arm64.vhdx, arch: arm64}
+  - {name: vm-amd64, path: ../../artifacts/qemu_guest.vhdx, arch: amd64}
+  - {name: vm-arm64, path: ../../artifacts/core_arm64.vhdx, arch: arm64}
+  - {name: azure, path: ../../artifacts/core_selinux.vhdx, arch: amd64}
+  - {name: acl, path: ../../artifacts/acl_template_image.vhdx, arch: amd64}
+  - {name: ubuntu-2204-amd64, path: ../../artifacts/ubuntu_2204_amd64.vhdx, arch: amd64}
+  - {name: ubuntu-2204-arm64, path: ../../artifacts/ubuntu_2204_arm64.vhdx, arch: arm64}
+  - {name: ubuntu-2404-amd64, path: ../../artifacts/ubuntu_2404_amd64.vhdx, arch: amd64}
+  - {name: ubuntu-2404-arm64, path: ../../artifacts/ubuntu_2404_arm64.vhdx, arch: arm64}
+  - {name: gb200-2404-arm64, path: ../../artifacts/gb200_2404_arm64.vhdx, arch: arm64}
+images:
+  autoDiscover: [e2e]

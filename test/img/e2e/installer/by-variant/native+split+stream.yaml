@@ -1,0 +1,8 @@
+rpmSources: [../../../../bin/RPMS]
+config:
+  os:
+    selinux: {mode: enforcing}
+    packages:
+      install: [binutils, trident, trident-static-pcrlock-files, selinux-policy, selinux-policy-devel]
+    services:
+      enable: [tridentd.socket]

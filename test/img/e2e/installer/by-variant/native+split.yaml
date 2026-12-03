@@ -1,0 +1,15 @@
+config:
+  os:
+    hostname: trident-mos-testimage
+    services:
+      enable: [trident-install]
+    additionalFiles:
+      - source: "${repo}/tests/images/trident-installer/base/files/${installService}"
+        destination: /usr/lib/systemd/system/trident-install.service
+  scripts:
+    postCustomization:
+      - path: "${repo}/tests/images/trident-installer/base/post-install.sh"
+  iso:
+    additionalFiles:
+      - {source: "${repo}/tests/images/trident-installer/base/files/config-placeholder.yaml", destination: /trident-config.yaml}
+      - {source: "${repo}/tests/images/trident-installer/base/files/override-placeholder.conf", destination: /trident-override.conf}

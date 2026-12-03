@@ -1,0 +1,12 @@
+params:
+  prefix: trident-
+rpmSources: [../../../../bin/RPMS]
+config:
+  os:
+    packages:
+      install: [trident-service]
+    services:
+      enable: [trident, tridentd.socket]
+    additionalFiles:
+      - source: "${repo}/tests/images/trident-testimage/base/files/use-grpc-client-commit.conf"
+        destination: /etc/systemd/system/trident.service.d/override.conf

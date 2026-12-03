@@ -1,0 +1,11 @@
+params:
+  prefix: trident-container-
+config:
+  os:
+    packages:
+      install: [docker-cli, moby-engine, squashfs-tools, tar]
+    services:
+      enable: [trident-container]
+    additionalFiles:
+      - source: "${repo}/tests/images/trident-verity-testimage/usr/files/trident-container.service"
+        destination: /usr/lib/systemd/system/trident-container.service

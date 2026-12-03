@@ -1,0 +1,50 @@
+name: usrverity
+matrix:
+  runtime: [native, container]
+base: {ref: bm-amd64}
+signing: true
+params:
+  repo: ../../../..
+extraDependencies: [../../../../tests/images]
+config:
+  previewFeatures: [uki, output-artifacts]
+  output:
+    artifacts: {items: [ukis], path: ./output}
+  storage:
+    bootType: efi
+    disks:
+      - partitionTableType: gpt
+        maxSize: 5G
+        partitions:
+          - {id: esp, type: esp, label: esp, size: 500M}
+          - {id: boot, size: 150M}
+          - {id: root, size: 2G}
+          - {id: usr-data, label: usr, size: 1G}
+          - {id: usr-hash, label: usr-hash, size: 128M}
+    verity:
+      - {id: usr, name: usr, dataDeviceId: usr-data, hashDeviceId: usr-hash,
+         dataDeviceMountIdType: uuid, hashDeviceMountIdType: uuid}
+    filesystems:
+      - {deviceId: esp, type: fat32, mountPoint: {path: /boot/efi, options: umask=0077}}
+      - {deviceId: boot, type: ext4, mountPoint: {path: /boot}}
+      - {deviceId: root, type: ext4, mountPoint: {path: /}}
+      - {deviceId: usr, type: ext4, mountPoint: {path: /usr, options: "defaults,ro"}}
+  os:
+    hostname: "${prefix}usrverity-testimg"
+    bootloader: {resetType: hard-reset}
+    selinux: {mode: disabled}
+    uki: {mode: create}
+    kernelCommandLine:
+      extraCommandLine: [console=tty0, console=ttyS0, rd.info, log_buf_len=1M, rd.hostonly=0]
+    packages:
+      remove: [grub2-efi-binary]
+      install:
+        - $include: ../../packages.yaml
+        - systemd-udev
+        - systemd-ukify
+        - systemd-boot
+    services:
+      enable: [sshd]
+    additionalFiles:
+      - {source: "${repo}/tests/images/trident-verity-testimage/usr/files/dracut-nohostonly.conf", destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf}
+      - {source: "${repo}/tests/images/trident-verity-testimage/usr/files/sudoers-wheel", destination: /etc/sudoers.d/wheel}
