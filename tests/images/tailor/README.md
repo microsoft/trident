@@ -1,7 +1,7 @@
 # Tailor test images
 
 This workspace owns all test-image customization, conversion and signing.
-Twelve typed family manifests define 76 supported cells across Azure Linux 3 and 4.
+Eleven typed family manifests define 76 supported cells across Azure Linux 3 and 4.
 Shared assets live in `common/files`; shared hook bodies are named entries in
 `common/scripts.yaml`. Local aliases contain no duplicate image configuration.
 
@@ -16,8 +16,8 @@ bin/tailor --manifest tests/images/tailor/tailor.yaml validate --strict
 - `trident-mos`: host/containerhost maintenance ISOs.
 - `trident-installer`: standard host/container and host-only split ISOs.
 - `trident-streaming-installer`: native AMD64/ARM64 streaming ISOs.
-- `trident-testimage`: ordinary host/container COSIs and ARM64 host COSIs.
-- `trident-verity-testimage`: host/container root-verity COSIs.
+- `trident-testimage`: `plain` host/container and ARM64 host COSIs, plus
+  AMD64 host/container `root-verity` COSIs.
 - `trident-usrverity-testimage`: signed host/container UKI COSIs and test CA.
 - `vm`: GRUB, GRUB-verity, root-/usr-verity UKI, ordinary ACL-agent and Azure
   base/update roles. Azure bases are fixed VHDs; other bases are QCOW2.

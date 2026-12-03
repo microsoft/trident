@@ -58,6 +58,7 @@ jobs:
           outputDirectory: $(ob_outputDirectory)
           imageName: ${{ parameters.imageName }}
           tailorImage: trident-testimage
+          variant: plain
           architecture: ${{ parameters.architecture }}
           ${{ if eq(parameters.distro, 'azl3') }}:
             ${{ if eq(parameters.architecture, 'arm64') }}:

@@ -1,7 +1,7 @@
 parameters:
 - name: tailorImage
   type: string
-  default: trident-verity-testimage
+  default: trident-testimage
 - name: imageKind
   type: string
   default: root-verity

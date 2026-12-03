@@ -5,7 +5,7 @@ parameters:
   default: [azl3, azl4]
 - name: tailorImage
   type: string
-  default: trident-verity-testimage
+  default: trident-testimage
 - name: publishSigningCertificate
   type: boolean
   default: false
@@ -67,6 +67,8 @@ jobs:
             outputDirectory: $(ob_outputDirectory)
             imageName: ${{ image.name }}
             tailorImage: ${{ parameters.tailorImage }}
+            ${{ if eq(parameters.tailorImage, 'trident-testimage') }}:
+              variant: root-verity
             publishSigningCertificate: ${{ parameters.publishSigningCertificate }}
             stageSshKeys: false
             stageTridentRpms: ${{ eq(image.runtime, 'host') }}
