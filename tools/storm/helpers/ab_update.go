@@ -387,17 +387,20 @@ func (h *AbUpdateHelper) checkTridentService(tc storm.TestCase) error {
 	expectSuccessfulCommit := !h.args.ExpectFailedCommit
 	ctx, cancel := context.WithTimeout(tc.Context(), h.args.TimeoutDuration())
 	defer cancel()
-	deadline, _ := ctx.Deadline()
 
 	client, err := stormretry.RetryContext[ssh.Client](
 		ctx,
 		5*time.Second,
 		func(ctx context.Context, _ int) (*ssh.Client, error) {
-			client, err := stormsshclient.OpenSshClientContext(ctx, h.args.SshCliSettings)
+			attemptCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			deadline, _ := attemptCtx.Deadline()
+
+			client, err := stormsshclient.OpenSshClientContext(attemptCtx, h.args.SshCliSettings)
 			if err != nil {
 				return nil, err
 			}
-			stop := context.AfterFunc(ctx, func() { _ = client.Close() })
+			stop := context.AfterFunc(attemptCtx, func() { _ = client.Close() })
 			defer stop()
 
 			if h.args.FinalizeAbUpdate {
@@ -420,6 +423,11 @@ func (h *AbUpdateHelper) checkTridentService(tc storm.TestCase) error {
 			); err != nil {
 				client.Close()
 				return nil, err
+			}
+
+			if !stop() {
+				client.Close()
+				return nil, fmt.Errorf("SSH validation attempt canceled: %w", attemptCtx.Err())
 			}
 
 			return client, nil
