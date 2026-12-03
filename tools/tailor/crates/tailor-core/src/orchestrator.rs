@@ -269,8 +269,8 @@ impl<E: Executor, R: BaseResolver> Orchestrator<E, R> {
     }
 
     /// Render and print the IC invocation for every cell **without** resolving digests or touching
-    /// the network — the offline `--dry-run`/debug path (`meta/docs/2026-06-22-design.md` §11). Uses the toolchain
-    /// tag (not a digest) for the container reference and delegates to the executor, which
+    /// the network — the offline `--dry-run`/debug path (`meta/docs/2026-06-22-design.md` §11). Uses the
+    /// configured container reference and delegates to the executor, which
     /// short-circuits before any pull/run when `dry_run` is set.
     #[allow(
         clippy::too_many_arguments,
@@ -290,7 +290,7 @@ impl<E: Executor, R: BaseResolver> Orchestrator<E, R> {
         let mut results = Vec::new();
         for target in targets {
             let (_, toolchain) = toolchain_for(target, tool)?;
-            let ic_image_ref = format!("{}:{}", toolchain.container, toolchain.effective_tag());
+            let ic_image_ref = toolchain_key(&toolchain);
             let mut target_cells = selection.cells_for(target)?;
             imagedep::lower_image_bases(&mut target_cells, members, output_dir)?;
             imagedep::resolve_inputs(&mut target_cells, members, output_dir)?;
@@ -1283,28 +1283,50 @@ mod tests {
 
     #[tokio::test]
     async fn dry_run_renders_every_cell_without_resolution() {
-        // dry_run never calls the resolver (no digests needed), so it works fully offline.
-        let executor = FakeExecutor::default();
-        let recorder = executor.recorder();
-        let orchestrator = Orchestrator::new(executor, FakeResolver);
-        let (_tmp, target) = mini_target();
-        let out = TempDir::new().unwrap();
+        for (reference, expected) in [
+            (
+                "registry.example/imagecustomizer",
+                "registry.example/imagecustomizer:1.0.0",
+            ),
+            (
+                "registry.example/imagecustomizer:dev",
+                "registry.example/imagecustomizer:dev",
+            ),
+            (
+                "registry.example/imagecustomizer@sha256:abc123",
+                "registry.example/imagecustomizer@sha256:abc123",
+            ),
+        ] {
+            // dry_run never calls the resolver (no digests needed), so it works fully offline.
+            let executor = FakeExecutor::default();
+            let recorder = executor.recorder();
+            let image_refs = executor.image_ref_recorder();
+            let orchestrator = Orchestrator::new(executor, FakeResolver);
+            let (_tmp, target) = mini_target();
+            let out = TempDir::new().unwrap();
 
-        let results = orchestrator
-            .dry_run(
-                &[target],
-                &[],
-                &tool_config(),
-                &BuildSelection::from_selector(&Selector::default()),
-                out.path(),
-                out.path(),
-                &|_| None,
-            )
-            .await
-            .unwrap();
+            let mut tool = tool_config();
+            tool.toolchains.entries[0].container = reference.to_owned();
 
-        assert_eq!(results.len(), 4);
-        assert_eq!(recorder.lock().unwrap().len(), 4);
+            let results = orchestrator
+                .dry_run(
+                    &[target],
+                    &[],
+                    &tool,
+                    &BuildSelection::from_selector(&Selector::default()),
+                    out.path(),
+                    out.path(),
+                    &|_| None,
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(results.len(), 4);
+            assert_eq!(recorder.lock().unwrap().len(), 4);
+            let image_refs = image_refs.lock().unwrap();
+            assert_eq!(image_refs.len(), 4);
+            assert!(image_refs.iter().all(|value| value == expected));
+        }
     }
 
     #[test]
