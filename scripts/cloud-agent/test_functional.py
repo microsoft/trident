@@ -82,7 +82,7 @@ class FunctionalTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     functional.junit(path)
 
-    def test_junit_requires_generated_and_custom_suites(self):
+    def test_junit_requires_exact_generated_and_collected_cases(self):
         manifest = {"osutils": {"test_cases": {"rust_case": {}}}}
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "results.xml"
@@ -90,11 +90,39 @@ class FunctionalTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 functional.junit(path, manifest)
             path.write_text(
-                "<testsuite><testcase classname='tests.functional_tests.ft.osutils'/>"
-                "<testcase classname='tests.functional_tests.custom.test_helper'/>"
+                "<testsuite><testcase classname='ft.json.osutils' name='rust_case'/>"
+                "<testcase classname='test_setup' name='test_create_vm'/>"
                 "</testsuite>"
             )
-            self.assertEqual(functional.junit(path, manifest)["rust"], 1)
+            collected = [
+                ("ft.json.osutils", "rust_case"),
+                ("test_setup", "test_create_vm"),
+            ]
+            self.assertEqual(functional.junit(path, manifest, collected)["rust"], 1)
+            with self.assertRaises(RuntimeError):
+                functional.junit(
+                    path, manifest, collected + [("custom.test_helper", "test_custom")]
+                )
+            with self.assertRaises(RuntimeError):
+                functional.junit(path, {"other_crate": manifest["osutils"]})
+
+    def test_collection_preserves_generated_python_and_custom_identifiers(self):
+        output = (
+            "ft.json::osutils::functional_test::test_rust\n"
+            "test_fixtures.py::test_fixture[one]\n"
+            "custom/test_helper.py::test_custom\n"
+            "\n3 tests collected\n"
+        )
+        self.assertEqual(
+            functional.collected_cases(output),
+            [
+                ("ft.json.osutils.functional_test", "test_rust"),
+                ("test_fixtures", "test_fixture[one]"),
+                ("custom.test_helper", "test_custom"),
+            ],
+        )
+        with self.assertRaises(RuntimeError):
+            functional.collected_cases("no tests collected")
 
     def test_probe_timeout_terminates_and_reaps_child(self):
         with patch.object(functional.subprocess, "Popen") as start:

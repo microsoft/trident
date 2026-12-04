@@ -16,6 +16,8 @@ Use `[b2-run]` for the functional profile (or dispatch profile `functional`).
 It builds the repository QCOW2 recipe from a digest-recorded public MCR base,
 runs the full functional set, collects combined unit/functional coverage at
 the pipeline's 78% gate, and runs `make patch-functional-test` on the retained VM.
+The collected-case manifest includes every enabled Rust and Python case;
+`custom/test_trident_e2e.py` currently contains only disabled reference code.
 Artifacts separate first/rerun JUnit, VM identity, coverage, and failure/signal
 cleanup probes. The 150-minute job requires nested KVM on a fresh disposable
 host; a host lock and resource collision checks protect its unique namespace.
@@ -102,5 +104,5 @@ applicable CodeQL/schema/website/template checks, Azure integration and lab
 profiles. PR jobs are selected by `trident-pr.yml`; CI batches `main` pushes,
 and `trident-full-validation.yml` runs weekly.
 
-Runs retain their results as Actions artifacts. They create no guests;
-the 1ES pool owns runner disposal.
+Runs retain their results as Actions artifacts. B.2 removes its guests after
+execution; the 1ES pool owns runner disposal.

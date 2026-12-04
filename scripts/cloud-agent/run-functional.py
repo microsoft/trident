@@ -2,6 +2,7 @@
 """Run the pipeline functional profile on one exclusive disposable 1ES host."""
 
 import argparse
+from collections import Counter
 import hashlib
 import ipaddress
 import json
@@ -138,7 +139,25 @@ def select_network(routes, networks):
     raise RuntimeError("No unused private /24 network")
 
 
-def junit(path, manifest=None):
+def collected_cases(output):
+    cases = []
+    for line in output.splitlines():
+        parts = line.strip().split("::")
+        if len(parts) < 2 or not parts[0].endswith((".py", ".json")):
+            continue
+        parts[0] = (
+            parts[0]
+            .removeprefix("tests/functional_tests/")
+            .removesuffix(".py")
+            .replace("/", ".")
+        )
+        cases.append((".".join(parts[:-1]), parts[-1]))
+    if not cases:
+        raise RuntimeError("No functional cases collected")
+    return cases
+
+
+def junit(path, manifest=None, collected=None):
     cases = list(ET.parse(path).getroot().iter("testcase"))
     counts = {
         "cases": len(cases),
@@ -152,19 +171,33 @@ def junit(path, manifest=None):
         raise RuntimeError(f"Missing/failing functional results: {counts}")
     if manifest is not None:
 
-        def case_count(module):
-            return len(module.get("test_cases", {})) + sum(
-                case_count(child) for child in module.get("submodules", {}).values()
-            )
+        def rust_cases(modules, prefix="ft.json"):
+            for name, module in modules.items():
+                classname = f"{prefix}.{name}"
+                for test in module.get("test_cases", {}):
+                    yield classname, test
+                yield from rust_cases(module.get("submodules", {}), classname)
 
-        expected = sum(case_count(module) for module in manifest.values())
-        counts["rust"] = sum(".ft." in case.get("classname", "") for case in cases)
-        counts["custom"] = sum(
-            ".custom." in case.get("classname", "") for case in cases
+        expected = Counter(rust_cases(manifest))
+        actual = Counter(
+            (case.get("classname"), case.get("name"))
+            for case in cases
+            if case.get("classname", "").startswith("ft.json.")
         )
-        if expected == 0 or counts["rust"] != expected or counts["custom"] == 0:
+        counts["rust"] = sum(actual.values())
+        counts["custom"] = sum(
+            case.get("classname", "").startswith("custom.") for case in cases
+        )
+        if not expected or actual != expected:
             raise RuntimeError(
-                f"Functional suite missing cases: expected {expected} Rust cases, got {counts}"
+                f"Functional Rust cases differ: missing {expected - actual}, unexpected {actual - expected}"
+            )
+    if collected is not None:
+        actual = Counter((case.get("classname"), case.get("name")) for case in cases)
+        expected = Counter(collected)
+        if actual != expected:
+            raise RuntimeError(
+                f"Collected functional cases differ: missing {expected - actual}, unexpected {actual - expected}"
             )
     return counts
 
@@ -321,13 +354,24 @@ def execute_profile(run, result):
     manifest_path = Path("tests/functional_tests/ft.json")
     (reports / "functional-manifest.json").write_bytes(manifest_path.read_bytes())
     manifest = json.loads(manifest_path.read_text())
+    collection = command(
+        "python3",
+        "-m",
+        "pytest",
+        "--collect-only",
+        "-q",
+        "tests/functional_tests",
+        capture=True,
+    )
+    (reports / "collected-cases.txt").write_text(collection)
+    collected = collected_cases(collection)
     command(
         "make",
         "functional-test-core",
         *args,
         f"FUNCTIONAL_TEST_JUNIT_XML={reports / 'first.xml'}",
     )
-    result["first"] = junit(reports / "first.xml", manifest)
+    result["first"] = junit(reports / "first.xml", manifest, collected)
     result["candidateBinariesFirst"] = binary_identities(reports / "build-output.jsonl")
     functional_profiles = archive_profiles(reports, "functional")
     first = run.vm_identity("first")
@@ -355,7 +399,7 @@ def execute_profile(run, result):
         *args,
         f"FUNCTIONAL_TEST_JUNIT_XML={reports / 'rerun.xml'}",
     )
-    result["rerun"] = junit(reports / "rerun.xml", manifest)
+    result["rerun"] = junit(reports / "rerun.xml", manifest, collected)
     first_cases = [
         (case.get("classname"), case.get("name"))
         for case in ET.parse(reports / "first.xml").iter("testcase")
