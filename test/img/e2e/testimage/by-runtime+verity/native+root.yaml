@@ -1,4 +1,5 @@
 config:
   scripts:
     postCustomization:
-      - path: files/trident-debug-log.sh
+      $prepend:
+        - path: files/trident-debug-log.sh

@@ -42,5 +42,9 @@ config:
         destination: /usr/lib/systemd/system/sshd-keygen.service
   scripts:
     postCustomization:
-      - path: files/ssh-move-host-keys.sh
-      - path: files/create-ssh-dirs.sh
+      $remove:
+        - path: files/duid-type-to-link-layer.sh
+      $append:
+        - path: files/ssh-move-host-keys.sh
+        - path: files/create-ssh-dirs.sh
+        - path: files/duid-type-to-link-layer.sh
