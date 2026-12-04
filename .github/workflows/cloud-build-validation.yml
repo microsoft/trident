@@ -310,25 +310,76 @@ jobs:
           python3 -m unittest discover -s scripts/cloud-agent -p test_functional.py -v
           bash scripts/cloud-agent/validate.sh
 
-      - name: Build image and execute full functional coverage and reuse profile
-        run: |
-          set -euo pipefail
-          export PATH="$HOME/.local/bin:$PATH"
-          test ! -e artifacts
-          test ! -L artifacts
-          IMAGE_DIR="/mnt/storage/trident-functional-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          test ! -e "$IMAGE_DIR"
-          test ! -L "$IMAGE_DIR"
-          sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$IMAGE_DIR"
-          mkdir artifacts
-          sudo mount --bind "$IMAGE_DIR" "$PWD/artifacts"
-          trap 'status=$?; sudo umount -- "$PWD/artifacts" || {
-            cleanup_status=$?
-            if [[ "$status" == 0 ]]; then status=$cleanup_status; fi
-          }; exit "$status"' EXIT
-          sg libvirt -c "exec 9</var/lib/trident-cloud-agent/functional.lock; flock -n 9 || exit 1; \
-            exec python3 scripts/cloud-agent/run-functional.py --reports '$REPORTS'" \
-            2>&1 | tee "$REPORTS/functional.log"
+      - name: Record initial functional host and network telemetry
+        id: prepare
+        run: bash scripts/cloud-agent/run-functional-phase.sh prepare
+
+      - name: Upload initial host checkpoint
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trident-b2-${{ github.run_id }}-${{ github.run_attempt }}-host
+          path: ${{ runner.temp }}/trident-b2-reports/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Build functional image from recorded public inputs
+        id: image
+        run: bash scripts/cloud-agent/run-functional-phase.sh image
+
+      - name: Upload image checkpoint
+        if: always() && steps.image.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trident-b2-${{ github.run_id }}-${{ github.run_attempt }}-image
+          path: ${{ runner.temp }}/trident-b2-reports/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Execute full first-pass functional suite
+        id: first
+        run: bash scripts/cloud-agent/run-functional-phase.sh first
+
+      - name: Upload first-pass checkpoint before unit coverage
+        if: always() && steps.first.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trident-b2-${{ github.run_id }}-${{ github.run_attempt }}-first
+          path: ${{ runner.temp }}/trident-b2-reports/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Execute unit coverage and enforce combined 78 percent gate
+        id: coverage
+        run: bash scripts/cloud-agent/run-functional-phase.sh coverage
+
+      - name: Upload combined coverage checkpoint
+        if: always() && steps.coverage.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trident-b2-${{ github.run_id }}-${{ github.run_attempt }}-coverage
+          path: ${{ runner.temp }}/trident-b2-reports/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Patch and rerun full suite on retained VM
+        id: rerun
+        run: bash scripts/cloud-agent/run-functional-phase.sh rerun
+
+      - name: Upload same-VM rerun checkpoint
+        if: always() && steps.rerun.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trident-b2-${{ github.run_id }}-${{ github.run_attempt }}-rerun
+          path: ${{ runner.temp }}/trident-b2-reports/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Clean owned functional resources
+        if: always() && steps.prepare.outcome == 'success'
+        run: bash scripts/cloud-agent/run-functional-phase.sh cleanup
+
+      - name: Exercise failure and SIGTERM cleanup
+        run: bash scripts/cloud-agent/run-functional-phase.sh probes
 
       - name: Collect functional coverage evidence
         if: always()

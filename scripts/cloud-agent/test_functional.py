@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -25,6 +26,15 @@ class FunctionalTests(unittest.TestCase):
             functional.check_resources(
                 "owned", {"domain": ["owned-vm-0", "owned-other-vm-0"]}
             )
+
+    def test_prepare_rejects_inventory_changes_between_phases(self):
+        before = {"domain": [], "network": ["default"], "pool": []}
+        run = functional.FunctionalRun(Path("/reports"), "owned", before)
+        with patch.object(
+            functional, "inventory", return_value={**before, "domain": ["foreign"]}
+        ), self.assertRaises(RuntimeError):
+            run.prepare()
+        self.assertFalse(run.armed)
 
     def test_network_avoids_routes_and_inactive_libvirt_networks(self):
         self.assertEqual(
@@ -145,6 +155,65 @@ class FunctionalTests(unittest.TestCase):
             process.terminate.assert_called_once()
         finally:
             functional.PROBE_STOP_REQUESTED = False
+
+    def test_phase_state_retains_namespace_and_initiating_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reports = Path(directory)
+            before = {"domain": [], "network": ["default"], "pool": []}
+
+            def first(run, result):
+                run.armed = True
+                functional.save_state(run, result)
+                result["firstVM"] = {"name": run.namespace + "-vm-0", "uuid": "same-vm"}
+
+            with patch.object(functional.os, "chdir"), patch.object(
+                functional.signal, "signal"
+            ), patch.object(
+                functional, "command", return_value="candidate\n"
+            ), patch.object(
+                functional, "inventory", return_value=before
+            ), patch.object(
+                functional, "telemetry"
+            ), patch.object(
+                functional.FunctionalRun, "prepare"
+            ), patch.object(
+                functional, "network_plan", return_value={"selected": "192.168.0.0/24"}
+            ), patch.object(
+                functional, "build_image"
+            ), patch.object(
+                functional, "first_pass", side_effect=first
+            ), patch.object(
+                functional,
+                "combined_coverage",
+                side_effect=subprocess.CalledProcessError(23, "coverage"),
+            ), patch.object(
+                functional.FunctionalRun, "cleanup", return_value={"status": "passed"}
+            ) as cleanup:
+                namespaces = []
+                for phase, expected in (
+                    ("prepare", 0),
+                    ("image", 0),
+                    ("first", 0),
+                    ("coverage", 23),
+                    ("cleanup", 0),
+                ):
+                    with patch.object(
+                        functional.sys,
+                        "argv",
+                        ["functional", "--reports", str(reports), "--phase", phase],
+                    ):
+                        self.assertEqual(functional.main(), expected)
+                    state = json.loads((reports / "summary.json").read_text())
+                    namespaces.append(state["namespace"])
+                    if phase == "first":
+                        self.assertTrue(state["armed"])
+                        self.assertEqual(state["firstVM"]["uuid"], "same-vm")
+                self.assertEqual(len(set(namespaces)), 1)
+                self.assertEqual(state["before"], before)
+                self.assertEqual(state["exitCode"], 23)
+                self.assertEqual(state["status"], "failed")
+                self.assertEqual(state["cleanup"]["status"], "passed")
+                cleanup.assert_called_once()
 
 
 if __name__ == "__main__":

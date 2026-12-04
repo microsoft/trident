@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -203,13 +204,15 @@ def junit(path, manifest=None, collected=None):
 
 
 class FunctionalRun:
-    def __init__(self, reports, namespace):
+    def __init__(self, reports, namespace, before=None, armed=False):
         self.reports = reports
         self.namespace = namespace
-        self.before = inventory()
-        self.armed = False
+        self.before = inventory() if before is None else before
+        self.armed = armed
 
     def prepare(self):
+        if inventory() != self.before:
+            raise RuntimeError("Host resource inventory changed before VM creation")
         check_resources(self.namespace, self.before, initial=True)
         # A fresh host must have no guests or user storage pools to protect.
         if self.before["domain"] or set(self.before["pool"]) - {"default"}:
@@ -322,32 +325,44 @@ def build_image(reports):
     (reports / "image-inputs.json").write_text(json.dumps(record, indent=2))
 
 
-def execute_profile(run, result):
+def profile_args(run, result):
     reports = run.reports
-    build_image(reports)
-    command("make", "bin/virtdeploy")
-    run.prepare()
-    routes = json.loads(
-        command("ip", "-j", "-4", "route", "show", "table", "all", capture=True)
-    )
-    network = select_network(
-        routes,
-        [
-            command("virsh", "net-dumpxml", name, capture=True)
-            for name in run.before["network"]
-        ],
-    )
     key = reports.parent / "functional-key"
-    command("ssh-keygen", "-t", "rsa", "-b", "2048", "-f", key, "-q", "-N", "")
     cache = reports.parent / "functional-cache"
-    cache.mkdir()
-    extra = f"--virtdeploy-namespace {run.namespace} --virtdeploy-network {network} --ssh-key {key}.pub -o cache_dir={cache}"
-    args = [
+    extra = f"--virtdeploy-namespace {run.namespace} --virtdeploy-network {result['network']} --ssh-key {key}.pub -o cache_dir={cache}"
+    return [
         f"FUNCTIONAL_TEST_EXTRA_PARAMS={extra}",
         f"FUNCTIONAL_TEST_DIR={reports.parent / 'guest'}",
         f"BUILD_OUTPUT={reports / 'build-output.jsonl'}",
     ]
-    result["network"] = network
+
+
+def network_plan(run):
+    routes = json.loads(
+        command("ip", "-j", "-4", "route", "show", "table", "all", capture=True)
+    )
+    networks = [
+        command("virsh", "net-dumpxml", name, capture=True)
+        for name in run.before["network"]
+    ]
+    network = select_network(routes, networks)
+    return {"routes": routes, "libvirtNetworks": networks, "selected": network}
+
+
+def first_pass(run, result):
+    reports = run.reports
+    command("make", "bin/virtdeploy")
+    run.prepare()
+    save_state(run, result)
+    plan = network_plan(run)
+    (reports / "network-recheck.json").write_text(json.dumps(plan, indent=2))
+    if plan["selected"] != result["network"]:
+        raise RuntimeError("Host network changed after the initial subnet checkpoint")
+    key = reports.parent / "functional-key"
+    command("ssh-keygen", "-t", "rsa", "-b", "2048", "-f", key, "-q", "-N", "")
+    cache = reports.parent / "functional-cache"
+    cache.mkdir()
+    args = profile_args(run, result)
     command(
         "make", "build-functional-test-cc", "generate-functional-test-manifest", *args
     )
@@ -373,12 +388,21 @@ def execute_profile(run, result):
     )
     result["first"] = junit(reports / "first.xml", manifest, collected)
     result["candidateBinariesFirst"] = binary_identities(reports / "build-output.jsonl")
-    functional_profiles = archive_profiles(reports, "functional")
-    first = run.vm_identity("first")
-    result["firstVM"] = first
+    archive_profiles(reports, "functional")
+    result["firstVM"] = run.vm_identity("first")
+
+
+def combined_coverage(run, result):
+    reports = run.reports
+    if run.vm_identity("before-coverage") != result["firstVM"]:
+        raise RuntimeError("Functional VM changed before coverage")
+    functional_profiles = json.loads((reports / "functional-profiles.json").read_text())
     command("make", "ut-coverage")
     archive_profiles(reports, "unit", functional_profiles)
     command("make", "coverage-report")
+    (reports / "coverage").mkdir(exist_ok=True)
+    for name in ("covdir", "cobertura.xml"):
+        shutil.copyfile(Path("target/coverage") / name, reports / "coverage" / name)
     coverage = json.loads(Path("target/coverage/covdir").read_text())
     percent = coverage["coveragePercent"]
     result["coverage"] = {
@@ -393,10 +417,18 @@ def execute_profile(run, result):
         or percent < BASELINE
     ):
         raise RuntimeError(f"Combined coverage {percent!r} below {BASELINE}")
+
+
+def rerun(run, result):
+    reports = run.reports
+    if run.vm_identity("before-rerun") != result["firstVM"]:
+        raise RuntimeError("Functional VM changed before patch/rerun")
+    manifest = json.loads((reports / "functional-manifest.json").read_text())
+    collected = collected_cases((reports / "collected-cases.txt").read_text())
     command(
         "make",
         "patch-functional-test",
-        *args,
+        *profile_args(run, result),
         f"FUNCTIONAL_TEST_JUNIT_XML={reports / 'rerun.xml'}",
     )
     result["rerun"] = junit(reports / "rerun.xml", manifest, collected)
@@ -411,11 +443,14 @@ def execute_profile(run, result):
     if sorted(first_cases) != sorted(rerun_cases):
         raise RuntimeError("Patch/rerun did not execute the full first-run case set")
     result["rerunVM"] = run.vm_identity("rerun")
-    if result["rerunVM"] != first:
+    if result["rerunVM"] != result["firstVM"]:
         raise RuntimeError("Patch/rerun replaced the VM")
     (reports / "fixture-cache.json").write_text(
         json.dumps(
-            {path.name: path.read_text() for path in (cache / "v/cache").glob("vm_*")},
+            {
+                path.name: path.read_text()
+                for path in (reports.parent / "functional-cache/v/cache").glob("vm_*")
+            },
             indent=2,
         )
     )
@@ -511,30 +546,89 @@ def execute_probe(reports, mode):
             PROBE_STOP_REQUESTED = False
 
 
+def telemetry(reports, phase, label):
+    record = {
+        "time": time.time(),
+        "phase": phase,
+        "cpuCount": os.cpu_count(),
+        "load": os.getloadavg(),
+        "proc": {
+            name: Path("/proc", name).read_text()
+            for name in ("meminfo", "pressure/cpu", "pressure/memory", "pressure/io")
+        },
+        "disk": {},
+        "routes": json.loads(
+            command("ip", "-j", "-4", "route", "show", "table", "all", capture=True)
+        ),
+        "links": json.loads(command("ip", "-j", "link", "show", capture=True)),
+    }
+    for path in (ROOT, Path("/mnt/storage"), reports):
+        stat = os.statvfs(path)
+        record["disk"][str(path)] = {
+            "availableBytes": stat.f_bavail * stat.f_frsize,
+            "totalBytes": stat.f_blocks * stat.f_frsize,
+        }
+    record["processes"] = command(
+        "bash",
+        "-c",
+        "ps -eo pid,comm,%cpu,%mem,rss --sort=-rss | head -n 16",
+        capture=True,
+    )
+    (reports / f"telemetry-{phase}-{label}.json").write_text(
+        json.dumps(record, indent=2)
+    )
+    print(json.dumps(record), flush=True)
+
+
+def save_state(run, result):
+    result["before"] = run.before
+    result["armed"] = run.armed
+    temporary = run.reports / "summary.tmp"
+    temporary.write_text(json.dumps(result, indent=2) + "\n")
+    temporary.replace(run.reports / "summary.json")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--probe", choices=("failure", "cancellation"))
+    parser.add_argument(
+        "--phase",
+        choices=("prepare", "image", "first", "coverage", "rerun", "cleanup", "probes"),
+    )
     options = parser.parse_args()
     os.chdir(ROOT)
     os.environ["LIBVIRT_DEFAULT_URI"] = "qemu:///system"
     reports = options.reports.resolve()
     reports.mkdir(parents=True, exist_ok=True)
-    namespace = "trident-b2-" + uuid.uuid4().hex
-    result = {
-        "candidate": command("git", "rev-parse", "HEAD", capture=True).strip(),
-        "namespace": namespace,
-        "status": "failed",
-        "sshHelpers": {
-            "comparisonRevision": "63dc0a49612e4526e1d16ee787ac9f161dc56a05",
-            "localSha256": {
-                name: digest(ROOT / "tests/functional_tests" / name)
-                for name in ("ssh_node.py", "node_interface.py")
+    state_path = reports / "summary.json"
+    candidate = command("git", "rev-parse", "HEAD", capture=True).strip()
+    result = (
+        json.loads(state_path.read_text())
+        if state_path.exists()
+        else {
+            "candidate": candidate,
+            "namespace": "trident-b2-" + uuid.uuid4().hex,
+            "status": "pending",
+            "completed": [],
+            "sshHelpers": {
+                "comparisonRevision": "63dc0a49612e4526e1d16ee787ac9f161dc56a05",
+                "localSha256": {
+                    name: digest(ROOT / "tests/functional_tests" / name)
+                    for name in ("ssh_node.py", "node_interface.py")
+                },
+                "difference": "Upstream adds an unused encoding argument; no functional caller supplies it.",
             },
-            "difference": "Upstream adds an unused encoding argument; no functional caller supplies it.",
-        },
-    }
-    run = FunctionalRun(reports, namespace)
+        }
+    )
+    if result["candidate"] != candidate:
+        raise RuntimeError("Functional state belongs to another candidate")
+    run = FunctionalRun(
+        reports,
+        result["namespace"],
+        result.get("before"),
+        result.get("armed", False),
+    )
     code = 0
     cleaning = False
     pending_signal = None
@@ -564,12 +658,59 @@ def main():
             if options.probe:
                 probe(run, options.probe)
             else:
-                execute_profile(run, result)
+                phases = [
+                    "prepare",
+                    "image",
+                    "first",
+                    "coverage",
+                    "rerun",
+                    "cleanup",
+                    "probes",
+                ]
+                if options.phase not in phases:
+                    raise RuntimeError("A functional phase is required")
+                if (
+                    options.phase != "cleanup"
+                    and result["completed"] != phases[: phases.index(options.phase)]
+                ):
+                    raise RuntimeError("Functional phases must execute once in order")
+                telemetry(reports, options.phase, "before")
+                if options.phase == "prepare":
+                    run.prepare()
+                    run.armed = False
+                    plan = network_plan(run)
+                    result["network"] = plan["selected"]
+                    (reports / "network-selection.json").write_text(
+                        json.dumps(plan, indent=2)
+                    )
+                elif options.phase == "image":
+                    build_image(reports)
+                elif options.phase == "first":
+                    first_pass(run, result)
+                elif options.phase == "coverage":
+                    combined_coverage(run, result)
+                elif options.phase == "rerun":
+                    rerun(run, result)
+                elif options.phase == "cleanup":
+                    pass
+                elif options.phase == "probes":
+                    result["probes"] = {}
+                    for mode in ("failure", "cancellation"):
+                        result["probes"][mode] = execute_probe(reports / mode, mode)
+                if options.phase != "cleanup":
+                    telemetry(reports, options.phase, "after")
         finally:
             initiating_error = sys.exc_info()[1]
             cleaning = True
             try:
-                result["cleanup"] = run.cleanup()
+                if (
+                    options.probe
+                    or options.phase == "cleanup"
+                    or initiating_error is not None
+                ):
+                    if run.armed or "cleanup" not in result:
+                        result["cleanup"] = run.cleanup()
+                    run.armed = False
             except Exception as error:
                 result["cleanup"] = {"status": "failed", "error": str(error)}
                 print(f"Cleanup failed: {error}", file=sys.stderr)
@@ -580,25 +721,29 @@ def main():
             if pending_signal is not None and initiating_error is None:
                 raise SystemExit(128 + pending_signal)
         if not options.probe:
-            result["probes"] = {}
-            for mode in ("failure", "cancellation"):
-                result["probes"][mode] = execute_probe(reports / mode, mode)
-        result["status"] = (
-            "passed" if result["cleanup"]["status"] == "passed" else "failed"
-        )
-        if result["status"] != "passed":
-            raise RuntimeError("Functional resources were not exercised")
+            if options.phase == "cleanup":
+                telemetry(reports, options.phase, "after")
+            if options.phase not in result["completed"]:
+                result["completed"].append(options.phase)
+        if options.probe or options.phase == "probes":
+            if result["cleanup"]["status"] != "passed":
+                raise RuntimeError("Functional resources were not exercised")
+            result["status"] = "passed"
     except (Exception, SystemExit) as error:
         code = (
             error.code
             if isinstance(error, SystemExit)
             else getattr(error, "returncode", 1)
         )
-        result["error"] = str(error)
+        if "error" not in result:
+            result["error"] = str(error)
+        else:
+            result.setdefault("subsequentErrors", []).append(str(error))
+        result["status"] = "failed"
         print(f"Functional execution failed: {error}", file=sys.stderr)
     finally:
-        result["exitCode"] = code
-        (reports / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
+        result["exitCode"] = result.get("exitCode", 0) or code
+        save_state(run, result)
     return code
 
 

@@ -20,7 +20,10 @@ The collected-case manifest includes every enabled Rust and Python case;
 `custom/test_trident_e2e.py` currently contains only disabled reference code.
 Artifacts separate first/rerun JUnit, VM identity, coverage, and failure/signal
 cleanup probes. The 150-minute job requires nested KVM on a fresh disposable
-host; a host lock and resource collision checks protect its unique namespace.
+host; each phase takes a host lock and checks its run-owned state.
+Actions checkpoints preserve image, first-pass, coverage and rerun evidence
+before the next phase. Bounded host/resource and route/link snapshots identify
+the last completed phase if a runner disconnects.
 
 The checked-in SSH helpers supply the functional calls. Compared with
 `platform-tests` main `63dc0a49612e4526e1d16ee787ac9f161dc56a05`, the upstream
