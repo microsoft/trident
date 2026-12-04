@@ -88,6 +88,9 @@ jobs:
       - name: unit and integration tests
         working-directory: tools/tailor
         run: cargo test --workspace --locked
+      - name: E2E verification helper tests
+        working-directory: tools/tailor
+        run: python3 -m unittest discover -b -s e2e -p 'test_*.py'
 
   deny:
     name: cargo-deny (licenses, advisories, sources)
@@ -313,76 +316,20 @@ jobs:
                   check=True,
               )
 
-      - name: Verify the job's artifacts, ownership, compression and dependency order
-        working-directory: tools/tailor/e2e
-        shell: python3 {0}
-        run: |
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-
-          plan = json.loads(subprocess.check_output(
-              [os.environ["TAILOR_BIN"], "build", "--work-order-inline", os.environ["TAILOR_WORK_ORDER"],
-               "--plan", "--format", "json"],
-              text=True,
-          ))
-          images = {cell["image"] for cell in plan["cells"]}
-          if images == {"appliance"}:
-              expected = {"appliance_net_amd64_cosi.cosi", "appliance_min_amd64_raw.raw.zst"}
-          elif images == {"base-os", "derived"}:
-              expected = {"base-os_amd64_raw.raw", "derived_amd64_cosi.cosi"}
-          else:
-              raise RuntimeError(f"unexpected job images: {images}")
-          outputs = {Path(step["output"]) for step in plan["steps"]}
-          if {path.name for path in outputs} != expected:
-              raise RuntimeError(f"unexpected planned artifacts: {outputs}")
-          for path in outputs:
-              info = path.stat()
-              if info.st_size == 0 or info.st_uid != os.getuid():
-                  raise RuntimeError(f"artifact missing content or runner ownership: {path}")
-              print(f"ok: {path.name} ({info.st_size} bytes)")
-          if images == {"appliance"}:
-              compressed = Path("artifacts/appliance_min_amd64_raw.raw.zst")
-              if compressed.with_suffix("").exists():
-                  raise RuntimeError("uncompressed original was not removed")
-              with compressed.open("rb") as stream:
-                  if stream.read(4) != bytes.fromhex("28b52ffd"):
-                      raise RuntimeError("compressed artifact is not a zstd stream")
-              subprocess.run(["zstd", "-t", str(compressed)], check=True)
-          else:
-              producer = Path("artifacts/base-os_amd64_raw.raw")
-              consumer = Path("artifacts/derived_amd64_cosi.cosi")
-              if consumer.stat().st_mtime_ns < producer.stat().st_mtime_ns:
-                  raise RuntimeError("consumer predates its prerequisite")
-
-      - name: Verify skipped outputs and reclaimed scratch
+      - name: Verify artifacts, skipped outputs and reclaimed scratch
         working-directory: tools/tailor/e2e
         shell: python3 {0}
         run: |
           import os
-          from pathlib import Path
           import subprocess
+          import sys
 
-          command = [os.environ["TAILOR_BIN"], "matrix", "--format", "slugs"]
-          selected = set(subprocess.check_output(command, text=True).splitlines())
-          if selected != {"appliance_net_amd64_cosi", "appliance_min_amd64_raw"}:
-              raise RuntimeError(f"unexpected default cells: {selected}")
-          for image, skipped in [
-              ("appliance", "appliance_net_amd64_vhd"),
-              ("optional-output", "optional-output_amd64_vhd"),
-          ]:
-              explicit = subprocess.check_output(command + [image, "--cell", skipped], text=True)
-              if explicit.splitlines() != [skipped]:
-                  raise RuntimeError(f"optional output is not selectable: {skipped}")
-              if Path(f"artifacts/{skipped}.vhd").exists():
-                  raise RuntimeError(f"default build produced skipped output: {skipped}")
-          scratch = Path(os.environ["SCRATCH"])
-          if scratch.exists():
-              if any(path.name != ".tailor-lock" for path in scratch.iterdir()):
-                  raise RuntimeError("per-cell build scratch was not reaped")
-              if any(path.stat().st_uid != os.getuid() for path in [scratch, *scratch.rglob("*")]):
-                  raise RuntimeError("scratch contains files not owned by the runner")
+          subprocess.run(
+              [sys.executable, "verify.py", "--tailor", os.environ["TAILOR_BIN"],
+               "--work-order-inline", os.environ["TAILOR_WORK_ORDER"],
+               "--scratch", os.environ["SCRATCH"]],
+              check=True,
+          )
 
       - name: Verify default clean honors the custom scratch base
         working-directory: tools/tailor/e2e

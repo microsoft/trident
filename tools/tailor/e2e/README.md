@@ -36,6 +36,25 @@ The workspace additionally covers Azure Linux/MCR inputs, fragment overlays, par
 interpolation, `$include`, inter-image base pairing, artifact compression and janitor ownership.
 `iso` remains an offline input/pinning example; it is not selected for real builds.
 
+## Verification helpers
+
+`verify.py` performs the read-only artifact, ownership, compression, dependency-order,
+skipped-output and scratch checks. The workflow supplies the binary, work order and scratch
+path; real builds and clean operations stay in the workflow.
+
+Run its standard-library tests from `tools/tailor` without an engine or network:
+
+```text
+python3 -m unittest discover -b -s e2e -p 'test_*.py'
+```
+
+These tests also run in `just check` and CI. To verify an existing completed job, run from
+this E2E workspace:
+
+```text
+python3 verify.py --tailor /path/to/tailor --work-order-inline "$TAILOR_WORK_ORDER" --scratch /path/to/scratch
+```
+
 ## Run locally
 
 Inventory and preview need no engine:
@@ -54,5 +73,5 @@ tailor build appliance derived
 ## Extend coverage
 
 Keep real-build counts small. When adding an image or cell, update the CLI integration test's
-expected coverage and each group's artifact assertions in the workflow. Preserve independent
+expected coverage and each group's artifact assertions in `verify.py`. Preserve independent
 groups if the test is intended to keep exercising multi-runner fan-out.
