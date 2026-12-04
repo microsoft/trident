@@ -1,0 +1,205 @@
+# Shared customization hooks; callers control their execution order.
+# ${shellDollar} emits '$' so braced shell substitutions survive Tailor interpolation.
+mos-post-install: |-
+  set -e
+  if [ "$#" -ne 1 ]; then
+      echo "Expected exactly one Azure Linux target major: 3 or 4" >&2
+      exit 1
+  fi
+  case "$1" in
+      3|4) ;;
+      *) echo "Unsupported Azure Linux target major: $1" >&2; exit 1 ;;
+  esac
+  case "${shellDollar}{M4PARAM-}" in
+      *trident_azl_major*)
+          echo "M4PARAM must not predefine the Trident-owned target selector" >&2
+          exit 1
+          ;;
+  esac
+
+  # Use more intuitive path for the ISO mount
+  ln -s /run/initramfs/live /trident_cdrom
+
+  # Load the config from the CDROM so that the user can patch it
+  if [ ! -d /etc/trident ]; then
+      mkdir -p /etc/trident
+  fi
+  ln -s /trident_cdrom/trident-config.yaml /etc/trident/config.yaml
+
+  # Ensure /etc/rcp-agent/ exists
+  if [ ! -d /etc/rcp-agent ]; then
+      mkdir -p /etc/rcp-agent
+  fi
+
+  # Link rcp-agent config from the ISO
+  ln -s /trident_cdrom/rcp-agent.yaml /etc/rcp-agent/config.yaml
+
+  # Compile and load Trident SELinux module (this is otherwise handled in trident.spec)
+  cd /usr/share/selinux/packages/trident
+  M4PARAM="${shellDollar}{M4PARAM:+${shellDollar}M4PARAM }-D trident_azl_major=$1" \
+      make -B -f /usr/share/selinux/devel/Makefile trident.pp
+  semodule -i trident.pp
+
+mos-container-post-install: |+
+  # Use more intuitive path for the ISO mount
+  ln -s /run/initramfs/live /trident_cdrom
+
+  # Load the config from the CDROM so that the user can patch it
+  if [ ! -d /etc/trident ]; then
+      mkdir -p /etc/trident
+  fi
+  ln -s /trident_cdrom/trident-config.yaml /etc/trident/config.yaml
+
+installer-host-post-install: |-
+  # Add the necessary directories for the audit logs so that auditd can start
+  mkdir -p /var/log/audit
+
+  # Use more intuitive path for the ISO mount
+  ln -s -T /run/initramfs/live /trident_cdrom
+
+  # Load the config from the CDROM so that the user can patch it
+  if [ ! -d /etc/trident ]; then
+      mkdir -p /etc/trident
+  fi
+
+  if [ "$1" != "stream-image-test" ]; then
+      ln -s -T /trident_cdrom/trident-config.yaml /etc/trident/config.yaml
+
+      if [ ! -d /etc/systemd/system/trident-install.service.d ]; then
+          mkdir -p /etc/systemd/system/trident-install.service.d
+      fi
+      ln -s -T /trident_cdrom/trident-override.conf /etc/systemd/system/trident-install.service.d/override.conf
+  else
+      # The stream image test purposefully does not have /etc/trident/config.yaml, so remove
+      # this condition from the systemd service to avoid it failing to start
+      sed -i 's|ConditionPathExists=/etc/trident/config.yaml||' /usr/lib/systemd/system/trident-install.service
+  fi
+
+  # Ensure /etc/rcp-agent/ exists
+  if [ ! -d /etc/rcp-agent ]; then
+      mkdir -p /etc/rcp-agent
+  fi
+
+  # Link rcp-agent config from the ISO
+  ln -s -T /trident_cdrom/rcp-agent.yaml /etc/rcp-agent/config.yaml
+
+installer-container-post-install: |-
+  # Add the necessary directories for the audit logs so that auditd can start
+  mkdir -p /var/log/audit
+  # Use more intuitive path for the ISO mount
+  ln -s -T /run/initramfs/live /trident_cdrom
+
+  # Load the config from the CDROM so that the user can patch it
+  if [ ! -d /etc/trident ]; then
+      mkdir /etc/trident
+  fi
+  ln -s -T /trident_cdrom/trident-config.yaml /etc/trident/config.yaml
+
+  if [ ! -d /etc/systemd/system/trident-container.service.d ]; then
+      mkdir /etc/systemd/system/trident-container.service.d
+  fi
+  ln -s -T /trident_cdrom/trident-override.conf /etc/systemd/system/trident-container.service.d/override.conf
+
+azl3-load-containerd-selinux-fix: |
+  #!/bin/bash
+  # Load SELinux policy module that grants the 'map' permission on
+  # container_runtime_t:file for container engines.  This fixes containerd
+  # 2.2+ MountManager bbolt mmap() denials under enforcing mode.
+  semodule -i /usr/share/selinux/packages/containerd-mmap-fix.cil
+
+
+audit-directory: |-
+  # Add the necessary directories for the audit logs so that auditd can start
+  mkdir -p /var/log/audit
+
+# Run after image boot files and service defaults are in place.
+offline-initialize: |
+  trident offline-initialize
+
+vm-prepare-update-config: |-
+  CONFIG_PATH=/var/lib/trident/update-config.yaml
+  DOWNLOAD_URL_PREFIX="http://192.168.122.1:8000"
+
+  cp /etc/trident/config.yaml $CONFIG_PATH
+  cat <<EOF >> $CONFIG_PATH
+  image:
+    url: $DOWNLOAD_URL_PREFIX/regular.cosi
+    sha384: ignored
+  EOF
+
+ssh-configure-host-keys: |
+  # Move the SSH host keys off the read-only /etc directory, so that sshd can run.
+  SSH_VAR_DIR="/srv/etc/ssh/"
+
+  cat << EOF >> /etc/ssh/sshd_config
+
+  HostKey $SSH_VAR_DIR/ssh_host_rsa_key
+  HostKey $SSH_VAR_DIR/ssh_host_ecdsa_key
+  HostKey $SSH_VAR_DIR/ssh_host_ed25519_key
+  EOF
+
+ssh-create-host-key-directory: |
+  # Move the SSH host keys off the read-only /etc directory, so that sshd can run.
+  SSH_VAR_DIR="/srv/etc/ssh/"
+  mkdir -p "$SSH_VAR_DIR"
+
+network-duid-link-layer: sed -i 's/#DUIDType=vendor/DUIDType=link-layer/' /etc/systemd/networkd.conf
+
+test-update-os-release-date: |-
+  printf -v DATE '%(%Y%m%d)T' -1
+  sed -i "s/VERSION=\".*\"/VERSION=\"$DATE\"/" /etc/os-release
+
+
+verity-create-web-directory: |-
+  # Create the web directory for testing
+  mkdir -p /web
+
+
+verity-debug-trident-service: |-
+  #!/bin/bash
+
+  sed -i 's/--verbosity INFO/--verbosity DEBUG/' /usr/lib/systemd/system/trident.service
+
+
+# Prepare the shim chain before offline initialization snapshots the ESP.
+vm-create-rw-overlay-directories: |-
+  mkdir -p /var/lib/trident-overlay/etc-rw/upper
+  mkdir -p /var/lib/trident-overlay/etc-rw/work
+
+vm-prepare-verity-update-config: |
+  CONFIG_PATH=/var/lib/trident/update-config.yaml
+  DOWNLOAD_URL_PREFIX="http://192.168.122.1:8000"
+
+  cat <<EOF > $CONFIG_PATH
+  image:
+    url: $DOWNLOAD_URL_PREFIX/verity.cosi
+    sha384: ignored
+  EOF
+
+  INTERFACE_MASK='enp*'
+  if [ "$1" == "eth0" ]; then
+    INTERFACE_MASK="$1"
+  fi
+
+  if [ "$1" != "uki" ]; then
+    cat <<EOF >> $CONFIG_PATH
+  scripts:
+    postConfigure:
+      - name: rw-overlay
+        runOn: [all]
+        content: |
+          mkdir -p /var/lib/trident-overlay/etc-rw/upper && mkdir -p /var/lib/trident-overlay/etc-rw/work
+  EOF
+  fi
+
+  cat <<EOF >> $CONFIG_PATH
+  internalParams:
+    allowUnusedFilesystems: true
+  EOF
+
+  if [ "$1" == "uki" ]; then
+    cat <<EOF >> $CONFIG_PATH
+    uki: true
+    disableGrubNoprefixCheck: true
+  EOF
+  fi

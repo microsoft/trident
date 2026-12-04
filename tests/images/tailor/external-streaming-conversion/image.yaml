@@ -1,0 +1,41 @@
+# Convert vendor-provided streaming images without customizing their contents.
+name: external-streaming-conversion
+
+matrix:
+  arch: [amd64, arm64]
+  variant: [ubuntu2204, ubuntu2404, gb2002404]
+
+selectors:
+  exclude:
+    - arch: amd64
+      variant: gb2002404
+
+operation: convert
+
+base: {$select: provider}
+
+outputs:
+  - format: cosi
+
+variants:
+  provider:
+    axes: [variant, arch]
+    values:
+      ubuntu2204:
+        amd64:
+          path: ../../../../artifacts/ubuntu_2204_amd64.vhdx
+
+        arm64:
+          path: ../../../../artifacts/ubuntu_2204_arm64.vhdx
+      ubuntu2404:
+        amd64:
+          path: ../../../../artifacts/ubuntu_2404_amd64.vhdx
+
+        arm64:
+          path: ../../../../artifacts/ubuntu_2404_arm64.vhdx
+      gb2002404:
+        arm64:
+          path: ../../../../artifacts/gb200_2404_arm64.vhdx
+
+extraDependencies:
+  - image.yaml

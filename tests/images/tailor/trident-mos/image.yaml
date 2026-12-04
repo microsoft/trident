@@ -1,0 +1,256 @@
+# Maintenance ISOs for native and containerized Trident.
+name: trident-mos
+
+matrix:
+  arch:
+    - amd64
+  scenario:
+    - base
+  distro:
+    - azl3
+  runtime:
+    - host
+    - container
+outputs:
+  - format: iso
+
+params:
+  # Leave shell ${...} substitutions for the generated script, not Tailor.
+  shellDollar: $
+
+imports:
+  platform: ../common/platform-values.yaml
+
+base: {$select: 'platform::live-base'}
+
+config:
+  storage:
+    bootType: efi
+
+    disks:
+      - partitionTableType: gpt
+        maxSize: 4G
+        partitions:
+          - id: esp
+            type: esp
+            start: 1M
+            end: {$select: geometry#/esp-end}
+          - id: rootfs
+            start: {$select: geometry#/esp-end}
+
+    filesystems:
+      - deviceId: esp
+        type: fat32
+        mountPoint:
+          path: /boot/efi
+          options: umask=0077
+
+      - deviceId: rootfs
+        type: ext4
+        mountPoint:
+          path: /
+
+  os:
+    bootloader:
+      resetType: hard-reset
+
+    hostname: {$select: role#/hostname}
+
+    packages:
+      update: {$select: role#/package-updates}
+
+      install:
+        - curl
+        - device-mapper
+        - openssh-server
+        - squashfs-tools
+        - tar
+        - vim
+        - {$select: role#/packages}
+        - {$select: distro-packages}
+
+    additionalDirs: {$select: role#/payload-dirs}
+
+    additionalFiles:
+      - {$select: console-files}
+      - {$select: role#/files}
+      - {$select: 'platform::networking#/files'}
+      - {$select: role#/extra-files}
+      - {$select: platform::live-networking-files}
+
+    services:
+      enable:
+        - {$select: role#/services}
+        - {$select: 'platform::networking#/services'}
+      disable: {$select: role#/disabled-services}
+
+  scripts:
+    postCustomization: {$select: role#/customization}
+
+  iso:
+    additionalFiles:
+      - source: ../common/files/live-config-placeholder.yaml
+        destination: /trident-config.yaml
+      - source: ../common/files/live-pre-trident-script.sh
+        destination: /pre-trident-script.sh
+      - {$select: role#/iso-files}
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.luks=0
+        - {$select: role#/iso-arguments}
+
+  previewFeatures: {$select: preview-features}
+
+variants:
+  geometry:
+    axes:
+      - distro
+    values:
+      azl3:
+        esp-end: 9M
+
+  role:
+    axes:
+      - runtime
+    values:
+      host:
+        hostname: trident-mos-testimage
+
+        package-updates:
+          - systemd
+        payload-dirs:
+          - source: ../common/files/mos/static-pcrlock-files/
+            destination: /var/lib/pcrlock.d/
+
+        services:
+          - rcp-agent
+          - tridentd.socket
+        disabled-services:
+          - trident-install
+        customization:
+          - content:
+              $include: ../common/scripts.yaml#/mos-post-install
+            interpreter: /bin/bash
+            arguments: {$select: 'platform::selinux-build-arguments'}
+
+        iso-files:
+          - source: ../common/files/live-rcp-agent.yaml
+            destination: /rcp-agent.yaml
+
+        iso-arguments:
+          - selinux=1
+          - enforcing=0
+        files:
+          - {$select: host-inputs}
+
+        extra-files: []
+
+        packages:
+          - binutils
+          - dosfstools
+          - efibootmgr
+          - {$select: 'platform::network-tools'}
+          - lsof
+          - mdadm
+          - netplan
+          - ntfs-3g
+          - ntfsprogs
+          - tpm2-tools
+          - veritysetup
+          - selinux-policy-devel
+          - setools-console
+          - {$select: host-package-extras}
+
+      container:
+        hostname: trident-containerhost-mos-testimage
+
+        package-updates: []
+
+        payload-dirs: []
+
+        services:
+          - download-trident-container
+        disabled-services: []
+
+        customization:
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/mos-container-post-install
+
+        iso-files: []
+
+        iso-arguments:
+          - selinux=0
+        files:
+          - source: ../common/files/mos-container-download-trident.service
+            destination: /usr/lib/systemd/system/download-trident-container.service
+
+        extra-files: {$select: container-files}
+
+        packages:
+          - moby-engine
+          - {$select: container-package-extras}
+
+  host-package-extras:
+    axes:
+      - distro
+    values:
+      azl3: []
+  container-package-extras:
+    axes:
+      - distro
+    values:
+      azl3:
+        - moby-cli
+  distro-packages:
+    axes:
+      - distro
+    values:
+      azl3:
+        - dnf
+  console-files:
+    value:
+      - source: ../common/files/live-getty@.service
+        destination: /usr/lib/systemd/system/getty@.service
+      - source: ../common/files/live-serial-getty@.service
+        destination: /usr/lib/systemd/system/serial-getty@.service
+      - source: ../common/files/mos-root.profile
+        destination: /root/.profile
+
+  host-inputs:
+    value:
+      - source: ../common/files/mos/systemd/trident-install.service
+        destination: /usr/lib/systemd/system/trident-install.service
+      - source: ../common/files/mos/selinux-policy/trident.if
+        destination: /usr/share/selinux/packages/trident/trident.if
+      - source: ../common/files/mos/selinux-policy/trident.fc
+        destination: /usr/share/selinux/packages/trident/trident.fc
+      - source: ../common/files/mos/selinux-policy/trident.te
+        destination: /usr/share/selinux/packages/trident/trident.te
+      - source: ../common/files/mos/systemd/tridentd.socket
+        destination: /usr/lib/systemd/system/tridentd.socket
+      - source: ../common/files/mos/systemd/tridentd.service
+        destination: /usr/lib/systemd/system/tridentd.service
+      - source: files/rcp-agent
+        destination: /usr/bin/rcp-agent
+      - source: ../common/files/mos/systemd/rcp-agent.service
+        destination: /usr/lib/systemd/system/rcp-agent.service
+
+  preview-features:
+    axes:
+      - distro
+    values:
+      azl3: $unset
+  container-files:
+    axes:
+      - distro
+    values:
+      azl3: []
+extraDependencies:
+  - image.yaml
+  - ../common/scripts.yaml
+  - ../common/files
+  - files
+  - ../common/platform-values.yaml
