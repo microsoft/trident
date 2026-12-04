@@ -29,6 +29,7 @@ const (
 	failureVMChildEnv = "TRIDENT_TEST_FAILURE_VM_CHILD"
 	failureVMDirEnv   = "TRIDENT_TEST_FAILURE_VM_DIR"
 	failureVMNsEnv    = "TRIDENT_TEST_FAILURE_VM_NAMESPACE"
+	failureVMPathEnv  = "TRIDENT_TEST_FAILURE_VM_VOLUME_DIR"
 	failureVMReason   = "intentional failure for disk capture"
 )
 
@@ -42,69 +43,34 @@ func TestFailureArtifactsSurviveVMCleanup(t *testing.T) {
 	}
 
 	dir := t.TempDir()
+	volumeRoot, err := os.MkdirTemp("/var/tmp", "storm-capture-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(volumeRoot); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := os.Chmod(volumeRoot, 0755); err != nil {
+		t.Fatal(err)
+	}
+	volumeDir := filepath.Join(volumeRoot, "pool")
+	if err := os.Mkdir(volumeDir, 0755); err != nil {
+		t.Fatal(err)
+	}
 	namespace := "storm-capture-test-" + uuid.NewString()
-	volumeDir := filepath.Join("/var/lib/libvirt", namespace)
-	uri, err := url.Parse(string(libvirt.QEMUSystem))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lv, err := libvirt.ConnectToURI(uri)
-	if err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(func() {
-		if err := lv.Disconnect(); err != nil {
+		if err := virtdeploy.DeleteResources(namespace); err != nil {
 			t.Error(err)
 		}
 	})
-	poolXML := fmt.Sprintf(
-		`<pool type="dir"><name>%s-pool</name><target><path>%s</path></target></pool>`,
-		namespace, volumeDir)
-	pool, err := lv.StoragePoolDefineXML(poolXML, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	poolBuilt := false
-	poolStarted := false
-	t.Cleanup(func() {
-		if poolStarted {
-			if err := virtdeploy.DeleteResources(namespace); err != nil {
-				t.Error(err)
-				return
-			}
-			// Namespace cleanup undefines the pool; redefine it so libvirt can
-			// remove its empty directory without filesystem privileges in the caller.
-			redefined, err := lv.StoragePoolDefineXML(poolXML, 0)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			pool = redefined
-		}
-		if poolBuilt {
-			if err := lv.StoragePoolDelete(pool, 0); err != nil {
-				t.Error(err)
-			}
-		}
-		if err := lv.StoragePoolUndefine(pool); err != nil {
-			t.Error(err)
-		}
-	})
-	if err := lv.StoragePoolBuild(pool, 0); err != nil {
-		t.Fatal(err)
-	}
-	poolBuilt = true
-	// Start before launching the child so namespace cleanup can list volumes
-	// even if the child fails before creating any resources.
-	if err := lv.StoragePoolCreate(pool, 0); err != nil {
-		t.Fatal(err)
-	}
-	poolStarted = true
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestFailureArtifactsSurviveVMCleanup$")
 	cmd.Env = append(os.Environ(),
 		failureVMChildEnv+"=1", failureVMDirEnv+"="+dir, failureVMNsEnv+"="+namespace,
+		failureVMPathEnv+"="+volumeDir,
 		"TF_BUILD=False",
 	)
 	output, err := cmd.CombinedOutput()
@@ -156,6 +122,7 @@ type failureVMScenario struct {
 	TridentE2EScenario
 	dir       string
 	namespace string
+	volumeDir string
 }
 
 func (s *failureVMScenario) Args() any { return nil }
@@ -170,8 +137,14 @@ func (s *failureVMScenario) RegisterTestCases(r storm.TestRegistrar) error {
 			return err
 		}
 		name := s.namespace + "-vm-0"
-		pool, err := lv.StoragePoolLookupByName(s.namespace + "-pool")
+		pool, err := lv.StoragePoolDefineXML(fmt.Sprintf(
+			`<pool type="dir"><name>%s-pool</name><target><path>%s</path></target></pool>`,
+			s.namespace, s.volumeDir), 0)
 		if err != nil {
+			lv.Disconnect()
+			return err
+		}
+		if err := lv.StoragePoolCreate(pool, 0); err != nil {
 			lv.Disconnect()
 			return err
 		}
@@ -241,6 +214,7 @@ func runFailureVMChild() {
 		TridentE2EScenario: TridentE2EScenario{name: "capture-failure"},
 		dir:                dir,
 		namespace:          os.Getenv(failureVMNsEnv),
+		volumeDir:          os.Getenv(failureVMPathEnv),
 	}
 	suite := storm.CreateSuite("failure-capture-test")
 	suite.AddScenario(s)

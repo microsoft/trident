@@ -74,6 +74,8 @@ passed all eight required B.1 steps at
 `d368f455515bcf89791968c7b211cce186500789`: 1,429 Rust tests, 425 tools Go
 passes plus the opt-in VM skip, 64 installer Go passes, and **78.49% unit line
 coverage**. The separate strict-vet diagnostic failed as described above.
+That run also included the cleanup-safety fix in
+[microsoft/trident#1033](https://github.com/microsoft/trident/pull/1033).
 
 The [artifact](https://github.com/microsoft/trident/actions/runs/47247743391/artifacts/15802306020)
 contains candidate/toolchain/base-image/output/RPM identities, both Go JSON

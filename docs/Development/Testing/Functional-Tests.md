@@ -81,6 +81,9 @@ it runs `bin/virtdeploy clean --namespace <selected-namespace>` and clears
 cached metadata after success. Cleanup errors propagate and retain the cache.
 With `--keep-environment`, the caller owns subsequent VM cleanup.
 
+Use namespaces that do not prefix another namespace followed by `-`;
+the current cleanup implementation selects resources by namespace prefix.
+
 ## Adding tests
 
 Python cases live in `tests/functional_tests/custom` and use the `vm` fixture
