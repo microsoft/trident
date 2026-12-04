@@ -1,0 +1,149 @@
+parameters:
+  - name: tridentSourceDirectory
+    displayName: "Trident source directory"
+    type: string
+
+  - name: outputDirectory
+    displayName: "Image output directory"
+    type: string
+
+  - name: imageName
+    displayName: "Published image name"
+    type: string
+
+  - name: tailorImage
+    displayName: "Tailor image definition"
+    type: string
+
+  - name: tailorSelect
+    displayName: "Tailor matrix selection"
+    type: string
+
+  - name: tailorPath
+    displayName: "Path to the Tailor executable"
+    type: string
+    default: bin/tailor
+
+  - name: clones
+    displayName: "Number of image clones"
+    type: number
+    default: 1
+
+  - name: micBuildType
+    displayName: "MIC Build Type"
+    type: string
+    default: release
+
+  - name: stageRcpAgent
+    displayName: "Stage the RCP agent"
+    type: boolean
+    default: false
+
+  - name: stageSshKeys
+    displayName: "Stage shared SSH keys"
+    type: boolean
+    default: false
+
+  - name: publishSigningCertificate
+    displayName: "Publish the signing certificate"
+    type: boolean
+    default: false
+
+steps:
+  - bash: |
+      set -euo pipefail
+      [[ "$IMAGE_NAME" =~ ^[A-Za-z0-9_-]+$ ]]
+      [[ "$CLONES" =~ ^[1-9][0-9]*$ ]]
+      tailor=$(realpath "$TAILOR_PATH")
+      chmod +x "$tailor"
+      manifest="$PWD/tests/images/tailor/tailor.yaml"
+      matrix=$("$tailor" --manifest "$manifest" matrix "$TAILOR_IMAGE" \
+        -s "$TAILOR_SELECT" --format json)
+      jq -e 'length == 1' <<< "$matrix" >/dev/null
+      slug=$(jq -r '.[0].slug' <<< "$matrix")
+      distro=$(jq -r '.[0].axes.distro // "azl3"' <<< "$matrix")
+      arch=$(jq -r '.[0].axes.arch' <<< "$matrix")
+      case "$arch" in amd64) rpm_arch=x86_64 ;; arm64) rpm_arch=aarch64 ;; *) exit 1 ;; esac
+
+      # Match the recipe's isolated RPM inputs, including any platform overrides.
+      for directory in bin/RPMS artifacts/rpm-overrides; do
+        destination="$directory/$distro/$arch"
+        mkdir -p "$destination"
+        mapfile -d "" -t stale < <(find "$destination" -maxdepth 1 -type f -name '*.rpm' -print0)
+        if [[ "${#stale[@]}" -gt 0 ]]; then rm -- "${stale[@]}"; fi
+        while IFS= read -r -d '' rpm; do
+          case "$rpm" in *."$rpm_arch".rpm|*.noarch.rpm) ;; *) continue ;; esac
+          case "$distro:$rpm" in azl3:*.azl4.*|azl4:*.azl3.*) continue ;; esac
+          cp -- "$rpm" "$destination/"
+        done < <(find "$directory" -maxdepth 1 -type f -name '*.rpm' -print0)
+      done
+      mkdir -p "$OUTPUT_DIRECTORY/logs"
+      if [[ "${STAGE_SSH_KEYS,,}" == true ]]; then
+        install -D -m 644 artifacts/id_rsa.pub tests/images/tailor/trident-vm-testimage/files/id_rsa.pub
+        install -m 600 artifacts/id_rsa "$OUTPUT_DIRECTORY/key_${IMAGE_NAME}_private.pem"
+        install -m 644 artifacts/id_rsa.pub "$OUTPUT_DIRECTORY/key_${IMAGE_NAME}_public.pub"
+      fi
+      if [[ "${STAGE_RCP_AGENT,,}" == true ]]; then
+        common=tests/images/tailor/common/files
+        install -D -m 755 bin/rcp-agent "$common/rcp-agent"
+        install -D -m 755 bin/rcp-agent tests/images/tailor/trident-mos/files/rcp-agent
+        cp -- tools/cmd/rcp-agent/rcp-agent.service "$common/rcp-agent.service"
+        assets="$common/mos"
+        mkdir -p "$assets/systemd" "$assets/selinux-policy" "$assets/static-pcrlock-files"
+        cp -- packaging/systemd/trident-install.service packaging/systemd/tridentd.socket \
+          packaging/systemd/tridentd.service tools/cmd/rcp-agent/rcp-agent.service "$assets/systemd/"
+        cp -- packaging/selinux-policy-trident/trident.{if,fc,te} "$assets/selinux-policy/"
+        cp -a -- packaging/static-pcrlock-files/. "$assets/static-pcrlock-files/"
+      fi
+      # This job owns its checkout; do not retain a previous dev toolchain override.
+      git show HEAD:tests/images/tailor/tailor.yaml > "$manifest"
+      if [[ "$MIC_BUILD_TYPE" == dev ]]; then
+        sed -i \
+          -e 's|container: mcr.microsoft.com/azurelinux/imagecustomizer|container: imagecustomizer|' \
+          -e 's|tag: latest|tag: dev|' \
+          -e 's|pull: missing|pull: never|' "$manifest"
+      fi
+      cp -- "$manifest" "$OUTPUT_DIRECTORY/logs/tailor.yaml"
+
+      build_output="$PWD/artifacts/tailor-output"
+      args=(--manifest "$manifest" --log-dir "$OUTPUT_DIRECTORY/logs" build
+        "$TAILOR_IMAGE" --cell "$slug" --clones "$CLONES" --output-dir "$build_output")
+      plan="$OUTPUT_DIRECTORY/logs/tailor-plan.json"
+      "$tailor" "${args[@]}" --plan --format json > "$plan"
+      mapfile -t outputs < <(jq -r --arg slug "$slug" \
+        '.steps | map(select(.slug == $slug or
+          (.cloneIndex != null and .slug == ($slug + "_clone" + (.cloneIndex | tostring)))))
+          | sort_by(.cloneIndex // 0) | .[].output' "$plan")
+      [[ "${#outputs[@]}" -eq "$CLONES" ]]
+      "$tailor" "${args[@]}"
+      for ((index=0; index<CLONES; index++)); do
+        source="${outputs[index]}"
+        prefix="$slug"
+        name="$IMAGE_NAME"
+        if [[ "$CLONES" -gt 1 ]]; then
+          prefix+="_clone$index"
+          name+="_$index"
+        fi
+        filename="${source##*/}"
+        [[ "$filename" == "$prefix".* ]]
+        cp --reflink=auto --sparse=always -- "$source" "$OUTPUT_DIRECTORY/$name${filename#"$prefix"}"
+      done
+      if [[ "${PUBLISH_SIGNING_CERTIFICATE,,}" == true ]]; then
+        certificate="$build_output/$slug.ca_cert.pem"
+        [[ -s "$certificate" ]]
+        openssl x509 -in "$certificate" -noout
+        cp -- "$certificate" "$OUTPUT_DIRECTORY/ca_cert.pem"
+      fi
+    env:
+      OUTPUT_DIRECTORY: ${{ parameters.outputDirectory }}
+      IMAGE_NAME: ${{ parameters.imageName }}
+      TAILOR_IMAGE: ${{ parameters.tailorImage }}
+      TAILOR_SELECT: ${{ parameters.tailorSelect }}
+      TAILOR_PATH: ${{ parameters.tailorPath }}
+      CLONES: ${{ parameters.clones }}
+      MIC_BUILD_TYPE: ${{ parameters.micBuildType }}
+      STAGE_RCP_AGENT: ${{ parameters.stageRcpAgent }}
+      STAGE_SSH_KEYS: ${{ parameters.stageSshKeys }}
+      PUBLISH_SIGNING_CERTIFICATE: ${{ parameters.publishSigningCertificate }}
+    workingDirectory: ${{ parameters.tridentSourceDirectory }}
+    displayName: Build Tailor selection and collect planned outputs

@@ -79,7 +79,7 @@ parameters:
       - ubuntu_2404_amd64
       - ubuntu_2404_arm64
       - gb200_2404_arm64
-    default: 
+    default:
       - baremetal
 
   - name: downloadTrident
@@ -108,8 +108,25 @@ parameters:
     type: boolean
     default: false
 
+  - name: tailorImage
+    displayName: "Tailor image definition"
+    type: string
+
+  - name: tailorSelect
+    displayName: "Tailor matrix selection"
+    type: string
+
+  - name: stageRcpAgent
+    displayName: "Stage the RCP agent"
+    type: boolean
+    default: false
+
 steps:
   - template: ../common_tasks/avoid-pypi-usage.yml
+
+  - template: ../trident_images/tailor-local-tool.yml
+    parameters:
+      tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
 
   - ${{ if eq(parameters.downloadTrident, true) }}:
       - task: DownloadPipelineArtifact@2
@@ -135,7 +152,6 @@ steps:
         displayName: Copy SSH Keys
 
   - script: |
-      echo "##[warning]THE PIPELINE TEMPLATE trident-testimg-template.yaml IS DEPRECATED. PLEASE SWITCH TO USING testimages.py TO BUILD TEST IMAGES."
       cat /etc/os-release
     displayName: "Report Host Info"
 
@@ -150,7 +166,7 @@ steps:
       else
         # Ubuntu is used for building and testing of VM images suitable for
         # servicing by Trident
-        sudo apt install -y createrepo-c swtpm squashfs-tools lsof
+        sudo apt install -y createrepo-c swtpm squashfs-tools lsof jq
       fi
 
       if [[ "${{ parameters.micArchitecture }}" != "${{ parameters.pipelineArchitecture }}" ]]; then
@@ -267,40 +283,22 @@ steps:
     workingDirectory: ${{ parameters.tridentSourceDirectory }}
     displayName: "Prepare and move requirements"
 
-  - script: |
-      # Meta
-      echo "Local directory: $(pwd)"
-
-      echo "Base files:"
-      find artifacts/ -type f | sort
-
-      set -ex
-
-      if [[ "${{ parameters.micBuildType }}" == "dev" ]]; then
-        export MIC_CONTAINER_IMAGE="imagecustomizer:dev"
-      fi
-
-      # Allow cross-platform (i.e. amd64 pipeline creating arm64 images)
-      if [[ "${{ parameters.micArchitecture }}" != "${{ parameters.pipelineArchitecture }}" ]]; then
-        # Export variable to tell Makefile and testimages to use `docker --platform`
-        export MIC_ARCHITECTURE="linux/${{ parameters.micArchitecture }}"
-      fi
-
-      # Compress the full image & delete the uncompressed image
-      make ${{ parameters.target }}
-    workingDirectory: ${{ parameters.tridentSourceDirectory }}
-    displayName: "Build Test Image"
-
-  - script: |
-      set -ex
-      mkdir -p "${{ parameters.outputDirectory }}"
-
-      # images that have build/**/ format are expected to have multiple output files
-      if [ -d "build/${{ parameters.target }}" ]; then
-        sudo mv -v build/${{ parameters.target }}/* "${{ parameters.outputDirectory }}/"
-      else
-        # Everything else is a file
-        sudo mv -v "${{ parameters.target }}" "${{ parameters.outputDirectory }}/"
-      fi
-    workingDirectory: ${{ parameters.tridentSourceDirectory }}
-    displayName: "Copy artifacts to output directory"
+  - template: tailor-local-tool.yml
+    parameters:
+      tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
+  - bash: |
+      set -euo pipefail
+      echo "##vso[task.setvariable variable=TAILOR_IMAGE_NAME]$(basename "$IMAGE_FILE" | sed 's/\.[^.]*$//')"
+    env:
+      IMAGE_FILE: ${{ parameters.target }}
+    displayName: Select published image filename
+  - template: tailor-run.yml
+    parameters:
+      tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
+      outputDirectory: ${{ parameters.outputDirectory }}
+      imageName: $(TAILOR_IMAGE_NAME)
+      tailorImage: ${{ parameters.tailorImage }}
+      tailorSelect: ${{ parameters.tailorSelect }}
+      micBuildType: ${{ parameters.micBuildType }}
+      stageRcpAgent: ${{ parameters.stageRcpAgent }}
+      stageSshKeys: ${{ or(parameters.useStagedSshKeys, parameters.generateSshKeys) }}

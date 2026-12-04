@@ -59,8 +59,20 @@ parameters:
     default: 1
     displayName: Number of clones to create
 
+  - name: tailorImage
+    displayName: "Tailor image definition"
+    type: string
+
+  - name: tailorSelect
+    displayName: "Tailor matrix selection"
+    type: string
+
 steps:
   - template: ../common_tasks/avoid-pypi-usage.yml
+
+  - template: ../trident_images/tailor-local-tool.yml
+    parameters:
+      tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
 
   - template: common/sfi-enforce-isolation-with-etc-hosts.yaml@platform-pipelines
 
@@ -70,19 +82,25 @@ steps:
       if which tdnf; then
         # nss-tools provides certutil while pesign provides efikeygen & pesign,
         # which are required for producing a signed image to enable SecureBoot
-        sudo tdnf install -y veritysetup nss-tools pesign
+        sudo tdnf install -y veritysetup nss-tools pesign jq openssl
         sudo systemctl start docker
       else
         # Ubuntu is used for building and testing of VM images suitable for
         # servicing by Trident
-        sudo apt install -y createrepo-c swtpm
+        sudo apt install -y createrepo-c swtpm jq openssl sbsigntool
       fi
       az extension add --name azure-devops
     displayName: "Install native dependencies"
     retryCountOnTaskFailure: 3
 
   - bash: |
-      ./tests/images/testimages.py show-image ${{ parameters.imageName }} base-image --devops-var baseImageType
+      set -euo pipefail
+      base=$(bin/tailor --manifest tests/images/tailor/tailor.yaml matrix "$TAILOR_IMAGE" \
+        -s "$TAILOR_SELECT" --format json | jq -er 'map(.baseImage) | unique | select(length == 1) | .[0]')
+      echo "##vso[task.setvariable variable=baseImageType]$base"
+    env:
+      TAILOR_IMAGE: ${{ parameters.tailorImage }}
+      TAILOR_SELECT: ${{ parameters.tailorSelect }}
     displayName: "Get Image Info"
     workingDirectory: ${{ parameters.tridentSourceDirectory }}
 
@@ -153,19 +171,13 @@ steps:
     displayName: "Prepare and move requirements"
     workingDirectory: ${{ parameters.tridentSourceDirectory }}
 
-  - bash: |
-      set -ex
-
-      EXTRA_ARGS=""
-
-      if [[ "${{ parameters.micBuildType }}" == "dev" ]]; then
-        EXTRA_ARGS+=" --container imagecustomizer:dev"
-      fi
-
-      python3 ./tests/images/testimages.py build \
-          "${{ parameters.imageName }}" $EXTRA_ARGS \
-          --output-dir $(ob_outputDirectory) \
-          --no-download \
-          --clones ${{ parameters.clones }}
-    displayName: "Build ${{ parameters.imageName }}"
-    workingDirectory: ${{ parameters.tridentSourceDirectory }}
+  - template: ../trident_images/tailor-run.yml
+    parameters:
+      tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
+      outputDirectory: $(ob_outputDirectory)
+      imageName: ${{ parameters.imageName }}
+      tailorImage: ${{ parameters.tailorImage }}
+      tailorSelect: ${{ parameters.tailorSelect }}
+      micBuildType: ${{ parameters.micBuildType }}
+      clones: ${{ parameters.clones }}
+      publishSigningCertificate: ${{ contains(parameters.tailorImage, 'usrverity') }}

@@ -77,7 +77,9 @@ stages:
               - template: ../testing_servicing/build-image.yml
                 parameters:
                   label: "qemu-grub-base"
-                  makeTarget: "artifacts/trident-vm-grub-testimage.qcow2"
+                  imageFile: "artifacts/trident-vm-grub-testimage.qcow2"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=grub
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -87,7 +89,9 @@ stages:
               - template: ../testing_servicing/build-image.yml
                 parameters:
                   label: "qemu-grub-update-a"
-                  makeTarget: "artifacts/trident-vm-grub-testimage.cosi"
+                  imageFile: "artifacts/trident-vm-grub-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=grub
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
