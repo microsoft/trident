@@ -12,6 +12,19 @@ when the push changes a selected workflow/build file and includes `[b1-run]` in 
 commit message. Manual dispatch becomes available once the workflow is on
 the default branch. Check the Actions budget before triggering a run.
 
+Use `[b2-run]` for the functional profile (or dispatch profile `functional`).
+It builds the repository QCOW2 recipe from a digest-recorded public MCR base,
+runs the full functional set, collects combined unit/functional coverage at
+the pipeline's 78% gate, and runs `make patch-functional-test` on the retained VM.
+Artifacts separate first/rerun JUnit, VM identity, coverage, and failure/signal
+cleanup probes. The 150-minute job requires nested KVM on a fresh disposable
+host; a host lock and resource collision checks protect its unique namespace.
+
+The checked-in SSH helpers supply the functional calls. Compared with
+`platform-tests` main `63dc0a49612e4526e1d16ee787ac9f161dc56a05`, the upstream
+copies add an unused `encoding` argument; no functional caller supplies it.
+The cloud profile uses the repository copies without an ADO overlay.
+
 Setup requires Go, rustup, Docker, `GITHUB_PATH`, sudo-capable package
 installation and a mounted `/mnt/storage`.
 
@@ -83,7 +96,7 @@ streams, JUnit, coverage and diagnostic results. The run used Rust 1.93.1,
 Tailor Rust 1.98.1 and Go 1.25.5. Official builds use the internal
 `ms-prod-1.93` toolchain and in-distro packaging.
 
-Next milestones cover source-built functional images, container preparation
+B.2 functional acceptance is pending. Later milestones cover container preparation
 and E2E execution. Full parity also requires ARM64, official release builds,
 applicable CodeQL/schema/website/template checks, Azure integration and lab
 profiles. PR jobs are selected by `trident-pr.yml`; CI batches `main` pushes,

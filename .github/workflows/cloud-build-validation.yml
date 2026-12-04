@@ -11,6 +11,11 @@ on:
       - Cargo.lock
       - "**/Cargo.toml"
   workflow_dispatch:
+    inputs:
+      profile:
+        type: choice
+        options: [build, functional]
+        default: build
 
 permissions:
   contents: read
@@ -24,7 +29,8 @@ jobs:
     # Keep expensive acceptance runs explicit while this draft accumulates work.
     if: >-
       github.ref == 'refs/heads/user/britel/trident-test-baseline' &&
-      (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[b1-run]'))
+      ((github.event_name == 'workflow_dispatch' && inputs.profile != 'functional') ||
+      contains(github.event.head_commit.message, '[b1-run]'))
     runs-on: trident-github-runner-ubuntu2204-amd64
     timeout-minutes: 120
     env:
@@ -242,5 +248,102 @@ jobs:
         with:
           name: trident-b1-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/trident-b1-reports/
+          if-no-files-found: error
+          retention-days: 14
+
+  functional:
+    if: >-
+      github.ref == 'refs/heads/user/britel/trident-test-baseline' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.profile == 'functional') ||
+      contains(github.event.head_commit.message, '[b2-run]'))
+    runs-on: trident-github-runner-ubuntu2204-amd64
+    timeout-minutes: 150
+    env:
+      TRIDENT_CARGO_FEED_MODE: public
+      LIBVIRT_DEFAULT_URI: qemu:///system
+    steps:
+      - name: Checkout exact functional candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Record clean source and prepare run-owned output
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          REPORTS="$RUNNER_TEMP/trident-b2-reports"
+          mkdir -p "$REPORTS"
+          echo "REPORTS=$REPORTS" >> "$GITHUB_ENV"
+          {
+            printf 'Candidate: %s\nRun: %s/%s/actions/runs/%s\n' \
+              "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            uname -a
+            cat /etc/os-release
+          } > "$REPORTS/candidate.txt"
+
+      - name: Set up Go for candidate tools
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.25.x"
+          cache: false
+
+      - name: Set up public Cargo and functional host dependencies
+        run: |
+          set -euo pipefail
+          bash scripts/cloud-agent/setup.sh
+          bash scripts/cloud-agent/setup-functional.sh
+          {
+            rustc -vV
+            cargo --version
+            go version
+            grcov --version
+            oras version
+            virsh --version
+            qemu-system-x86_64 --version
+          } > "$REPORTS/toolchain.txt"
+
+      - name: Validate source and functional orchestration regressions
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/cloud-agent -p test_functional.py -v
+          bash scripts/cloud-agent/validate.sh
+
+      - name: Build image and execute full functional coverage and reuse profile
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          test ! -e artifacts
+          IMAGE_DIR="/mnt/storage/trident-functional-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$IMAGE_DIR"
+          ln -s "$IMAGE_DIR" artifacts
+          sg libvirt -c "exec 9</var/lib/trident-cloud-agent/functional.lock; flock -n 9 || exit 1; \
+            exec python3 scripts/cloud-agent/run-functional.py --reports '$REPORTS'" \
+            2>&1 | tee "$REPORTS/functional.log"
+
+      - name: Collect functional coverage evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p "$REPORTS/coverage"
+          for file in target/coverage/covdir target/coverage/cobertura.xml; do
+            if [[ -f "$file" ]]; then cp "$file" "$REPORTS/coverage/"; fi
+          done
+          if [[ -f "$REPORTS/summary.json" ]]; then
+            {
+              echo '## B.2 functional validation'
+              echo '```json'
+              cat "$REPORTS/summary.json"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload functional identities first and rerun results coverage and cleanup
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trident-b2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trident-b2-reports/
           if-no-files-found: error
           retention-days: 14
