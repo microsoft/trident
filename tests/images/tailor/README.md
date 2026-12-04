@@ -1,7 +1,7 @@
 # Tailor test images
 
 This workspace owns all test-image customization, conversion and signing.
-Ten typed family manifests define the 42 retained Azure Linux 3 image cells.
+Ten typed family manifests define 76 supported cells across Azure Linux 3 and 4.
 Shared assets live in `common/files`; shared hook bodies are named entries in
 `common/scripts.yaml`.
 
@@ -27,15 +27,18 @@ bin/tailor --manifest tests/images/tailor/tailor.yaml validate --strict
 - `azurelinux-direct-streaming-testimage`: native AMD64/ARM64 payload COSIs.
 - `external-streaming-conversion`: unchanged Ubuntu/GB200 conversion inputs.
 
-ARM VM cells retain the
+New AZL4 standalone-installer and ACL OS variants are intentionally excluded.
+Ordinary-AZL4 ACL-agent VM cases remain supported. ARM VM cells retain the
 legacy role set; notably the ARM target named GRUB base uses verity.
 
 Each recipe preserves its role's boot, policy and storage contracts. The
 canonical VM UKI flavor is unsigned; other signing profiles are not disabled
-to accommodate it. Native IC owns SELinux configuration/labeling and service enablement; there
+to accommodate it. Native4 UKI initialization prepares the shim chain before
+offline initialization snapshots the initial ESP, including rollback files.
+Native IC owns SELinux configuration/labeling and service enablement; there
 are no manual label or xattr-stripping hooks.
 
-Pipeline artifact filenames and distinct update outputs are preserved. Native ARM jobs run on ARM
+Pipeline artifact filenames, distinct update outputs and distro selection are preserved. Native ARM jobs run on ARM
 agents; they do not depend on host emulation.
 
 ## Building images directly
@@ -155,3 +158,18 @@ downstream consumers are unchanged.
 
 Functional suites must run inside a VM, never on the build host. A rendered
 plan or successful image build does not establish a VM test pass.
+
+### Azure Linux 4
+
+The AZL4 catalogue slots use the official multi-architecture minimal-OS
+reference declared in `tailor.yaml`. Tailor selects the slot's platform and
+decodes compressed registry layers; no separate ORAS/XZ wrapper is needed.
+
+```bash
+bin/tailor --manifest tests/images/tailor/tailor.yaml bases download azl4_minimal_os
+# On a native ARM64 host:
+bin/tailor --manifest tests/images/tailor/tailor.yaml bases download azl4_minimal_os_arm64
+```
+
+Use `distro=azl4` in the same family selectors and stage AZL4 RPMs in
+`bin/RPMS/azl4/<arch>`. ACL remains AZL3-only and still uses genuine ACL-T inputs.

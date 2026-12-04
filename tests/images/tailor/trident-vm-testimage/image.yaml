@@ -17,6 +17,7 @@ matrix:
     - update
   distro:
     - azl3
+    - azl4
 
 imports:
   platform: ../common/platform-values.yaml
@@ -56,9 +57,15 @@ variants:
         azl3:
           esp-size: 16M
 
+        azl4:
+          esp-size: 32M
+
       update:
         azl3:
           esp-size: 8M
+
+        azl4:
+          esp-size: 16M
 
   azl3-packages:
     value:
@@ -584,6 +591,36 @@ variants:
       azl3:
         $select: azl3-packages
 
+      azl4:
+        install:
+          - attr
+          - cryptsetup
+          - curl
+          - dnf5
+          - efibootmgr
+          - $select: native-grub-efi
+          - $select: native-grub-efi-modules
+          - grub2-tools
+          - $select: native-grub-efi-tools
+          - $select: platform::network-tools
+          - jq
+          - lsof
+          - netplan
+          - netplan-default-backend-networkd
+          - openssh-clients
+          - openssh-server
+          - policycoreutils
+          - selinux-policy
+          - $select: native-shim
+          - sudo
+          - systemd-networkd
+          - systemd-resolved
+          - vim
+          - {$select: native-systemd-sysext}
+          - {$select: native-systemd-confext}
+          - {$select: native-systemd-dissect}
+          - trident-service
+
   packages:
     axes:
       - arch
@@ -601,6 +638,17 @@ variants:
       azl3:
         $select: azl3-files
 
+      azl4:
+        - source: ../common/files/hostname-shim.sh
+          destination: /usr/local/bin/hostname
+          permissions: '755'
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/regen-sshd-keys.service
+          destination: /etc/systemd/system/regen-sshd-keys.service
+
   files:
     axes:
       - arch
@@ -617,6 +665,16 @@ variants:
     values:
       azl3:
         $select: azl3-services
+
+      azl4:
+        enable:
+          - sshd
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-configure.service
+          - trident
+          - tridentd.socket
+          - regen-sshd-keys.service
 
   services:
     axes:
@@ -660,6 +718,31 @@ variants:
               $include: ../common/scripts.yaml#/test-update-os-release-date
             interpreter: /bin/bash
 
+      azl4:
+        base:
+          - $select: initialization
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-move-host-keys
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments:
+              $select: platform::native-initrd-driver-arguments
+
+        update:
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-move-host-keys
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments:
+              $select: platform::native-initrd-driver-arguments
+
   customization:
     axes:
       - arch
@@ -685,6 +768,18 @@ variants:
           - console=tty0
           - console=tty1
           - $select: platform::native-serial-console
+
+      azl4:
+        base:
+          - console=tty0
+          - console=tty1
+          - $select: platform::native-serial-console
+          - net.ifnames=0
+
+        update:
+          - console=tty0
+          - $select: platform::native-serial-console
+          - net.ifnames=0
 
   boot-arguments:
     axes:
@@ -717,9 +812,15 @@ variants:
         azl3:
           esp-size: 512M
 
+        azl4:
+          esp-size: 512M
+
       update:
         azl3:
           esp-size: 8M
+
+        azl4:
+          esp-size: 16M
 
   verity:
     axes:
@@ -826,6 +927,12 @@ variants:
         - console=tty1
         - $select: platform::native-serial-console
 
+      azl4:
+        - console=tty0
+        - console=tty1
+        - $select: platform::native-serial-console
+        - net.ifnames=0
+
   grub-verity-packages:
     value:
       install:
@@ -852,6 +959,9 @@ variants:
         - grub2-efi-binary
         - trident
 
+      azl4:
+        - trident-service
+
   grub-verity-update-package-extras:
     axes:
       - distro
@@ -859,6 +969,9 @@ variants:
       azl3:
         - dracut-overlayfs
         - grub2-efi-binary-noprefix
+
+      azl4:
+        - dracut
 
   grub-verity-scenario-packages:
     axes:
@@ -881,6 +994,26 @@ variants:
         - dnf
         - iptables
 
+      azl4:
+        - dnf5
+        - $select: native-grub-efi
+        - $select: native-grub-efi-modules
+        - grub2-tools
+        - $select: native-grub-efi-tools
+        - $select: native-shim
+        - iptables-nft
+        - attr
+        - selinux-policy
+        - policycoreutils
+        - netplan-default-backend-networkd
+        - systemd-networkd
+        - systemd-resolved
+        - {$select: native-systemd-sysext}
+        - {$select: native-systemd-confext}
+        - {$select: native-systemd-dissect}
+        - sudo
+        - openssh-clients
+
   grub-verity-package-options:
     axes:
       - distro
@@ -893,6 +1026,13 @@ variants:
         update:
           remove:
             - grub2-efi-binary
+
+      azl4:
+        base:
+          remove: $unset
+
+        update:
+          remove: $unset
 
   grub-verity-files:
     axes:
@@ -924,6 +1064,41 @@ variants:
           - source: ../common/files/use-grpc-client-commit.conf
             destination: /etc/systemd/system/trident.service.d/override.conf
 
+      azl4:
+        base:
+          - source: files/etc-mount-mic.service
+            destination: /etc/systemd/system/etc-mount.service
+          - source: files/etc-mount.sh
+            destination: /usr/local/bin/etc-mount.sh
+          - source: ../common/files/sshd-keygen.service
+            destination: /usr/lib/systemd/system/sshd-keygen.service
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/regen-sshd-keys.service
+            destination: /etc/systemd/system/regen-sshd-keys.service
+
+        update:
+          - source: files/etc-mount.service
+            destination: /etc/systemd/system/etc-mount.service
+          - source: files/etc-mount.sh
+            destination: /usr/local/bin/etc-mount.sh
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/use-grpc-client-commit.conf
+            destination: /etc/systemd/system/trident.service.d/override.conf
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/regen-sshd-keys.service
+            destination: /etc/systemd/system/regen-sshd-keys.service
+
   grub-verity-services:
     axes:
       - distro
@@ -942,6 +1117,31 @@ variants:
             - kdump
             - trident
             - tridentd.socket
+
+      azl4:
+        base:
+          enable:
+            - etc-mount
+            - kdump
+            - tridentd.socket
+            - sshd
+            - systemd-networkd
+            - systemd-resolved
+            - netplan-configure.service
+            - trident
+            - regen-sshd-keys.service
+
+        update:
+          enable:
+            - etc-mount
+            - kdump
+            - trident
+            - tridentd.socket
+            - sshd
+            - systemd-networkd
+            - systemd-resolved
+            - netplan-configure.service
+            - regen-sshd-keys.service
 
   grub-verity-customization:
     axes:
@@ -985,6 +1185,57 @@ variants:
           - content:
               $include: ../common/scripts.yaml#/network-duid-link-layer
             interpreter: /bin/bash
+
+      azl4:
+        base:
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/vm-create-rw-overlay-directories
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/offline-initialize
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
+            interpreter: /bin/bash
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-move-host-keys
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments:
+              $select: platform::native-initrd-driver-arguments
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-separate-boot-bls
+
+        update:
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/test-update-os-release-date
+            interpreter: /bin/bash
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-move-host-keys
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments:
+              $select: platform::native-initrd-driver-arguments
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-separate-boot-bls
 
   rpm-sources:
     axes:
@@ -1065,6 +1316,8 @@ variants:
       - distro
     values:
       azl3: $unset
+      azl4:
+        - preview-distro-version
 
   preview-features:
     axes:
@@ -1094,6 +1347,10 @@ variants:
     values:
       azl3:
         - uki
+
+      azl4:
+        - uki
+        - preview-distro-version
 
   esp-filesystem:
     axes:
@@ -1301,6 +1558,27 @@ variants:
         remove:
           - grub2-efi-binary
 
+      azl4:
+        install:
+          - dnf5
+          - iptables-nft
+          - systemd-ukify
+          - binutils
+          - attr
+          - sudo
+          - openssh-clients
+          - hostname
+          - efivar
+          - selinux-policy
+          - policycoreutils
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-default-backend-networkd
+          - {$select: native-systemd-sysext}
+          - {$select: native-systemd-confext}
+          - {$select: native-systemd-dissect}
+        remove: []
+
   uki-files:
     axes:
       - distro
@@ -1311,6 +1589,17 @@ variants:
         - source: ../common/files/sudoers-wheel
           destination: /etc/sudoers.d/wheel
 
+      azl4:
+        - source: ../common/files/99-dhcp-eth0.network
+          destination: /etc/systemd/network/99-dhcp-eth0.network
+        - source: ../common/files/sudoers-wheel
+          destination: /etc/sudoers.d/wheel
+        - source: ../common/files/hostname-shim.sh
+          destination: /usr/local/bin/hostname
+          permissions: '755'
+        - source: ../common/files/regen-sshd-keys.service
+          destination: /etc/systemd/system/regen-sshd-keys.service
+
   uki-services:
     axes:
       - distro
@@ -1320,6 +1609,17 @@ variants:
           - kdump
           - trident
           - tridentd.socket
+
+      azl4:
+        enable:
+          - kdump
+          - trident
+          - tridentd.socket
+          - sshd
+          - regen-sshd-keys.service
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-configure.service
 
   uki-customization:
     axes:
@@ -1340,6 +1640,30 @@ variants:
         - content:
             $include: ../common/scripts.yaml#/network-duid-link-layer
           interpreter: /bin/bash
+
+      azl4:
+        - content:
+            $include: ../common/scripts.yaml#/audit-directory
+          interpreter: /bin/bash
+        - interpreter: /bin/bash
+          content:
+            $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
+        - content:
+            $include: ../common/scripts.yaml#/offline-initialize
+          interpreter: /bin/bash
+        - arguments:
+            - uki
+          content:
+            $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
+          interpreter: /bin/bash
+        - interpreter: /bin/bash
+          content:
+            $include: ../common/scripts.yaml#/azl4-move-host-keys
+        - interpreter: /bin/bash
+          content:
+            $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+          arguments:
+            $select: platform::native-initrd-driver-arguments
 
   usr-verity-partitions:
     value:
@@ -1543,6 +1867,27 @@ variants:
         remove:
           - grub2-efi-binary
 
+      azl4:
+        install:
+          - dnf5
+          - iptables-nft
+          - systemd-ukify
+          - binutils
+          - attr
+          - sudo
+          - openssh-clients
+          - hostname
+          - efivar
+          - selinux-policy
+          - policycoreutils
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-default-backend-networkd
+          - {$select: native-systemd-sysext}
+          - {$select: native-systemd-confext}
+          - {$select: native-systemd-dissect}
+        remove: []
+
   acl-agent-files:
     axes:
       - distro
@@ -1567,6 +1912,35 @@ variants:
           - source: files/trident-acl-agent-cert-install.service
             destination: /etc/systemd/system/trident-acl-agent-cert-install.service
 
+      azl4:
+        base:
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: files/trident-acl-agent-override.conf
+            destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/regen-sshd-keys.service
+            destination: /etc/systemd/system/regen-sshd-keys.service
+
+        update:
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: files/trident-acl-agent-override.conf
+            destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
+          - source: files/trident-acl-agent-cert-install.service
+            destination: /etc/systemd/system/trident-acl-agent-cert-install.service
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/regen-sshd-keys.service
+            destination: /etc/systemd/system/regen-sshd-keys.service
+
   acl-agent-services:
     axes:
       - distro
@@ -1584,6 +1958,29 @@ variants:
             - tridentd.socket
             - trident-acl-agent-cert-install.service
             - trident-acl-agent.service
+
+      azl4:
+        base:
+          enable:
+            - kdump
+            - tridentd.socket
+            - sshd
+            - regen-sshd-keys.service
+            - systemd-networkd
+            - systemd-resolved
+            - netplan-configure.service
+
+        update:
+          enable:
+            - kdump
+            - tridentd.socket
+            - trident-acl-agent-cert-install.service
+            - trident-acl-agent.service
+            - sshd
+            - regen-sshd-keys.service
+            - systemd-networkd
+            - systemd-resolved
+            - netplan-configure.service
 
   selinux-mode:
     axes:
@@ -1647,6 +2044,9 @@ variants:
       azl3:
         ref: core_selinux
 
+      azl4:
+        $select: platform::azl4-base
+
   azure-geometry:
     axes:
       - scenario
@@ -1654,9 +2054,11 @@ variants:
     values:
       base:
         azl3: 16M
+        azl4: 32M
 
       update:
         azl3: 8M
+        azl4: 16M
 
   azure-hostname:
     axes:
@@ -1692,6 +2094,10 @@ variants:
         - grub2-efi-binary
         - trident
 
+      azl4:
+        - trident-service
+        - netplan
+
   azure-update-package-extras:
     axes:
       - distro
@@ -1699,6 +2105,9 @@ variants:
       azl3:
         - dracut-overlayfs
         - grub2-efi-binary-noprefix
+
+      azl4:
+        - dracut
 
   azure-scenario-packages:
     axes:
@@ -1722,6 +2131,25 @@ variants:
         - dnf
         - iptables
 
+      azl4:
+        - dnf5
+        - $select: native-grub-efi
+        - $select: native-grub-efi-modules
+        - grub2-tools
+        - $select: native-grub-efi-tools
+        - $select: native-shim
+        - iptables-nft
+        - attr
+        - policycoreutils
+        - netplan-default-backend-networkd
+        - systemd-networkd
+        - systemd-resolved
+        - {$select: native-systemd-sysext}
+        - {$select: native-systemd-confext}
+        - {$select: native-systemd-dissect}
+        - sudo
+        - openssh-clients
+
   azure-package-options:
     axes:
       - distro
@@ -1734,6 +2162,13 @@ variants:
         update:
           remove:
             - grub2-efi-binary
+
+      azl4:
+        base:
+          remove: $unset
+
+        update:
+          remove: $unset
 
   azure-files:
     axes:
@@ -1765,6 +2200,41 @@ variants:
           - source: ../common/files/use-grpc-client-commit.conf
             destination: /etc/systemd/system/trident.service.d/override.conf
 
+      azl4:
+        base:
+          - source: files/etc-mount-mic.service
+            destination: /etc/systemd/system/etc-mount.service
+          - source: files/etc-mount.sh
+            destination: /usr/local/bin/etc-mount.sh
+          - source: ../common/files/sshd-keygen.service
+            destination: /usr/lib/systemd/system/sshd-keygen.service
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/regen-sshd-keys.service
+            destination: /etc/systemd/system/regen-sshd-keys.service
+
+        update:
+          - source: files/etc-mount.service
+            destination: /etc/systemd/system/etc-mount.service
+          - source: files/etc-mount.sh
+            destination: /usr/local/bin/etc-mount.sh
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/99-dhcp-eth0.network
+            destination: /etc/systemd/network/99-dhcp-eth0.network
+          - source: ../common/files/use-grpc-client-commit.conf
+            destination: /etc/systemd/system/trident.service.d/override.conf
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+          - source: ../common/files/regen-sshd-keys.service
+            destination: /etc/systemd/system/regen-sshd-keys.service
+
   azure-services:
     axes:
       - distro
@@ -1783,6 +2253,32 @@ variants:
             - kdump
             - trident
             - tridentd.socket
+
+      azl4:
+        base:
+          enable:
+            - etc-mount
+            - kdump
+            - tridentd.socket
+            - sshd
+            - regen-sshd-keys.service
+            - systemd-networkd
+            - systemd-resolved
+            - netplan-configure.service
+            - waagent
+
+        update:
+          enable:
+            - etc-mount
+            - kdump
+            - trident
+            - tridentd.socket
+            - sshd
+            - regen-sshd-keys.service
+            - systemd-networkd
+            - systemd-resolved
+            - netplan-configure.service
+            - waagent
 
   azure-customization:
     axes:
@@ -1829,12 +2325,68 @@ variants:
               $include: ../common/scripts.yaml#/network-duid-link-layer
             interpreter: /bin/bash
 
+      azl4:
+        base:
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/vm-create-rw-overlay-directories
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/offline-initialize
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/vm-prepare-verity-update-config
+            interpreter: /bin/bash
+            arguments:
+              - eth0
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-move-host-keys
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments:
+              $select: platform::native-initrd-driver-arguments
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-separate-boot-bls
+
+        update:
+          - content:
+              $include: ../common/scripts.yaml#/audit-directory
+            interpreter: /bin/bash
+          - content:
+              $include: ../common/scripts.yaml#/test-update-os-release-date
+            interpreter: /bin/bash
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-move-host-keys
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            arguments:
+              $select: platform::native-initrd-driver-arguments
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-separate-boot-bls
+
   amd64-vm-base:
     axes:
       - distro
     values:
       azl3:
         ref: qemu_guest
+
+      azl4:
+        $select: platform::azl4-base
 
   amd64-hostname:
     axes:
