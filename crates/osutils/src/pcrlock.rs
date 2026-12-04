@@ -1088,9 +1088,9 @@ mod functional_test {
 
     #[functional_test(feature = "helpers")]
     fn test_generate_tpm2_access_policy() {
-        // Test case #0. Since no .pcrlock files have been generated yet, only 0-valued PCRs can be
-        // used to generate a TPM 2.0 access policy.
-        let zero_pcrs = Pcr::Pcr11 | Pcr::Pcr12 | Pcr::Pcr13;
+        // PCR11 has vendor boot-phase components on AZL4 that do not match this GRUB fixture.
+        // PCR12/13 are zero-valued and have no unmatched components on either distro.
+        let zero_pcrs = Pcr::Pcr12 | Pcr::Pcr13;
         generate_tpm2_access_policy(zero_pcrs).unwrap();
 
         // Test case #1. Try to generate a TPM 2.0 access policy with all PCRs; should return an

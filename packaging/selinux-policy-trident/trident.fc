@@ -1,3 +1,14 @@
+# File contexts are preprocessed separately from the TE policy.
+ifelse(defn(`trident_azl_major'), `3', `', defn(`trident_azl_major'), `4', `', `
+errprint(`Trident SELinux file contexts require trident_azl_major=3 or 4
+')m4exit(1)
+')
+
+# AZL3 already defines this null context; duplicate filecon rules conflict.
+ifelse(trident_azl_major, `4', `
+/proc                          -d      <<none>>
+')
+
 /usr/bin/trident                --      gen_context(system_u:object_r:trident_exec_t,s0)
 
 /var/lib/trident(/.*)?          gen_context(system_u:object_r:trident_var_lib_t,s0)
