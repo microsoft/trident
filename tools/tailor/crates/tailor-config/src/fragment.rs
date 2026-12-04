@@ -121,6 +121,30 @@ struct AxisClause {
     values: Vec<String>,
 }
 
+impl AxisClause {
+    fn matches(&self, axes: &BTreeMap<String, String>) -> bool {
+        axes.get(&self.axis)
+            .is_some_and(|actual| self.values.iter().any(|value| value == actual))
+    }
+
+    fn reason(&self) -> String {
+        if self.values.len() == 1 {
+            format!("{}={}", self.axis, self.values[0])
+        } else {
+            format!("{} ∈ {{{}}}", self.axis, self.values.join(","))
+        }
+    }
+}
+
+struct ChildScope<'a> {
+    axis_index: usize,
+    value_index: usize,
+    dir: PathBuf,
+    label: String,
+    axes: &'a AxisValues,
+    guard: AxisClause,
+}
+
 /// Merge-precedence key (ascending = applied earlier = lower precedence), per
 /// `meta/docs/2026-06-29-directive-design.md` §2: more axes (`arity`) apply later; among the same axes, broader
 /// value-sets apply earlier so a narrower fragment wins; `axes`/`values` give a deterministic order.
@@ -147,6 +171,7 @@ impl Order {
 #[derive(Debug)]
 pub(crate) struct LoadedFragment {
     pub(crate) label: String,
+    guards: Vec<AxisClause>,
     predicate: Predicate,
     pub(crate) doc: Fragment,
 }
@@ -154,12 +179,12 @@ pub(crate) struct LoadedFragment {
 impl LoadedFragment {
     /// Whether this fragment applies to a cell: its path predicate AND any inline `match`.
     pub(crate) fn applies(&self, axes: &BTreeMap<String, String>, features: &[String]) -> bool {
+        if !self.guards.iter().all(|guard| guard.matches(axes)) {
+            return false;
+        }
         let path_ok = match &self.predicate {
             Predicate::Always => true,
-            Predicate::Conjunction(clauses) => clauses.iter().all(|clause| {
-                axes.get(&clause.axis)
-                    .is_some_and(|actual| clause.values.iter().any(|v| v == actual))
-            }),
+            Predicate::Conjunction(clauses) => clauses.iter().all(|clause| clause.matches(axes)),
             Predicate::Feature { name } => features.iter().any(|f| f == name),
         };
         path_ok
@@ -170,9 +195,8 @@ impl LoadedFragment {
                 .is_none_or(|m| m.evaluate(axes, features))
     }
 
-    /// The `(axis, value)` equality coordinates of this fragment's path predicate — the coordinates a
-    /// `-s` selector must pin to "specifically request" a `skip`ped cell this fragment applies to
-    /// (`meta/docs/2026-07-22-fragment-skip.md`). Feature/`match`-only fragments yield none.
+    /// Local skip opt-in coordinates, excluding inherited branch guards.
+    /// Feature/`match`-only fragments yield none.
     pub(crate) fn pins(&self) -> Vec<(String, String)> {
         match &self.predicate {
             Predicate::Conjunction(clauses) => clauses
@@ -190,43 +214,62 @@ impl LoadedFragment {
 
     /// A human-readable description of why this fragment applies (for `tailor explain`).
     pub(crate) fn reason(&self) -> String {
-        match &self.predicate {
+        let local = match &self.predicate {
             Predicate::Always => "base".to_owned(),
             Predicate::Feature { name } => format!("feature {name}"),
             Predicate::Conjunction(clauses) => clauses
                 .iter()
-                .map(|c| {
-                    if c.values.len() == 1 {
-                        format!("{}={}", c.axis, c.values[0])
-                    } else {
-                        format!("{} ∈ {{{}}}", c.axis, c.values.join(","))
-                    }
-                })
+                .map(AxisClause::reason)
                 .collect::<Vec<_>>()
                 .join(" ∧ "),
+        };
+        if self.guards.is_empty() {
+            local
+        } else {
+            format!(
+                "{} ∧ {local}",
+                self.guards
+                    .iter()
+                    .map(AxisClause::reason)
+                    .collect::<Vec<_>>()
+                    .join(" ∧ ")
+            )
         }
     }
 }
 
-/// Discover the base document and every `by-*/<value>.yaml` fragment for an image, in apply order:
-/// the base document first, then fragments sorted by [`Order`] — single-axis fragments in
-/// matrix axis-declaration order (broader disjunctions before narrower ones), then multi-axis
-/// composites, then feature fragments. Apply order is merge precedence, so authors control it by
-/// ordering axes in the matrix. Validates that every fragment axis/value is declared (closed-axis
-/// check) and that composite/disjunction paths are well-formed (`meta/docs/2026-06-29-directive-design.md` §2).
+/// Discover fragments in recursive scope-local order: axis layers and children,
+/// then features, then composites. The base document always comes first.
 pub(crate) fn discover(
     image_dir: &Path,
     matrix: Option<&AxisValues>,
     features: &[String],
 ) -> Result<Vec<LoadedFragment>, ConfigError> {
+    if let Some(matrix) = matrix {
+        matrix.validate()?;
+    }
     let mut fragments = vec![LoadedFragment {
         label: BASE_DOCUMENT.to_owned(),
+        guards: Vec::new(),
         predicate: Predicate::Always,
         doc: parse_fragment(&image_dir.join(BASE_DOCUMENT))?,
     }];
 
+    discover_scope(image_dir, matrix, features, &[], "", &mut fragments)?;
+    Ok(fragments)
+}
+
+fn discover_scope(
+    dir: &Path,
+    matrix: Option<&AxisValues>,
+    features: &[String],
+    guards: &[AxisClause],
+    prefix: &str,
+    fragments: &mut Vec<LoadedFragment>,
+) -> Result<(), ConfigError> {
     let mut local = Vec::new();
-    for axis_dir in read_dir_sorted(image_dir)? {
+    let mut children = Vec::new();
+    for axis_dir in read_dir_sorted(dir)? {
         let dir_name = axis_dir
             .file_name()
             .unwrap_or_default()
@@ -239,6 +282,18 @@ pub(crate) fn discover(
             continue;
         }
         for file in read_dir_sorted(&axis_dir)? {
+            let name = file
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let label = format!("{prefix}{dir_name}/{name}");
+            if file.is_dir() {
+                if has_child_fragments(&file)? {
+                    children.push(child_scope(file, dir_token, &name, label, matrix)?);
+                }
+                continue;
+            }
             if file.extension().and_then(|e| e.to_str()) != Some(YAML_EXT) {
                 continue;
             }
@@ -247,25 +302,108 @@ pub(crate) fn discover(
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            let label = format!(
-                "{dir_name}/{}",
-                file.file_name().unwrap_or_default().to_string_lossy()
-            );
             let (predicate, order) = build_predicate(dir_token, &stem, &label, matrix, features)?;
             local.push((order, label, predicate, parse_fragment(&file)?));
         }
     }
     local.sort_by(|a, b| a.0.cmp_key(&b.0).then_with(|| a.1.cmp(&b.1)));
-    fragments.extend(
-        local
-            .into_iter()
-            .map(|(_, label, predicate, doc)| LoadedFragment {
-                label,
-                predicate,
-                doc,
-            }),
-    );
-    Ok(fragments)
+    children.sort_by_key(|child| (child.axis_index, child.value_index));
+    let mut local = local.into_iter().peekable();
+    let mut children = children.into_iter().peekable();
+    for axis_index in 0..matrix.map_or(0, |matrix| matrix.axes.len()) {
+        while local
+            .peek()
+            .is_some_and(|(order, ..)| order.arity == 1 && order.axes == [axis_index])
+        {
+            if let Some((_, label, predicate, doc)) = local.next() {
+                fragments.push(LoadedFragment {
+                    label,
+                    guards: guards.to_vec(),
+                    predicate,
+                    doc,
+                });
+            }
+        }
+        while children
+            .peek()
+            .is_some_and(|child| child.axis_index == axis_index)
+        {
+            if let Some(child) = children.next() {
+                let mut inherited = guards.to_vec();
+                inherited.push(child.guard);
+                discover_scope(
+                    &child.dir,
+                    Some(child.axes),
+                    features,
+                    &inherited,
+                    &format!("{}/", child.label),
+                    fragments,
+                )?;
+            }
+        }
+    }
+    fragments.extend(local.map(|(_, label, predicate, doc)| LoadedFragment {
+        label,
+        guards: guards.to_vec(),
+        predicate,
+        doc,
+    }));
+    Ok(())
+}
+
+fn has_child_fragments(dir: &Path) -> Result<bool, ConfigError> {
+    Ok(read_dir_sorted(dir)?.iter().any(|entry| {
+        entry.is_dir()
+            && entry
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with(FRAGMENT_DIR_PREFIX))
+    }))
+}
+
+fn child_scope<'a>(
+    dir: PathBuf,
+    axis: &str,
+    value: &str,
+    label: String,
+    matrix: Option<&'a AxisValues>,
+) -> Result<ChildScope<'a>, ConfigError> {
+    if axis.contains('+') || value.contains('+') || axis == FEATURE_AXIS {
+        return Err(ConfigError::InvalidFragmentPath {
+            file: label,
+            reason: "child axes require a single declared branch value".to_owned(),
+        });
+    }
+    let (axis_index, _, values) = matrix
+        .and_then(|matrix| matrix.axes.get_full(axis))
+        .ok_or_else(|| ConfigError::UnknownFragmentAxis {
+            axis: axis.to_owned(),
+        })?;
+    let (value_index, branch) = values
+        .iter()
+        .enumerate()
+        .find(|(_, branch)| branch.name() == value)
+        .ok_or_else(|| ConfigError::UnknownFragmentValue {
+            axis: axis.to_owned(),
+            value: value.to_owned(),
+            file: label.clone(),
+        })?;
+    let axes = branch
+        .children()
+        .ok_or_else(|| ConfigError::InvalidFragmentPath {
+            file: label.clone(),
+            reason: format!("`{axis}={value}` declares no child axes"),
+        })?;
+    Ok(ChildScope {
+        axis_index,
+        value_index,
+        dir,
+        label,
+        axes,
+        guard: AxisClause {
+            axis: axis.to_owned(),
+            values: vec![value.to_owned()],
+        },
+    })
 }
 
 /// Parse and validate one `by-<dir_token>/<stem>.yaml` fragment path into its predicate and [`Order`].
@@ -536,6 +674,93 @@ mod tests {
 
     fn find<'a>(frags: &'a [LoadedFragment], label: &str) -> &'a LoadedFragment {
         frags.iter().find(|f| f.label == label).unwrap()
+    }
+
+    #[test]
+    fn recursive_scopes_preserve_local_order_guards_and_skip_pins() {
+        let matrix = axisvals(
+            "type: [container, {kata: {runtime: [{qemu: {accel: [kvm]}}, openvmm], mode: [debug]}}]\narch: [arm64]",
+        );
+        let files = [
+            "by-type/container+kata.yaml",
+            "by-type/kata.yaml",
+            "by-type/kata/by-runtime/qemu+openvmm.yaml",
+            "by-type/kata/by-runtime/qemu.yaml",
+            "by-type/kata/by-runtime/qemu/by-accel/kvm.yaml",
+            "by-type/kata/by-mode/debug.yaml",
+            "by-type/kata/by-feature/diagnostics.yaml",
+            "by-type/kata/by-runtime+mode/qemu+debug.yaml",
+            "by-arch/arm64.yaml",
+            "by-feature/diagnostics.yaml",
+            "by-type+arch/kata+arm64.yaml",
+        ];
+        let dir = image(&files);
+        let features = ["diagnostics".to_owned()];
+        let frags = discover(dir.path(), Some(&matrix), &features).unwrap();
+        let selected = axes(&[
+            ("type", "kata"),
+            ("runtime", "qemu"),
+            ("accel", "kvm"),
+            ("mode", "debug"),
+            ("arch", "arm64"),
+        ]);
+        let labels: Vec<&str> = frags
+            .iter()
+            .skip(1)
+            .filter(|fragment| fragment.applies(&selected, &features))
+            .map(|fragment| fragment.label.as_str())
+            .collect();
+        assert_eq!(labels, files);
+        let qemu = find(&frags, "by-type/kata/by-runtime/qemu.yaml");
+        assert_eq!(qemu.pins(), [("runtime".to_owned(), "qemu".to_owned())]);
+        assert_eq!(qemu.reason(), "type=kata ∧ runtime=qemu");
+        assert!(!qemu.applies(&axes(&[("type", "container"), ("runtime", "qemu")]), &[]));
+        assert_eq!(
+            find(&frags, "by-type/kata/by-runtime/qemu/by-accel/kvm.yaml").reason(),
+            "type=kata ∧ runtime=qemu ∧ accel=kvm"
+        );
+    }
+
+    #[test]
+    fn child_scopes_need_no_parent_file_and_reused_names_stay_scoped() {
+        let matrix = axisvals("type: [{kata: {runtime: [qemu]}}, {vm: {runtime: [qemu]}}]");
+        let dir = image(&[
+            "by-type/kata/by-runtime/qemu.yaml",
+            "by-type/vm/by-runtime/qemu.yaml",
+        ]);
+        let frags = discover(dir.path(), Some(&matrix), &[]).unwrap();
+        let selected = axes(&[("type", "kata"), ("runtime", "qemu")]);
+        let labels: Vec<&str> = frags
+            .iter()
+            .filter(|fragment| fragment.applies(&selected, &[]))
+            .map(|fragment| fragment.label.as_str())
+            .collect();
+        assert_eq!(labels, ["image.yaml", "by-type/kata/by-runtime/qemu.yaml"]);
+    }
+
+    #[test]
+    fn invalid_child_scopes_and_cross_scope_composites_are_not_ignored() {
+        let matrix = axisvals("type: [container, {kata: {runtime: [qemu]}}]\narch: [arm64]");
+        for file in [
+            "by-type/container/by-runtime/qemu.yaml",
+            "by-type/typo/by-runtime/qemu.yaml",
+            "by-type/container+kata/by-runtime/qemu.yaml",
+            "by-type+arch/kata+arm64/by-runtime/qemu.yaml",
+            "by-arch+runtime/arm64+qemu.yaml",
+            "by-type/kata/by-arch+runtime/arm64+qemu.yaml",
+        ] {
+            let dir = image(&[file]);
+            let err = discover(dir.path(), Some(&matrix), &[]).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::InvalidFragmentPath { .. }
+                        | ConfigError::UnknownFragmentAxis { .. }
+                        | ConfigError::UnknownFragmentValue { .. }
+                ),
+                "{file}: {err:?}"
+            );
+        }
     }
 
     #[test]
