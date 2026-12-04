@@ -34,18 +34,39 @@ class InstallerRoutingTests(unittest.TestCase):
 
     def test_standard_routing_matches_native_producer_publications(self):
         repository = Path(__file__).resolve().parents[3]
-        producer = (
-            repository
-            / ".pipelines/templates/stages/trident_images/tailor-installer-images.yml"
-        )
-        parameters = yaml.safe_load(producer.read_text())["parameters"]
-        images = next(p["default"] for p in parameters if p["name"] == "images")
-        for image in images:
-            with self.subTest(image=image):
-                self.assertEqual(
-                    installer_iso_name("base", image["runtime"], image["distro"]),
-                    image["name"],
-                )
+        producer = repository / ".pipelines/templates/purpose-image-stages.yml"
+
+        def installer_builds(value):
+            if isinstance(value, dict):
+                if Path(value.get("template", "")).name == "tailor-build-job.yml":
+                    build = value["parameters"]["build"]
+                    if (
+                        build["tailorImage"] == "trident-installer"
+                        and build.get("architecture", "amd64") == "amd64"
+                    ):
+                        yield build
+                for child in value.values():
+                    yield from installer_builds(child)
+            elif isinstance(value, list):
+                for child in value:
+                    yield from installer_builds(child)
+
+        actual = {
+            (build["scenario"], build["runtimeEnv"], build["distro"]): build[
+                "imageName"
+            ]
+            for build in installer_builds(yaml.safe_load(producer.read_text()))
+        }
+        expected = {
+            (scenario, runtime, distro): installer_iso_name(scenario, runtime, distro)
+            for scenario, runtime in [
+                ("base", "host"),
+                ("base", "container"),
+                ("split", "host"),
+            ]
+            for distro in ["azl3", "azl4"]
+        }
+        self.assertEqual(actual, expected)
 
     def test_root_boot_exception_does_not_disable_native_base_or_split(self):
         for configuration in ["base", "split", "root-verity"]:
