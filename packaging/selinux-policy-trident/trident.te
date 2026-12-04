@@ -478,8 +478,8 @@ azl4_only(`
     allow trident_t systemd_pcrlock_exec_t:file { execute execute_no_trans getattr map open read };
     # Atomic replacement preserves the native machine-id label on its temp inode.
     allow trident_t machineid_t:file { unlink relabelto setattr rename };
-    # Mount the labeled writable extension directories supplied by native /var.
-    allow trident_t var_lib_t:dir mounton;
+    # Native /var labels cover extension mounts and PCRlock output directories.
+    allow trident_t var_lib_t:dir { create mounton };
     allow trident_t hostname_etc_t:file read_file_perms;
     allow trident_t hostname_etc_t:file write;
     # Root-verity overlays copy up GRUB defaults while preserving their label.
