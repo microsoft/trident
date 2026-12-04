@@ -62,6 +62,10 @@ parameters:
 steps:
   - template: ../common_tasks/avoid-pypi-usage.yml
 
+  - template: ../trident_images/tailor-local-tool.yml
+    parameters:
+      tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
+
   - template: common/sfi-enforce-isolation-with-etc-hosts.yaml@platform-pipelines
 
   - script: |

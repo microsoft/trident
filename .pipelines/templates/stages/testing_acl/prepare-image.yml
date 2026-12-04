@@ -21,6 +21,9 @@ jobs:
       ACL_CUSTOMIZER_BRANCH: user/frhuelsz/acl-baremetal
     steps:
       - template: ../common_tasks/checkout_trident.yml
+      - template: ../trident_images/tailor-local-tool.yml
+        parameters:
+          tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
       - template: ../common_tasks/avoid-pypi-usage.yml
       - task: GoTool@0
         inputs:
@@ -101,7 +104,7 @@ jobs:
             for phase in base update; do
               target=$image
               if [[ $phase == update ]]; then target=$image-update; fi
-              cp '$(ACL_INPUT_DIR)/ssh/id_rsa.pub' tests/images/acl/files/id_rsa.pub
+              cp '$(ACL_INPUT_DIR)/ssh/id_rsa.pub' tests/images/tailor/acl/files/id_rsa.pub
               python3 tests/images/testimages.py build "$target" --no-download \
                 --container '$(ACL_CUSTOMIZER)' --output-dir '$(ACL_BUILD_DIR)'/"$phase"
             done

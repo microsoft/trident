@@ -115,7 +115,11 @@ def setup_parser_build(
     parser_build.set_defaults(artifacts=artifacts)
 
     parser_build.add_argument(
-        "image", help="The image to build", choices=[c.name for c in configs]
+        "image",
+        help="The image to build",
+        choices=sorted(
+            {value for c in configs for value in (c.name, c.file_name(), c.tailor_cell)}
+        ),
     )
     parser_build.add_argument(
         "--output-dir",
@@ -128,7 +132,7 @@ def setup_parser_build(
     )
     parser_build.add_argument(
         "--container",
-        default=artifacts.customizer_container_full,
+        default=None,
         type=str,
         help="Configure Prism container image",
     )
@@ -189,7 +193,7 @@ def setup_parser_download_image(
     parser_download_img.add_argument(
         "image",
         help="The image to download",
-        choices=[c.image.name for c in artifacts.base_images],
+        choices=[c.image.name for c in artifacts.base_images] + ["azl4", "azl4_arm64"],
     )
 
 
@@ -227,7 +231,9 @@ def setup_parser_image_info(
     parser_image_info.add_argument(
         "image",
         help="The image to show",
-        choices=[c.name for c in configs],
+        choices=sorted(
+            {value for c in configs for value in (c.name, c.file_name(), c.tailor_cell)}
+        ),
     )
     parser_image_info.add_argument(
         "field",

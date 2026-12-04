@@ -474,6 +474,7 @@ build-functional-test: .cargo/config
 	cargo build --tests --features functional-test --all
 
 FUNCTIONAL_TEST_DIR := /tmp/trident-test
+FUNCTIONAL_TEST_IMAGE := artifacts/trident-functest.qcow2
 FUNCTIONAL_TEST_JUNIT_XML := target/trident_functional_tests.xml
 TRIDENT_COVERAGE_TARGET := target/coverage
 BUILD_OUTPUT := $(shell mktemp)
@@ -499,13 +500,14 @@ build-functional-test-cc: .cargo/config
 		cargo build --target-dir $(TRIDENT_COVERAGE_TARGET) --lib --tests --features functional-test --all
 
 .PHONY: functional-test
-functional-test: artifacts/trident-functest.qcow2
+functional-test: $(FUNCTIONAL_TEST_IMAGE)
 	$(MAKE) functional-test-core
 
 # A target for pipelines that skips all setup and building steps that are not
 # required in the pipeline environment.
 .PHONY: functional-test-core
-functional-test-core: build-functional-test-cc generate-functional-test-manifest artifacts/trident-functest.qcow2 bin/virtdeploy
+functional-test-core: build-functional-test-cc generate-functional-test-manifest bin/virtdeploy
+	@test -s "$(FUNCTIONAL_TEST_IMAGE)" || { echo "Stage the functional test image at $(FUNCTIONAL_TEST_IMAGE) before running functional-test-core." >&2; exit 1; }
 	python3 -u -m \
 		pytest --color=yes \
 		--log-level=INFO \
@@ -630,35 +632,43 @@ bin/attendedinstaller-simulator: \
 run-attendedinstaller-simulator: bin/attendedinstaller-simulator
 	@cd bin && ./attendedinstaller-simulator && cd -
 
-# AZL INSTALLER ISO
+# Tailor SDK
+TAILOR_TARGET_DIR ?= $(CURDIR)/tools/tailor/target
+TAILOR_MANIFEST := tests/images/tailor/tailor.yaml
 
-# Test image paths
+bin/tailor: tools/tailor/Cargo.toml tools/tailor/Cargo.lock tools/tailor/rust-toolchain.toml \
+	$(shell find tools/tailor/crates -type f \( -name '*.rs' -o -name Cargo.toml \))
+	mkdir -p bin
+	cd tools/tailor && cargo build --locked --release --package tailor --bin tailor --target-dir $(TAILOR_TARGET_DIR)
+	cp $(TAILOR_TARGET_DIR)/release/tailor $@
+
+# AZL INSTALLER ISO
 ARTIFACTS_TEST_IMAGE_DIR := artifacts/test-image
-AZL_INSTALLER_DIR := tests/images/azl-installer
-AZL_INSTALLER_ISO_DIR := $(AZL_INSTALLER_DIR)/iso
+AZL_INSTALLER_DIR := tests/images/tailor/azl-installer
 
 # If regular.cosi is not present, download runtime images
 $(ARTIFACTS_TEST_IMAGE_DIR)/regular.cosi: download-runtime-images
 
-# Build the installer ISO using the builder
 $(ARTIFACTS_TEST_IMAGE_DIR)/azl-installer.iso: \
+	tests/images/testimages.py \
+	tests/images/builder/builder.py \
 	bin/RPMS \
 	bin/liveinstaller \
+	bin/tailor \
 	artifacts/baremetal.vhdx \
 	$(ARTIFACTS_TEST_IMAGE_DIR)/regular.cosi \
-	$(AZL_INSTALLER_DIR)/installer-iso.yaml \
-	$(shell find $(AZL_INSTALLER_DIR)/ -type f 2>/dev/null)
-	# Prepare dependencies
-	# Copy runtime image
-	rm -rf $(AZL_INSTALLER_ISO_DIR)/images
-	mkdir -p $(AZL_INSTALLER_ISO_DIR)/images
-	cp $(ARTIFACTS_TEST_IMAGE_DIR)/regular.cosi $(AZL_INSTALLER_ISO_DIR)/images/trident-testimage.cosi
-	# Copy installer binary
-	rm -rf $(AZL_INSTALLER_ISO_DIR)/bin
-	mkdir -p $(AZL_INSTALLER_ISO_DIR)/bin
-	cp bin/liveinstaller $(AZL_INSTALLER_ISO_DIR)/bin/
-	# Build ISO
-	./tests/images/testimages.py build azl-installer --output-dir $(ARTIFACTS_TEST_IMAGE_DIR)
+	$(TAILOR_MANIFEST) \
+	$(AZL_INSTALLER_DIR)/image.yaml \
+	$(AZL_INSTALLER_DIR)/files/hostconfig-placeholder.slot \
+	tests/images/tailor/common/files/live-getty@.service \
+	tests/images/tailor/common/files/live-serial-getty@.service
+	install -D -m 755 bin/liveinstaller $(AZL_INSTALLER_DIR)/files/liveinstaller
+	install -D -m 644 $(ARTIFACTS_TEST_IMAGE_DIR)/regular.cosi $(AZL_INSTALLER_DIR)/files/embedded-azl3.cosi
+	mkdir -p artifacts/rpm-overrides
+	./tests/images/testimages.py build azl-installer.iso \
+		--output-dir $(ARTIFACTS_TEST_IMAGE_DIR)/tailor \
+		$(if $(strip $(MIC_CONTAINER_IMAGE)),--container $(MIC_CONTAINER_IMAGE))
+	cp $(ARTIFACTS_TEST_IMAGE_DIR)/tailor/azl-installer.iso $@
 
 .PHONY: validate
 validate: $(TRIDENT_CONFIG) target/release/trident
@@ -936,34 +946,19 @@ starter-configuration:
 	@echo "\033[33mCreated \033[36m$(TRIDENT_CONFIG)\033[33m. Please review and modify as needed! :)"
 	@echo "\033[33mDon't forget to add your SSH public key to the Host Configuration!"
 
-bin/trident-mos.iso: \
-	artifacts/baremetal.vhdx \
-	packaging/systemd/trident-install.service \
-	tests/images/trident-mos/iso.yaml \
-	tests/images/trident-mos/files/* \
-	tests/images/trident-mos/post-install.sh \
-	packaging/selinux-policy-trident/* \
-	tools/cmd/rcp-agent/rcp-agent.service \
-	bin/rcp-agent
-	@echo "Rebuilding Trident MOS ISO: $@ from $< because of: $?"
-	@mkdir -p bin
-	docker run --rm \
-		--privileged \
-		-v ".:/repo:z" \
-		-v "/dev:/dev" \
-		${MIC_CONTAINER_IMAGE} \
-		--log-level=debug \
-		--build-dir /build \
-		--image-file /repo/$< \
-		--output-image-file /repo/$@ \
-		--config-file /repo/tests/images/trident-mos/iso.yaml \
-		--output-image-format iso
+bin/trident-mos.iso: artifacts/trident-mos.iso
+	mkdir -p bin
+	cp $< $@
 
 .PHONY: recreate-verity-image
-recreate-verity-image: bin/trident-rpms.tar.gz
-	$(MAKE) -C $(TEST_IMAGES_PATH) copy-trident-rpms
-	$(MAKE) -C $(TEST_IMAGES_PATH) trident-verity-testimage
-	make copy-runtime-images
+recreate-verity-image: bin/trident-rpms.tar.gz bin/tailor
+	./tests/images/testimages.py build trident-verity-testimage \
+		--clones 2 --output-dir artifacts \
+		$(if $(strip $(MIC_CONTAINER_IMAGE)),--container $(MIC_CONTAINER_IMAGE)) \
+		$(if $(strip $(MIC_ARCHITECTURE)),--image-architecture $(MIC_ARCHITECTURE))
+	mkdir -p artifacts/test-image
+	cp artifacts/trident-verity-testimage_0.cosi artifacts/test-image/verity.cosi
+	cp artifacts/trident-verity-testimage_1.cosi artifacts/test-image/verity_v2.cosi
 
 .PHONY: website-clear
 website-clear:
@@ -1019,70 +1014,38 @@ validate-pipeline-website-artifact:
 		npm install && \
 			npm run serve -- --port $(SERVER_PORT)
 
-#
-# Generic COSI image build target pattern
-#
+# Local public image targets share Tailor's authoritative definitions.
 COSI_TARGETS = $(shell ./tests/images/testimages.py list --filter-type cosi)
-
-.PHONY: $(COSI_TARGETS)
-$(COSI_TARGETS): %: artifacts/%.cosi
-
-.PHONY: all-cosi
-# Native ACL images require the dedicated ACL toolchain and inputs.
-all-cosi: $(filter-out acl-update acl-mshv-update,$(COSI_TARGETS))
-
-#
-# Generic ISO image build target pattern
-#
 ISO_TARGETS = $(shell ./tests/images/testimages.py list --filter-type iso)
+TAILOR_IMAGE_TARGETS := $(filter-out artifacts/azl-installer.iso artifacts/trident-container-installer.iso,$(shell ./tests/images/testimages.py list-files --output-dir artifacts))
 
-.PHONY: $(ISO_TARGETS)
+.PHONY: $(COSI_TARGETS) $(ISO_TARGETS) all-cosi all-iso
+$(COSI_TARGETS): %: artifacts/%.cosi
 $(ISO_TARGETS): %: artifacts/%.iso
 
-.PHONY: all-iso
+# ACL requires its dedicated toolchain and genuine template/loader inputs.
+all-cosi: $(filter-out acl-update acl-mshv-update,$(COSI_TARGETS))
 all-iso: $(ISO_TARGETS)
 
-# Fun trick to use the stem of the target (%) as a variable ($*) in the
-# prerequisites so that we can use find to get all the files in the directory.
-# https://www.gnu.org/software/make/manual/make.html#Secondary-Expansion
+MIC_CONTAINER_IMAGE ?=
 .SECONDEXPANSION:
-artifacts/%.cosi artifacts/%.iso artifacts/%.vhdx: $$(shell ./tests/images/testimages.py dependencies $$*)
-	@echo "Building '$*' [$@] from $<"
-	@echo "Prerequisites:"
-	@echo "$^" | tr ' ' '\n' | sed 's/^/    /'
-	@echo "Building image..."
-	sudo ./tests/images/testimages.py build \
-		$* \
-		--output-dir ./artifacts \
+$(TAILOR_IMAGE_TARGETS): $$(shell ./tests/images/testimages.py dependencies $$(notdir $$@))
+	./tests/images/testimages.py build $(notdir $@) --output-dir ./artifacts \
 		$(if $(strip $(MIC_CONTAINER_IMAGE)),--container $(MIC_CONTAINER_IMAGE)) \
 		$(if $(strip $(MIC_ARCHITECTURE)),--image-architecture $(MIC_ARCHITECTURE))
 
-MIC_CONTAINER_IMAGE ?= $(shell ./tests/images/testimages.py show-artifact customizer-container-full)
-artifacts/trident-functest.qcow2: $$(shell ./tests/images/testimages.py dependencies $$(basename $$(notdir $$@)))
-	@echo "Building '$*' [$@] from $<"
-	@echo "Prerequisites:"
-	@echo "$^" | tr ' ' '\n' | sed 's/^/    /'
-	@echo "Building image..."
-	sudo ./tests/images/testimages.py build \
-		$(basename $(notdir $@)) \
-		--output-dir ./artifacts \
-		$(if $(strip $(MIC_CONTAINER_IMAGE)),--container $(MIC_CONTAINER_IMAGE))
-
-# TRIDENT VM UPDATE IMAGES
-
-VM_IMAGE_PATH_PREFIX = tests/images/trident-vm-testimage/base
+artifacts/azl-installer.iso: $(ARTIFACTS_TEST_IMAGE_DIR)/azl-installer.iso
+	cp $< $@
 
 artifacts/rpm-overrides:
-	@mkdir -p artifacts/rpm-overrides
+	@mkdir -p $@
 
 artifacts/id_rsa:
-	@echo "Generating SSH key..."
-	@mkdir -p build
-	@ssh-keygen -t rsa -b 2048 -f artifacts/id_rsa -q -N ""
-	@echo "SSH key generated at artifacts/id_rsa"
+	@mkdir -p artifacts
+	ssh-keygen -t rsa -b 2048 -f $@ -q -N ""
 
-$(VM_IMAGE_PATH_PREFIX)/files/id_rsa.pub: artifacts/id_rsa artifacts/id_rsa.pub
-	cp artifacts/id_rsa.pub $(VM_IMAGE_PATH_PREFIX)/files/
+artifacts/id_rsa.pub: artifacts/id_rsa
+	ssh-keygen -y -f $< > $@
 
 QEMU_GUEST_IMAGE_NAME ?= qemu_guest_vhdx-3.0-stable
 QEMU_GUEST_IMAGE_VERSION ?= *
@@ -1123,176 +1086,8 @@ $(MINIMAL_IMAGE_AARCH64):
 	@mkdir -p artifacts
 	@tests/images/testimages.py download-image minimal_aarch64
 
-artifacts/trident-vm-grub-testimage.qcow2: \
-	$(QEMU_GUEST_IMAGE) \
-	$(TRIDENT_VM_DEPENDENCIES) \
-	$(VM_IMAGE_PATH_PREFIX)/baseimg-grub.yaml \
-	$(VM_IMAGE_PATH_PREFIX)/files/id_rsa.pub \
-	artifacts/rpm-overrides
-	@echo "Building $@ from $<"
-	docker run --rm \
-		--privileged \
-		-v ".:/repo:z" \
-		-v "/dev:/dev" \
-		${MIC_CONTAINER_IMAGE} \
-			--log-level debug \
-			--rpm-source /repo/bin/RPMS \
-			--rpm-source /repo/artifacts/rpm-overrides \
-			--build-dir /build \
-			--image-file /repo/$< \
-			--output-image-file /repo/$@ \
-			--output-image-format qcow2 \
-			--config-file /repo/$(VM_IMAGE_PATH_PREFIX)/baseimg-grub.yaml
-
-artifacts/trident-vm-grub-testimage-arm64.qcow2: \
-	base/core_arm64.vhdx \
-	$(TRIDENT_VM_DEPENDENCIES) \
-	$(VM_IMAGE_PATH_PREFIX)/baseimg-grub.yaml \
-	$(VM_IMAGE_PATH_PREFIX)/files/id_rsa.pub
-	@echo "Building $@ from $<"
-	docker run --rm \
-		--privileged \
-		-v ".:/repo:z" \
-		-v "/dev:/dev" \
-		${MIC_CONTAINER_IMAGE} \
-			--log-level debug \
-			--rpm-source /repo/bin/RPMS \
-			--build-dir /build \
-			--image-file /repo/$< \
-			--output-image-file /repo/$@ \
-			--output-image-format qcow2 \
-			--config-file /repo/$(VM_IMAGE_PATH_PREFIX)/baseimg-grub-verity.yaml
-
-artifacts/trident-vm-grub-verity-testimage.qcow2: \
-	$(QEMU_GUEST_IMAGE) \
-	$(TRIDENT_VM_DEPENDENCIES) \
-	$(VM_IMAGE_PATH_PREFIX)/baseimg-grub-verity.yaml \
-	$(VM_IMAGE_PATH_PREFIX)/files/etc-mount.service \
-	$(VM_IMAGE_PATH_PREFIX)/files/etc-mount.sh \
-	$(VM_IMAGE_PATH_PREFIX)/files/id_rsa.pub \
-	artifacts/rpm-overrides
-	@echo "Building $@ from $<"
-	docker run --rm \
-		--privileged \
-		-v ".:/repo:z" \
-		-v "/dev:/dev" \
-		${MIC_CONTAINER_IMAGE} \
-			--log-level debug \
-			--rpm-source /repo/bin/RPMS \
-			--rpm-source /repo/artifacts/rpm-overrides \
-			--build-dir /build \
-			--image-file /repo/$< \
-			--output-image-file /repo/$@ \
-			--output-image-format qcow2 \
-			--config-file /repo/$(VM_IMAGE_PATH_PREFIX)/baseimg-grub-verity.yaml
-
-artifacts/trident-vm-root-verity-testimage.qcow2: \
-	$(QEMU_GUEST_IMAGE) \
-	$(TRIDENT_VM_DEPENDENCIES) \
-	$(VM_IMAGE_PATH_PREFIX)/baseimg-root-verity.yaml \
-	$(VM_IMAGE_PATH_PREFIX)/files/id_rsa.pub \
-	artifacts/rpm-overrides
-	@echo "Building $@ from $<"
-	docker run --rm \
-		--privileged \
-		-v ".:/repo:z" \
-		-v "/dev:/dev" \
-		${MIC_CONTAINER_IMAGE} \
-			--log-level debug \
-			--rpm-source /repo/bin/RPMS \
-			--rpm-source /repo/artifacts/rpm-overrides \
-			--build-dir /build \
-			--image-file /repo/$< \
-			--output-image-file /repo/$@ \
-			--output-image-format qcow2 \
-			--config-file /repo/$(VM_IMAGE_PATH_PREFIX)/baseimg-root-verity.yaml
-
-artifacts/trident-vm-verity-testimage-arm64.qcow2: \
-	base/core_arm64.vhdx \
-	$(TRIDENT_VM_DEPENDENCIES) \
-	$(VM_IMAGE_PATH_PREFIX)/baseimg-verity.yaml \
-	$(VM_IMAGE_PATH_PREFIX)/files/etc-mount.service \
-	$(VM_IMAGE_PATH_PREFIX)/files/etc-mount.sh \
-	$(VM_IMAGE_PATH_PREFIX)/files/id_rsa.pub
-	@echo "Building $@ from $<"
-	docker run --rm \
-		--privileged \
-		-v ".:/repo:z" \
-		-v "/dev:/dev" \
-		${MIC_CONTAINER_IMAGE} \
-			--log-level debug \
-			--rpm-source /repo/bin/RPMS \
-			--build-dir /build \
-			--image-file /repo/$< \
-			--output-image-file /repo/$@ \
-			--output-image-format qcow2 \
-			--config-file /repo/$(VM_IMAGE_PATH_PREFIX)/baseimg-verity.yaml
-
-artifacts/trident-vm-usr-verity-testimage.qcow2: \
-	$(QEMU_GUEST_IMAGE) \
-	$(TRIDENT_VM_DEPENDENCIES) \
-	$(VM_IMAGE_PATH_PREFIX)/baseimg-usr-verity.yaml \
-	$(VM_IMAGE_PATH_PREFIX)/files/id_rsa.pub \
-	artifacts/rpm-overrides
-	@echo "Building $@ from $<"
-	docker run --rm \
-		--privileged \
-		-v ".:/repo:z" \
-		-v "/dev:/dev" \
-		${MIC_CONTAINER_IMAGE} \
-			--log-level debug \
-			--rpm-source /repo/bin/RPMS \
-			--rpm-source /repo/artifacts/rpm-overrides \
-			--build-dir /build \
-			--image-file /repo/$< \
-			--output-image-file /repo/$@ \
-			--output-image-format qcow2 \
-			--config-file /repo/$(VM_IMAGE_PATH_PREFIX)/baseimg-usr-verity.yaml
-
-artifacts/trident-vm-acl-agent-testimage.qcow2: \
-	$(QEMU_GUEST_IMAGE) \
-	$(TRIDENT_VM_DEPENDENCIES) \
-	$(VM_IMAGE_PATH_PREFIX)/baseimg-acl-agent.yaml \
-	$(VM_IMAGE_PATH_PREFIX)/files/id_rsa.pub \
-	$(VM_IMAGE_PATH_PREFIX)/files/trident-acl-agent-override.conf \
-	artifacts/rpm-overrides
-	@echo "Building $@ from $<"
-	docker run --rm \
-		--privileged \
-		-v ".:/repo:z" \
-		-v "/dev:/dev" \
-		${MIC_CONTAINER_IMAGE} \
-			--log-level debug \
-			--rpm-source /repo/bin/RPMS \
-			--rpm-source /repo/artifacts/rpm-overrides \
-			--build-dir /build \
-			--image-file /repo/$< \
-			--output-image-file /repo/$@ \
-			--output-image-format qcow2 \
-			--config-file /repo/$(VM_IMAGE_PATH_PREFIX)/baseimg-acl-agent.yaml
-
-artifacts/trident-vm-grub-verity-azure-testimage.vhd: \
-	$(CORE_SELINUX_IMAGE) \
-	$(TRIDENT_VM_DEPENDENCIES) \
-	$(VM_IMAGE_PATH_PREFIX)/baseimg-grub-verity-azure.yaml \
-	$(VM_IMAGE_PATH_PREFIX)/files/etc-mount.service \
-	$(VM_IMAGE_PATH_PREFIX)/files/etc-mount.sh \
-	$(VM_IMAGE_PATH_PREFIX)/files/id_rsa.pub \
-	artifacts/rpm-overrides
-	@echo "Building $@ from $<"
-	docker run --rm \
-		--privileged \
-		-v ".:/repo:z" \
-		-v "/dev:/dev" \
-		${MIC_CONTAINER_IMAGE} \
-			--log-level debug \
-			--rpm-source /repo/bin/RPMS \
-			--rpm-source /repo/artifacts/rpm-overrides \
-			--build-dir /build \
-			--image-file /repo/$< \
-			--output-image-file /repo/$@ \
-			--output-image-format vhd-fixed \
-			--config-file /repo/$(VM_IMAGE_PATH_PREFIX)/baseimg-grub-verity-azure.yaml
+artifacts/core_arm64.vhdx:
+	./tests/images/testimages.py download-image core_arm64
 
 .PHONY: imagecustomizer-dev-amd64
 imagecustomizer-dev-amd64:

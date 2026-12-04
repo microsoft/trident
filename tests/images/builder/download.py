@@ -1,5 +1,6 @@
 import json
 import logging
+import lzma
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,42 +13,78 @@ from builder import (
 
 
 def download_base_image(image: BaseImageSource) -> None:
-    """Download a base image from MCR or a successful scheduled pipeline run."""
+    """Acquire the canonical AZL3 package or scheduled ACL pipeline artifact."""
     if isinstance(image, PipelineArtifactBaseImageManifest):
         download_pipeline_artifact(image)
         return
+    image.image.path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=image.image.path.parent) as tempdir:
+        metadata = subprocess.check_output(
+            [
+                "az",
+                "artifacts",
+                "universal",
+                "download",
+                "--organization",
+                image.org,
+                "--project",
+                image.project,
+                "--scope",
+                "project",
+                "--feed",
+                image.feed,
+                "--name",
+                image.package_name,
+                "--version",
+                image.version,
+                "--path",
+                tempdir,
+                "--output",
+                "json",
+                "--only-show-errors",
+            ],
+            text=True,
+        )
+        files = list(Path(tempdir).glob(image.glob))
+        if len(files) != 1:
+            raise RuntimeError(
+                f"Expected one {image.glob} input for {image.image.name}."
+            )
+        metadata = json.loads(metadata)
+        shutil.move(str(files[0]), image.image.path)
+        image.image.path.with_suffix(".vhdx.metadata.json").write_text(
+            json.dumps(metadata, indent=2) + "\n"
+        )
 
-    with tempfile.TemporaryDirectory() as tempdir:
+
+def download_catalog_base_image(image) -> None:
+    """Acquire the native AZL4 minimal-OS catalogue image for one architecture."""
+    image.path.parent.mkdir(parents=True, exist_ok=True)
+    architecture = "arm64" if image.name == "azl4_arm64" else "amd64"
+    with tempfile.TemporaryDirectory(dir=image.path.parent) as tempdir:
         subprocess.run(
             [
                 "oras",
                 "pull",
-                f"mcr.microsoft.com/azurelinux/3.0/image/{image.image.name}:latest",
+                "mcr.microsoft.com/azurelinux/catalog/minimal-os:4",
+                "--platform",
+                "linux/" + architecture,
                 "--output",
                 tempdir,
-                "--platform",
-                "linux/amd64",
             ],
             check=True,
         )
-
-        # Find and copy the .vhdx file to the target location
-        tempdir_path = Path(tempdir)
-        vhdx_files = list(tempdir_path.glob("*.vhdx"))
-        if not vhdx_files:
-            raise RuntimeError(
-                f"No .vhdx file found in downloaded image for {image.image.name}"
-            )
-        if len(vhdx_files) > 1:
-            raise RuntimeError(
-                f"Multiple .vhdx files found in downloaded image for {image.image.name}"
-            )
-
-        # Ensure the parent directory exists
-        image.image.path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Copy the .vhdx file to the target location
-        shutil.copy2(vhdx_files[0], image.image.path)
+        files = list(Path(tempdir).glob("*.vhdx")) + list(
+            Path(tempdir).glob("*.vhdx.xz")
+        )
+        if len(files) != 1:
+            raise RuntimeError("Expected one native AZL4 catalogue image.")
+        if files[0].suffix == ".xz":
+            expanded = Path(tempdir) / "expanded.vhdx"
+            with lzma.open(files[0], "rb") as source, expanded.open("wb") as target:
+                shutil.copyfileobj(source, target)
+            files = [expanded]
+        shutil.move(str(files[0]), image.path)
 
 
 def _az_json(image: PipelineArtifactBaseImageManifest, args: list):

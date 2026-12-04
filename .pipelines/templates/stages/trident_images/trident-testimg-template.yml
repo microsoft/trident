@@ -111,6 +111,10 @@ parameters:
 steps:
   - template: ../common_tasks/avoid-pypi-usage.yml
 
+  - template: ../trident_images/tailor-local-tool.yml
+    parameters:
+      tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
+
   - ${{ if eq(parameters.downloadTrident, true) }}:
       - task: DownloadPipelineArtifact@2
         inputs:
