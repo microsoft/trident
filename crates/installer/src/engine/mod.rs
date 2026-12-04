@@ -1,4 +1,4 @@
-//! Installer orchestration and safety policy, independent of terminal libraries.
+//! Installer orchestration and safety policy, without UI-library dependencies.
 
 use std::{
     fs::OpenOptions,
@@ -149,7 +149,7 @@ impl Session {
 
     /// Local status uses the existing display and serial paths, not worker-event persistence.
     fn announce(&mut self, event: Event, frontend: &mut impl Frontend, output: &mut Output) {
-        let record = self.state.event(diagnostics::redact_event(event));
+        let record = self.state.event(event);
         output.announce(&record, self.state.serial_verbosity);
         frontend.update(&self.state, Update::Notice(record));
     }
@@ -432,6 +432,7 @@ mod tests {
     struct RecordingFrontend {
         records: Vec<Record>,
         notices: Vec<Record>,
+        interrupts: Vec<bool>,
     }
 
     impl Frontend for RecordingFrontend {
@@ -450,6 +451,7 @@ mod tests {
             match update {
                 Update::Record(record) => self.records.push(record),
                 Update::Notice(record) => self.notices.push(record),
+                Update::Interrupted { active } => self.interrupts.push(active),
                 _ => {}
             }
         }
@@ -483,7 +485,7 @@ mod tests {
         }
     }
 
-    /// Local status must not silently become persisted worker output during extraction.
+    /// Local status retains its text and routing rather than becoming received worker output.
     #[test]
     fn local_notices_preserve_existing_output_routes() {
         let root = TempDir::new().unwrap();
@@ -494,10 +496,11 @@ mod tests {
         };
         let mut session = Session::new("unused.toml".into());
         let mut frontend = RecordingFrontend::default();
+        let notice = "Local status: https://example.test/status?sample=value";
         session.announce(
             Event::InstallerLog {
                 level: Level::Info,
-                message: "Local status".into(),
+                message: notice.into(),
             },
             &mut frontend,
             &mut output,
@@ -512,8 +515,36 @@ mod tests {
         let saved = fs::read_to_string(path).unwrap();
         assert!(saved.contains("Worker event"), "{saved}");
         assert!(!saved.contains("Local status"), "{saved}");
-        assert_eq!(frontend.notices[0].message, "Local status");
+        assert_eq!(frontend.notices[0].message, notice);
         assert_eq!(frontend.records[0].message, "Worker event");
+    }
+
+    /// Rejected power requests show the right controls and warning without any machine action.
+    #[tokio::test]
+    async fn blocked_power_preserves_active_and_uncertain_recovery_states() {
+        for (active, uncertain) in [(true, false), (false, true)] {
+            let mut session = Session::new("unused.toml".into());
+            if active {
+                session.worker = Some(task::spawn(async { Ok(AttemptOutcome::Completed) }));
+            }
+            if uncertain {
+                session.state.fail("Disconnected".into(), true);
+            }
+            assert!(!session.can_power());
+            let mut frontend = RecordingFrontend::default();
+            session.block_power(&mut frontend, &mut output());
+            assert_eq!(frontend.interrupts, vec![active]);
+            assert_eq!(session.state.uncertain, uncertain);
+            assert_eq!(frontend.notices.len(), 1);
+            let notice = &frontend.notices[0];
+            assert_eq!(notice.level, LogLevel::Warn);
+            assert_eq!(notice.message, session.state.activity);
+            assert!(notice.message.contains("power actions are unavailable"));
+            assert!(frontend.records.is_empty());
+            if let Some(worker) = session.worker.take() {
+                worker.await.unwrap().unwrap();
+            }
+        }
     }
 
     /// A valid terminal response whose reboot is deliberately caller-managed.

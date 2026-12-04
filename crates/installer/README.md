@@ -48,6 +48,7 @@ hash, and device identifiers omitted. Added Trace records follow Trident's
 command-log format; the error scenario supplies a representative network
 configuration failure. This exercises the UI, not gRPC transport or servicing.
 The `ui-preview` feature is off by default and is not enabled by RPM builds.
+
 ## Configuration
 
 Read `/etc/trident/installer.toml` or the path supplied with `--config`.
