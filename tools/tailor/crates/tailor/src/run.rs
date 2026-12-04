@@ -29,7 +29,7 @@ use tailor_core::{
     ResolvedToolsDirSource, Selector, SignError, Signer, SigningRequirement, SlotSource,
     SlotSummary, Target, ado_matrix, cells_selected, download, imagedep, is_valid_var_name,
     resolve_cells, runtime_config, select_node_cells, summarize, toolchain_for, toolchain_key,
-    tools_dir_key, verify,
+    tools_dir_key, validate_selection, verify,
 };
 use tailor_exec::{
     BollardRuntime, IcExecutor, NoopRuntime, ResolveInputs, WorktreeLock, ca_cert_name,
@@ -329,8 +329,8 @@ fn validate(workspace: &Workspace, names: &[String], selector: &Selector) -> Res
     let closure = imagedep::dependency_closure(&targets, &all_members)?;
     imagedep::topological_order(&closure, &all_members)?;
     let output_dir = workspace.root.join(ARTIFACTS_DIR);
-    for target in &targets {
-        let mut cells = cells_selected(target, selector)?;
+    let selected = select_target_cells(&targets, selector)?;
+    for (target, mut cells) in targets.iter().zip(selected) {
         imagedep::lower_image_bases(&mut cells, &all_members, &output_dir)?;
         imagedep::resolve_inputs(&mut cells, &all_members, &output_dir)?;
         println!(
@@ -353,8 +353,9 @@ fn render(workspace: &Workspace, names: &[String], selector: &Selector) -> Resul
     // Resolve `${inputs.*}` so the rendered golden config carries concrete producer paths (a
     // downstream pipeline consuming the export needs real paths, not tokens).
     let output_dir = workspace.root.join(ARTIFACTS_DIR);
-    for target in build_targets(workspace, names)? {
-        let mut cells = cells_selected(&target, selector)?;
+    let targets = build_targets(workspace, names)?;
+    let selected = select_target_cells(&targets, selector)?;
+    for (target, mut cells) in targets.iter().zip(selected) {
         imagedep::lower_image_bases(&mut cells, &all_members, &output_dir)?;
         imagedep::resolve_inputs(&mut cells, &all_members, &output_dir)?;
         for cell in cells {
@@ -395,8 +396,9 @@ fn export(workspace: &Workspace, args: &ExportArgs) -> Result<(), AppError> {
     let selector = selector(&args.select, &[])?;
 
     let mut produced: BTreeMap<String, String> = BTreeMap::new();
-    for target in build_targets(workspace, &names)? {
-        for cell in cells_selected(&target, &selector)? {
+    let targets = build_targets(workspace, &names)?;
+    for selected in select_target_cells(&targets, &selector)? {
+        for cell in selected {
             let yaml = serde_yaml_ng::to_string(&cell.ic_config).map_err(|source| {
                 AppError::Message(format!(
                     "failed to serialize IC config for cell `{}`: {source}",
@@ -613,6 +615,7 @@ fn matrix(
             Err(e) => return Err(e.into()),
         }
     }
+    validate_selection(&cells)?;
     match format {
         MatrixFormat::Json => {
             let entries: Vec<MatrixEntry> = cells
@@ -2253,6 +2256,18 @@ fn all_member_targets(workspace: &Workspace) -> Result<Vec<Arc<Target>>, AppErro
         .map(|image| image.definition.name.clone())
         .collect();
     build_targets(workspace, &names)
+}
+
+fn select_target_cells(
+    targets: &[Arc<Target>],
+    selector: &Selector,
+) -> Result<Vec<Vec<Cell>>, CoreError> {
+    let selected = targets
+        .iter()
+        .map(|target| cells_selected(target, selector))
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_selection(selected.iter().flatten())?;
+    Ok(selected)
 }
 
 /// Split `build` positionals into image names and cell slugs. A positional that names a workspace

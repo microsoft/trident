@@ -16,7 +16,7 @@ use tailor_config::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    deps,
+    cell_lookup, deps,
     domain::{BuildPlan, Cell, CellSlug, CellToolsDir, PlannedCell, Target},
     error::CoreError,
     fingerprint::{FingerprintInputs, fingerprint},
@@ -105,14 +105,21 @@ impl<E: Executor, R: BaseResolver> Orchestrator<E, R> {
         output_dir: &Path,
         hash_cache_dir: Option<&Path>,
     ) -> Result<BuildPlan, CoreError> {
+        let selected = targets
+            .iter()
+            .map(|target| selection.cells_for(target).map(|cells| (target, cells)))
+            .collect::<Result<Vec<_>, _>>()?;
+        cell_lookup::validate_selection(selected.iter().flat_map(|(_, cells)| cells))?;
         let mut planned = Vec::new();
-        for target in targets {
+        for (target, mut target_cells) in selected {
+            if target_cells.is_empty() {
+                continue;
+            }
             let (toolchain_id, toolchain) = toolchain_for(target, tool)?;
             let resolved_toolchain = resolved_toolchain(toolchains, &toolchain_id, &toolchain)?;
             // Lower any `base: { image }` to a concrete `path` base pointing at the producer's
             // paired-cell artifact; per-node scheduling guarantees the producer is already built, so
             // the base resolver below content-hashes the fresh bytes.
-            let mut target_cells = selection.cells_for(target)?;
             imagedep::lower_image_bases(&mut target_cells, members, output_dir)?;
             imagedep::resolve_inputs(&mut target_cells, members, output_dir)?;
             for cell in target_cells {
@@ -1166,6 +1173,61 @@ mod tests {
                 pull: true,
             },
         )])
+    }
+
+    #[tokio::test]
+    async fn planning_rejects_cross_image_slug_aliases_before_resolution() {
+        let (_first_dir, first) = target_from_yaml(
+            "name: app\nmatrix: {variant: [x]}\nbase: {path: base.raw}\noutputs: [{format: cosi}]",
+        );
+        let (_second_dir, second) =
+            target_from_yaml("name: app_x\nbase: {path: base.raw}\noutputs: [{format: cosi}]");
+        let targets = [first, second];
+        let output = TempDir::new().unwrap();
+        let selector = Selector::default();
+        let error = Orchestrator::new(FakeExecutor::default(), FakeResolver)
+            .plan(
+                &targets,
+                &targets,
+                &tool_config(),
+                &Lockfile::default(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BuildSelection::from_selector(&selector),
+                output.path(),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, CoreError::AmbiguousCellSlug { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn planning_does_not_resolve_toolchains_for_empty_optional_selections() {
+        let (_tmp, target) = target_from_yaml(
+            "name: optional\ntoolchain: missing\nbase: {path: base.raw}\noutputs: [{format: cosi, skip: true}]",
+        );
+        let targets = [target];
+        let output = TempDir::new().unwrap();
+        let selector = Selector::default();
+        let plan = Orchestrator::new(FakeExecutor::default(), FakeResolver)
+            .plan(
+                &targets,
+                &targets,
+                &tool_config(),
+                &Lockfile::default(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BuildSelection::from_selector(&selector),
+                output.path(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(plan.cells.is_empty());
     }
 
     #[tokio::test]

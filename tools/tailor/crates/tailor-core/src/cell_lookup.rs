@@ -9,6 +9,21 @@ use crate::{Cell, CoreError, Target, orchestrator};
 
 const SLUG_SEPARATOR: char = '_';
 
+/// Reject selections whose cells would share an artifact/stamp identity.
+pub fn validate_selection<'a>(cells: impl IntoIterator<Item = &'a Cell>) -> Result<(), CoreError> {
+    let mut owners = BTreeMap::new();
+    for cell in cells {
+        if let Some(first) = owners.insert(cell.slug.as_ref(), cell.target.name()) {
+            return Err(CoreError::AmbiguousCellSlug {
+                slug: cell.slug.to_string(),
+                first: first.to_owned(),
+                second: cell.target.name().to_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Resolve exact cells, including skipped cells, with unambiguous image ownership.
 pub fn resolve_cells(slugs: &[String], members: &[Arc<Target>]) -> Result<Vec<Cell>, CoreError> {
     let requested: BTreeSet<&str> = slugs.iter().map(String::as_str).collect();
@@ -149,6 +164,13 @@ mod tests {
             "matrix: {variant: [x]}\nbase: {path: base.raw}",
         );
         let alias = target(root.path(), "app_x", "base: {path: base.raw}");
+        let mut bulk = orchestrator::cells(&app).unwrap();
+        bulk.extend(orchestrator::cells(&alias).unwrap());
+        let error = validate_selection(&bulk).unwrap_err();
+        assert!(
+            matches!(error, CoreError::AmbiguousCellSlug { .. }),
+            "{error:?}"
+        );
         let error = resolve_cells(&["app_x_amd64_cosi".to_owned()], &[app, alias]).unwrap_err();
         assert!(
             matches!(error, CoreError::AmbiguousCellSlug { .. }),
