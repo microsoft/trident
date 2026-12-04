@@ -64,16 +64,11 @@ jobs:
 - job: Plan
   steps:
   - checkout: self
-  - task: PythonScript@0
+  - bash: |
+      set -euo pipefail
+      set +x
+      tailor matrix --ado BUILD_MATRIX --max-jobs 4
     name: emit
-    inputs:
-      scriptSource: inline
-      script: |
-        import subprocess
-        subprocess.run(
-            ["tailor", "matrix", "--ado", "BUILD_MATRIX", "--max-jobs", "4"],
-            check=True,
-        )
 
 - job: Build
   dependsOn: Plan
@@ -82,26 +77,22 @@ jobs:
     maxParallel: 4
   steps:
   - checkout: self
-  - task: PythonScript@0
+  - bash: |
+      set -euo pipefail
+      tailor build --work-order-inline "$TAILOR_WORK_ORDER" --plan
+      tailor build --work-order-inline "$TAILOR_WORK_ORDER"
     env:
       TAILOR_WORK_ORDER: $(TAILOR_WORK_ORDER)
-    inputs:
-      scriptSource: inline
-      script: |
-        import os
-        import subprocess
-        command = ["tailor", "build", "--work-order-inline", os.environ["TAILOR_WORK_ORDER"]]
-        subprocess.run(command + ["--plan"], check=True)
-        subprocess.run(command, check=True)
 ```
 
 The cap limits generated jobs; ADO `maxParallel` limits simultaneous execution.
 Values above are examples, not sizing recommendations. Isolate checkouts and writable paths
 between jobs, including RPM farms and logs; different output directories alone are insufficient.
 
-Across stages use `stageDependencies` with explicit dependencies. Python avoids JSON interpolation
-and shell tracing of logging commands. Disable xtrace immediately before a logging-command-producing
-invocation if using a shell wrapper. Matrix stdout is machine-readable; the roster goes to stderr.
+Across stages use `stageDependencies` with explicit dependencies. Pass work orders through the
+environment and quote variable expansions; do not interpolate JSON directly into shell source.
+Disable xtrace immediately before a logging-command-producing invocation.
+Matrix stdout is machine-readable; the roster goes to stderr.
 
 ## GitHub Actions jobs
 
@@ -125,18 +116,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: emit
-        shell: python3 {0}
+        shell: bash
         run: |
-          import json
-          import os
-          import subprocess
-
-          matrix = json.loads(subprocess.check_output(
-              ["tailor", "matrix", "--format", "github", "--max-jobs", "4"],
-              text=True,
-          ))
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("matrix=" + json.dumps(matrix, separators=(",", ":")) + "\n")
+          set -euo pipefail
+          matrix=$(tailor matrix --format github --max-jobs 4)
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
   build:
     needs: plan
     runs-on: ubuntu-latest
@@ -148,14 +132,11 @@ jobs:
       TAILOR_WORK_ORDER: ${{ matrix.TAILOR_WORK_ORDER }}
     steps:
       - uses: actions/checkout@v7
-      - shell: python3 {0}
+      - shell: bash
         run: |
-          import os
-          import subprocess
-
-          command = ["tailor", "build", "--work-order-inline", os.environ["TAILOR_WORK_ORDER"]]
-          subprocess.run(command + ["--plan"], check=True)
-          subprocess.run(command, check=True)
+          set -euo pipefail
+          tailor build --work-order-inline "$TAILOR_WORK_ORDER" --plan
+          tailor build --work-order-inline "$TAILOR_WORK_ORDER"
 ```
 
 GitHub `max-parallel` limits concurrent jobs, not their number. Each generated job needs a

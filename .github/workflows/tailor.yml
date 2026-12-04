@@ -193,12 +193,8 @@ jobs:
           name: tailor-x86_64-unknown-linux-musl
           path: tools/tailor/dist
       - name: Make the downloaded binary executable
-        shell: python3 {0}
-        run: |
-          import os
-          from pathlib import Path
-
-          Path(os.environ["TAILOR_BIN"]).chmod(0o755)
+        shell: bash
+        run: chmod +x "$TAILOR_BIN"
 
       - name: Pure verbs (no engine needed)
         working-directory: tools/tailor/e2e
@@ -231,17 +227,11 @@ jobs:
       - name: Generate job matrix
         id: plan
         working-directory: tools/tailor/e2e
-        shell: python3 {0}
+        shell: bash
         run: |
-          import os
-          import subprocess
-
-          matrix = subprocess.check_output(
-              [os.environ["TAILOR_BIN"], "matrix", "appliance", "derived", "--format", "github"],
-              text=True,
-          )
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("matrix=" + matrix.strip() + "\n")
+          set -euo pipefail
+          matrix=$("$TAILOR_BIN" matrix appliance derived --format github)
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   e2e:
     name: e2e (${{ matrix.job }})
@@ -262,92 +252,59 @@ jobs:
           name: tailor-x86_64-unknown-linux-musl
           path: tools/tailor/dist
       - name: Make the downloaded binary executable
-        shell: python3 {0}
+        shell: bash
         run: |
-          import os
-          from pathlib import Path
-
-          Path(os.environ["TAILOR_BIN"]).chmod(0o755)
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
-              output.write("SCRATCH=" + str(Path(os.environ["RUNNER_TEMP"]) / "tailor-scratch") + "\n")
+          set -euo pipefail
+          chmod +x "$TAILOR_BIN"
+          printf 'SCRATCH=%s/tailor-scratch\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       # https://github.com/microsoft/azure-linux-image-tools/issues/953
       - name: Allow lsblk to inspect loop devices
-        shell: python3 {0}
+        shell: bash
         run: |
-          import subprocess
-
-          subprocess.run(
-              ["sudo", "tee", "-a", "/etc/apparmor.d/local/lsblk"],
-              input="/dev/loop@{int} rk,\n/dev/loop@{int}p@{int} rk,\n",
-              text=True,
-              check=True,
-          )
-          subprocess.run(
-              ["sudo", "apparmor_parser", "-r", "/etc/apparmor.d/lsblk"],
-              check=True,
-          )
+          set -euo pipefail
+          printf '%s\n' '/dev/loop@{int} rk,' '/dev/loop@{int}p@{int} rk,' |
+            sudo tee -a /etc/apparmor.d/local/lsblk
+          sudo apparmor_parser -r /etc/apparmor.d/lsblk
       - name: Confirm Docker is available
         run: docker version
       - name: Build the generated work order (real Image Customizer run)
         working-directory: tools/tailor/e2e
-        shell: python3 {0}
+        shell: bash
         run: |
-          import os
-          import subprocess
-
-          command = [os.environ["TAILOR_BIN"], "build",
-                     "--work-order-inline", os.environ["TAILOR_WORK_ORDER"],
-                     "--build-dir-base", os.environ["SCRATCH"]]
-          subprocess.run(command + ["--plan"], check=True)
-          subprocess.run(command, check=True)
+          set -euo pipefail
+          "$TAILOR_BIN" build --work-order-inline "$TAILOR_WORK_ORDER" --build-dir-base "$SCRATCH" --plan
+          "$TAILOR_BIN" build --work-order-inline "$TAILOR_WORK_ORDER" --build-dir-base "$SCRATCH"
 
       - name: Verify default selection ignores optional-only toolchains
         working-directory: tools/tailor/e2e
-        shell: python3 {0}
+        shell: bash
         run: |
-          import os
-          from pathlib import Path
-          import subprocess
-
-          if Path("artifacts/appliance_net_amd64_cosi.cosi").exists():
-              subprocess.run(
-                  [os.environ["TAILOR_BIN"], "build",
-                   "--build-dir-base", os.environ["SCRATCH"]],
-                  check=True,
-              )
+          set -euo pipefail
+          if [[ -e artifacts/appliance_net_amd64_cosi.cosi ]]; then
+            "$TAILOR_BIN" build --build-dir-base "$SCRATCH"
+          fi
 
       - name: Verify artifacts, skipped outputs and reclaimed scratch
         working-directory: tools/tailor/e2e
-        shell: python3 {0}
+        shell: bash
         run: |
-          import os
-          import subprocess
-          import sys
-
-          subprocess.run(
-              [sys.executable, "verify.py", "--tailor", os.environ["TAILOR_BIN"],
-               "--work-order-inline", os.environ["TAILOR_WORK_ORDER"],
-               "--scratch", os.environ["SCRATCH"]],
-              check=True,
-          )
+          set -euo pipefail
+          python3 verify.py --tailor "$TAILOR_BIN" \
+            --work-order-inline "$TAILOR_WORK_ORDER" --scratch "$SCRATCH"
 
       - name: Verify default clean honors the custom scratch base
         working-directory: tools/tailor/e2e
-        shell: python3 {0}
+        shell: bash
         run: |
-          import os
-          from pathlib import Path
-          import subprocess
-
-          artifact = Path("artifacts/appliance_net_amd64_cosi.cosi")
-          if artifact.exists():
-              subprocess.run(
-                  [os.environ["TAILOR_BIN"], "clean",
-                   "--build-dir-base", os.environ["SCRATCH"]],
-                  check=True,
-              )
-              if artifact.exists():
-                  raise RuntimeError("clean did not remove the artifact")
+          set -euo pipefail
+          artifact=artifacts/appliance_net_amd64_cosi.cosi
+          if [[ -e "$artifact" ]]; then
+            "$TAILOR_BIN" clean --build-dir-base "$SCRATCH"
+            if [[ -e "$artifact" ]]; then
+              printf '%s\n' 'clean did not remove the artifact' >&2
+              exit 1
+            fi
+          fi
 
   e2e-complete:
     name: e2e (sample image builds)
@@ -356,12 +313,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Require successful planning and every matrix job
-        shell: python3 {0}
+        shell: bash
         env:
           PLAN_RESULT: ${{ needs.e2e-plan.result }}
           BUILD_RESULT: ${{ needs.e2e.result }}
         run: |
-          import os
-
-          if os.environ["PLAN_RESULT"] != "success" or os.environ["BUILD_RESULT"] != "success":
-              raise RuntimeError("e2e planning or matrix image builds did not succeed")
+          set -euo pipefail
+          if [[ "$PLAN_RESULT" != success || "$BUILD_RESULT" != success ]]; then
+            printf '%s\n' 'e2e planning or matrix image builds did not succeed' >&2
+            exit 1
+          fi
