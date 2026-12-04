@@ -87,6 +87,7 @@ os:
       - mdadm
       - netplan
       - openssh-server
+      - policycoreutils
       - systemd-udev
       - tpm2-tools
       - trident-service
@@ -111,6 +112,8 @@ os:
     mode: create
 
   additionalFiles:
+    - source: files/netplan-runtime-labels.cil
+      destination: /usr/share/selinux/packages/netplan-runtime-labels.cil
     - source: files/sudoers-wheel
       destination: /etc/sudoers.d/wheel
     # Add mdraid dracut module, this will enable installation on raid devices
@@ -120,6 +123,10 @@ os:
     # grpc-client commit.
     - source: files/use-grpc-client-commit.conf
       destination: /etc/systemd/system/trident.service.d/override.conf
+
+scripts:
+  postCustomization:
+    - content: semodule -n -i /usr/share/selinux/packages/netplan-runtime-labels.cil
 
 output:
   # Specifies config for output dir containining generated artifacts. This is

@@ -109,6 +109,7 @@ os:
       - mdadm
       - netplan
       - openssh-server
+      - policycoreutils
       - systemd-udev
       - tpm2-tools
       - trident-service
@@ -116,6 +117,8 @@ os:
       - vim
 
   additionalFiles:
+    - source: files/netplan-runtime-labels.cil
+      destination: /usr/share/selinux/packages/netplan-runtime-labels.cil
     # Early boot one shot service to activate secondary rw /etc overlay
     - source: etc-mount.service
       destination: /etc/systemd/system/etc-mount.service
@@ -144,3 +147,4 @@ scripts:
     - path: trident-debug-log.sh
     # Script to create the /web directory
     - path: create-web-dir.sh
+    - content: semodule -n -i /usr/share/selinux/packages/netplan-runtime-labels.cil

@@ -53,6 +53,7 @@ os:
       - mdadm
       - netplan
       - openssh-server
+      - policycoreutils
       - tpm2-tools
       - trident-service
       - vim
@@ -73,6 +74,8 @@ os:
       - tridentd.socket
 
   additionalFiles:
+    - source: files/netplan-runtime-labels.cil
+      destination: /usr/share/selinux/packages/netplan-runtime-labels.cil
     # For tests, override the public trident.service behavior and use
     # grpc-client commit.
     - source: files/use-grpc-client-commit.conf
@@ -81,3 +84,4 @@ os:
 scripts:
   postCustomization:
     - path: post-install.sh
+    - content: semodule -n -i /usr/share/selinux/packages/netplan-runtime-labels.cil
