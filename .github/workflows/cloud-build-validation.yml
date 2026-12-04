@@ -28,7 +28,7 @@ jobs:
     runs-on: trident-github-runner-ubuntu2204-amd64
     timeout-minutes: 120
     env:
-      TRIDENT_CARGO_FEED_MODE: azure-artifacts
+      TRIDENT_CARGO_FEED_MODE: public
     steps:
       - name: Checkout exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,10 +59,8 @@ jobs:
           go-version: "1.25.x"
           cache: false
 
-      - name: Set up compliant feed and build dependencies
+      - name: Set up selected Cargo source and build dependencies
         id: setup
-        env:
-          ADO_UMI_CLIENT_ID: e2fd61e6-b160-4f02-a5ac-3d949a4fe01d
         run: |
           set -euo pipefail
           bash scripts/cloud-agent/setup.sh

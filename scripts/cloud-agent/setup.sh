@@ -8,7 +8,7 @@ readonly PROTOC_GEN_GO_VERSION="v1.36.11"
 readonly PROTOC_GEN_GO_GRPC_VERSION="v1.6.2"
 readonly DATA_DISK_MOUNT="/mnt/storage"
 readonly CARGO_TARGET_PATH="$DATA_DISK_MOUNT/trident-cloud-agent/cargo-target"
-if [[ "${TRIDENT_CARGO_FEED_MODE:-azure-artifacts}" == azure-artifacts-anonymous ]]; then
+if [[ "${TRIDENT_CARGO_FEED_MODE:-public}" == azure-artifacts-anonymous ]]; then
     export CARGO_HOME="${CARGO_HOME:-$HOME/.cache/trident-cloud-agent/cargo-anonymous}"
 fi
 bash scripts/cloud-agent/configure-cargo.sh --check

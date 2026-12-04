@@ -14,9 +14,15 @@ Missing required steps mean incomplete, not passed.
 
 | Mode | Behavior |
 | --- | --- |
-| `azure-artifacts` (default) | Preserves managed-identity login using `ADO_UMI_CLIENT_ID` and the existing narrow Cargo token helper. Authentication errors stop setup; there is no fallback. |
+| `public` (temporary cloud-test default) | Uses crates.io through the existing Make `OVERRIDE_RUST_FEED=true` behavior. Requires neither `ADO_UMI_CLIENT_ID` nor Azure CLI; does not initialize the ADO token helper, authenticate to ADO, or access an Azure Artifacts feed. Errors stop setup without fallback. |
+| `azure-artifacts` (explicit opt-in) | Preserves managed-identity login using `ADO_UMI_CLIENT_ID` and the existing narrow Cargo token helper. Authentication errors stop setup; there is no fallback. |
 | `azure-artifacts-anonymous` | Uses the same checked-in Azure Artifacts source without login or token-helper installation. Requires an isolated Cargo home without configuration, credentials or Cargo token/provider environment variables. Setup supplies `$HOME/.cache/trident-cloud-agent/cargo-anonymous` when `CARGO_HOME` is unset. Anonymous access and availability of every locked version must be verified; this remains Azure Artifacts service-dependent. |
-| `public` | Fails before setup installs or authentication. Direct crates.io execution on the governed runner requires a separately established policy exception; this mode does not imply one or silently substitute another feed. |
+
+The workflow explicitly selects `public`, matching the user's temporary
+cloud-test choice. This records that choice, not a formal corporate-policy
+exception. Official release/pipeline feed settings and permissions are unchanged.
+To select the retained authenticated path explicitly, set
+`TRIDENT_CARGO_FEED_MODE=azure-artifacts` and supply the existing runner identity.
 
 Run `bash scripts/cloud-agent/configure-cargo.sh --check` from the repository
 root to validate mode prerequisites without changing files or authenticating.
@@ -46,11 +52,11 @@ these targets; do not download prebuilt candidate binaries or candidate images.
 | Required work | Existing commands and inputs | Pass criterion / evidence |
 | --- | --- | --- |
 | Source formatting and Rust feature checks | `make check`, plus pipeline `cargo check --locked` and `cargo check --locked --all-features`; Black 24.1.0 `python3 -m black -v --check . --exclude "azure-linux-image-tools"`; `gofmt -l -s` for Go sources | Zero exit; no formatting drift. `make check` covers four Clippy default/all-feature/test combinations and all-feature client rustdoc. See `trident_rpms/check.yml`. |
-| API schema | `make validate-api-schema OVERRIDE_RUST_FEED=false` | Generated schema matches the checked-in schema. |
-| Unit tests and LLVM coverage | `make coverage-llvm`; install `cargo-nextest --locked --version 0.9.97` and `cargo-llvm-cov --locked --version 0.6.16` through the selected compliant feed | Actual nextest CI execution passes, `target/nextest/ci/trident_unit_tests.xml`, `target/lcov.info` and `target/coverage.json` exist; PR amd64 line coverage is **at least 70%**. Missing/invalid coverage is not a pass. |
+| API schema | `make validate-api-schema` with the selected generated Cargo configuration | Generated schema matches the checked-in schema. |
+| Unit tests and LLVM coverage | `make coverage-llvm`; install `cargo-nextest --locked --version 0.9.97` and `cargo-llvm-cov --locked --version 0.6.16` through the selected source | Actual nextest CI execution passes, `target/nextest/ci/trident_unit_tests.xml`, `target/lcov.info` and `target/coverage.json` exist; PR amd64 line coverage is **at least 70%**. Missing/invalid coverage is not a pass. |
 | Coverage selection | Existing target uses workspace defaults, `--profile ci`, `--exclude pytest_gen`, and `COVERAGE_EXCLUDED_FILES_REGEX` | Preserve those selections and report exclusions. No all-features unit execution is implied. CI still executes this target when its separate coverage-publication/gate boolean is false. |
 | Additional source-only test targets | `make test`; existing `scripts/cloud-agent/validate.sh` groups | Covers the ordinary workspace and all-feature `trident-client` test invocations. The existing full validator also includes the separate Tailor workspace; this is not evidence that Tailor is a Trident pipeline dependency. |
-| License / NOTICE | `cargo deny --all-features --workspace check licenses` with cargo-deny 0.16.2; `make validate-notice` with cargo-about 0.9.2, `--features cli` | License and generated NOTICE checks pass. Install tools from the compliant feed, not an implicit direct-public fallback. |
+| License / NOTICE | `cargo deny --all-features --workspace check licenses` with cargo-deny 0.16.2; `make validate-notice` with cargo-about 0.9.2, `--features cli` | License and generated NOTICE checks pass. Install tools from the explicitly selected source, without fallback. |
 | Shell / configuration source checks | `make check-sh`; `make validate-configs` | Every selected check executes successfully. Do not equate shell parsing with build or runtime success. |
 | Candidate binaries | `make build` | Source-builds Trident, ACL agent and installer with `dangerous-options,grpc-preview` in release profile. Record toolchain, version and SHA256 for produced files. Pipeline uses internal `ms-prod-1.93`; existing cloud setup pins public 1.93.1. This difference is visible, not assumed equivalent. |
 | Local-test RPMs | `make bin/trident-rpms.tar.gz` | Build from those source-built binaries using existing Azure Linux packaging; record base image digest, output RPM names/versions/architectures and SHA256. This fast local packaging injects host-built binaries and is **not** the official in-distro release build or attestation. |
@@ -92,3 +98,10 @@ counts, named setup/build/source/unit/coverage results, JUnit and coverage
 artifacts, input/output identities, feed mode and cleanup outcome. If feed
 access or fresh-run provenance is blocked, record that blocker and preserve
 the worktree and evidence. A successful wrapper is not acceptance evidence.
+
+The first [B.1 run](https://github.com/microsoft/trident/actions/runs/47238253320)
+selected authenticated Azure Artifacts, contrary to the temporary crates.io
+choice, and stopped during managed-identity login with `AADSTS53003`. It
+demonstrated clean candidate provenance but no build, unit or coverage pass.
+That failed run remains historical evidence; it does not establish a failure
+of public-mode execution. Acceptance of the corrected public mode is pending.

@@ -2,10 +2,12 @@
 
 set -euo pipefail
 
-readonly MODE="${TRIDENT_CARGO_FEED_MODE:-azure-artifacts}"
+readonly MODE="${TRIDENT_CARGO_FEED_MODE:-public}"
 readonly PROVIDER_PATH="$HOME/.local/bin/trident-ado-cargo-token"
 
 case "$MODE" in
+    public)
+        ;;
     azure-artifacts)
         : "${ADO_UMI_CLIENT_ID:?ADO_UMI_CLIENT_ID must identify the runner managed identity}"
         ;;
@@ -30,11 +32,6 @@ case "$MODE" in
             fi
         done < <(compgen -e)
         ;;
-    public)
-        echo "Direct crates.io execution is blocked: CFS requires an Azure Artifacts feed." >&2
-        echo "No cloud-test exception has been established; public mode does not authenticate or fall back." >&2
-        exit 1
-        ;;
     *)
         echo "Unknown TRIDENT_CARGO_FEED_MODE: $MODE" >&2
         exit 2
@@ -54,8 +51,17 @@ if [[ "$MODE" == azure-artifacts ]]; then
     install -D -m 0755 scripts/cloud-agent/ado-cargo-token.sh "$PROVIDER_PATH"
 fi
 
-make -B OVERRIDE_RUST_FEED=false .cargo/config
-if ! grep -Eq '^[[:space:]]*replace-with[[:space:]]*=[[:space:]]*"BMP_PublicPackages"' .cargo/config; then
+override_feed=false
+if [[ "$MODE" == public ]]; then
+    override_feed=true
+fi
+make -B "OVERRIDE_RUST_FEED=$override_feed" .cargo/config
+if [[ "$MODE" == public ]]; then
+    if grep -Eq '^[[:space:]]*replace-with[[:space:]]*=' .cargo/config; then
+        echo "Generated public Cargo configuration still replaces crates.io" >&2
+        exit 1
+    fi
+elif ! grep -Eq '^[[:space:]]*replace-with[[:space:]]*=[[:space:]]*"BMP_PublicPackages"' .cargo/config; then
     echo "Generated Cargo configuration is missing the required Azure Artifacts replacement" >&2
     exit 1
 fi
@@ -63,4 +69,4 @@ if [[ "$MODE" == azure-artifacts ]]; then
     printf '\n[registry]\nglobal-credential-providers = ["cargo:token-from-stdout %s"]\n' \
         "$PROVIDER_PATH" >> .cargo/config
 fi
-printf 'Cargo feed mode: %s (Azure Artifacts service-dependent)\n' "$MODE"
+printf 'Cargo feed mode: %s\n' "$MODE"

@@ -15,13 +15,26 @@ EOF
 cat > "$SCRATCH/bin/make" <<'EOF'
 #!/usr/bin/env bash
 echo make >> "$CALLS"
-[[ "$*" == "-B OVERRIDE_RUST_FEED=false .cargo/config" ]] || exit 1
+[[ "$*" == "-B OVERRIDE_RUST_FEED=true .cargo/config" ||
+   "$*" == "-B OVERRIDE_RUST_FEED=false .cargo/config" ]] || exit 1
+if [[ "${MAKE_EXIT:-0}" != 0 ]]; then exit "$MAKE_EXIT"; fi
 mkdir -p .cargo
 cp .cargo/config.toml .cargo/config
+if [[ "$*" == "-B OVERRIDE_RUST_FEED=true .cargo/config" && "${KEEP_REPLACEMENT:-0}" != 1 ]]; then
+    sed -i 's|replace-with = "BMP_PublicPackages"|# &|' .cargo/config
+fi
 EOF
 chmod +x "$SCRATCH/bin/"*
+mkdir -p "$SCRATCH/public-bin"
+for tool in bash cp grep mkdir sed; do
+    printf '#!/bin/sh\nexec %s "$@"\n' "$(command -v "$tool")" > "$SCRATCH/public-bin/$tool"
+done
+cp "$SCRATCH/bin/make" "$SCRATCH/public-bin/make"
+chmod +x "$SCRATCH/public-bin/"*
+readonly BASH_PATH="$(command -v bash)"
 export PATH="$SCRATCH/bin:$PATH"
 unset CARGO_REGISTRY_TOKEN CARGO_REGISTRIES_BMP_PUBLICPACKAGES_TOKEN
+cases=0
 
 new_case() {
     local name="$1"
@@ -32,7 +45,8 @@ new_case() {
     cp "$SOURCE_ROOT/scripts/cloud-agent/ado-cargo-token.sh" scripts/cloud-agent/
     export HOME="$PWD/home" CARGO_HOME="$PWD/cargo" CALLS="$PWD/calls"
     export ADO_UMI_CLIENT_ID="test-identity"
-    unset AZ_EXIT
+    unset AZ_EXIT MAKE_EXIT KEEP_REPLACEMENT
+    cases=$((cases + 1))
 }
 
 reject() {
@@ -44,10 +58,43 @@ reject() {
 
 new_case public
 export TRIDENT_CARGO_FEED_MODE=public
-reject
-grep -q 'CFS requires an Azure Artifacts feed' output
+unset ADO_UMI_CLIENT_ID
+rm scripts/cloud-agent/ado-cargo-token.sh
+PATH="$SCRATCH/public-bin" "$BASH_PATH" -c '! command -v az'
+bash scripts/cloud-agent/configure-cargo.sh --check
 test ! -e "$CALLS"
+PATH="$SCRATCH/public-bin" "$BASH_PATH" scripts/cloud-agent/configure-cargo.sh
+test "$(cat "$CALLS")" = make
+! grep -Eq '^[[:space:]]*replace-with[[:space:]]*=' .cargo/config
+! grep -q 'cargo:token-from-stdout' .cargo/config
+test ! -e "$HOME/.local/bin/trident-ado-cargo-token"
+
+new_case default-public
+unset TRIDENT_CARGO_FEED_MODE ADO_UMI_CLIENT_ID
+bash scripts/cloud-agent/configure-cargo.sh
+test "$(cat "$CALLS")" = make
+! grep -Eq '^[[:space:]]*replace-with[[:space:]]*=' .cargo/config
+
+new_case public-stale-config
+export TRIDENT_CARGO_FEED_MODE=public
+cp .cargo/config.toml .cargo/config
+printf '\n[registry]\nglobal-credential-providers = ["cargo:token-from-stdout missing-helper"]\n' >> .cargo/config
+bash scripts/cloud-agent/configure-cargo.sh
+test "$(cat "$CALLS")" = make
+! grep -q 'cargo:token-from-stdout' .cargo/config
+! grep -Eq '^[[:space:]]*replace-with[[:space:]]*=' .cargo/config
+
+new_case public-generation-error
+export MAKE_EXIT=17
+reject
+test "$(cat "$CALLS")" = make
 test ! -e .cargo/config
+
+new_case public-wrong-source
+export KEEP_REPLACEMENT=1
+reject
+grep -q 'still replaces crates.io' output
+test "$(cat "$CALLS")" = make
 
 new_case unknown
 export TRIDENT_CARGO_FEED_MODE=unknown
@@ -106,4 +153,4 @@ reject
 test "$(cat "$CALLS")" = az
 test ! -e .cargo/config
 
-echo "Passed 10 Cargo feed configuration cases; no real authentication or package requests."
+echo "Passed $cases Cargo feed configuration cases; no real authentication or package requests."
