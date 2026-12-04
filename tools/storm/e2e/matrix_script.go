@@ -185,19 +185,14 @@ type matrixEntry struct {
 	InstallerIsoName      string `json:"installerISOName"`
 }
 
-// Installer ISO names. The split configuration installs from its own ISO;
-// everything else installs from the one matching its runtime.
+// Split installation is driven by separate RPCs, not a separate boot service.
 const (
-	splitConfigName       = "split"
-	splitInstallerIso     = "trident-split-installer"
-	hostInstallerIso      = "trident-installer"
-	containerInstallerIso = "trident-container-installer"
+	hostInstallerIso      = "trident-rcp-installer"
+	containerInstallerIso = "trident-container-rcp-installer"
 )
 
-func installerIsoName(config string, runtime trident.RuntimeType) string {
+func installerIsoName(_ string, runtime trident.RuntimeType) string {
 	switch {
-	case config == splitConfigName:
-		return splitInstallerIso
 	case runtime == trident.RuntimeTypeContainer:
 		return containerInstallerIso
 	default:

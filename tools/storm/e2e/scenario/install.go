@@ -2,12 +2,11 @@ package scenario
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 	"tridenttools/pkg/netlaunch"
-	"tridenttools/pkg/phonehome"
 	"tridenttools/storm/utils/trident"
 
 	"github.com/microsoft/storm"
@@ -65,6 +64,14 @@ func (s *TridentE2EScenario) installOs(tc storm.TestCase) error {
 		HostConfigFile:      tempHostConfigFilePath,
 		CertificateFile:     signingCert,
 		EnableSecureBoot:    true,
+		Rcp:                 &netlaunch.RcpConfiguration{GrpcMode: true},
+		InstallHandler:      s.installOverRCP,
+	}
+	if s.runtime == trident.RuntimeTypeContainer {
+		config.Rcp.ContainerImagePath = filepath.Join(s.args.TestImageDir, "trident-container.tar.gz")
+	}
+	if s.configName() == "memory-constraint-combined" {
+		config.Rcp.MemoryLimitBytes = installMemoryLimitBytes
 	}
 
 	timeoutCtx, cancel := context.WithTimeout(tc.Context(), time.Duration(s.args.VmWaitForLoginTimeout)*time.Second)
@@ -76,30 +83,8 @@ func (s *TridentE2EScenario) installOs(tc storm.TestCase) error {
 		return fmt.Errorf("failed to start VM serial monitor: %w", monErr)
 	}
 
-	nlErr := netlaunch.RunNetlaunch(timeoutCtx, &config)
-	if nlErr != nil {
-		// If this is a phonehome error, decide whether it is expected.
-		var phonehomeErr *phonehome.PhoneHomeFailureError
-		if errors.As(nlErr, &phonehomeErr) {
-			if s.hasRollbackIntent() {
-				// Rollback-intent scenarios (e.g. health-checks-install)
-				// deliberately fail their health checks and roll back, so
-				// Trident phones home a failure. This is the expected outcome:
-				// the target OS booted (health checks ran) and is reachable, so
-				// continue to post-install validation rather than failing.
-				log.Infof("Expected phonehome failure for rollback-intent scenario: %s", phonehomeErr.Message)
-			} else {
-				log.Errorf("Phonehome error details: %s", phonehomeErr.Message)
-				tc.FailFromError(nlErr)
-			}
-		} else if errors.Is(nlErr, context.DeadlineExceeded) {
-			// If this is a timeout error, log and fail the test case.
-			log.Errorln("Netlaunch operation timed out")
-			tc.FailFromError(nlErr)
-		} else {
-			// Otherwise just return the error
-			return nlErr
-		}
+	if err := netlaunch.RunNetlaunch(timeoutCtx, &config); err != nil {
+		tc.FailFromError(err)
 	}
 
 	// If we got here netlaunch completed successfully, give some time for the

@@ -14,6 +14,7 @@ import (
 type RcpAgentConfiguration struct {
 	ClientAddress   string              `yaml:"clientAddress,omitempty" mapstructure:"clientAddress"`
 	ServerAddress   string              `yaml:"serverAddress,omitempty" mapstructure:"serverAddress"`
+	ServerService   string              `yaml:"serverService,omitempty" mapstructure:"serverService"`
 	AdditionalFiles []RcpAdditionalFile `yaml:"additionalFiles,omitempty" mapstructure:"additionalFiles"`
 	RcpClientTls    RcpTlsClientData    `yaml:"rcpClientTls,omitempty" mapstructure:"rcpClientTls"`
 }
