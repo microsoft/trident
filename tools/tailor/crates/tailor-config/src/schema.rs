@@ -10,6 +10,7 @@ use serde_yaml_ng::Value;
 
 use crate::{
     error::ConfigError,
+    matrix::AxisValues,
     types::{
         Arch, Compression, LogLevel, Operation, OutputArtifactsPolicy, OutputFormat, ParamValue,
         PreviewFeature,
@@ -865,11 +866,6 @@ pub struct Selectors {
     #[serde(default)]
     pub exclude: Vec<Selector>,
 }
-
-/// An image's matrix axes: user-defined, order-preserving `name -> [values]`. The cartesian product
-/// (in declaration order, which the cell slug depends on — `meta/docs/2026-06-22-design.md` §10) is the set of
-/// candidate cells; selection logic lives separately in `selectors:`.
-pub type AxisValues = IndexMap<String, Vec<String>>;
 
 #[cfg(test)]
 mod tests {

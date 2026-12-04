@@ -16,11 +16,7 @@ use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_yaml_ng::Value;
 
-use crate::{
-    error::ConfigError,
-    schema::{AxisValues, ExtraParam},
-    types::ParamValue,
-};
+use crate::{error::ConfigError, matrix::AxisValues, schema::ExtraParam, types::ParamValue};
 
 const FRAGMENT_DIR_PREFIX: &str = "by-";
 const FEATURE_AXIS: &str = "feature";
@@ -292,7 +288,7 @@ fn build_predicate(
                 file: label.to_owned(),
             });
         };
-        let axis_count = matrix.map_or(0, IndexMap::len);
+        let axis_count = matrix.map_or(0, |matrix| matrix.axes.len());
         return Ok((
             Predicate::Feature {
                 name: stem.to_owned(),
@@ -317,11 +313,16 @@ fn build_predicate(
     if axis_tokens.len() == 1 {
         // Single axis, one or more values (a disjunction when several).
         let axis = axis_tokens[0];
-        let (axis_index, _, declared) = matrix.and_then(|m| m.get_full(axis)).ok_or_else(|| {
-            ConfigError::UnknownFragmentAxis {
-                axis: axis.to_owned(),
-            }
-        })?;
+        let (axis_index, _, declared) =
+            matrix.and_then(|m| m.axes.get_full(axis)).ok_or_else(|| {
+                ConfigError::UnknownFragmentAxis {
+                    axis: axis.to_owned(),
+                }
+            })?;
+        let declared: Vec<String> = declared
+            .iter()
+            .map(|value| value.name().to_owned())
+            .collect();
         let mut last = None;
         for value in &value_tokens {
             let Some(decl_index) = declared.iter().position(|d| d == value) else {
@@ -336,7 +337,7 @@ fn build_predicate(
                     file: label.to_owned(),
                     reason: format!(
                         "values must be distinct and in `{axis}`'s declared order (e.g. `{}`)",
-                        canonical_values(&value_tokens, declared)
+                        canonical_values(&value_tokens, &declared)
                     ),
                 });
             }
@@ -371,11 +372,10 @@ fn build_predicate(
         let mut axes = Vec::with_capacity(axis_tokens.len());
         let mut last = None;
         for (axis, value) in axis_tokens.iter().zip(&value_tokens) {
-            let (axis_index, _, declared) =
-                matrix.and_then(|m| m.get_full(*axis)).ok_or_else(|| {
-                    ConfigError::UnknownFragmentAxis {
-                        axis: (*axis).to_owned(),
-                    }
+            let (axis_index, _, declared) = matrix
+                .and_then(|m| m.axes.get_full(*axis))
+                .ok_or_else(|| ConfigError::UnknownFragmentAxis {
+                    axis: (*axis).to_owned(),
                 })?;
             if last.is_some_and(|prev| axis_index <= prev) {
                 return Err(ConfigError::InvalidFragmentPath {
@@ -384,7 +384,7 @@ fn build_predicate(
                 });
             }
             last = Some(axis_index);
-            if !declared.iter().any(|d| d == value) {
+            if !declared.iter().any(|d| d.name() == *value) {
                 return Err(ConfigError::UnknownFragmentValue {
                     axis: (*axis).to_owned(),
                     value: (*value).to_owned(),

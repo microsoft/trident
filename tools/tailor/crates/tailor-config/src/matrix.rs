@@ -1,11 +1,115 @@
+use std::collections::BTreeSet;
+
+use indexmap::IndexMap;
+use serde::Serialize;
+
 use crate::{
     error::ConfigError,
-    schema::{AxisValues, Selector, Selectors},
+    schema::{Selector, Selectors},
     types::OutputFormat,
 };
 
+mod declaration;
+
+use declaration::AxisValue;
+
 const INCLUDE: &str = "include";
 const EXCLUDE: &str = "exclude";
+
+/// Ordered matrix declarations. A value may open a conditional child matrix.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(transparent)]
+pub struct AxisValues {
+    pub(crate) axes: IndexMap<String, Vec<AxisValue>>,
+}
+
+impl AxisValues {
+    /// Declared axis/value domains, including conditional branches removed by selectors.
+    pub fn domain(&self) -> IndexMap<String, Vec<String>> {
+        let mut domain = IndexMap::new();
+        self.collect_domain(&mut domain);
+        domain
+    }
+
+    fn collect_domain(&self, domain: &mut IndexMap<String, Vec<String>>) {
+        for (axis, values) in &self.axes {
+            for value in values {
+                let declared = domain.entry(axis.clone()).or_default();
+                if !declared.iter().any(|name| name == value.name()) {
+                    declared.push(value.name().to_owned());
+                }
+                if let Some(children) = value.children() {
+                    children.collect_domain(domain);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn validate(&self) -> Result<BTreeSet<String>, ConfigError> {
+        self.validate_scope("matrix")
+    }
+
+    fn validate_scope(&self, path: &str) -> Result<BTreeSet<String>, ConfigError> {
+        let mut scope_names = BTreeSet::new();
+        for (axis, values) in &self.axes {
+            let axis_path = format!("{path}.{axis}");
+            if axis.is_empty() {
+                return Err(invalid_matrix(path, "axis names must not be empty"));
+            }
+            if values.is_empty() {
+                return Err(ConfigError::EmptyAxis {
+                    axis: if path == "matrix" {
+                        axis.clone()
+                    } else {
+                        axis_path
+                    },
+                });
+            }
+            let mut value_names = BTreeSet::new();
+            let mut branch_names = BTreeSet::from([axis.clone()]);
+            for value in values {
+                if value.name().is_empty() {
+                    return Err(invalid_matrix(&axis_path, "values must not be empty"));
+                }
+                if !value_names.insert(value.name()) {
+                    return Err(invalid_matrix(
+                        &axis_path,
+                        format!("duplicate value `{}`", value.name()),
+                    ));
+                }
+                if let Some(children) = value.children() {
+                    let value_path = format!("{axis_path}.{}", value.name());
+                    if children.axes.is_empty() {
+                        return Err(invalid_matrix(&value_path, "a branch needs child axes"));
+                    }
+                    let child_names = children.validate_scope(&value_path)?;
+                    if child_names.contains(axis) {
+                        return Err(invalid_matrix(
+                            &value_path,
+                            format!("axis `{axis}` repeats an ancestor"),
+                        ));
+                    }
+                    branch_names.extend(child_names);
+                }
+            }
+            if let Some(duplicate) = scope_names.intersection(&branch_names).next() {
+                return Err(invalid_matrix(
+                    &axis_path,
+                    format!("axis `{duplicate}` can occur twice in one cell"),
+                ));
+            }
+            scope_names.extend(branch_names);
+        }
+        Ok(scope_names)
+    }
+}
+
+fn invalid_matrix(path: &str, reason: impl Into<String>) -> ConfigError {
+    ConfigError::InvalidMatrix {
+        path: path.to_owned(),
+        reason: reason.into(),
+    }
+}
 
 /// One expanded matrix cell: ordered `(axis, value)` pairs in matrix-declared order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +145,7 @@ pub fn cell_slug(image_name: &str, tuple: &AxisTuple, format: OutputFormat) -> S
 
 /// Expand the `matrix:` axes into cells, then apply the `selectors:` block:
 ///
-/// - the cartesian product of the axes (in declared order) is the candidate set;
+/// - each value's child matrix expands recursively before crossing with the next axis;
 /// - if `include` is non-empty, keep only cells matched by some `include` selector (allowlist);
 /// - then drop every cell matched by some `exclude` selector (denylist — always wins).
 ///
@@ -51,11 +155,7 @@ pub fn expand(
     axes: &AxisValues,
     selectors: Option<&Selectors>,
 ) -> Result<Vec<AxisTuple>, ConfigError> {
-    for (axis, values) in axes {
-        if values.is_empty() {
-            return Err(ConfigError::EmptyAxis { axis: axis.clone() });
-        }
-    }
+    axes.validate()?;
     if let Some(selectors) = selectors {
         validate_selectors(axes, selectors)?;
     }
@@ -82,12 +182,23 @@ pub fn expand(
 
 fn cartesian(axes: &AxisValues) -> Vec<AxisTuple> {
     let mut product: Vec<Vec<(String, String)>> = vec![Vec::new()];
-    for (axis, values) in axes {
-        let mut next = Vec::with_capacity(product.len() * values.len());
+    for (axis, values) in &axes.axes {
+        let mut branches = Vec::new();
+        for value in values {
+            let children = value
+                .children()
+                .map_or_else(|| vec![AxisTuple { values: Vec::new() }], cartesian);
+            for child in children {
+                let mut row = vec![(axis.clone(), value.name().to_owned())];
+                row.extend(child.values);
+                branches.push(row);
+            }
+        }
+        let mut next = Vec::new();
         for partial in &product {
-            for value in values {
+            for branch in &branches {
                 let mut row = partial.clone();
-                row.push((axis.clone(), value.clone()));
+                row.extend(branch.iter().cloned());
                 next.push(row);
             }
         }
@@ -108,9 +219,10 @@ fn section_matches(selector: &Selector, cell: &AxisTuple) -> bool {
 }
 
 fn validate_selectors(axes: &AxisValues, selectors: &Selectors) -> Result<(), ConfigError> {
+    let domain = axes.domain();
     let check = |selector: &Selector, label: &'static str| -> Result<(), ConfigError> {
         for (axis, allowed) in selector {
-            let declared = axes
+            let declared = domain
                 .get(axis)
                 .ok_or_else(|| ConfigError::SelectorUnknownAxis {
                     selector: label,
@@ -295,5 +407,102 @@ mod tests {
         let s = selectors("exclude:\n  - { arch: amd64 }\n  - { arch: arm64 }");
         let err = expand(&a, Some(&s)).unwrap_err();
         assert!(matches!(err, ConfigError::EmptySelection), "got {err:?}");
+    }
+
+    #[test]
+    fn conditional_axes_expand_depth_first_without_phantom_coordinates() {
+        let a = axes(indoc! {"
+            type:
+              - container
+              - kata:
+                  runtime:
+                    - qemu:
+                        accel: [kvm, tcg]
+                    - openvmm
+                  mode: [normal, debug]
+            arch: [arm64]
+        "});
+        let cells = expand(&a, None).unwrap();
+        assert_eq!(
+            coords(&cells),
+            [
+                "container_arm64",
+                "kata_qemu_kvm_normal_arm64",
+                "kata_qemu_kvm_debug_arm64",
+                "kata_qemu_tcg_normal_arm64",
+                "kata_qemu_tcg_debug_arm64",
+                "kata_openvmm_normal_arm64",
+                "kata_openvmm_debug_arm64",
+            ]
+        );
+        assert_eq!(cells[0].get("runtime"), None);
+        assert_eq!(cells[5].get("accel"), None);
+
+        let round_trip: AxisValues =
+            serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&a).unwrap()).unwrap();
+        assert_eq!(expand(&round_trip, None).unwrap(), cells);
+    }
+
+    #[test]
+    fn conditional_selectors_use_the_declared_domain_and_match_only_present_axes() {
+        let a = axes(indoc! {"
+            type:
+              - container
+              - kata:
+                  runtime: [qemu]
+              - vm:
+                  runtime: [qemu, openvmm]
+        "});
+        let selected = selectors("include: [{runtime: openvmm}]");
+        assert_eq!(
+            coords(&expand(&a, Some(&selected)).unwrap()),
+            ["vm_openvmm"]
+        );
+        let incompatible = selectors("include: [{type: kata, runtime: openvmm}]");
+        assert!(matches!(
+            expand(&a, Some(&incompatible)).unwrap_err(),
+            ConfigError::EmptySelection
+        ));
+        let unknown = selectors("exclude: [{runtime: missing}]");
+        assert!(matches!(
+            expand(&a, Some(&unknown)).unwrap_err(),
+            ConfigError::SelectorUnknownValue { .. }
+        ));
+    }
+
+    #[test]
+    fn invalid_recursive_declarations_are_rejected_before_selectors() {
+        for yaml in [
+            "type: [{kata: {runtime: []}}]",
+            "type: [{kata: {}}]",
+            "type: [kata, {kata: {runtime: [qemu]}}]",
+            "type: [{kata: {type: [again]}}]",
+            "type: [{kata: {runtime: [qemu]}}]\nruntime: [host]",
+            "left: [{a: {runtime: [qemu]}}]\nright: [{b: {runtime: [openvmm]}}]",
+        ] {
+            let a = axes(yaml);
+            let remove_all = selectors("exclude: [{}]");
+            let err = expand(&a, Some(&remove_all)).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::InvalidMatrix { .. } | ConfigError::EmptyAxis { .. }
+                ),
+                "{yaml}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn duplicate_axes_and_malformed_branches_do_not_deserialize() {
+        for yaml in [
+            "type: [a]\ntype: [b]",
+            "type: [{kata: {runtime: [qemu], runtime: [openvmm]}}]",
+            "type: [{kata: {runtime: [qemu]}, vm: {runtime: [openvmm]}}]",
+            "type: [{}]",
+            "type: [{kata: [qemu]}]",
+        ] {
+            serde_yaml_ng::from_str::<AxisValues>(yaml).unwrap_err();
+        }
     }
 }
