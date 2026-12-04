@@ -1,3 +1,4 @@
 .tailor/
 artifacts/
 **/.rendered/
+servicing/*/files/id_rsa.pub

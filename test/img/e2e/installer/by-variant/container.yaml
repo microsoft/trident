@@ -10,21 +10,21 @@ config:
       enable:
         - trident-container
     additionalFiles:
-      - source: ${repo}/tests/images/trident-container-installer/base/files/root.profile
+      - source: files/root.profile
         destination: /root/.profile
-      - source: ${repo}/tests/images/trident-container-installer/base/files/trident-container.service
+      - source: files/trident-container.service
         destination: /usr/lib/systemd/system/trident-container.service
-      - source: ${repo}/tests/images/trident-container-installer/base/files/containerd-mmap-fix.cil
+      - source: ../shared/containerd-mmap-fix.cil
         destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
   scripts:
     postCustomization:
-      - path: ${repo}/tests/images/trident-container-installer/base/scripts/post-install.sh
-      - path: ${repo}/tests/images/trident-container-installer/base/scripts/load-containerd-selinux-fix.sh
+      - path: files/post-install.sh
+      - path: ../shared/load-containerd-selinux-fix.sh
   iso:
     additionalFiles:
-      - source: ${repo}/tests/images/trident-container-installer/base/files/config-placeholder.yaml
+      - source: ../../shared/config-placeholder.yaml
         destination: /trident-config.yaml
-      - source: ${repo}/tests/images/trident-container-installer/base/files/override-placeholder.conf
+      - source: files/override-placeholder.conf
         destination: /trident-override.conf
     kernelCommandLine:
       extraCommandLine:

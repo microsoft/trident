@@ -38,9 +38,9 @@ config:
         - grub2-efi-binary
         - trident-service
     additionalFiles:
-      - source: ${vm}/files/sshd-keygen.service
+      - source: files/sshd-keygen.service
         destination: /usr/lib/systemd/system/sshd-keygen.service
   scripts:
     postCustomization:
-      - path: ${vm}/scripts/ssh-move-host-keys.sh
-      - path: ${vm}/scripts/create-ssh-dirs.sh
+      - path: files/ssh-move-host-keys.sh
+      - path: files/create-ssh-dirs.sh

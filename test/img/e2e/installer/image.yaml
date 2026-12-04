@@ -16,10 +16,10 @@ base:
   ref: bm-${arch}
 outputs:
   - format: iso
-params:
-  repo: ../../../..
 extraDependencies:
-  - ../../../../tests/images
+  - files
+  - ../shared
+  - ../../shared
 config:
   storage:
     $include: ../../storage.yaml
@@ -35,9 +35,9 @@ config:
       enable:
         - sshd
     additionalFiles:
-      - source: ${repo}/tests/images/trident-installer/base/files/getty@.service
+      - source: ../../shared/getty@.service
         destination: /usr/lib/systemd/system/getty@.service
-      - source: ${repo}/tests/images/trident-installer/base/files/serial-getty@.service
+      - source: ../../shared/serial-getty@.service
         destination: /usr/lib/systemd/system/serial-getty@.service
   iso:
     kernelCommandLine:

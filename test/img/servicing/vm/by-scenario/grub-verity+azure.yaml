@@ -68,7 +68,7 @@ config:
         - etc-mount
         - kdump
     additionalFiles:
-      - source: ${vm}/files/etc-mount.sh
+      - source: files/etc-mount.sh
         destination: /usr/local/bin/etc-mount.sh
-      - source: ${vm}/files/${overlayService}
+      - source: files/${overlayService}
         destination: /etc/systemd/system/etc-mount.service

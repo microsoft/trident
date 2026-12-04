@@ -17,16 +17,16 @@ config:
         - trident-install
         - tridentd.socket
     additionalFiles:
-      - source: ${repo}/tests/images/trident-installer/base/files/root.profile
+      - source: ../../shared/installer.profile
         destination: /root/.profile
-      - source: ${repo}/tests/images/trident-installer/base/files/${installService}
+      - source: files/${installService}
         destination: /usr/lib/systemd/system/trident-install.service
   scripts:
     postCustomization:
-      - path: ${repo}/tests/images/trident-installer/base/post-install.sh
+      - path: ../../shared/installer-post.sh
   iso:
     additionalFiles:
-      - source: ${repo}/tests/images/trident-installer/base/files/config-placeholder.yaml
+      - source: ../../shared/config-placeholder.yaml
         destination: /trident-config.yaml
-      - source: ${repo}/tests/images/trident-installer/base/files/override-placeholder.conf
+      - source: files/override-placeholder.conf
         destination: /trident-override.conf

@@ -8,8 +8,9 @@ params:
 rpmSources:
   - ../../../bin/RPMS
 extraDependencies:
-  - ../../../tests/images/azl-installer
   - ../../../bin/liveinstaller
+  - files
+  - ../shared
 inputs:
   - name: payload
     image: testimage
@@ -42,11 +43,11 @@ config:
         - trident-provisioning
         - pcaudiolib
     additionalFiles:
-      - source: ${repo}/tests/images/azl-installer/mos/files/getty@.service
+      - source: ../shared/getty@.service
         destination: /usr/lib/systemd/system/getty@.service
-      - source: ${repo}/tests/images/azl-installer/mos/files/serial-getty@.service
+      - source: ../shared/serial-getty@.service
         destination: /usr/lib/systemd/system/serial-getty@.service
-      - source: ${repo}/tests/images/azl-installer/mos/scripts/installation.sh
+      - source: files/installation.sh
         destination: /root/installer/installation.sh
   iso:
     initramfsType: full-os
@@ -55,7 +56,7 @@ config:
         destination: /images/azure-linux-core.cosi
       - source: ${repo}/bin/liveinstaller
         destination: /installer/liveinstaller
-      - source: ${repo}/tests/images/azl-installer/iso/files/config-placeholder.yaml
+      - source: files/config-placeholder.yaml
         destination: /installer/trident-config.yaml.tmpl
     kernelCommandLine:
       extraCommandLine:
@@ -65,4 +66,4 @@ config:
         - loglevel=6
   scripts:
     postCustomization:
-      - path: ${repo}/tests/images/azl-installer/mos/scripts/startup-command.sh
+      - path: files/startup-command.sh

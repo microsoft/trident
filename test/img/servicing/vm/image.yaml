@@ -22,14 +22,12 @@ selectors:
         - grub-verity
 base:
   ref: vm-${arch}
-params:
-  repo: ../../../..
-  vm: ${repo}/tests/images/trident-vm-testimage/base
 rpmSources:
   - ../../../../bin/RPMS
   - ../../../../artifacts/rpm-overrides
 extraDependencies:
-  - ../../../../tests/images/trident-vm-testimage
+  - files
+  - ../../shared
 config:
   os:
     hostname: trident-vm-testimg
@@ -57,19 +55,19 @@ config:
     users:
       - name: testuser
         sshPublicKeyPaths:
-          - ${vm}/files/id_rsa.pub
+          - files/id_rsa.pub
         secondaryGroups:
           - wheel
     additionalFiles:
-      - source: ${vm}/files/99-dhcp-eth0.network
+      - source: files/99-dhcp-eth0.network
         destination: /etc/systemd/network/99-dhcp-eth0.network
-      - source: ${vm}/files/sudoers-wheel
+      - source: ../../shared/sudoers-wheel
         destination: /etc/sudoers.d/wheel
   scripts:
     postCustomization:
-      - path: ${vm}/scripts/post-install.sh
-      - path: ${vm}/scripts/update-host-status.sh
-      - path: ${vm}/scripts/${prepareScript}
+      - path: ../../shared/audit-log-dir.sh
+      - path: files/update-host-status.sh
+      - path: files/${prepareScript}
         arguments:
           - ${prepareMode}
-      - path: ${vm}/scripts/duid-type-to-link-layer.sh
+      - path: files/duid-type-to-link-layer.sh

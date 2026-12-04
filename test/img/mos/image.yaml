@@ -6,10 +6,10 @@ outputs:
 params:
   repo: ../../..
 extraDependencies:
-  - ../../../tests/images/trident-mos
   - ../../../packaging
   - ../../../bin/rcp-agent
   - ../../../tools/cmd/rcp-agent/rcp-agent.service
+  - ../shared
 config:
   storage:
     $include: ../storage.yaml
@@ -37,11 +37,11 @@ config:
       - source: ${repo}/packaging/static-pcrlock-files
         destination: /var/lib/pcrlock.d/
     additionalFiles:
-      - source: ${repo}/tests/images/trident-mos/files/getty@.service
+      - source: ../shared/getty@.service
         destination: /usr/lib/systemd/system/getty@.service
-      - source: ${repo}/tests/images/trident-mos/files/serial-getty@.service
+      - source: ../shared/serial-getty@.service
         destination: /usr/lib/systemd/system/serial-getty@.service
-      - source: ${repo}/tests/images/trident-mos/files/root.profile
+      - source: ../shared/mos.profile
         destination: /root/.profile
       - source: ${repo}/packaging/systemd/trident-install.service
         destination: /usr/lib/systemd/system/trident-install.service
@@ -61,14 +61,14 @@ config:
         destination: /usr/lib/systemd/system/rcp-agent.service
   scripts:
     postCustomization:
-      - path: ${repo}/tests/images/trident-mos/post-install.sh
+      - path: ../shared/mos-post.sh
   iso:
     additionalFiles:
-      - source: ${repo}/tests/images/trident-mos/files/config-placeholder.yaml
+      - source: ../shared/config-placeholder.yaml
         destination: /trident-config.yaml
-      - source: ${repo}/tests/images/trident-mos/files/pre-trident-script.sh
+      - source: ../shared/pre-trident-script.sh
         destination: /pre-trident-script.sh
-      - source: ${repo}/tests/images/trident-mos/files/rcp-agent.yaml
+      - source: ../shared/rcp-agent.yaml
         destination: /rcp-agent.yaml
     kernelCommandLine:
       extraCommandLine:

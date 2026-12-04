@@ -7,10 +7,6 @@ base:
   ref: bm-${arch}
 outputs:
   - format: baremetal-image
-params:
-  repo: ../../../..
-extraDependencies:
-  - ../../../../tests/images/azurelinux-direct-streaming-testimage
 config:
   storage:
     bootType: efi

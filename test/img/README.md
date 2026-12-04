@@ -1,7 +1,8 @@
 # Tailor test images
 
-Replacement definitions for `tests/images`, without changing the existing
-builder or pipelines. Run from this directory with the existing `tailor` binary:
+Independent Tailor definitions alongside the legacy image builder. Existing
+recipes, build consumers and pipelines are unchanged; switchover and removal of
+`tests/images` are follow-up work. Run here with the existing `tailor` binary:
 
 ```console
 tailor validate
@@ -32,25 +33,29 @@ filenames. `tailor matrix` is the authoritative list.
 
 ## Inputs
 
-The catalogue uses the same local `artifacts/*.vhdx` bases as the old builder;
-download them with `tests/images/testimages.py download-image` from the repo root.
-Ubuntu/GB200 inputs remain externally supplied. ACL requires its native ACL-T
-template and the existing `acl-imagecustomizer:local` toolchain, not a generic
-Azure Linux base. See `tests/images/acl/README.md`.
+Stage the base-image files named in `tailor.yaml` under the repo's `artifacts/`
+directory. They are externally supplied inputs, including Ubuntu/GB200 images.
+ACL requires its native ACL-T template and the existing
+`acl-imagecustomizer:local` toolchain, not a generic Azure Linux base.
 
 Native images consume `bin/RPMS`. VM images also consume
 `artifacts/rpm-overrides`; MSHV uses that directory for efitreeloader.
-Prepare the existing `tests/images/trident-vm-testimage/base/files/id_rsa.pub`
-and `tests/images/acl/files/id_rsa.pub` inputs for VM/ACL images.
-`make artifacts/id_rsa` creates a keypair; copy its public key into the selected
-image's existing asset directory. Azure VM images do not require a key.
+Provide public keys at `servicing/vm/files/id_rsa.pub` and
+`servicing/acl/files/id_rsa.pub` for the selected images. These generated inputs
+are ignored by Git. Azure VM images do not require a key.
 Installer streaming and native MOS need `bin/rcp-agent` built for the selected
 architecture; the attended installer needs `bin/liveinstaller`.
 Generate these with the existing Make targets.
 
-Scripts and files are reused in place from `tests/images`, `packaging` and
-`tools`. The repo is mounted read-only; generated artifacts stay in this
-workspace. The shared package list deliberately unifies diagnostic, filesystem,
+Image-specific assets live in each image's `files/` directory. Assets used by
+several images live in their nearest common suite's `shared/` directory, or the
+workspace's `shared/` directory for cross-suite use. Duplicate content is stored
+once; unused legacy files are not carried forward. No definition or image asset
+depends on `tests/images`. Production packaging and Go service sources remain
+canonical in `packaging/` and `tools/`, rather than being copied here.
+
+The repo is mounted read-only; generated artifacts stay in this workspace.
+The shared package list deliberately unifies diagnostic, filesystem,
 network and SSH tools instead of reproducing package drift. Boot chains,
 partition topology, SELinux modes, commit/install services and ACL-agent
 base/update activation remain distinct. GRUB-verity VM disk bounds use the

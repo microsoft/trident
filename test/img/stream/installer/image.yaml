@@ -12,9 +12,9 @@ params:
 rpmSources:
   - ../../../../bin/RPMS
 extraDependencies:
-  - ../../../../tests/images/trident-installer
   - ../../../../bin/rcp-agent
   - ../../../../tools/cmd/rcp-agent/rcp-agent.service
+  - ../../shared
 config:
   storage:
     $include: ../../storage.yaml
@@ -47,11 +47,11 @@ config:
       disable:
         - trident-install
     additionalFiles:
-      - source: ${repo}/tests/images/trident-installer/base/files/getty@.service
+      - source: ../../shared/getty@.service
         destination: /usr/lib/systemd/system/getty@.service
-      - source: ${repo}/tests/images/trident-installer/base/files/serial-getty@.service
+      - source: ../../shared/serial-getty@.service
         destination: /usr/lib/systemd/system/serial-getty@.service
-      - source: ${repo}/tests/images/trident-installer/base/files/root.profile
+      - source: ../../shared/installer.profile
         destination: /root/.profile
       - source: ${repo}/bin/rcp-agent
         destination: /usr/bin/rcp-agent
@@ -59,14 +59,14 @@ config:
         destination: /usr/lib/systemd/system/rcp-agent.service
   scripts:
     postCustomization:
-      - path: ${repo}/tests/images/trident-installer/base/post-install.sh
+      - path: ../../shared/installer-post.sh
         arguments:
           - stream-image-test
   iso:
     additionalFiles:
-      - source: ${repo}/tests/images/trident-installer/base/files/pre-trident-script.sh
+      - source: ../../shared/pre-trident-script.sh
         destination: /pre-trident-script.sh
-      - source: ${repo}/tests/images/trident-installer/base/files/rcp-agent.yaml
+      - source: ../../shared/rcp-agent.yaml
         destination: /rcp-agent.yaml
     kernelCommandLine:
       extraCommandLine:

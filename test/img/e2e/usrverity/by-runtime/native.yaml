@@ -15,5 +15,5 @@ config:
         - trident
         - tridentd.socket
     additionalFiles:
-      - source: ${repo}/tests/images/trident-verity-testimage/usr/files/use-grpc-client-commit.conf
+      - source: ../../shared/use-grpc-client-commit.conf
         destination: /etc/systemd/system/trident.service.d/override.conf

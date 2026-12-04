@@ -17,10 +17,10 @@ selectors:
       verity: none
 base:
   ref: bm-${arch}
-params:
-  repo: ../../../..
 extraDependencies:
-  - ../../../../tests/images
+  - ../shared
+  - files
+  - ../../shared
 config:
   storage:
     $include: ../../storage.yaml
@@ -45,4 +45,4 @@ config:
         - sshd
   scripts:
     postCustomization:
-      - path: ${repo}/tests/images/trident-testimage/base/post-install.sh
+      - path: ../../shared/audit-log-dir.sh

@@ -70,12 +70,12 @@ config:
       enable:
         - etc-mount
     additionalFiles:
-      - source: ${repo}/tests/images/trident-verity-testimage/base/etc-mount.service
+      - source: files/etc-mount.service
         destination: /etc/systemd/system/etc-mount.service
-      - source: ${repo}/tests/images/trident-verity-testimage/base/etc-mount.sh
+      - source: files/etc-mount.sh
         destination: /usr/local/bin/etc-mount.sh
-      - source: ${repo}/tests/images/trident-verity-testimage/base/sudoers-wheel
+      - source: ../../shared/sudoers-wheel
         destination: /etc/sudoers.d/wheel
   scripts:
     postCustomization:
-      - path: ${repo}/tests/images/trident-verity-testimage/base/create-web-dir.sh
+      - path: files/create-web-dir.sh

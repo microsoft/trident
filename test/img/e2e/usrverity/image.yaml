@@ -6,10 +6,10 @@ matrix:
 base:
   ref: bm-amd64
 signing: true
-params:
-  repo: ../../../..
 extraDependencies:
-  - ../../../../tests/images
+  - ../shared
+  - files
+  - ../../shared
 config:
   previewFeatures:
     - uki
@@ -92,7 +92,7 @@ config:
       enable:
         - sshd
     additionalFiles:
-      - source: ${repo}/tests/images/trident-verity-testimage/usr/files/dracut-nohostonly.conf
+      - source: files/dracut-nohostonly.conf
         destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
-      - source: ${repo}/tests/images/trident-verity-testimage/usr/files/sudoers-wheel
+      - source: ../../shared/sudoers-wheel
         destination: /etc/sudoers.d/wheel

@@ -65,5 +65,5 @@ config:
       install:
         - trident-acl
     additionalFiles:
-      - source: ${vm}/files/trident-acl-agent-override.conf
+      - source: files/trident-acl-agent-override.conf
         destination: /etc/systemd/system/trident-acl-agent.service.d/override.conf
