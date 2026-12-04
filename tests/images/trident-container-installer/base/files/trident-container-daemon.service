@@ -1,0 +1,11 @@
+[Unit]
+Description=Trident daemon for RCP-driven E2E installation
+Requires=docker.service
+After=network-online.target docker.service
+
+[Service]
+ExecStartPre=/usr/bin/mkdir -p /run/trident /var/lib/trident /etc/trident
+ExecStartPre=/usr/bin/docker load --input /var/lib/trident/trident-container.tar.gz
+ExecStart=/usr/bin/docker run --name trident_daemon --pull=never --rm --privileged -v /etc/trident:/etc/trident -v /etc/pki:/etc/pki:ro -v /run/initramfs/live:/trident_cdrom -v /var/lib/trident:/var/lib/trident -v /var/log:/var/log -v /:/host -v /dev:/dev -v /run:/run -v /sys:/sys --pid host --ipc host trident/trident:latest daemon --verbosity TRACE
+StandardOutput=journal+console
+StandardError=journal+console

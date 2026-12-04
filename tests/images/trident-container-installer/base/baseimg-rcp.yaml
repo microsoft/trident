@@ -1,0 +1,89 @@
+storage:
+  bootType: efi
+
+  disks:
+    - partitionTableType: gpt
+      maxSize: 4G
+      partitions:
+        - id: esp
+          type: esp
+          size: 8M
+
+        - id: rootfs
+          size: grow
+
+  filesystems:
+    - deviceId: esp
+      type: fat32
+      mountPoint:
+        path: /boot/efi
+        options: umask=0077
+
+    - deviceId: rootfs
+      type: ext4
+      mountPoint:
+        path: /
+
+os:
+  bootloader:
+    resetType: hard-reset
+  hostname: trident-container-rcp-mos-testimg
+
+  packages:
+    install:
+      - curl
+      - device-mapper
+      - dnf
+      - docker-cli
+      - iproute
+      - iptables
+      - mdadm
+      - moby-engine
+      - openssh-server
+      - selinux-policy
+      - squashfs-tools
+      - tar
+      - vim
+
+  additionalFiles:
+    - source: files/getty@.service
+      destination: /usr/lib/systemd/system/getty@.service
+    - source: files/serial-getty@.service
+      destination: /usr/lib/systemd/system/serial-getty@.service
+    - source: files/root.profile
+      destination: /root/.profile
+    - source: files/trident-container-daemon.service
+      destination: /usr/lib/systemd/system/trident-container-daemon.service
+    - source: ../../../../bin/rcp-agent
+      destination: /usr/bin/rcp-agent
+    - source: ../../../../tools/cmd/rcp-agent/rcp-agent.service
+      destination: /usr/lib/systemd/system/rcp-agent.service
+    - source: files/rcp-agent-config.conf
+      destination: /etc/systemd/system/rcp-agent.service.d/config.conf
+    - source: files/containerd-mmap-fix.cil
+      destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
+
+  services:
+    enable:
+      - rcp-agent
+      - sshd
+
+scripts:
+  postCustomization:
+    - path: scripts/post-install.sh
+    - path: scripts/load-containerd-selinux-fix.sh
+
+iso:
+  additionalFiles:
+    - source: ../../trident-installer/base/files/rcp-agent.yaml
+      destination: /rcp-agent.yaml
+    - source: files/config-placeholder.yaml
+      destination: /trident-config.yaml
+    - source: files/override-placeholder.conf
+      destination: /trident-override.conf
+  kernelCommandLine:
+    extraCommandLine:
+      - enforcing=0
+      - console=tty0
+      - console=ttyS0
+      - rd.luks=0

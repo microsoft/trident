@@ -25,6 +25,28 @@ DEFAULT_IMAGE_CUSTOMIZER_VERSION = "latest"
 
 
 DEFINED_IMAGES: List[ImageConfig] = [
+    ImageConfig(
+        "trident-rcp-installer",
+        config="trident-installer",
+        config_file="base/baseimg-rcp.yaml",
+        output_format=OutputFormat.ISO,
+        extra_dependencies=[
+            Path("bin/rcp-agent"),
+            Path("tools/cmd/rcp-agent/rcp-agent.service"),
+        ],
+    ),
+    ImageConfig(
+        "trident-container-rcp-installer",
+        config="trident-container-installer",
+        config_file="base/baseimg-rcp.yaml",
+        output_format=OutputFormat.ISO,
+        requires_trident=False,
+        extra_dependencies=[
+            Path("bin/rcp-agent"),
+            Path("tools/cmd/rcp-agent/rcp-agent.service"),
+            Path("tests/images/trident-installer/base/files/rcp-agent.yaml"),
+        ],
+    ),
     # Installer images
     ImageConfig(
         "trident-installer",

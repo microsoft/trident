@@ -37,17 +37,26 @@ parameters:
     type: string
     default: ""
 
+  - name: downloadGoTools
+    type: boolean
+    default: false
+
 stages:
   - stage: TridentTestImg_${{ replace(parameters.imageName, '-', '_') }}
     displayName: Build ${{ parameters.imageName }}
     ${{ if and(eq(parameters.runtimeEnv, 'host'), parameters.dependsOnTrident) }}:
       dependsOn:
         - GetTridentBinaries_rpms_amd64
+        - ${{ if parameters.downloadGoTools }}:
+          - BuildingTools
         - ${{ if ne(parameters.dependsOnStage, '') }}:
           - ${{ parameters.dependsOnStage }}
-    ${{ elseif ne(parameters.dependsOnStage, '') }}:
+    ${{ elseif or(ne(parameters.dependsOnStage, ''), parameters.downloadGoTools) }}:
       dependsOn:
-        - ${{ parameters.dependsOnStage }}
+        - ${{ if ne(parameters.dependsOnStage, '') }}:
+          - ${{ parameters.dependsOnStage }}
+        - ${{ if parameters.downloadGoTools }}:
+          - BuildingTools
 
     jobs:
       - job: BuildTridentTestImg
@@ -64,6 +73,16 @@ stages:
         steps:
           - template: ../common_tasks/checkout_trident.yml
           - template: ../common_tasks/avoid-pypi-usage.yml
+          - ${{ if parameters.downloadGoTools }}:
+              - task: DownloadPipelineArtifact@2
+                inputs:
+                  buildType: current
+                  artifactName: go-tools
+                  patterns: rcp-agent
+                  targetPath: "$(TRIDENT_SOURCE_DIR)/bin"
+                displayName: Download RCP agent
+              - script: chmod +x "$(TRIDENT_SOURCE_DIR)/bin/rcp-agent"
+                displayName: Make RCP agent executable
 
           - task: DownloadPipelineArtifact@2
             inputs:
