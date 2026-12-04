@@ -127,7 +127,7 @@ mod tests {
             name: "img".to_owned(),
             toolchain: None,
             skip: false,
-            matrix: Some(IndexMap::new()),
+            matrix: Some(Default::default()),
             selectors: None,
             outputs: None,
             base: None,

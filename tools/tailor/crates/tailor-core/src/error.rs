@@ -165,6 +165,21 @@ pub enum CoreError {
     #[error("no cells match the selection for image `{image}`")]
     NoCellsSelected { image: String },
 
+    #[error(
+        "image `{image}` generates cell slug `{slug}` more than once; use unambiguous coordinate values and outputs"
+    )]
+    CellSlugCollision { image: String, slug: String },
+
+    #[error("unknown cell slug `{slug}`")]
+    UnknownCellSlug { slug: String },
+
+    #[error("cell slug `{slug}` is ambiguous between images `{first}` and `{second}`")]
+    AmbiguousCellSlug {
+        slug: String,
+        first: String,
+        second: String,
+    },
+
     #[error("image dependency cycle: {chain}")]
     DependencyCycle { chain: String },
 

@@ -49,7 +49,11 @@ pub(crate) fn register_member(manifest: &str, member_rel: &str) -> Result<String
 pub(crate) fn add_axis(image: &str, axis: &str, placeholder: &str) -> Result<String, String> {
     let def: ImageDefinition =
         serde_yaml_ng::from_str(image).map_err(|e| format!("parse image.yaml: {e}"))?;
-    if def.matrix.as_ref().is_some_and(|m| m.contains_key(axis)) {
+    if def
+        .matrix
+        .as_ref()
+        .is_some_and(|matrix| matrix.domain().contains_key(axis))
+    {
         return Err(format!("axis `{axis}` already exists"));
     }
 
@@ -240,7 +244,7 @@ base:
 ";
         let out = add_axis(image, "release", "TODO").unwrap();
         let def: ImageDefinition = serde_yaml_ng::from_str(&out).unwrap();
-        let matrix = def.matrix.unwrap();
+        let matrix = def.matrix.unwrap().domain();
         let axes: Vec<&str> = matrix.keys().map(String::as_str).collect();
         assert_eq!(
             axes,
@@ -255,7 +259,7 @@ base:
         let image = "name: img\nbase:\n  path: ./b.img\n";
         let out = add_axis(image, "variant", "TODO").unwrap();
         let def: ImageDefinition = serde_yaml_ng::from_str(&out).unwrap();
-        let matrix = def.matrix.unwrap();
+        let matrix = def.matrix.unwrap().domain();
         let axes: Vec<&str> = matrix.keys().map(String::as_str).collect();
         assert_eq!(axes, ["variant"]);
     }
@@ -264,5 +268,17 @@ base:
     fn add_axis_rejects_a_duplicate() {
         let image = "name: img\nmatrix:\n  variant: [a]\nbase:\n  path: ./b.img\n";
         add_axis(image, "variant", "TODO").unwrap_err();
+    }
+
+    #[test]
+    fn add_axis_preserves_nested_values_and_rejects_a_cooccurring_child_name() {
+        let image = "name: img\nmatrix:\n  type:\n    - container\n    - kata:\n        runtime: [qemu]\nbase: {path: base.raw}\n";
+        add_axis(image, "runtime", "TODO").unwrap_err();
+        let out = add_axis(image, "arch", "arm64").unwrap();
+        let definition: ImageDefinition = serde_yaml_ng::from_str(&out).unwrap();
+        let matrix = definition.matrix.unwrap();
+        let cells = tailor_config::expand(&matrix, None).unwrap();
+        assert_eq!(cells[0].coordinate(), "container_arm64");
+        assert_eq!(cells[1].coordinate(), "kata_qemu_arm64");
     }
 }

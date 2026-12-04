@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, fmt};
 
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -43,6 +43,22 @@ impl AxisValues {
                 }
             }
         }
+    }
+
+    fn fmt_scope(&self, formatter: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
+        let indent = "  ".repeat(depth);
+        let width = self.axes.keys().map(String::len).max().unwrap_or(0);
+        for (axis, values) in &self.axes {
+            let names: Vec<&str> = values.iter().map(AxisValue::name).collect();
+            writeln!(formatter, "{indent}{axis:<width$} : {}", names.join(", "))?;
+            for value in values {
+                if let Some(children) = value.children() {
+                    writeln!(formatter, "{indent}  {axis}={}:", value.name())?;
+                    children.fmt_scope(formatter, depth + 2)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn validate(&self) -> Result<BTreeSet<String>, ConfigError> {
@@ -101,6 +117,12 @@ impl AxisValues {
             scope_names.extend(branch_names);
         }
         Ok(scope_names)
+    }
+}
+
+impl fmt::Display for AxisValues {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.fmt_scope(formatter, 1)
     }
 }
 

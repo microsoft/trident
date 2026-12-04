@@ -6,6 +6,7 @@
 pub mod ado;
 pub mod atomic;
 pub mod catalogue;
+mod cell_lookup;
 pub mod deps;
 pub mod domain;
 pub mod error;
@@ -24,6 +25,7 @@ pub use ado::{ado_matrix, is_valid_var_name};
 pub use catalogue::{
     SlotOutcome, SlotReport, SlotSource, SlotSummary, download, summarize, verify,
 };
+pub use cell_lookup::resolve_cells;
 pub use domain::{BuildPlan, Cell, CellSlug, Fingerprint, PlannedCell, Target};
 pub use error::{CoreError, ExecError, ResolveError};
 pub use hashcache::{FileHash, hash_file_cached};

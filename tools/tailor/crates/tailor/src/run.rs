@@ -28,8 +28,8 @@ use tailor_core::{
     Lockfile, MissingPrerequisite, Orchestrator, ResolveError, ResolvedBase, ResolvedToolchain,
     ResolvedToolsDirSource, Selector, SignError, Signer, SigningRequirement, SlotSource,
     SlotSummary, Target, ado_matrix, cells, cells_selected, download, imagedep, is_valid_var_name,
-    runtime_config, select_node_cells, summarize, toolchain_for, toolchain_key, tools_dir_key,
-    verify,
+    resolve_cells, runtime_config, select_node_cells, summarize, toolchain_for, toolchain_key,
+    tools_dir_key, verify,
 };
 use tailor_exec::{
     BollardRuntime, IcExecutor, NoopRuntime, ResolveInputs, WorktreeLock, ca_cert_name,
@@ -141,10 +141,7 @@ pub(crate) async fn dispatch(cli: Cli) -> Result<(), AppError> {
         | Command::Convert(_) => {
             unreachable!("handled before workspace discovery")
         }
-        Command::List => {
-            list(&workspace);
-            Ok(())
-        }
+        Command::List => list(&workspace),
         Command::Show { image, field } => show(&workspace, &image, field.as_deref()),
         Command::Validate(args) => {
             validate(&workspace, &args.images, &selector(&args.select, &[])?)
@@ -236,12 +233,13 @@ fn load_workspace(cli: &Cli) -> Result<Workspace, AppError> {
 
 // ───────────────────────────── pure verbs (no Docker / network) ─────────────────────────────
 
-fn list(workspace: &Workspace) {
+fn list(workspace: &Workspace) -> Result<(), AppError> {
     println!("{}", paint("Images:", SGR_BOLD, use_color()));
     for image in &workspace.images {
-        let cells = image.definition.matrix.as_ref().map_or(1, |m| {
-            expand(m, image.definition.selectors.as_ref()).map_or(0, |c| c.len())
-        });
+        let cells = match &image.definition.matrix {
+            Some(matrix) => expand(matrix, image.definition.selectors.as_ref())?.len(),
+            None => 1,
+        };
         let marker = if image.definition.skip {
             "  (skip)"
         } else {
@@ -267,6 +265,7 @@ fn list(workspace: &Workspace) {
             );
         }
     }
+    Ok(())
 }
 
 fn show(workspace: &Workspace, name: &str, field: Option<&str>) -> Result<(), AppError> {
@@ -288,12 +287,12 @@ fn show(workspace: &Workspace, name: &str, field: Option<&str>) -> Result<(), Ap
     println!("name:    {}", definition.name);
     println!("dir:     {}", image.dir.display());
     if let Some(axes) = &definition.matrix {
-        let cells = expand(axes, definition.selectors.as_ref()).map_or(0, |c| c.len());
-        println!("matrix:  {cells} cell(s) across {} axis(es)", axes.len());
-        let width = axes.keys().map(String::len).max().unwrap_or(0);
-        for (axis, values) in axes {
-            println!("  {axis:<width$} : {}", values.join(", "));
-        }
+        let cells = expand(axes, definition.selectors.as_ref())?.len();
+        println!(
+            "matrix:  {cells} cell(s) across {} axis(es)",
+            axes.domain().len()
+        );
+        print!("{axes}");
         if let Some(selectors) = &definition.selectors {
             if !selectors.include.is_empty() {
                 println!("  ({} include selector(s))", selectors.include.len());
@@ -2271,28 +2270,20 @@ fn classify_build_positionals(
             if !image_names.iter().any(|existing| existing == name) {
                 image_names.push(name.clone());
             }
-            continue;
+        } else {
+            cell_slugs.push(name.clone());
         }
-        // Not an image name — resolve it as a cell slug across all members (including `skip`ped ones).
-        let mut owner = None;
-        for target in all_members {
-            if cells(target)?.iter().any(|cell| cell.slug.as_ref() == name) {
-                owner = Some(target.name().to_owned());
-                break;
-            }
-        }
-        match owner {
-            Some(image) => {
-                cell_slugs.push(name.clone());
-                if !image_names.contains(&image) {
-                    image_names.push(image);
-                }
-            }
-            None => {
-                return Err(AppError::Message(format!(
-                    "no matching image or cell slug: `{name}` (run `tailor slugs` to list cells)"
-                )));
-            }
+    }
+    let exact = resolve_cells(&cell_slugs, all_members).map_err(|error| match error {
+        CoreError::UnknownCellSlug { slug } => AppError::Message(format!(
+            "no matching image or cell slug: `{slug}` (run `tailor slugs` to list cells)"
+        )),
+        error => error.into(),
+    })?;
+    for cell in exact {
+        let image = cell.target.name().to_owned();
+        if !image_names.contains(&image) {
+            image_names.push(image);
         }
     }
     Ok((image_names, cell_slugs))
