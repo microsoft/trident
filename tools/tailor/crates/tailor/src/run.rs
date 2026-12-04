@@ -2265,10 +2265,10 @@ fn all_member_targets(workspace: &Workspace) -> Result<Vec<Arc<Target>>, AppErro
 fn select_target_cells(
     targets: &[Arc<Target>],
     selector: &Selector,
-) -> Result<Vec<Vec<Cell>>, CoreError> {
+) -> Result<Vec<Vec<Cell>>, AppError> {
     let selected = targets
         .iter()
-        .map(|target| cells_selected(target, selector))
+        .map(|target| cells_selected(target, selector).map_err(AppError::from))
         .collect::<Result<Vec<_>, _>>()?;
     validate_selection(selected.iter().flatten())?;
     Ok(selected)
