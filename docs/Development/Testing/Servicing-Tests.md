@@ -10,7 +10,7 @@ Servicing tests validate multi-update workflows on pre-built VM images using
 from a QCOW2 image that already has Trident and an OS installed, then run
 repeated A/B updates with optional rollback testing.
 
-The VM images are defined in `tests/images/trident-vm-testimage/` and built
+The VM images are defined in `tests/images/tailor/trident-vm-testimage/` and built
 with Image Customizer from a `qemu_guest` base image downloaded from MCR.
 
 ## VM Image Types
@@ -24,7 +24,7 @@ image types are:
 | `trident-vm-grub-verity-testimage` | grub2 | Root verity | No | `updateimg-grub-verity.yaml` |
 | `trident-vm-usr-verity-testimage` | systemd-boot | `/usr` verity | Yes | `baseimg-usr-verity.yaml` |
 
-All image configs live under `tests/images/trident-vm-testimage/base/`. The
+All image configs live under `tests/images/tailor/trident-vm-testimage/`. The
 base image is `qemu_guest` (see [step 4](#4-download-the-qemu_guest-base-image)
 for how to obtain it).
 

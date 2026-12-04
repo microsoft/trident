@@ -1,5 +1,3 @@
-import yaml
-
 from dataclasses import dataclass, field, fields
 from enum import Enum
 from pathlib import Path
@@ -13,6 +11,10 @@ class BaseImageData:
 
 
 class BaseImage(Enum):
+    AZL4 = BaseImageData("azl4", Path("artifacts/azl4_minimal_os.vhdx"))
+    AZL4_ARM64 = BaseImageData(
+        "azl4_arm64", Path("artifacts/azl4_minimal_os_arm64.vhdx")
+    )
     ACL_T = BaseImageData("acl-t", Path("artifacts/acl_template_image.vhdx"))
     BAREMETAL = BaseImageData("baremetal", Path("artifacts/baremetal.vhdx"))
     CORE_SELINUX = BaseImageData("core_selinux", Path("artifacts/core_selinux.vhdx"))
@@ -122,14 +124,17 @@ class ImageConfig:
     # Friendly name of the image
     name: str
 
+    tailor_image: str
+    tailor_cell: str
+
     # Top level config dir
-    source: str = "tests/images"
+    source: str = "tests/images/tailor"
 
     # Second-level dir, generally same as name
     config: str = None
 
     # YAML config file inside the config dir
-    config_file: Path = Path("base/baseimg.yaml")
+    config_file: Path = Path("image.yaml")
 
     # The base image to use
     base_image: BaseImage = BaseImage.BAREMETAL
@@ -181,22 +186,6 @@ class ImageConfig:
         if self.base_image == BaseImage.CORE_ARM64:
             self.architecture = SystemArchitecture.ARM64
 
-        # Placeholder for the loaded base Image Customizer config
-        self.__base_ic_config = None
-
-    @property
-    def base_ic_config(self) -> dict:
-        """Lazy-load and return the base Image Customizer config as a dict."""
-        if self.__base_ic_config is None:
-            try:
-                with open(self.full_yaml_path(), "r") as f:
-                    self.__base_ic_config = yaml.safe_load(f)
-            except Exception as e:
-                raise RuntimeError(
-                    f"Error loading image config '{self.full_yaml_path()}': {e}"
-                ) from e
-        return self.__base_ic_config
-
     def base_dir(self) -> Path:
         return Path(self.source) / self.config
 
@@ -204,21 +193,29 @@ class ImageConfig:
         return self.base_dir() / self.config_file
 
     def dependencies(self) -> List[Path]:
-        deps = [self.base_image.path]
-        if not self.image_customizer_convert:
-            deps.append(self.full_yaml_path())
-        for file in self.base_dir().rglob("*"):
-            if file.is_file():
-                deps.append(file)
-        self.base_dir().glob
+        deps = [
+            self.base_image.path,
+            Path("bin/tailor"),
+            Path("tests/images/testimages.py"),
+        ]
+        deps.extend(Path("tests/images/builder").glob("*.py"))
+        deps.extend(
+            path
+            for path in Path("tests/images/tailor").rglob("*")
+            if path.is_file() and ".tailor" not in path.parts
+        )
         if self.requires_trident:
             deps.append(RpmSources.TRIDENT.path())
-            deps.extend(RpmSources.TRIDENT.path().rglob("*.rpm"))
-        if self.requires_dhcp:
-            deps.append(RpmSources.DHCP.path())
-            deps.extend(RpmSources.DHCP.path().rglob("*.rpm"))
+        deps.extend(RpmSources.TRIDENT.path().rglob("*.rpm"))
+        deps.extend(RpmSources.RPM_OVERRIDES.path().rglob("*.rpm"))
+        if self.tailor_image == "trident-streaming-installer" or (
+            self.tailor_image == "trident-mos" and "_host_" in self.tailor_cell
+        ):
+            deps.append(Path("bin/rcp-agent"))
+            deps.extend(path for path in Path("packaging").rglob("*") if path.is_file())
+            deps.append(Path("tools/cmd/rcp-agent/rcp-agent.service"))
         deps.extend(self.extra_dependencies)
-        return deps
+        return list(dict.fromkeys(deps))
 
     def file_name(self) -> str:
         """
@@ -239,24 +236,6 @@ class ImageConfig:
         if self.suffix is None:
             return self.name
         return f"{self.name}_{self.suffix}"
-
-    def get_output_artifacts_dir(self) -> Optional[str]:
-        """
-        Return the output.artifacts.path from the image configuration YAML.
-
-        Throws:
-            ValueError if the path is present but empty.
-        """
-        path = self.base_ic_config.get("output", {}).get("artifacts", {}).get("path")
-        if path is not None and not path:
-            raise ValueError("output.artifacts.path cannot be empty")
-        return path
-
-    def get_items_to_sign(self) -> List[str]:
-        """Return the list of items to sign from the image configuration YAML."""
-        return (
-            self.base_ic_config.get("output", {}).get("artifacts", {}).get("items", [])
-        )
 
 
 # IMPORTANT: THESE NAMES ARE EXPOSED IN THE CLI, MAKE SURE TO UPDATE ALL

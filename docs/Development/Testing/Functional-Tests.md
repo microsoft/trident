@@ -58,7 +58,7 @@ and a base image also from MCR.
    ```
 
    This produces `artifacts/trident-functest.qcow2`. The image configuration is
-   defined in `tests/images/trident-functest/base/baseimg.yaml`.
+   defined in `tests/images/tailor/trident-functest/image.yaml`.
 
 ## Building Test Dependencies
 
