@@ -13,6 +13,19 @@ parameters:
     type: string
     default: trident_baremetal_tests
 
+  - name: pool
+    displayName: Agent pool
+    type: string
+    default: trident-bmp-lab-conn-1es-pool
+    values:
+      - trident-bmp-lab-conn-1es-pool
+      - trident-aods-conn-1es-pool
+
+  - name: maxParallel
+    displayName: Maximum parallel bare-metal jobs
+    type: number
+    default: 1
+
   - name: testingRun
     displayName: "Download prebuilt test artifacts"
     type: boolean
@@ -75,12 +88,12 @@ stages:
         timeoutInMinutes: 90
         pool:
           type: linux
-          name: trident-aods-conn-1es-pool
+          name: ${{ parameters.pool }}
           hostArchitecture: amd64
 
         strategy:
           matrix: $[ dependencies.DefineTests.outputs['setConfigurations.matrixConfigurations'] ]
-          maxParallel: 1
+          maxParallel: ${{ parameters.maxParallel }}
 
         variables:
           # Sourced from the matrix
@@ -129,7 +142,7 @@ stages:
             ${{ else }}:
               value: "trident-usrverity-testimage"
 
-          - group: baremetal_controller
+          - group: baremetal_controller_bmp_lab
 
           # Provides: ACR_NAME
           - group: trident_e2e_params
@@ -139,9 +152,16 @@ stages:
           - template: ../common_tasks/avoid-pypi-usage.yml
 
           - bash: |
+              ./.pipelines/templates/stages/testing_baremetal/resolve_target_network.py \
+                --max-parallel ${{ parameters.maxParallel }}
+            displayName: "Resolve bare-metal target IPs and MAC"
+            workingDirectory: $(TRIDENT_SOURCE_DIR)
+
+          - bash: |
               set -xe
               ping -c 3 "$(baremetal_controller.lab_canary_ip)"
             displayName: "Validate if the Baremetal lab is up and running"
+            condition: and(succeeded(), ne(variables['baremetal_controller.lab_canary_ip'], ''))
             retryCountOnTaskFailure: 10
 
           - bash: |
@@ -209,6 +229,8 @@ stages:
                     --oam-gateway "$(baremetal_controller.oam_gateway)" \
                     --interface-name "$(baremetal_controller.oam_interface)" \
                     --oam-mac "$(baremetal_controller.oam_mac)" \
+                    --os-disk "$(baremetal_controller.os_disk)" \
+                    --secondary-disk "$(baremetal_controller.secondary_disk)" \
                     --https-proxy "$(baremetal_controller.https_proxy)"
               cat $(TRIDENT_SOURCE_DIR)/$(TRIDENT_CONFIG_FILE)
             env:
@@ -374,6 +396,7 @@ stages:
               tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
               buildPurpose: ${{ parameters.buildPurpose }}
               deploymentEnvironment: bareMetal
+              raidDisk: "$(baremetal_controller.secondary_disk)"
               tridentConfigurationName: $(TRIDENT_CONFIGURATION_NAME)
               hostIp: "$(baremetal_controller.oam_ip)"
               tridentConfigPath: $(TRIDENT_SOURCE_DIR)/$(TRIDENT_CONFIG_PATH)
