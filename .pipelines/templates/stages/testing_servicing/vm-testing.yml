@@ -128,9 +128,6 @@ stages:
                   tailorVariant: grub-verity
                   tailorScenario: base
                   tailorOutputName: trident-vm-grub-verity-testimage
-                  imageFile: "artifacts/trident-vm-grub-verity-testimage.qcow2"
-                  tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=grub-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -145,9 +142,6 @@ stages:
                   tailorVariant: grub-verity
                   tailorScenario: update
                   tailorOutputName: trident-vm-grub-verity-testimage
-                  imageFile: "artifacts/trident-vm-grub-verity-testimage.cosi"
-                  tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=grub-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -162,9 +156,6 @@ stages:
                   tailorVariant: grub-verity
                   tailorScenario: update
                   tailorOutputName: trident-vm-grub-verity-testimage
-                  imageFile: "artifacts/trident-vm-grub-verity-testimage.cosi"
-                  tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=grub-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -189,9 +180,6 @@ stages:
                   tailorVariant: azure-grub-verity
                   tailorScenario: base
                   tailorOutputName: trident-vm-grub-verity-azure-testimage
-                  imageFile: "artifacts/trident-vm-grub-verity-azure-testimage.vhd"
-                  tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=azure-grub-verity
                   baseimgType: core_selinux
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -205,9 +193,6 @@ stages:
                   tailorVariant: azure-grub-verity
                   tailorScenario: update
                   tailorOutputName: trident-vm-grub-verity-azure-testimage
-                  imageFile: "artifacts/trident-vm-grub-verity-azure-testimage.cosi"
-                  tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=azure-grub-verity
                   baseimgType: core_selinux
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -221,9 +206,6 @@ stages:
                   tailorVariant: azure-grub-verity
                   tailorScenario: update
                   tailorOutputName: trident-vm-grub-verity-azure-testimage
-                  imageFile: "artifacts/trident-vm-grub-verity-azure-testimage.cosi"
-                  tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=azure-grub-verity
                   baseimgType: core_selinux
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -247,9 +229,6 @@ stages:
                   tailorVariant: usr-verity
                   tailorScenario: base
                   tailorOutputName: trident-vm-usr-verity-testimage
-                  imageFile: "artifacts/trident-vm-usr-verity-testimage.qcow2"
-                  tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=usr-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -264,9 +243,6 @@ stages:
                   tailorVariant: usr-verity
                   tailorScenario: update
                   tailorOutputName: trident-vm-usr-verity-testimage
-                  imageFile: "artifacts/trident-vm-usr-verity-testimage.cosi"
-                  tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=usr-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -281,9 +257,6 @@ stages:
                   tailorVariant: usr-verity
                   tailorScenario: update
                   tailorOutputName: trident-vm-usr-verity-testimage
-                  imageFile: "artifacts/trident-vm-usr-verity-testimage.cosi"
-                  tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=usr-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}

@@ -33,9 +33,6 @@ jobs:
         tailorVariant: acl-agent
         tailorScenario: base
         tailorOutputName: trident-vm-acl-agent-testimage
-        imageFile: "artifacts/trident-vm-acl-agent-testimage.qcow2"
-        tailorImage: vm
-        tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=acl-agent
         baseimgType: qemu_guest
         baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
         micBuildType: ${{ parameters.micBuildType }}
@@ -53,9 +50,6 @@ jobs:
         tailorVariant: acl-agent
         tailorScenario: update
         tailorOutputName: trident-vm-acl-agent-update-testimage
-        imageFile: "artifacts/trident-vm-acl-agent-update-testimage.cosi"
-        tailorImage: vm
-        tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=acl-agent
         baseimgType: qemu_guest
         baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
         micBuildType: ${{ parameters.micBuildType }}

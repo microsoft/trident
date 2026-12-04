@@ -96,9 +96,6 @@ stages:
                   tailorVariant: grub
                   tailorScenario: base
                   tailorOutputName: trident-vm-grub-testimage
-                  imageFile: "artifacts/trident-vm-grub-testimage.qcow2"
-                  tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=grub
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -113,9 +110,6 @@ stages:
                   tailorVariant: grub
                   tailorScenario: update
                   tailorOutputName: trident-vm-grub-testimage
-                  imageFile: "artifacts/trident-vm-grub-testimage.cosi"
-                  tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=grub
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
