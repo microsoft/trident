@@ -39,8 +39,8 @@ pub(crate) struct Fragment {
     pub(crate) outputs: Option<Value>,
     #[serde(default)]
     pub(crate) params: IndexMap<String, ParamValue>,
-    #[serde(default)]
-    pub(crate) rpm_sources: Vec<PathBuf>,
+    #[serde(default, deserialize_with = "crate::values::present_value")]
+    pub(crate) rpm_sources: Option<Value>,
     /// Extra IC command-line flags this fragment contributes; concatenated across matched fragments
     /// (base → most-specific), mirroring `rpmSources`.
     #[serde(default)]
@@ -148,7 +148,7 @@ impl Order {
 }
 
 /// A fragment with its source label and resolved predicate, ready to test against each cell.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct LoadedFragment {
     pub(crate) label: String,
     predicate: Predicate,
@@ -176,7 +176,7 @@ impl LoadedFragment {
 
     /// The `(axis, value)` equality coordinates of this fragment's path predicate — the coordinates a
     /// `-s` selector must pin to "specifically request" a `skip`ped cell this fragment applies to
-    /// (`meta/docs/2026-07-22-fragment-skip.md`). Feature/`match`-only fragments yield none.
+    /// (`meta/docs/2026-07-22-fragment-skip.md`).
     pub(crate) fn pins(&self) -> Vec<(String, String)> {
         match &self.predicate {
             Predicate::Conjunction(clauses) => clauses
@@ -213,7 +213,7 @@ impl LoadedFragment {
 }
 
 /// Discover the base document and every `by-*/<value>.yaml` fragment for an image, in apply order:
-/// the base document first, then fragments sorted by [`Order`] — single-axis fragments in
+/// the base document first, then [`Order`]-sorted files:
 /// matrix axis-declaration order (broader disjunctions before narrower ones), then multi-axis
 /// composites, then feature fragments. Apply order is merge precedence, so authors control it by
 /// ordering axes in the matrix. Validates that every fragment axis/value is declared (closed-axis
@@ -223,10 +223,11 @@ pub(crate) fn discover(
     matrix: Option<&AxisValues>,
     features: &[String],
 ) -> Result<Vec<LoadedFragment>, ConfigError> {
+    let base_path = image_dir.join(BASE_DOCUMENT);
     let mut fragments = vec![LoadedFragment {
         label: BASE_DOCUMENT.to_owned(),
         predicate: Predicate::Always,
-        doc: parse_fragment(&image_dir.join(BASE_DOCUMENT))?,
+        doc: parse_fragment(&base_path)?,
     }];
 
     let mut local = Vec::new();
