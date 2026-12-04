@@ -1503,6 +1503,7 @@ async fn build(
     let requested: BTreeSet<String> = targets.iter().map(|t| t.name().to_owned()).collect();
     let mut required: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut scheduled_targets = Vec::new();
+    let mut scheduled_cells = Vec::new();
     for node in ordered.iter().rev() {
         let apply_selector = requested.contains(node.name());
         let node_cells =
@@ -1515,7 +1516,9 @@ async fn build(
                 required.entry(producer).or_default().insert(slug);
             }
         }
+        scheduled_cells.extend(node_cells);
     }
+    validate_selection(&scheduled_cells)?;
     scheduled_targets.reverse();
     let ordered = scheduled_targets;
     let build_selection = BuildSelection {
@@ -1814,7 +1817,8 @@ fn clean_paths(
 ) -> Result<(Vec<PathBuf>, Vec<PathBuf>), AppError> {
     let mut artifacts = Vec::new();
     let mut scratch = Vec::new();
-    for target in targets {
+    let selected = select_target_cells(targets, selector)?;
+    for (target, cells) in targets.iter().zip(selected) {
         // Keep cleanup lenient on invalid signing config, but surface the skipped CA cert.
         let signed = match tailor_config::resolve_signing(
             target.definition.signing.as_ref(),
@@ -1826,7 +1830,7 @@ fn clean_paths(
                 false
             }
         };
-        for cell in cells_selected(target, selector)? {
+        for cell in cells {
             artifacts.push(output_dir.join(tailor_core::artifact_name(
                 cell.slug.as_ref(),
                 cell.output.format,
