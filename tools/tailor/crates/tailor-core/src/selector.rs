@@ -116,8 +116,8 @@ mod tests {
     use serde_yaml_ng::Value;
 
     use tailor_config::{
-        Arch, BaseImageCatalogue, BaseSource, ImageDefinition, OutputArtifactsPolicy, OutputFormat,
-        OutputSpec,
+        Arch, AxisValues, BaseImageCatalogue, BaseSource, ImageDefinition, OutputArtifactsPolicy,
+        OutputFormat, OutputSpec,
     };
 
     use crate::domain::{CellSlug, Target};
@@ -127,7 +127,7 @@ mod tests {
             name: "img".to_owned(),
             toolchain: None,
             skip: false,
-            matrix: Some(IndexMap::new()),
+            matrix: Some(AxisValues::default()),
             selectors: None,
             outputs: None,
             base: None,

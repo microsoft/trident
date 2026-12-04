@@ -69,8 +69,7 @@ pub struct RenderedCell {
     /// the cell is dropped from bulk selection unless specifically requested
     /// (`meta/docs/2026-07-22-fragment-skip.md`).
     pub skip: bool,
-    /// The `(axis, value)` coordinates that a `-s` selector must pin to keep this cell despite `skip`
-    /// (the predicate of the fragment that set `skip: true`); empty when not skipped.
+    /// Local coordinate pins that opt a skipped cell in. Feature-only skips have none.
     pub skip_pins: Vec<(String, String)>,
 }
 
@@ -204,12 +203,10 @@ fn render_cell(
         .flat_map(|f| f.doc.extra_params.clone())
         .collect();
 
-    // Resolve `skip` last-wins over the matched fragments (base → most-specific). When the winning
-    // value is `true`, remember that fragment's predicate coordinates as the pins that can override
-    // the skip via `-s` (`meta/docs/2026-07-22-fragment-skip.md`).
+    // Fragment skip is last-wins; image skip is handled during image selection.
     let mut skip = false;
     let mut skip_pins: Vec<(String, String)> = Vec::new();
-    for fragment in &matched {
+    for fragment in matched.iter().skip(1) {
         if let Some(flag) = fragment.doc.skip {
             skip = flag;
             skip_pins = if flag { fragment.pins() } else { Vec::new() };
@@ -480,6 +477,138 @@ mod tests {
             .iter()
             .filter_map(Value::as_str)
             .collect()
+    }
+
+    #[test]
+    fn nested_render_and_explain_follow_declared_blocks() {
+        for (matrix, hostname, packages) in [
+            (
+                "type: [container, {kata: {runtime: [qemu]}}]\n  arch: [arm64]",
+                "arm64",
+                vec!["kata-common", "qemu-extra", "arch-extra"],
+            ),
+            (
+                "arch: [arm64]\n  type: [container, {kata: {runtime: [qemu]}}]",
+                "qemu",
+                vec!["arch-extra", "kata-common", "qemu-extra"],
+            ),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            write(
+                tmp.path(),
+                "image.yaml",
+                &format!(
+                    "name: nested\nmatrix:\n  {matrix}\nbase: {{path: base.raw}}\noutputs: [{{format: cosi}}]\nconfig: {{os: {{hostname: base}}}}"
+                ),
+            );
+            write(
+                tmp.path(),
+                "by-type/kata.yaml",
+                "config: {os: {packages: {install: [kata-common]}}}",
+            );
+            write(
+                tmp.path(),
+                "by-type/kata/by-runtime/qemu.yaml",
+                indoc! {"
+                    base:
+                      $set: {path: 'qemu-${arch}.raw'}
+                    outputs:
+                      $replace: [{format: raw, skip: true}]
+                    config:
+                      os:
+                        hostname: {$set: qemu}
+                        packages:
+                          install:
+                            - $include: packages.yaml
+                "},
+            );
+            write(tmp.path(), "packages.yaml", "- qemu-extra\n");
+            write(
+                tmp.path(),
+                "by-arch/arm64.yaml",
+                "config: {os: {hostname: {$set: arm64}, packages: {install: [arch-extra]}}}",
+            );
+            let image = load_image(tmp.path().join("image.yaml")).unwrap();
+            let rendered = render_image(&image, tmp.path()).unwrap();
+            let qemu = rendered
+                .iter()
+                .find(|cell| cell.tuple.get("runtime") == Some("qemu"))
+                .unwrap();
+            assert_eq!(qemu.ic_config["os"]["hostname"], hostname);
+            assert_eq!(install(qemu), packages);
+            assert!(
+                matches!(&qemu.base, BaseSource::Path { path, .. } if path == Path::new("qemu-arm64.raw"))
+            );
+            assert_eq!(qemu.outputs[0].format, OutputFormat::Raw);
+            assert!(qemu.outputs[0].skip);
+            let axes = qemu.tuple.values.iter().cloned().collect();
+            let plan = merge_plan(&image, tmp.path(), &axes).unwrap();
+            let labels: Vec<&str> = plan.iter().map(|step| step.label.as_str()).collect();
+            if hostname == "arm64" {
+                assert_eq!(
+                    labels,
+                    [
+                        "image.yaml",
+                        "by-type/kata.yaml",
+                        "by-type/kata/by-runtime/qemu.yaml",
+                        "by-arch/arm64.yaml",
+                    ]
+                );
+            } else {
+                assert_eq!(
+                    labels,
+                    [
+                        "image.yaml",
+                        "by-arch/arm64.yaml",
+                        "by-type/kata.yaml",
+                        "by-type/kata/by-runtime/qemu.yaml",
+                    ]
+                );
+            }
+            assert_eq!(rendered[0].outputs[0].format, OutputFormat::Cosi);
+        }
+    }
+
+    #[test]
+    fn nested_skip_tracks_only_the_winning_fragment_local_coordinates() {
+        let tmp = TempDir::new().unwrap();
+        write(
+            tmp.path(),
+            "image.yaml",
+            indoc! {"
+                name: nested
+                skip: true
+                matrix:
+                  type: [container, {kata: {runtime: [qemu, openvmm]}}]
+                base: {path: base.raw}
+            "},
+        );
+        write(tmp.path(), "by-type/kata.yaml", "skip: true");
+        write(
+            tmp.path(),
+            "by-type/kata/by-runtime/qemu.yaml",
+            "skip: true",
+        );
+        let image = load_image(tmp.path().join("image.yaml")).unwrap();
+        let rendered = render_image(&image, tmp.path()).unwrap();
+        assert!(!rendered[0].skip);
+        assert_eq!(
+            rendered[1].skip_pins,
+            [("runtime".to_owned(), "qemu".to_owned())]
+        );
+        assert_eq!(
+            rendered[2].skip_pins,
+            [("type".to_owned(), "kata".to_owned())]
+        );
+        write(
+            tmp.path(),
+            "by-type/kata/by-runtime/qemu.yaml",
+            "skip: false",
+        );
+        let rendered = render_image(&image, tmp.path()).unwrap();
+        assert!(!rendered[1].skip);
+        assert!(rendered[1].skip_pins.is_empty());
+        assert!(rendered[2].skip);
     }
 
     #[test]

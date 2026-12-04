@@ -7,6 +7,17 @@ apply to **both** writers (follow them when generating new code) and
 reviewers (see [Reviewer etiquette](#reviewer-etiquette-nits--architecture)
 for when to surface them).
 
+## Commit and Push Constantly
+
+- Commit and push every meaningful unit of work immediately. Unpushed work is
+  not safely preserved; never end a session with completed work unpushed.
+- Stage only your own paths and use an owned branch. Never edit or push another
+  contributor's branch without explicit permission.
+- An explicit request to review local changes first overrides committing and
+  pushing until approval.
+- Remove your disposable worktrees, processes, and scratch resources once their
+  purpose is complete, after verifying their state and respecting others' holds.
+
 ## PR Review Scope
 
 - Only comment on issues that are **specific to the diff** (avoid generic best-practice reminders).

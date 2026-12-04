@@ -16,7 +16,7 @@ use tailor_config::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    deps,
+    cell_lookup, deps,
     domain::{BuildPlan, Cell, CellSlug, CellToolsDir, PlannedCell, Target},
     error::CoreError,
     fingerprint::{FingerprintInputs, fingerprint},
@@ -105,14 +105,21 @@ impl<E: Executor, R: BaseResolver> Orchestrator<E, R> {
         output_dir: &Path,
         hash_cache_dir: Option<&Path>,
     ) -> Result<BuildPlan, CoreError> {
+        let selected = targets
+            .iter()
+            .map(|target| selection.cells_for(target).map(|cells| (target, cells)))
+            .collect::<Result<Vec<_>, _>>()?;
+        cell_lookup::validate_selection(selected.iter().flat_map(|(_, cells)| cells))?;
         let mut planned = Vec::new();
-        for target in targets {
+        for (target, mut target_cells) in selected {
+            if target_cells.is_empty() {
+                continue;
+            }
             let (toolchain_id, toolchain) = toolchain_for(target, tool)?;
             let resolved_toolchain = resolved_toolchain(toolchains, &toolchain_id, &toolchain)?;
             // Lower any `base: { image }` to a concrete `path` base pointing at the producer's
             // paired-cell artifact; per-node scheduling guarantees the producer is already built, so
             // the base resolver below content-hashes the fresh bytes.
-            let mut target_cells = selection.cells_for(target)?;
             imagedep::lower_image_bases(&mut target_cells, members, output_dir)?;
             imagedep::resolve_inputs(&mut target_cells, members, output_dir)?;
             for cell in target_cells {
@@ -517,6 +524,7 @@ pub fn cells(target: &Arc<Target>) -> Result<Vec<Cell>, CoreError> {
     validate_tools_dir_preview(target)?;
     let rendered = render_image(&target.definition, &target.dir)?;
     let mut cells = Vec::new();
+    let mut slugs = BTreeSet::new();
     for rc in rendered {
         // A `base: { ref: <name> }` reference resolves to its catalogue slot's file (workspace-root
         // relative) and behaves like a `path` base; the slot's `arch` reconciles below (§3).
@@ -544,6 +552,12 @@ pub fn cells(target: &Arc<Target>) -> Result<Vec<Cell>, CoreError> {
             };
             for output in outputs {
                 let slug = slug_for(target.name(), &rc, arch, arch_is_axis, output.format);
+                if !slugs.insert(slug.clone()) {
+                    return Err(CoreError::CellSlugCollision {
+                        image: target.name().to_owned(),
+                        slug,
+                    });
+                }
                 let tools_dir = resolve_tools_dir(target)?;
                 cells.push(Cell {
                     target: Arc::clone(target),
@@ -673,13 +687,16 @@ pub fn cells_selected(target: &Arc<Target>, selector: &Selector) -> Result<Vec<C
     if selector.is_empty() {
         return Ok(drop_skipped(all, selector));
     }
-    let declared: BTreeSet<&str> = all
+    let mut declared: BTreeSet<String> = all
         .iter()
-        .flat_map(|cell| cell.axes.keys().map(String::as_str))
+        .flat_map(|cell| cell.axes.keys().cloned())
         .collect();
+    if let Some(matrix) = &target.definition.matrix {
+        declared.extend(matrix.domain().into_keys());
+    }
     for axis in selector.axis_names() {
         if !declared.contains(axis) {
-            let mut names: Vec<&str> = declared.iter().copied().collect();
+            let mut names: Vec<&str> = declared.iter().map(String::as_str).collect();
             names.sort_unstable();
             return Err(CoreError::UnknownSelectorAxis {
                 axis: axis.to_owned(),
@@ -776,7 +793,7 @@ fn drop_skipped(cells: Vec<Cell>, selector: &Selector) -> Vec<Cell> {
         .into_iter()
         .filter(|cell| {
             (!cell.output.skip || selector.requests_exact_cell(cell))
-                && !(cell.skip && !cell.skip_pins.is_empty() && !selector.requests_skip_cell(cell))
+                && (!cell.skip || selector.requests_skip_cell(cell))
         })
         .collect()
 }
@@ -999,11 +1016,7 @@ mod tests {
     /// A small two-axis matrix target (edition[2] × arch[2] = 4 cells) backed by a tempdir. The
     /// returned `TempDir` must be kept alive for as long as the target is used (renders read it).
     fn mini_target() -> (TempDir, Arc<Target>) {
-        let tmp = TempDir::new().unwrap();
-        write(
-            tmp.path(),
-            "image.yaml",
-            indoc! {"
+        target_from_yaml(indoc! {"
                 name: mini
                 matrix:
                   edition: [lite, pro]
@@ -1015,8 +1028,12 @@ mod tests {
                 config:
                   os:
                     hostname: mini
-            "},
-        );
+            "})
+    }
+
+    fn target_from_yaml(yaml: &str) -> (TempDir, Arc<Target>) {
+        let tmp = TempDir::new().unwrap();
+        write(tmp.path(), "image.yaml", yaml);
         let definition = load_image(tmp.path().join("image.yaml")).unwrap();
         let target = Arc::new(Target {
             definition,
@@ -1028,6 +1045,98 @@ mod tests {
             tools_dir_sources: Vec::new(),
         });
         (tmp, target)
+    }
+
+    #[test]
+    fn nested_skip_opt_in_uses_local_coordinates_not_ancestors() {
+        let (tmp, target) = target_from_yaml(indoc! {"
+            name: nested
+            skip: true
+            matrix:
+              type: [container, {kata: {runtime: [qemu, openvmm]}}]
+              arch: [amd64, arm64]
+            base: {path: base.raw}
+            outputs: [{format: cosi}]
+        "});
+        write(
+            tmp.path(),
+            "by-type/kata/by-runtime/qemu.yaml",
+            "skip: true",
+        );
+        assert_eq!(
+            cells_selected(&target, &Selector::default()).unwrap().len(),
+            4
+        );
+        for (filter, count) in [("type=kata", 2), ("runtime=qemu", 2), ("arch=arm64", 2)] {
+            let selector = Selector::parse(&[filter.to_owned()], &[], &[]).unwrap();
+            let selected = cells_selected(&target, &selector).unwrap();
+            assert_eq!(selected.len(), count, "{filter}");
+            if filter == "type=kata" {
+                assert!(
+                    selected
+                        .iter()
+                        .all(|cell| cell.axes["runtime"] == "openvmm")
+                );
+            }
+        }
+        let selector =
+            Selector::parse(&[], &["nested_kata_qemu_arm64_cosi".to_owned()], &[]).unwrap();
+        assert_eq!(cells_selected(&target, &selector).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn excluded_conditional_axis_is_known_but_does_not_match() {
+        let (_tmp, target) = target_from_yaml(indoc! {"
+            name: nested
+            matrix:
+              type: [container, {kata: {runtime: [qemu]}}]
+            selectors: {exclude: [{type: kata}]}
+            base: {path: base.raw}
+            outputs: [{format: cosi}]
+        "});
+        let selector = Selector::parse(&["runtime=qemu".to_owned()], &[], &[]).unwrap();
+        let error = cells_selected(&target, &selector).unwrap_err();
+        assert!(
+            matches!(error, CoreError::NoCellsSelected { .. }),
+            "{error:?}"
+        );
+        let unknown = Selector::parse(&["runtim=qemu".to_owned()], &[], &[]).unwrap();
+        let error = cells_selected(&target, &unknown).unwrap_err();
+        assert!(
+            matches!(error, CoreError::UnknownSelectorAxis { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn conditional_arch_feature_skip_and_output_skip_require_exact_opt_in() {
+        let (tmp, target) = target_from_yaml(indoc! {"
+            name: nested
+            matrix:
+              type: [container, {kata: {arch: [arm64]}}]
+            features: [diagnostics]
+            base: {path: base.raw}
+            outputs: [{format: cosi}, {format: raw, skip: true}]
+        "});
+        write(
+            tmp.path(),
+            "by-type/kata/by-feature/diagnostics.yaml",
+            "skip: true",
+        );
+        let all = cells(&target).unwrap();
+        assert_eq!(all[0].arch, Arch::Amd64);
+        assert_eq!(all[2].arch, Arch::Arm64);
+        let selected = cells_selected(&target, &Selector::default()).unwrap();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].slug.as_ref(), "nested_container_amd64_cosi");
+        let parent = Selector::parse(&["type=kata".to_owned()], &[], &[]).unwrap();
+        assert!(cells_selected(&target, &parent).unwrap().is_empty());
+        for slug in ["nested_kata_arm64_cosi", "nested_kata_arm64_raw"] {
+            let exact = Selector::parse(&[], &[slug.to_owned()], &[]).unwrap();
+            let selected = cells_selected(&target, &exact).unwrap();
+            assert_eq!(selected.len(), 1);
+            assert_eq!(selected[0].slug.as_ref(), slug);
+        }
     }
 
     fn tool_config() -> ToolConfig {
@@ -1064,6 +1173,61 @@ mod tests {
                 pull: true,
             },
         )])
+    }
+
+    #[tokio::test]
+    async fn planning_rejects_cross_image_slug_aliases_before_resolution() {
+        let (_first_dir, first) = target_from_yaml(
+            "name: app\nmatrix: {variant: [x]}\nbase: {path: base.raw}\noutputs: [{format: cosi}]",
+        );
+        let (_second_dir, second) =
+            target_from_yaml("name: app_x\nbase: {path: base.raw}\noutputs: [{format: cosi}]");
+        let targets = [first, second];
+        let output = TempDir::new().unwrap();
+        let selector = Selector::default();
+        let error = Orchestrator::new(FakeExecutor::default(), FakeResolver)
+            .plan(
+                &targets,
+                &targets,
+                &tool_config(),
+                &Lockfile::default(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BuildSelection::from_selector(&selector),
+                output.path(),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, CoreError::AmbiguousCellSlug { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn planning_does_not_resolve_toolchains_for_empty_optional_selections() {
+        let (_tmp, target) = target_from_yaml(
+            "name: optional\ntoolchain: missing\nbase: {path: base.raw}\noutputs: [{format: cosi, skip: true}]",
+        );
+        let targets = [target];
+        let output = TempDir::new().unwrap();
+        let selector = Selector::default();
+        let plan = Orchestrator::new(FakeExecutor::default(), FakeResolver)
+            .plan(
+                &targets,
+                &targets,
+                &tool_config(),
+                &Lockfile::default(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BuildSelection::from_selector(&selector),
+                output.path(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(plan.cells.is_empty());
     }
 
     #[tokio::test]

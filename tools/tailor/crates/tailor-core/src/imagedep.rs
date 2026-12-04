@@ -453,15 +453,13 @@ fn validate_pins(
 }
 
 fn axes_satisfied(producer_cell: &Cell, consumer: &Cell, pins: &BTreeMap<String, String>) -> bool {
-    producer_cell.axes.iter().all(|(axis, value)| {
-        if let Some(pinned) = pins.get(axis) {
-            pinned == value
-        } else if let Some(shared) = consumer.axes.get(axis) {
-            shared == value
-        } else {
-            true
-        }
-    })
+    pins.iter()
+        .all(|(axis, value)| producer_cell.axes.get(axis) == Some(value))
+        && producer_cell.axes.iter().all(|(axis, value)| {
+            pins.get(axis)
+                .or_else(|| consumer.axes.get(axis))
+                .is_none_or(|expected| expected == value)
+        })
 }
 
 fn ambiguous_error(
@@ -630,6 +628,55 @@ mod tests {
     }
 
     const MATRIX_ARCH: &str = "matrix:\n  arch: [amd64, arm64]\n";
+
+    #[test]
+    fn conditional_producer_pins_require_coordinate_presence_and_opt_in_paired_cells() {
+        let root = TempDir::new().unwrap();
+        let producer = target(
+            root.path(),
+            "producer",
+            "name: producer\nskip: true\nmatrix: {type: [container, {kata: {runtime: [qemu, openvmm]}}]}\nbase: {path: base.raw}",
+        );
+        fs::create_dir_all(producer.dir.join("by-type/kata/by-runtime")).unwrap();
+        fs::write(
+            producer.dir.join("by-type/kata/by-runtime/qemu.yaml"),
+            "skip: true",
+        )
+        .unwrap();
+        let consumer = target(
+            root.path(),
+            "consumer",
+            "name: consumer\nbase: {image: producer, cell: {runtime: qemu}}",
+        );
+        let cell = cells(&consumer).unwrap().remove(0);
+        let members = [producer, consumer];
+        let pins = BTreeMap::from([("runtime".to_owned(), "qemu".to_owned())]);
+        let (_, paired) = resolve_producer(&cell, "producer", None, &pins, &members).unwrap();
+        assert_eq!(paired.axes["type"], "kata");
+        assert!(paired.skip);
+        assert_eq!(
+            required_producers(&cell, &members).unwrap(),
+            [(
+                "producer".to_owned(),
+                "producer_kata_qemu_amd64_cosi".to_owned()
+            )]
+        );
+        let inconsistent = BTreeMap::from([
+            ("type".to_owned(), "container".to_owned()),
+            ("runtime".to_owned(), "qemu".to_owned()),
+        ]);
+        let error = resolve_producer(&cell, "producer", None, &inconsistent, &members).unwrap_err();
+        assert!(
+            matches!(error, CoreError::MissingProducerCell { .. }),
+            "{error:?}"
+        );
+        let error =
+            resolve_producer(&cell, "producer", None, &BTreeMap::new(), &members).unwrap_err();
+        assert!(
+            matches!(error, CoreError::AmbiguousProducerCell { .. }),
+            "{error:?}"
+        );
+    }
 
     fn producer(root: &Path, name: &str, matrix: bool) -> Arc<Target> {
         let matrix = if matrix { MATRIX_ARCH } else { "" };

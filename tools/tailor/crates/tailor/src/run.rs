@@ -27,9 +27,9 @@ use tailor_core::{
     CoreError, ExecutionContext, Executor, LocalImage, LockedBase, LockedContainer, LockedRuntime,
     Lockfile, MissingPrerequisite, Orchestrator, ResolveError, ResolvedBase, ResolvedToolchain,
     ResolvedToolsDirSource, Selector, SignError, Signer, SigningRequirement, SlotSource,
-    SlotSummary, Target, ado_matrix, cells, cells_selected, download, imagedep, is_valid_var_name,
-    runtime_config, select_node_cells, summarize, toolchain_for, toolchain_key, tools_dir_key,
-    verify,
+    SlotSummary, Target, ado_matrix, cells_selected, download, imagedep, is_valid_var_name,
+    resolve_cells, runtime_config, select_node_cells, summarize, toolchain_for, toolchain_key,
+    tools_dir_key, validate_selection, verify,
 };
 use tailor_exec::{
     BollardRuntime, IcExecutor, NoopRuntime, ResolveInputs, WorktreeLock, ca_cert_name,
@@ -141,10 +141,7 @@ pub(crate) async fn dispatch(cli: Cli) -> Result<(), AppError> {
         | Command::Convert(_) => {
             unreachable!("handled before workspace discovery")
         }
-        Command::List => {
-            list(&workspace);
-            Ok(())
-        }
+        Command::List => list(&workspace),
         Command::Show { image, field } => show(&workspace, &image, field.as_deref()),
         Command::Validate(args) => {
             validate(&workspace, &args.images, &selector(&args.select, &[])?)
@@ -236,12 +233,13 @@ fn load_workspace(cli: &Cli) -> Result<Workspace, AppError> {
 
 // ───────────────────────────── pure verbs (no Docker / network) ─────────────────────────────
 
-fn list(workspace: &Workspace) {
+fn list(workspace: &Workspace) -> Result<(), AppError> {
     println!("{}", paint("Images:", SGR_BOLD, use_color()));
     for image in &workspace.images {
-        let cells = image.definition.matrix.as_ref().map_or(1, |m| {
-            expand(m, image.definition.selectors.as_ref()).map_or(0, |c| c.len())
-        });
+        let cells = match &image.definition.matrix {
+            Some(matrix) => expand(matrix, image.definition.selectors.as_ref())?.len(),
+            None => 1,
+        };
         let marker = if image.definition.skip {
             "  (skip)"
         } else {
@@ -267,6 +265,7 @@ fn list(workspace: &Workspace) {
             );
         }
     }
+    Ok(())
 }
 
 fn show(workspace: &Workspace, name: &str, field: Option<&str>) -> Result<(), AppError> {
@@ -288,12 +287,12 @@ fn show(workspace: &Workspace, name: &str, field: Option<&str>) -> Result<(), Ap
     println!("name:    {}", definition.name);
     println!("dir:     {}", image.dir.display());
     if let Some(axes) = &definition.matrix {
-        let cells = expand(axes, definition.selectors.as_ref()).map_or(0, |c| c.len());
-        println!("matrix:  {cells} cell(s) across {} axis(es)", axes.len());
-        let width = axes.keys().map(String::len).max().unwrap_or(0);
-        for (axis, values) in axes {
-            println!("  {axis:<width$} : {}", values.join(", "));
-        }
+        let cells = expand(axes, definition.selectors.as_ref())?.len();
+        println!(
+            "matrix:  {cells} cell(s) across {} axis(es)",
+            axes.domain().len()
+        );
+        print!("{axes}");
         if let Some(selectors) = &definition.selectors {
             if !selectors.include.is_empty() {
                 println!("  ({} include selector(s))", selectors.include.len());
@@ -330,8 +329,8 @@ fn validate(workspace: &Workspace, names: &[String], selector: &Selector) -> Res
     let closure = imagedep::dependency_closure(&targets, &all_members)?;
     imagedep::topological_order(&closure, &all_members)?;
     let output_dir = workspace.root.join(ARTIFACTS_DIR);
-    for target in &targets {
-        let mut cells = cells_selected(target, selector)?;
+    let selected = select_target_cells(&targets, selector)?;
+    for (target, mut cells) in targets.iter().zip(selected) {
         imagedep::lower_image_bases(&mut cells, &all_members, &output_dir)?;
         imagedep::resolve_inputs(&mut cells, &all_members, &output_dir)?;
         println!(
@@ -354,8 +353,9 @@ fn render(workspace: &Workspace, names: &[String], selector: &Selector) -> Resul
     // Resolve `${inputs.*}` so the rendered golden config carries concrete producer paths (a
     // downstream pipeline consuming the export needs real paths, not tokens).
     let output_dir = workspace.root.join(ARTIFACTS_DIR);
-    for target in build_targets(workspace, names)? {
-        let mut cells = cells_selected(&target, selector)?;
+    let targets = build_targets(workspace, names)?;
+    let selected = select_target_cells(&targets, selector)?;
+    for (target, mut cells) in targets.iter().zip(selected) {
         imagedep::lower_image_bases(&mut cells, &all_members, &output_dir)?;
         imagedep::resolve_inputs(&mut cells, &all_members, &output_dir)?;
         for cell in cells {
@@ -396,8 +396,9 @@ fn export(workspace: &Workspace, args: &ExportArgs) -> Result<(), AppError> {
     let selector = selector(&args.select, &[])?;
 
     let mut produced: BTreeMap<String, String> = BTreeMap::new();
-    for target in build_targets(workspace, &names)? {
-        for cell in cells_selected(&target, &selector)? {
+    let targets = build_targets(workspace, &names)?;
+    for selected in select_target_cells(&targets, &selector)? {
+        for cell in selected {
             let yaml = serde_yaml_ng::to_string(&cell.ic_config).map_err(|source| {
                 AppError::Message(format!(
                     "failed to serialize IC config for cell `{}`: {source}",
@@ -614,6 +615,7 @@ fn matrix(
             Err(e) => return Err(e.into()),
         }
     }
+    validate_selection(&cells)?;
     match format {
         MatrixFormat::Json => {
             let entries: Vec<MatrixEntry> = cells
@@ -1501,6 +1503,7 @@ async fn build(
     let requested: BTreeSet<String> = targets.iter().map(|t| t.name().to_owned()).collect();
     let mut required: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut scheduled_targets = Vec::new();
+    let mut scheduled_cells = Vec::new();
     for node in ordered.iter().rev() {
         let apply_selector = requested.contains(node.name());
         let node_cells =
@@ -1513,7 +1516,9 @@ async fn build(
                 required.entry(producer).or_default().insert(slug);
             }
         }
+        scheduled_cells.extend(node_cells);
     }
+    validate_selection(&scheduled_cells)?;
     scheduled_targets.reverse();
     let ordered = scheduled_targets;
     let build_selection = BuildSelection {
@@ -1812,7 +1817,8 @@ fn clean_paths(
 ) -> Result<(Vec<PathBuf>, Vec<PathBuf>), AppError> {
     let mut artifacts = Vec::new();
     let mut scratch = Vec::new();
-    for target in targets {
+    let selected = select_target_cells(targets, selector)?;
+    for (target, cells) in targets.iter().zip(selected) {
         // Keep cleanup lenient on invalid signing config, but surface the skipped CA cert.
         let signed = match tailor_config::resolve_signing(
             target.definition.signing.as_ref(),
@@ -1824,7 +1830,7 @@ fn clean_paths(
                 false
             }
         };
-        for cell in cells_selected(target, selector)? {
+        for cell in cells {
             artifacts.push(output_dir.join(tailor_core::artifact_name(
                 cell.slug.as_ref(),
                 cell.output.format,
@@ -2256,6 +2262,18 @@ fn all_member_targets(workspace: &Workspace) -> Result<Vec<Arc<Target>>, AppErro
     build_targets(workspace, &names)
 }
 
+fn select_target_cells(
+    targets: &[Arc<Target>],
+    selector: &Selector,
+) -> Result<Vec<Vec<Cell>>, AppError> {
+    let selected = targets
+        .iter()
+        .map(|target| cells_selected(target, selector).map_err(AppError::from))
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_selection(selected.iter().flatten())?;
+    Ok(selected)
+}
+
 /// Split `build` positionals into image names and cell slugs. A positional that names a workspace
 /// image is an image target; one that matches a cell slug resolves to that cell (its owning image is
 /// built, restricted to that slug). Anything matching neither is an error. Empty input yields empty
@@ -2271,28 +2289,20 @@ fn classify_build_positionals(
             if !image_names.iter().any(|existing| existing == name) {
                 image_names.push(name.clone());
             }
-            continue;
+        } else {
+            cell_slugs.push(name.clone());
         }
-        // Not an image name — resolve it as a cell slug across all members (including `skip`ped ones).
-        let mut owner = None;
-        for target in all_members {
-            if cells(target)?.iter().any(|cell| cell.slug.as_ref() == name) {
-                owner = Some(target.name().to_owned());
-                break;
-            }
-        }
-        match owner {
-            Some(image) => {
-                cell_slugs.push(name.clone());
-                if !image_names.contains(&image) {
-                    image_names.push(image);
-                }
-            }
-            None => {
-                return Err(AppError::Message(format!(
-                    "no matching image or cell slug: `{name}` (run `tailor slugs` to list cells)"
-                )));
-            }
+    }
+    let exact = resolve_cells(&cell_slugs, all_members).map_err(|error| match error {
+        CoreError::UnknownCellSlug { slug } => AppError::Message(format!(
+            "no matching image or cell slug: `{slug}` (run `tailor slugs` to list cells)"
+        )),
+        error => error.into(),
+    })?;
+    for cell in exact {
+        let image = cell.target.name().to_owned();
+        if !image_names.contains(&image) {
+            image_names.push(image);
         }
     }
     Ok((image_names, cell_slugs))
@@ -2799,7 +2809,7 @@ mod tests {
 
     use tailor_config::{AzureLinuxBase, BaseSource, OciBase, defaults::default_tool_config};
     use tailor_core::{
-        ContainerConfig, ContainerResult, DaemonInfo, ExecError, LocalImage,
+        ContainerConfig, ContainerResult, DaemonInfo, ExecError, LocalImage, cells,
         testing::{FakeExecutor, FakeResolver},
     };
     use tokio_util::sync::CancellationToken;

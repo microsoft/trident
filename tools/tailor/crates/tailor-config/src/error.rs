@@ -30,6 +30,9 @@ pub enum ConfigError {
     #[error("matrix axis `{axis}` has no values (every declared axis needs at least one)")]
     EmptyAxis { axis: String },
 
+    #[error("invalid matrix at `{path}`: {reason}")]
+    InvalidMatrix { path: String, reason: String },
+
     #[error(
         "matrix `{selector}` selector references axis `{axis}`, which the matrix does not declare"
     )]

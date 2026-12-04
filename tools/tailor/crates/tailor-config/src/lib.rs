@@ -23,7 +23,7 @@ pub mod defaults;
 
 pub use error::ConfigError;
 pub use loader::{load_image, load_tool_config};
-pub use matrix::{AxisTuple, cell_slug, expand};
+pub use matrix::{AxisTuple, AxisValues, cell_slug, expand};
 pub use path::absolutize;
 pub use render::{MergeStep, RenderedCell, merge_plan, render_image, write_golden};
 pub use schema::*;
