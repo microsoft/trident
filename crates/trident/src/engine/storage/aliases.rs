@@ -19,6 +19,12 @@ pub(crate) fn reconcile_uuid_aliases(ctx: &EngineContext) -> Result<(), Error> {
         return Ok(());
     }
 
+    let aliases = match fs::read_dir("/dev/disk/by-uuid") {
+        Ok(aliases) => aliases,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+
     let devices = owned_device_paths(ctx)?
         .into_iter()
         .map(|path| {
@@ -31,12 +37,6 @@ pub(crate) fn reconcile_uuid_aliases(ctx: &EngineContext) -> Result<(), Error> {
             Ok((metadata.rdev(), path))
         })
         .collect::<Result<BTreeMap<_, _>, Error>>()?;
-
-    let aliases = match fs::read_dir("/dev/disk/by-uuid") {
-        Ok(aliases) => aliases,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
 
     let mut uuids = BTreeMap::new();
 
