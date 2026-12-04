@@ -1,0 +1,117 @@
+base:
+  $set:
+    ref: azl4-amd64
+config:
+  os:
+    additionalFiles:
+      $append:
+        - source: ../../shared/files/systemd/regen-sshd-keys.service
+          destination: /etc/systemd/system/regen-sshd-keys.service
+        - source: ../../shared/files/bin/hostname-shim.sh
+          destination: /usr/local/bin/hostname
+          permissions: '755'
+    kernelCommandLine:
+      $include: ../../shared/azl4/vm-uki-kernel-command-line.yaml
+    packages:
+      install:
+        $remove:
+          - audit
+          - dnf
+          - dosfstools
+          - dracut-overlayfs
+          - grub2-efi-binary-noprefix
+          - iptables
+          - mdadm
+          - ntfs-3g
+          - ntfsprogs
+          - tpm2-tools
+        $append:
+          - attr
+          - dnf5
+          - dracut
+          - grub2-efi-x64
+          - grub2-efi-x64-modules
+          - grub2-tools
+          - grub2-tools-efi
+          - iptables-nft
+          - netplan-default-backend-networkd
+          - openssh-clients
+          - policycoreutils
+          - shim
+          - sudo
+          - systemd-confext
+          - systemd-dissect
+          - systemd-networkd
+          - systemd-resolved
+          - systemd-sysext
+      remove: $unset
+    services:
+      enable:
+        $append:
+          - netplan-configure.service
+          - regen-sshd-keys.service
+          - systemd-networkd
+          - systemd-resolved
+          - waagent
+  previewFeatures:
+    - preview-distro-version
+  scripts:
+    postCustomization:
+      $replace:
+        - path: ../../shared/scripts/audit-log-dir.sh
+        - path: scripts/update-os-release.sh
+        - path: ../../shared/scripts/azl4-move-host-keys.sh
+        - path: ../../shared/scripts/azl4-trident-etc-overlay.sh
+        - path: ../../shared/scripts/azl4-rebuild-initrd.sh
+        - path: ../../shared/scripts/azl4-separate-boot-bls.sh
+  storage:
+    disks:
+      $replace:
+        - partitionTableType: gpt
+          maxSize: 7G
+          partitions:
+            - id: esp
+              type: esp
+              size: 16M
+            - id: boot
+              size: 256M
+            - id: root
+              size: 4G
+            - id: root-hash
+              size: 128M
+            - id: var
+              size: 1G
+            - id: trident-overlay
+              size: 32M
+            - id: srv
+              size: 1G
+            - id: home
+              size: 32M
+    filesystems:
+      $replace:
+        - $include: layouts/filesystems/grub-esp.yaml
+        - deviceId: boot
+          type: ext4
+          mountPoint:
+            path: /boot
+        - deviceId: rootverity
+          type: ext4
+          mountPoint:
+            path: /
+            options: defaults,ro
+        - deviceId: var
+          type: ext4
+          mountPoint:
+            path: /var
+        - deviceId: trident-overlay
+          type: ext4
+          mountPoint:
+            path: /var/lib/trident-overlay
+        - deviceId: srv
+          type: ext4
+          mountPoint:
+            path: /srv
+        - deviceId: home
+          type: ext4
+          mountPoint:
+            path: /home

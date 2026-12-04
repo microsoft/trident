@@ -1,0 +1,18 @@
+$replace:
+  - partitionTableType: gpt
+    partitions:
+      - id: esp
+        type: esp
+        size: 512M
+      - $include: layouts/partitions/boot-root-ab.yaml
+      - $include: layouts/partitions/root-verity-state.yaml
+      - id: trident-overlay-a
+        size: 32M
+      - id: trident-overlay-b
+        size: 32M
+      - id: trident
+        size: 512M
+      - id: home
+        size: 1G
+      - id: srv
+        size: 128M

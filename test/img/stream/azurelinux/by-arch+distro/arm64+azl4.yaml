@@ -1,0 +1,46 @@
+base:
+  $set:
+    ref: azl4-arm64
+outputs:
+  $replace:
+    - format: cosi
+rpmSources:
+  - ../../../../bin/RPMS
+config:
+  os:
+    additionalFiles:
+      - source: ../../shared/files/network/10-live-ethernet-dhcp.network
+        destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+    kernelCommandLine:
+      extraCommandLine:
+        $replace:
+          - console=tty0
+          - console=ttyAMA0
+          - rd.info
+          - log_buf_len=1M
+    packages:
+      install:
+        $remove:
+          - dnf
+          - iptables
+        $append:
+          - dnf5
+          - iptables-nft
+          - netplan-default-backend-networkd
+          - policycoreutils
+          - systemd-networkd
+          - systemd-resolved
+          - trident-selinux
+    services:
+      enable:
+        $append:
+          - netplan-configure.service
+          - systemd-networkd
+          - systemd-resolved
+  previewFeatures:
+    - preview-distro-version
+  scripts:
+    postCustomization:
+      - arguments:
+          - ahci ata_piix sata_sil
+        path: ../../shared/scripts/azl4-rebuild-initrd.sh

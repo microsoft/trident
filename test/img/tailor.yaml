@@ -53,6 +53,12 @@ baseImages:
   - name: gb200-2404-arm64
     path: ../../artifacts/gb200_2404_arm64.vhdx
     arch: arm64
+  - name: azl4-amd64
+    path: ../../artifacts/azl4_minimal_os.vhdx
+    arch: amd64
+  - name: azl4-arm64
+    path: ../../artifacts/azl4_minimal_os_arm64.vhdx
+    arch: arm64
 images:
   autoDiscover:
     - e2e

@@ -1,0 +1,10 @@
+postCustomization:
+  $replace:
+    - path: ../../shared/scripts/audit-log-dir.sh
+    - path: ../../shared/scripts/azl4-systemd-boot-shim-chain.sh
+    - path: scripts/update-host-status.sh
+    - arguments:
+        - uki
+      path: scripts/prepare-update-config-verity.sh
+    - path: ../../shared/scripts/azl4-move-host-keys.sh
+    - path: ../../shared/scripts/azl4-rebuild-initrd.sh

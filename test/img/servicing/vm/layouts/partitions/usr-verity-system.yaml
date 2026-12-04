@@ -1,0 +1,16 @@
+- id: esp
+  type: esp
+  label: esp
+  size: 512M
+- $include: layouts/partitions/boot-root-ab.yaml
+- id: usr-a
+  size: 1G
+- id: usr-b
+  size: 1G
+- id: usr-hash-a
+  size: 128M
+- id: usr-hash-b
+  size: 128M
+- id: trident
+  label: trident
+  size: 512M

@@ -1,0 +1,57 @@
+base:
+  $set:
+    ref: azl4-amd64
+config:
+  os:
+    additionalDirs: []
+    additionalFiles:
+      $append:
+        - source: ../shared/files/docker/live-docker-daemon.json
+          destination: /etc/docker/daemon.json
+        - source: ../shared/files/network/10-live-ethernet-dhcp.network
+          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+        - source: ../shared/files/systemd/live-networkd-dbus.conf
+          destination: /usr/lib/systemd/system/systemd-networkd.service.d/10-live-dbus-ordering.conf
+    packages:
+      install:
+        $replace:
+          - curl
+          - device-mapper
+          - dnf5
+          - docker-cli
+          - dracut-live
+          - moby-engine
+          - netplan
+          - netplan-default-backend-networkd
+          - openssh-server
+          - squashfs-tools
+          - systemd-networkd
+          - systemd-resolved
+          - tar
+          - vim
+      update: []
+    services:
+      disable: []
+      enable:
+        $append:
+          - netplan-configure.service
+          - systemd-networkd
+          - systemd-resolved
+  previewFeatures:
+    - preview-distro-version
+  scripts:
+    postCustomization:
+      $replace:
+        - path: ../shared/scripts/mos-container-post-install.sh
+  storage:
+    disks:
+      $replace:
+        - partitionTableType: gpt
+          maxSize: 4G
+          partitions:
+            - id: esp
+              type: esp
+              start: 1M
+              end: 33M
+            - id: rootfs
+              start: 33M

@@ -19,6 +19,7 @@ inputs:
       arch: amd64
       runtime: native
       verity: none
+      distro: azl3
 config:
   storage:
     $include: ../storage.yaml
@@ -30,10 +31,7 @@ config:
       mode: disabled
     kernelCommandLine:
       extraCommandLine:
-        - console=tty0
-        - console=ttyS0
-        - rd.info
-        - log_buf_len=1M
+        - $include: ../shared/kernel-command-line.yaml
     packages:
       install:
         - $include: ../packages.yaml

@@ -7,6 +7,9 @@ matrix:
     - native
     - split
     - container
+  distro:
+    - azl3
+    - azl4
 selectors:
   include:
     - arch: amd64
@@ -46,3 +49,8 @@ config:
         - console=tty0
         - console=ttyS0
         - rd.luks=0
+    additionalFiles:
+      - source: ../../shared/files/iso/config-placeholder.yaml
+        destination: /trident-config.yaml
+      - source: files/iso/override-placeholder.conf
+        destination: /trident-override.conf

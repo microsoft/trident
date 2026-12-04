@@ -1,0 +1,22 @@
+disks:
+  $replace:
+    - partitionTableType: gpt
+      maxSize: 5G
+      partitions:
+        - id: esp
+          type: esp
+          size: 32M
+        - id: boot
+          size: 1G
+        - label: root
+          id: root
+          size: 2G
+        - label: root-hash
+          id: verityhash
+          size: 128M
+        - id: sysexts
+          size: 1G
+        - id: confexts
+          size: 200M
+        - id: var
+          size: grow

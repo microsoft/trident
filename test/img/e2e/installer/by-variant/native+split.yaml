@@ -24,9 +24,3 @@ config:
   scripts:
     postCustomization:
       - path: ../../shared/scripts/installer-post.sh
-  iso:
-    additionalFiles:
-      - source: ../../shared/files/iso/config-placeholder.yaml
-        destination: /trident-config.yaml
-      - source: files/iso/override-placeholder.conf
-        destination: /trident-override.conf

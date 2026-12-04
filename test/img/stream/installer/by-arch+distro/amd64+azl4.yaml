@@ -1,0 +1,10 @@
+base:
+  $set:
+    ref: azl4-amd64
+config:
+  os:
+    $include: ../../shared/azl4/stream-installer-os.yaml
+  previewFeatures:
+    - preview-distro-version
+  storage:
+    $include: ../../shared/azl4/live-storage.yaml

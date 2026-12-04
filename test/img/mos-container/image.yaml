@@ -47,3 +47,7 @@ config:
         - console=ttyS0
         - rd.luks=0
         - selinux=0
+matrix:
+  distro:
+    - azl3
+    - azl4

@@ -1,0 +1,40 @@
+base:
+  $set:
+    ref: azl4-amd64
+config:
+  os:
+    additionalFiles:
+      $append:
+        - source: ../../shared/files/network/10-live-ethernet-dhcp.network
+          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+        - source: ../../shared/files/systemd/live-networkd-dbus.conf
+          destination: /usr/lib/systemd/system/systemd-networkd.service.d/10-live-dbus-ordering.conf
+    packages:
+      install:
+        $remove:
+          - binutils
+          - dnf
+          - iptables
+          - lvm2
+          - trident-static-pcrlock-files
+        $append:
+          - container-selinux
+          - cryptsetup
+          - dnf5
+          - dracut-live
+          - efivar
+          - iptables-nft
+          - netplan-default-backend-networkd
+          - systemd-networkd
+          - systemd-resolved
+          - systemd-udev
+    services:
+      enable:
+        $append:
+          - netplan-configure.service
+          - systemd-networkd
+          - systemd-resolved
+  previewFeatures:
+    - preview-distro-version
+  storage:
+    $include: ../../shared/azl4/live-storage.yaml

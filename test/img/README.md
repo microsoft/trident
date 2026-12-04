@@ -7,9 +7,9 @@ recipes, build consumers and pipelines are unchanged; switchover and removal of
 ```console
 tailor validate
 tailor matrix
-tailor build testimage -s arch=amd64,runtime=native,verity=none
-tailor build stream-installer -s arch=amd64
-tailor build vm -s arch=amd64,scenario=usr-verity
+tailor build testimage -s arch=amd64,runtime=native,verity=none,distro=azl4
+tailor build stream-installer -s arch=amd64,distro=azl4
+tailor build vm -s arch=amd64,scenario=usr-verity,distro=azl4
 ```
 
 | Directory | Images | Consuming tests |
@@ -38,7 +38,7 @@ directory. They are externally supplied inputs, including Ubuntu/GB200 images.
 ACL requires its native ACL-T template and the existing
 `acl-imagecustomizer:local` toolchain, not a generic Azure Linux base.
 
-Native images consume `bin/RPMS`. VM images also consume
+Native images consume `bin/RPMS`. VM images other than AZL4 plain-GRUB cells also consume
 `artifacts/rpm-overrides`; MSHV uses that directory for efitreeloader.
 Provide public keys at `servicing/vm/files/ssh/id_rsa.pub` and
 `servicing/acl/files/ssh/id_rsa.pub` for the selected images (create their parent
@@ -74,3 +74,30 @@ Configuration/asset comparisons and Tailor dry-runs have passed, including
 legacy hook ordering. They do not prove image-level equivalence: shared
 package/service additions and GRUB-verity disk bounds deliberately differ.
 Actual image builds and boot/suite testing remain unverified.
+
+## Azure Linux 4
+
+The `distro` axis selects `azl3` or `azl4` for native installer, MOS, test,
+functional, VM and streaming families. The matrix contains 77 outputs:
+the original 44 plus the same 33 AZL4 cells as Trident PR 1029.
+ACL/MSHV, the attended installer and external conversions remain unchanged.
+The AZL4 ARM64 GRUB-verity base disk is not enabled, matching PR 1029.
+
+Stage native minimal-OS bases as `artifacts/azl4_minimal_os.vhdx` and
+`artifacts/azl4_minimal_os_arm64.vhdx`. ARM64 builds require native ARM agents
+and architecture-matched RPM/RCP inputs, not host emulation.
+
+Existing AZL3 config bodies remain unchanged. Adding `distro` changes the
+affected cell slugs; the attended installer's payload is explicitly pinned
+to AZL3. There is no pipeline or public-artifact-name switchover.
+
+AZL4 composite fragments apply after the existing runtime/scenario/stage
+fragments. They own the package, boot, networking and geometry differences;
+shared deltas live in `shared/azl4`, hooks in `shared/scripts`, and assets
+in `shared/files`. Shell hooks remain external files. No Tailor engine
+change or typed-value extension is required.
+
+Strict validation and build dry-runs cover all 77 cells. The 33 AZL4 cells
+match PR 1029 after normalizing asset paths and package/service ordering,
+including hook bodies/order, base inputs, RPM sources and signing backend.
+Image builds and VM tests have not been run. Functional tests must run in a VM.

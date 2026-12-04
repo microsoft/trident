@@ -3,6 +3,9 @@ matrix:
   arch:
     - amd64
     - arm64
+  distro:
+    - azl3
+    - azl4
 base:
   ref: bm-${arch}
 outputs:

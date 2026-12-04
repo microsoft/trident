@@ -1,0 +1,43 @@
+filesystems:
+  $replace:
+    - $include: layouts/filesystems/uki-boot.yaml
+    - deviceId: usrverity
+      type: ext4
+      mountPoint:
+        path: /usr
+        options: defaults,ro
+    - deviceId: root-a
+      type: ext4
+      mountPoint:
+        idType: uuid
+        path: /
+    - deviceId: trident
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /var/lib/trident
+    - deviceId: trident-acl-agent
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /var/lib/trident-acl-agent
+    - deviceId: kubelet
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /var/lib/kubelet
+    - deviceId: etc-trident
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /etc/trident
+    - deviceId: home
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /home
+    - deviceId: srv
+      type: ext4
+      mountPoint:
+        idType: part-label
+        path: /srv

@@ -31,15 +31,7 @@ config:
           dataDeviceMountIdType: part-label
           hashDeviceMountIdType: part-label
       filesystems:
-        - deviceId: esp
-          type: fat32
-          mountPoint:
-            path: /boot/efi
-            options: umask=0077
-        - deviceId: boot
-          type: ext4
-          mountPoint:
-            path: /boot
+        - $include: ../../shared/layouts/filesystems/esp-boot.yaml
         - deviceId: rootverity
           type: ext4
           mountPoint:

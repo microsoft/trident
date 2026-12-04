@@ -1,0 +1,5 @@
+- deviceId: esp
+  type: fat32
+  mountPoint:
+    path: /boot/efi
+    options: umask=0077
