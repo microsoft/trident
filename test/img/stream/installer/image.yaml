@@ -1,0 +1,76 @@
+name: stream-installer
+matrix:
+  arch:
+    - amd64
+    - arm64
+base:
+  ref: bm-${arch}
+outputs:
+  - format: iso
+params:
+  repo: ../../../..
+rpmSources:
+  - ../../../../bin/RPMS
+extraDependencies:
+  - ../../../../bin/rcp-agent
+  - ../../../../tools/cmd/rcp-agent/rcp-agent.service
+  - ../../shared
+config:
+  storage:
+    $include: ../../storage.yaml
+  os:
+    hostname: trident-direct-streaming-mos-testimage
+    bootloader:
+      resetType: hard-reset
+    selinux:
+      mode: enforcing
+    packages:
+      update:
+        - systemd
+      install:
+        - $include: ../../packages.yaml
+        - binutils
+        - squashfs-tools
+        - tar
+        - trident
+        - trident-static-pcrlock-files
+        - selinux-policy
+        - selinux-policy-devel
+        - setools-console
+        - trident-selinux
+        - trident-install-service
+    services:
+      enable:
+        - sshd
+        - rcp-agent
+        - tridentd.socket
+      disable:
+        - trident-install
+    additionalFiles:
+      - source: ../../shared/files/systemd/getty@.service
+        destination: /usr/lib/systemd/system/getty@.service
+      - source: ../../shared/files/systemd/serial-getty@.service
+        destination: /usr/lib/systemd/system/serial-getty@.service
+      - source: ../../shared/files/profiles/installer.profile
+        destination: /root/.profile
+      - source: ${repo}/bin/rcp-agent
+        destination: /usr/bin/rcp-agent
+      - source: ${repo}/tools/cmd/rcp-agent/rcp-agent.service
+        destination: /usr/lib/systemd/system/rcp-agent.service
+  scripts:
+    postCustomization:
+      - path: ../../shared/scripts/installer-post.sh
+        arguments:
+          - stream-image-test
+  iso:
+    additionalFiles:
+      - source: ../../shared/files/iso/pre-trident-script.sh
+        destination: /pre-trident-script.sh
+      - source: ../../shared/files/iso/rcp-agent.yaml
+        destination: /rcp-agent.yaml
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.luks=0
+        - selinux=1

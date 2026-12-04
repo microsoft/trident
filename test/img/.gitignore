@@ -1,0 +1,4 @@
+.tailor/
+artifacts/
+**/.rendered/
+servicing/*/files/ssh/id_rsa.pub

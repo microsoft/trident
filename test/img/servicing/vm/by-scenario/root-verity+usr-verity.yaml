@@ -1,0 +1,8 @@
+config:
+  os:
+    packages:
+      install:
+        - trident-service
+    services:
+      enable:
+        - trident

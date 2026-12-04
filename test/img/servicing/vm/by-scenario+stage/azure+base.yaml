@@ -1,0 +1,8 @@
+outputs:
+  $replace:
+    - format: vhd-fixed
+params:
+  espSize: 16M
+  srvSize: grow
+config:
+  $include: grub-verity-base.yaml

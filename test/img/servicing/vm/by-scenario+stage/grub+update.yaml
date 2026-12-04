@@ -1,0 +1,8 @@
+config:
+  scripts:
+    postCustomization:
+      $replace:
+        - path: ../../shared/scripts/audit-log-dir.sh
+        - path: scripts/ssh-move-host-keys.sh
+        - path: scripts/duid-type-to-link-layer.sh
+        - path: scripts/update-os-release.sh

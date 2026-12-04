@@ -1,0 +1,31 @@
+config:
+  os:
+    hostname: trident-container-mos-testimg
+    packages:
+      install:
+        - docker-cli
+        - moby-engine
+        - selinux-policy
+    services:
+      enable:
+        - trident-container
+    additionalFiles:
+      - source: files/profiles/root.profile
+        destination: /root/.profile
+      - source: files/systemd/trident-container.service
+        destination: /usr/lib/systemd/system/trident-container.service
+      - source: ../shared/files/selinux/containerd-mmap-fix.cil
+        destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
+  scripts:
+    postCustomization:
+      - path: scripts/post-install.sh
+      - path: ../shared/scripts/load-containerd-selinux-fix.sh
+  iso:
+    additionalFiles:
+      - source: ../../shared/files/iso/config-placeholder.yaml
+        destination: /trident-config.yaml
+      - source: files/iso/override-placeholder.conf
+        destination: /trident-override.conf
+    kernelCommandLine:
+      extraCommandLine:
+        - enforcing=0

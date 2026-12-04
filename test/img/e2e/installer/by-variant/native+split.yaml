@@ -1,0 +1,32 @@
+rpmSources:
+  - ../../../../bin/RPMS
+config:
+  os:
+    hostname: trident-mos-testimage
+    selinux:
+      mode: enforcing
+    packages:
+      install:
+        - binutils
+        - trident
+        - trident-static-pcrlock-files
+        - selinux-policy
+        - selinux-policy-devel
+    services:
+      enable:
+        - trident-install
+        - tridentd.socket
+    additionalFiles:
+      - source: ../../shared/files/profiles/installer.profile
+        destination: /root/.profile
+      - source: files/systemd/${installService}
+        destination: /usr/lib/systemd/system/trident-install.service
+  scripts:
+    postCustomization:
+      - path: ../../shared/scripts/installer-post.sh
+  iso:
+    additionalFiles:
+      - source: ../../shared/files/iso/config-placeholder.yaml
+        destination: /trident-config.yaml
+      - source: files/iso/override-placeholder.conf
+        destination: /trident-override.conf

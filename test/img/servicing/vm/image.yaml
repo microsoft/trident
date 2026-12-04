@@ -1,0 +1,74 @@
+name: vm
+matrix:
+  arch:
+    - amd64
+    - arm64
+  scenario:
+    - grub
+    - grub-verity
+    - root-verity
+    - usr-verity
+    - acl-agent
+    - azure
+  stage:
+    - base
+    - update
+selectors:
+  include:
+    - arch: amd64
+    - arch: arm64
+      scenario:
+        - grub
+        - grub-verity
+base:
+  ref: vm-${arch}
+rpmSources:
+  - ../../../../bin/RPMS
+  - ../../../../artifacts/rpm-overrides
+extraDependencies:
+  - files
+  - ../../shared
+  - scripts
+config:
+  os:
+    hostname: trident-vm-testimg
+    bootloader:
+      resetType: hard-reset
+    selinux:
+      mode: disabled
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=tty1
+        - console=ttyS0
+        - rd.debug
+        - loglevel=6
+        - log_buf_len=1M
+        - systemd.journald.forward_to_console=1
+    packages:
+      install:
+        - $include: ../../packages.yaml
+        - jq
+    services:
+      enable:
+        - sshd
+        - tridentd.socket
+    users:
+      - name: testuser
+        sshPublicKeyPaths:
+          - files/ssh/id_rsa.pub
+        secondaryGroups:
+          - wheel
+    additionalFiles:
+      - source: files/network/99-dhcp-eth0.network
+        destination: /etc/systemd/network/99-dhcp-eth0.network
+      - source: ../../shared/files/sudoers/sudoers-wheel
+        destination: /etc/sudoers.d/wheel
+  scripts:
+    postCustomization:
+      - path: ../../shared/scripts/audit-log-dir.sh
+      - path: scripts/update-host-status.sh
+      - path: scripts/${prepareScript}
+        arguments:
+          - ${prepareMode}
+      - path: scripts/duid-type-to-link-layer.sh

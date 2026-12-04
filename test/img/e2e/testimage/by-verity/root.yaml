@@ -1,0 +1,81 @@
+config:
+  storage:
+    $set:
+      bootType: efi
+      disks:
+        - partitionTableType: gpt
+          maxSize: 5G
+          partitions:
+            - id: esp
+              type: esp
+              size: 8M
+            - id: boot
+              size: 1G
+            - id: root
+              label: root
+              size: 2G
+            - id: verityhash
+              label: root-hash
+              size: 128M
+            - id: sysexts
+              size: 1G
+            - id: confexts
+              size: 200M
+            - id: var
+              size: grow
+      verity:
+        - id: rootverity
+          name: root
+          dataDeviceId: root
+          hashDeviceId: verityhash
+          dataDeviceMountIdType: part-label
+          hashDeviceMountIdType: part-label
+      filesystems:
+        - deviceId: esp
+          type: fat32
+          mountPoint:
+            path: /boot/efi
+            options: umask=0077
+        - deviceId: boot
+          type: ext4
+          mountPoint:
+            path: /boot
+        - deviceId: rootverity
+          type: ext4
+          mountPoint:
+            path: /
+            options: defaults,ro
+        - deviceId: sysexts
+          type: ext4
+          mountPoint:
+            path: /var/lib/extensions
+        - deviceId: confexts
+          type: ext4
+          mountPoint:
+            path: /var/lib/confexts
+        - deviceId: var
+          type: ext4
+          mountPoint:
+            path: /var
+  os:
+    hostname:
+      $set: ${prefix}verity-testimg
+    selinux:
+      mode: disabled
+    packages:
+      install:
+        - dracut-overlayfs
+        - systemd-udev
+    services:
+      enable:
+        - etc-mount
+    additionalFiles:
+      - source: files/systemd/etc-mount.service
+        destination: /etc/systemd/system/etc-mount.service
+      - source: files/bin/etc-mount.sh
+        destination: /usr/local/bin/etc-mount.sh
+      - source: ../../shared/files/sudoers/sudoers-wheel
+        destination: /etc/sudoers.d/wheel
+  scripts:
+    postCustomization:
+      - path: scripts/create-web-dir.sh

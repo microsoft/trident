@@ -1,0 +1,5 @@
+config:
+  os:
+    additionalFiles:
+      - source: ../shared/files/systemd/trident-container.service
+        destination: /usr/lib/systemd/system/trident-container.service

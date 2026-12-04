@@ -1,0 +1,28 @@
+match:
+  scenario:
+    - grub
+    - grub-verity
+    - azure
+params:
+  overlayService: etc-mount.service
+config:
+  os:
+    packages:
+      remove:
+        - grub2-efi-binary
+      install:
+        - grub2-efi-binary-noprefix
+        - trident-service
+    services:
+      enable:
+        - trident
+    additionalFiles:
+      - source: ../../shared/files/systemd/use-grpc-client-commit.conf
+        destination: /etc/systemd/system/trident.service.d/override.conf
+  scripts:
+    postCustomization:
+      $replace:
+        - path: ../../shared/scripts/audit-log-dir.sh
+        - path: scripts/ssh-move-host-keys.sh
+        - path: scripts/update-os-release.sh
+        - path: scripts/duid-type-to-link-layer.sh

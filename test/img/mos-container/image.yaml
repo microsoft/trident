@@ -1,0 +1,49 @@
+name: mos-container
+base:
+  ref: bm-amd64
+outputs:
+  - format: iso
+extraDependencies:
+  - files
+  - ../shared
+config:
+  storage:
+    $include: ../storage.yaml
+  os:
+    hostname: trident-containerhost-mos-testimage
+    bootloader:
+      resetType: hard-reset
+    packages:
+      install:
+        - $include: ../packages.yaml
+        - moby-engine
+        - moby-cli
+        - squashfs-tools
+        - tar
+    services:
+      enable:
+        - download-trident-container
+    additionalFiles:
+      - source: ../shared/files/systemd/getty@.service
+        destination: /usr/lib/systemd/system/getty@.service
+      - source: ../shared/files/systemd/serial-getty@.service
+        destination: /usr/lib/systemd/system/serial-getty@.service
+      - source: ../shared/files/profiles/mos.profile
+        destination: /root/.profile
+      - source: files/systemd/download-trident-container.service
+        destination: /usr/lib/systemd/system/download-trident-container.service
+  scripts:
+    postCustomization:
+      - path: ../shared/scripts/mos-post.sh
+  iso:
+    additionalFiles:
+      - source: ../shared/files/iso/config-placeholder.yaml
+        destination: /trident-config.yaml
+      - source: ../shared/files/iso/pre-trident-script.sh
+        destination: /pre-trident-script.sh
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.luks=0
+        - selinux=0

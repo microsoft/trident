@@ -1,0 +1,48 @@
+name: installer
+matrix:
+  arch:
+    - amd64
+    - arm64
+  variant:
+    - native
+    - split
+    - container
+selectors:
+  include:
+    - arch: amd64
+    - arch: arm64
+      variant: native
+base:
+  ref: bm-${arch}
+outputs:
+  - format: iso
+extraDependencies:
+  - files
+  - ../shared
+  - ../../shared
+  - scripts
+config:
+  storage:
+    $include: ../../storage.yaml
+  os:
+    bootloader:
+      resetType: hard-reset
+    packages:
+      install:
+        - $include: ../../packages.yaml
+        - squashfs-tools
+        - tar
+    services:
+      enable:
+        - sshd
+    additionalFiles:
+      - source: ../../shared/files/systemd/getty@.service
+        destination: /usr/lib/systemd/system/getty@.service
+      - source: ../../shared/files/systemd/serial-getty@.service
+        destination: /usr/lib/systemd/system/serial-getty@.service
+  iso:
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.luks=0
