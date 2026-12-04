@@ -29,6 +29,8 @@ import (
 	stormutils "tridenttools/storm/utils"
 )
 
+const netlaunchShutdownTimeout = 5 * time.Second
+
 func isoHandler(iso []byte, isoLogFunc func(string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		isoLogFunc(r.RemoteAddr)
@@ -92,7 +94,6 @@ func RunNetlaunch(ctx context.Context, config *NetLaunchConfig) error {
 	result := make(chan phonehome.PhoneHomeResult, 1)
 	mux := http.NewServeMux()
 	server := &http.Server{Handler: mux}
-	defer server.Close()
 
 	// Create the final address that will be announced to the BMC and Trident.
 	var announceIp string
@@ -252,6 +253,14 @@ func RunNetlaunch(ctx context.Context, config *NetLaunchConfig) error {
 
 	// Start the HTTP server
 	go server.Serve(listen)
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), netlaunchShutdownTimeout)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			log.WithError(err).Warn("Closing netlaunch HTTP server after shutdown timeout")
+			server.Close()
+		}
+	}()
 	log.WithField("address", listen.Addr().String()).Info("Listening...")
 	iso_location := fmt.Sprintf("http://%s/provision.iso", announceAddress)
 
