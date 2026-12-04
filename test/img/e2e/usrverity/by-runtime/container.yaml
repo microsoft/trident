@@ -12,5 +12,5 @@ config:
       enable:
         - trident-container
     additionalFiles:
-      - source: ../shared/trident-container.service
+      - source: ../shared/files/systemd/trident-container.service
         destination: /usr/lib/systemd/system/trident-container.service

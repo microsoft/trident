@@ -11,6 +11,7 @@ extraDependencies:
   - ../../../bin/liveinstaller
   - files
   - ../shared
+  - scripts
 inputs:
   - name: payload
     image: testimage
@@ -43,11 +44,11 @@ config:
         - trident-provisioning
         - pcaudiolib
     additionalFiles:
-      - source: ../shared/getty@.service
+      - source: ../shared/files/systemd/getty@.service
         destination: /usr/lib/systemd/system/getty@.service
-      - source: ../shared/serial-getty@.service
+      - source: ../shared/files/systemd/serial-getty@.service
         destination: /usr/lib/systemd/system/serial-getty@.service
-      - source: files/installation.sh
+      - source: files/installer/installation.sh
         destination: /root/installer/installation.sh
   iso:
     initramfsType: full-os
@@ -56,7 +57,7 @@ config:
         destination: /images/azure-linux-core.cosi
       - source: ${repo}/bin/liveinstaller
         destination: /installer/liveinstaller
-      - source: files/config-placeholder.yaml
+      - source: files/iso/config-placeholder.yaml
         destination: /installer/trident-config.yaml.tmpl
     kernelCommandLine:
       extraCommandLine:
@@ -66,4 +67,4 @@ config:
         - loglevel=6
   scripts:
     postCustomization:
-      - path: files/startup-command.sh
+      - path: scripts/startup-command.sh

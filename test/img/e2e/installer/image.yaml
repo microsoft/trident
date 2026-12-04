@@ -20,6 +20,7 @@ extraDependencies:
   - files
   - ../shared
   - ../../shared
+  - scripts
 config:
   storage:
     $include: ../../storage.yaml
@@ -35,9 +36,9 @@ config:
       enable:
         - sshd
     additionalFiles:
-      - source: ../../shared/getty@.service
+      - source: ../../shared/files/systemd/getty@.service
         destination: /usr/lib/systemd/system/getty@.service
-      - source: ../../shared/serial-getty@.service
+      - source: ../../shared/files/systemd/serial-getty@.service
         destination: /usr/lib/systemd/system/serial-getty@.service
   iso:
     kernelCommandLine:

@@ -38,13 +38,13 @@ config:
         - grub2-efi-binary
         - trident-service
     additionalFiles:
-      - source: files/sshd-keygen.service
+      - source: files/systemd/sshd-keygen.service
         destination: /usr/lib/systemd/system/sshd-keygen.service
   scripts:
     postCustomization:
       $remove:
-        - path: files/duid-type-to-link-layer.sh
+        - path: scripts/duid-type-to-link-layer.sh
       $append:
-        - path: files/ssh-move-host-keys.sh
-        - path: files/create-ssh-dirs.sh
-        - path: files/duid-type-to-link-layer.sh
+        - path: scripts/ssh-move-host-keys.sh
+        - path: scripts/create-ssh-dirs.sh
+        - path: scripts/duid-type-to-link-layer.sh

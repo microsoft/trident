@@ -40,19 +40,21 @@ ACL requires its native ACL-T template and the existing
 
 Native images consume `bin/RPMS`. VM images also consume
 `artifacts/rpm-overrides`; MSHV uses that directory for efitreeloader.
-Provide public keys at `servicing/vm/files/id_rsa.pub` and
-`servicing/acl/files/id_rsa.pub` for the selected images. These generated inputs
+Provide public keys at `servicing/vm/files/ssh/id_rsa.pub` and
+`servicing/acl/files/ssh/id_rsa.pub` for the selected images (create their parent
+directories when staging keys). These generated inputs
 are ignored by Git. Azure VM images do not require a key.
 Installer streaming and native MOS need `bin/rcp-agent` built for the selected
 architecture; the attended installer needs `bin/liveinstaller`.
 Generate these with the existing Make targets.
 
-Image-specific assets live in each image's `files/` directory. Assets used by
-several images live in their nearest common suite's `shared/` directory, or the
-workspace's `shared/` directory for cross-suite use. Duplicate content is stored
-once; unused legacy files are not carried forward. No definition or image asset
-depends on `tests/images`. Production packaging and Go service sources remain
-canonical in `packaging/` and `tools/`, rather than being copied here.
+Image payloads live under `files/`, grouped by subsystem: `systemd/`, `network/`,
+`ssh/`, `selinux/`, `iso/`, and other purpose-specific directories. Build hooks
+live separately in `scripts/`. Shared assets use the same structure under the
+nearest common suite's `shared/`, or the workspace's `shared/` for cross-suite
+use. Duplicate content is stored once; unused legacy files are not carried
+forward. No definition or image asset depends on `tests/images`. Production
+packaging and Go service sources remain canonical in `packaging/` and `tools/`.
 
 The repo is mounted read-only; generated artifacts stay in this workspace.
 The shared package list deliberately unifies diagnostic, filesystem,
@@ -65,3 +67,10 @@ Azure recipe's 15G base / 7G update limits; the other recipe left them implicit.
 `<slug>.ca_cert.pem` must be enrolled when testing Secure Boot.
 No downloads, package installation or container execution occur during
 `tailor validate`, `matrix` or `render`.
+
+## Verification scope
+
+Configuration/asset comparisons and Tailor dry-runs have passed, including
+legacy hook ordering. They do not prove image-level equivalence: shared
+package/service additions and GRUB-verity disk bounds deliberately differ.
+Actual image builds and boot/suite testing remain unverified.

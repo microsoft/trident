@@ -1,10 +1,10 @@
 config:
   os:
     additionalFiles:
-      - source: files/trident-container.service
+      - source: files/systemd/trident-container.service
         destination: /usr/lib/systemd/system/trident-container.service
-      - source: ../shared/containerd-mmap-fix.cil
+      - source: ../shared/files/selinux/containerd-mmap-fix.cil
         destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
   scripts:
     postCustomization:
-      - path: ../shared/load-containerd-selinux-fix.sh
+      - path: ../shared/scripts/load-containerd-selinux-fix.sh

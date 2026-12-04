@@ -47,11 +47,11 @@ config:
       disable:
         - trident-install
     additionalFiles:
-      - source: ../../shared/getty@.service
+      - source: ../../shared/files/systemd/getty@.service
         destination: /usr/lib/systemd/system/getty@.service
-      - source: ../../shared/serial-getty@.service
+      - source: ../../shared/files/systemd/serial-getty@.service
         destination: /usr/lib/systemd/system/serial-getty@.service
-      - source: ../../shared/installer.profile
+      - source: ../../shared/files/profiles/installer.profile
         destination: /root/.profile
       - source: ${repo}/bin/rcp-agent
         destination: /usr/bin/rcp-agent
@@ -59,14 +59,14 @@ config:
         destination: /usr/lib/systemd/system/rcp-agent.service
   scripts:
     postCustomization:
-      - path: ../../shared/installer-post.sh
+      - path: ../../shared/scripts/installer-post.sh
         arguments:
           - stream-image-test
   iso:
     additionalFiles:
-      - source: ../../shared/pre-trident-script.sh
+      - source: ../../shared/files/iso/pre-trident-script.sh
         destination: /pre-trident-script.sh
-      - source: ../../shared/rcp-agent.yaml
+      - source: ../../shared/files/iso/rcp-agent.yaml
         destination: /rcp-agent.yaml
     kernelCommandLine:
       extraCommandLine:

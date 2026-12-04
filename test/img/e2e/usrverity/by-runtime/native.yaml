@@ -15,5 +15,5 @@ config:
         - trident
         - tridentd.socket
     additionalFiles:
-      - source: ../../shared/use-grpc-client-commit.conf
+      - source: ../../shared/files/systemd/use-grpc-client-commit.conf
         destination: /etc/systemd/system/trident.service.d/override.conf

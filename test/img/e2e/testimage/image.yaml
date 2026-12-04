@@ -21,6 +21,7 @@ extraDependencies:
   - ../shared
   - files
   - ../../shared
+  - scripts
 config:
   storage:
     $include: ../../storage.yaml
@@ -45,4 +46,4 @@ config:
         - sshd
   scripts:
     postCustomization:
-      - path: ../../shared/audit-log-dir.sh
+      - path: ../../shared/scripts/audit-log-dir.sh

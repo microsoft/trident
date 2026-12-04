@@ -81,17 +81,17 @@ os:
         - grub2-efi-binary
         - trident
   additionalFiles:
-    - source: files/sshd-keygen.service
+    - source: files/systemd/sshd-keygen.service
       destination: /usr/lib/systemd/system/sshd-keygen.service
 scripts:
   postCustomization:
     $replace:
-      - path: ../../shared/audit-log-dir.sh
-      - path: files/create-rw-overlay-dirs.sh
-      - path: files/update-host-status.sh
-      - path: files/prepare-update-config-verity.sh
+      - path: ../../shared/scripts/audit-log-dir.sh
+      - path: scripts/create-rw-overlay-dirs.sh
+      - path: scripts/update-host-status.sh
+      - path: scripts/prepare-update-config-verity.sh
         arguments:
           - ${prepareMode}
-      - path: files/ssh-move-host-keys.sh
-      - path: files/create-ssh-dirs.sh
-      - path: files/duid-type-to-link-layer.sh
+      - path: scripts/ssh-move-host-keys.sh
+      - path: scripts/create-ssh-dirs.sh
+      - path: scripts/duid-type-to-link-layer.sh

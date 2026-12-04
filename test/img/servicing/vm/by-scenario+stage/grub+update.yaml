@@ -2,7 +2,7 @@ config:
   scripts:
     postCustomization:
       $replace:
-        - path: ../../shared/audit-log-dir.sh
-        - path: files/ssh-move-host-keys.sh
-        - path: files/duid-type-to-link-layer.sh
-        - path: files/update-os-release.sh
+        - path: ../../shared/scripts/audit-log-dir.sh
+        - path: scripts/ssh-move-host-keys.sh
+        - path: scripts/duid-type-to-link-layer.sh
+        - path: scripts/update-os-release.sh

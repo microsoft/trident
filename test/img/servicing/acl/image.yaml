@@ -49,7 +49,7 @@ config:
     users:
       - name: testuser
         sshPublicKeyPaths:
-          - files/id_rsa.pub
+          - files/ssh/id_rsa.pub
         secondaryGroups:
           - wheel
     services:
@@ -59,10 +59,10 @@ config:
       disable:
         - trident-acl-agent
     additionalFiles:
-      - source: files/10-dhcp.network
+      - source: files/network/10-dhcp.network
         destination: /etc/systemd/network/10-dhcp.network
-      - source: files/sshd.conf
+      - source: files/ssh/sshd.conf
         destination: /etc/ssh/sshd_config.d/90-acl-test.conf
-      - source: files/sudoers-wheel
+      - source: files/sudoers/sudoers-wheel
         destination: /etc/sudoers.d/wheel
         permissions: '440'

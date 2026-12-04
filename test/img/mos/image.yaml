@@ -37,11 +37,11 @@ config:
       - source: ${repo}/packaging/static-pcrlock-files
         destination: /var/lib/pcrlock.d/
     additionalFiles:
-      - source: ../shared/getty@.service
+      - source: ../shared/files/systemd/getty@.service
         destination: /usr/lib/systemd/system/getty@.service
-      - source: ../shared/serial-getty@.service
+      - source: ../shared/files/systemd/serial-getty@.service
         destination: /usr/lib/systemd/system/serial-getty@.service
-      - source: ../shared/mos.profile
+      - source: ../shared/files/profiles/mos.profile
         destination: /root/.profile
       - source: ${repo}/packaging/systemd/trident-install.service
         destination: /usr/lib/systemd/system/trident-install.service
@@ -61,14 +61,14 @@ config:
         destination: /usr/lib/systemd/system/rcp-agent.service
   scripts:
     postCustomization:
-      - path: ../shared/mos-post.sh
+      - path: ../shared/scripts/mos-post.sh
   iso:
     additionalFiles:
-      - source: ../shared/config-placeholder.yaml
+      - source: ../shared/files/iso/config-placeholder.yaml
         destination: /trident-config.yaml
-      - source: ../shared/pre-trident-script.sh
+      - source: ../shared/files/iso/pre-trident-script.sh
         destination: /pre-trident-script.sh
-      - source: ../shared/rcp-agent.yaml
+      - source: ../shared/files/iso/rcp-agent.yaml
         destination: /rcp-agent.yaml
     kernelCommandLine:
       extraCommandLine:

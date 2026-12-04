@@ -28,6 +28,7 @@ rpmSources:
 extraDependencies:
   - files
   - ../../shared
+  - scripts
 config:
   os:
     hostname: trident-vm-testimg
@@ -55,19 +56,19 @@ config:
     users:
       - name: testuser
         sshPublicKeyPaths:
-          - files/id_rsa.pub
+          - files/ssh/id_rsa.pub
         secondaryGroups:
           - wheel
     additionalFiles:
-      - source: files/99-dhcp-eth0.network
+      - source: files/network/99-dhcp-eth0.network
         destination: /etc/systemd/network/99-dhcp-eth0.network
-      - source: ../../shared/sudoers-wheel
+      - source: ../../shared/files/sudoers/sudoers-wheel
         destination: /etc/sudoers.d/wheel
   scripts:
     postCustomization:
-      - path: ../../shared/audit-log-dir.sh
-      - path: files/update-host-status.sh
-      - path: files/${prepareScript}
+      - path: ../../shared/scripts/audit-log-dir.sh
+      - path: scripts/update-host-status.sh
+      - path: scripts/${prepareScript}
         arguments:
           - ${prepareMode}
-      - path: files/duid-type-to-link-layer.sh
+      - path: scripts/duid-type-to-link-layer.sh

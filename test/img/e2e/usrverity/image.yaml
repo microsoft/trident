@@ -92,7 +92,7 @@ config:
       enable:
         - sshd
     additionalFiles:
-      - source: files/dracut-nohostonly.conf
+      - source: files/dracut/dracut-nohostonly.conf
         destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
-      - source: ../../shared/sudoers-wheel
+      - source: ../../shared/files/sudoers/sudoers-wheel
         destination: /etc/sudoers.d/wheel

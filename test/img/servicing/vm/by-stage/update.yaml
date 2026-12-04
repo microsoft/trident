@@ -17,12 +17,12 @@ config:
       enable:
         - trident
     additionalFiles:
-      - source: ../../shared/use-grpc-client-commit.conf
+      - source: ../../shared/files/systemd/use-grpc-client-commit.conf
         destination: /etc/systemd/system/trident.service.d/override.conf
   scripts:
     postCustomization:
       $replace:
-        - path: ../../shared/audit-log-dir.sh
-        - path: files/ssh-move-host-keys.sh
-        - path: files/update-os-release.sh
-        - path: files/duid-type-to-link-layer.sh
+        - path: ../../shared/scripts/audit-log-dir.sh
+        - path: scripts/ssh-move-host-keys.sh
+        - path: scripts/update-os-release.sh
+        - path: scripts/duid-type-to-link-layer.sh

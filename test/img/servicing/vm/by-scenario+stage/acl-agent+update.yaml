@@ -5,5 +5,5 @@ config:
         - trident-acl-agent-cert-install.service
         - trident-acl-agent.service
     additionalFiles:
-      - source: files/trident-acl-agent-cert-install.service
+      - source: files/systemd/trident-acl-agent-cert-install.service
         destination: /etc/systemd/system/trident-acl-agent-cert-install.service
