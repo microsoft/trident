@@ -47,10 +47,16 @@ Each positional may be an **image name** or a **cell slug**. A slug (e.g.
 name the image and pass `--cell` — `tailor build <slug>` is shorthand for
 `tailor build <image> --cell <slug>`. Run `tailor slugs` to list cells.
 
+With `--cell`, name the owning image: an unqualified flag can fail on other workspace images.
+
 | Flag | Meaning |
 | --- | --- |
 | `-s`, `--select AXIS=VALUE` | Constrain matrix axes. Repeatable. Comma-separated axis pairs are accepted, for example `-s variant=full,arch=amd64`. |
 | `--cell SLUG` | Select exact cells by slug. Repeatable. |
+| `-w`, `--work-order PATH` | Read YAML/JSON selection from a file relative to invocation CWD. |
+| `--work-order-inline YAML_OR_JSON` | Read a YAML/JSON selection directly from the argument; blank values fail. |
+| `--plan` | Print the dependency-complete offline schedule without writes; conflicts with `--dry-run`. |
+| `--format text\|json` | Plan format (default text); explicit use requires `--plan`. |
 | `--force` | Ignore incremental up-to-date checks. |
 | `--arch ARCH` | Restrict build to architecture(s). Repeatable. |
 | `--output-dir PATH` | Output directory. Default: `<workspace>/artifacts`. |
@@ -60,6 +66,10 @@ name the image and pass `--cell` — `tailor build <slug>` is shorthand for
 
 Builds run sequentially. A hidden `--jobs` argument is accepted but has no scheduling effect; do
 not use it to request parallel builds.
+
+Order sources conflict with each other, positionals, `--cell`, `--select` and `--arch`.
+Operational flags still apply. Work-order exact slugs are additive; ordinary CLI filters still
+intersect. See [Work-order reference](work-order.md).
 
 ## `tailor convert <input> --to <format>`
 
@@ -81,7 +91,7 @@ See [Convert an image format](../how-to/convert-an-image-format.md).
 
 Render every selected cell without building. Catches tailor-owned config and merge errors. Accepts `-s/--select` and `--cell`.
 
-## `tailor matrix [images...] [--format json|slugs|ado]`
+## `tailor matrix [images...] [--format json|slugs|ado|github]`
 
 Emit selected matrix cells. Default format is `json`.
 
@@ -91,9 +101,16 @@ JSON entries contain `image`, `slug`, `axes`, and `format`, plus `baseImage` whe
 | Flag | Meaning |
 | --- | --- |
 | `--format json` | JSON array of cell objects (default). |
-| `--format slugs` | One cell slug per line — feeds `tailor build --cell <slug>` directly. |
-| `--format ado` | The bare Azure DevOps matrix object (`{ leg: { var: string, … } }`) for a pipeline `strategy.matrix`. |
+| `--format slugs` | One cell slug per line — feeds `tailor build <slug>` directly. |
+| `--format ado` | Dependency-safe jobs carrying scalar JSON `TAILOR_WORK_ORDER` values; grouped automatically. |
+| `--format github` | GitHub Actions `{"include":[{"job":"…","TAILOR_WORK_ORDER":"…"}]}` matrix using the same grouped work orders. |
 | `--ado VAR_NAME` | Emit the ADO matrix wrapped in a `##vso[task.setvariable]` logging command that sets `VAR_NAME` (e.g. `BUILD_MATRIX`). Implies `--format ado` and conflicts with `--format`. An empty selection exits non-zero. |
+| `--max-jobs N` | Positive job-count cap: combines independent groups of interdependent images, never splitting a group; largest-first by scheduled-cell count. Requires `--ado` or `--format ado\|github`. See [Job grouping](work-order.md#job-grouping). |
+
+JSON/slugs remain cell inventories. Migrate old per-cell ADO consumers to
+[work orders](../how-to/build-work-orders.md).
+GitHub output fails if the generated matrix exceeds 256 jobs; cap it with `--max-jobs`.
+The command prints JSON only; publishing through `$GITHUB_OUTPUT` is the workflow's responsibility.
 
 ## `tailor slugs [images...]`
 

@@ -88,6 +88,9 @@ jobs:
       - name: unit and integration tests
         working-directory: tools/tailor
         run: cargo test --workspace --locked
+      - name: E2E verification helper tests
+        working-directory: tools/tailor
+        run: python3 -m unittest discover -b -s e2e -p 'test_*.py'
 
   deny:
     name: cargo-deny (licenses, advisories, sources)
@@ -174,60 +177,24 @@ jobs:
           path: tools/tailor/dist/*
           if-no-files-found: error
 
-  e2e:
-    name: e2e (sample image builds)
+  e2e-plan:
+    name: e2e (plan)
+    needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
     env:
-      # Absolute path to the binary built below; the e2e steps run from the e2e
-      # workspace, so a repo-relative path would not resolve.
-      TAILOR_BIN: ${{ github.workspace }}/tools/tailor/target/release/tailor
+      TAILOR_BIN: ${{ github.workspace }}/tools/tailor/dist/tailor-x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Force public crates.io for tailor
-        run: |
-          # See the `check` job — strip the monorepo's inherited crates-io ->
-          # BMP_PublicPackages replacement so tailor builds from public crates.io.
-          set -eux
-          cfg=.cargo/config.toml
-          [ -f "$cfg" ] || cfg=.cargo/config
-          if [ -f "$cfg" ]; then
-            awk '
-              /^\[source\.crates-io\]/ { skip=1; next }
-              /^\[/                    { skip=0 }
-              !skip                    { print }
-            ' "$cfg" > "$cfg.tailor.tmp"
-            mv "$cfg.tailor.tmp" "$cfg"
-            echo "----- neutralized crates-io replacement in $cfg -----"
-            cat "$cfg"
-          else
-            echo "no root cargo config found; nothing to neutralize"
-          fi
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          toolchain: "1.98.1"
-          cache-workspaces: tools/tailor
-      # https://github.com/microsoft/azure-linux-image-tools/issues/953
-      - name: Allow lsblk to inspect loop devices
-        shell: python3 {0}
-        run: |
-          import subprocess
-
-          subprocess.run(
-              ["sudo", "tee", "-a", "/etc/apparmor.d/local/lsblk"],
-              input="/dev/loop@{int} rk,\n/dev/loop@{int}p@{int} rk,\n",
-              text=True,
-              check=True,
-          )
-          subprocess.run(
-              ["sudo", "apparmor_parser", "-r", "/etc/apparmor.d/lsblk"],
-              check=True,
-          )
-      - name: Confirm Docker is available
-        run: docker version
-      - name: Build the tailor binary
-        working-directory: tools/tailor
-        run: cargo build --release --locked -p tailor
+          name: tailor-x86_64-unknown-linux-musl
+          path: tools/tailor/dist
+      - name: Make the downloaded binary executable
+        shell: bash
+        run: chmod +x "$TAILOR_BIN"
 
       - name: Pure verbs (no engine needed)
         working-directory: tools/tailor/e2e
@@ -257,142 +224,102 @@ jobs:
           fi
           echo "ok: iso embeds appliance_net_amd64_cosi.cosi (resolved offline)"
 
-      - name: Build the images (real Image Customizer run, custom scratch base)
+      - name: Generate job matrix
+        id: plan
         working-directory: tools/tailor/e2e
-        env:
-          # A dedicated scratch base OUTSIDE the workspace: exercises the host-bound per-cell
-          # `--build-dir-base` path and the base-isolation guard (reaped and asserted below).
-          SCRATCH: ${{ runner.temp }}/tailor-scratch
-        run: '"$TAILOR_BIN" build --build-dir-base "$SCRATCH"'
-
-      - name: Assert the artifacts were produced and owned by the runner (janitor worked)
-        working-directory: tools/tailor/e2e
+        shell: bash
         run: |
-          set -euxo pipefail
-          # `net` produces cosi; `min` produces a zstd-compressed raw.
-          cosi="artifacts/appliance_net_amd64_cosi.cosi"
-          test -s "$cosi" || { echo "missing or empty artifact: $cosi" >&2; exit 1; }
-          owner=$(stat -c '%U' "$cosi")
-          if [ "$owner" = "root" ]; then
-            echo "artifact $cosi is still root-owned (janitor did not run)" >&2
-            exit 1
-          fi
-          echo "ok: $cosi ($(stat -c '%s' "$cosi") bytes, owner $owner)"
+          set -euo pipefail
+          matrix=$("$TAILOR_BIN" matrix appliance derived --format github)
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
-          # The compressed artifact: tailor must publish `<slug>.raw.zst` and remove the raw original.
-          zst="artifacts/appliance_min_amd64_raw.raw.zst"
-          raw="artifacts/appliance_min_amd64_raw.raw"
-          test -s "$zst" || { echo "missing or empty compressed artifact: $zst" >&2; exit 1; }
-          if [ -e "$raw" ]; then
-            echo "uncompressed original $raw was not removed after compression" >&2
-            exit 1
-          fi
-          owner=$(stat -c '%U' "$zst")
-          if [ "$owner" = "root" ]; then
-            echo "compressed artifact $zst is still root-owned (janitor did not run)" >&2
-            exit 1
-          fi
-          # It must be a real zstd stream: check the magic number, then verify frame integrity.
-          magic=$(head -c 4 "$zst" | od -An -tx1 | tr -d ' \n')
-          if [ "$magic" != "28b52ffd" ]; then
-            echo "compressed artifact $zst is not a zstd stream (magic=$magic)" >&2
-            exit 1
-          fi
-          zstd -t "$zst"
-          echo "ok: $zst ($(stat -c '%s' "$zst") bytes, owner $owner, zstd frame verified)"
-
-      - name: Verify the optional output was selectable but not built
-        working-directory: tools/tailor/e2e
-        shell: python3 {0}
+  e2e:
+    name: e2e (${{ matrix.job }})
+    needs: e2e-plan
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.e2e-plan.outputs.matrix) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      TAILOR_BIN: ${{ github.workspace }}/tools/tailor/dist/tailor-x86_64-unknown-linux-musl
+      TAILOR_WORK_ORDER: ${{ matrix.TAILOR_WORK_ORDER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: tailor-x86_64-unknown-linux-musl
+          path: tools/tailor/dist
+      - name: Make the downloaded binary executable
+        shell: bash
         run: |
-          import os
-          from pathlib import Path
-          import subprocess
-
-          command = [os.environ["TAILOR_BIN"], "matrix", "--format", "slugs"]
-          selected = set(subprocess.check_output(command, text=True).splitlines())
-          expected = {"appliance_net_amd64_cosi", "appliance_min_amd64_raw"}
-          if selected != expected:
-              raise RuntimeError(f"unexpected default cells: {selected}")
-          for image, skipped in [
-              ("appliance", "appliance_net_amd64_vhd"),
-              ("optional-output", "optional-output_amd64_vhd"),
-          ]:
-              explicit = subprocess.check_output(command + [image, "--cell", skipped], text=True)
-              if explicit.splitlines() != [skipped]:
-                  raise RuntimeError(f"the optional VHD cannot be selected explicitly: {skipped}")
-              if Path(f"artifacts/{skipped}.vhd").exists():
-                  raise RuntimeError(f"the default build produced the skipped VHD: {skipped}")
-              print(f"ok: {skipped} is selectable but absent from the default build")
-
-      - name: Assert the per-cell build scratch was reaped (nothing left, nothing root-owned)
-        working-directory: tools/tailor/e2e
-        env:
-          SCRATCH: ${{ runner.temp }}/tailor-scratch
+          set -euo pipefail
+          chmod +x "$TAILOR_BIN"
+          printf 'SCRATCH=%s/tailor-scratch\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      # https://github.com/microsoft/azure-linux-image-tools/issues/953
+      - name: Allow lsblk to inspect loop devices
+        shell: bash
         run: |
-          set -euxo pipefail
-          # tailor reaps `<build-dir-base>/<slug>` after each cell. The base and its `.tailor-lock`
-          # coordination subdir may remain, but no per-cell scratch should survive the build, and
-          # nothing under the base may be root-owned (the sudo-free janitor removed IC's scratch).
-          if [ -d "$SCRATCH" ]; then
-            leftover=$(find "$SCRATCH" -mindepth 1 -maxdepth 1 ! -name '.tailor-lock')
-            if [ -n "$leftover" ]; then
-              echo "per-cell build scratch was not reaped:" >&2
-              ls -laR "$SCRATCH" >&2
-              exit 1
-            fi
-            root_owned=$(find "$SCRATCH" ! -user "$(id -un)" 2>/dev/null)
-            if [ -n "$root_owned" ]; then
-              echo "root-owned leftovers survive under the scratch base:" >&2
-              echo "$root_owned" >&2
+          set -euo pipefail
+          printf '%s\n' '/dev/loop@{int} rk,' '/dev/loop@{int}p@{int} rk,' |
+            sudo tee -a /etc/apparmor.d/local/lsblk
+          sudo apparmor_parser -r /etc/apparmor.d/lsblk
+      - name: Confirm Docker is available
+        run: docker version
+      - name: Build the generated work order (real Image Customizer run)
+        working-directory: tools/tailor/e2e
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$TAILOR_BIN" build --work-order-inline "$TAILOR_WORK_ORDER" --build-dir-base "$SCRATCH" --plan
+          "$TAILOR_BIN" build --work-order-inline "$TAILOR_WORK_ORDER" --build-dir-base "$SCRATCH"
+
+      - name: Verify default selection ignores optional-only toolchains
+        working-directory: tools/tailor/e2e
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -e artifacts/appliance_net_amd64_cosi.cosi ]]; then
+            "$TAILOR_BIN" build --build-dir-base "$SCRATCH"
+          fi
+
+      - name: Verify artifacts, skipped outputs and reclaimed scratch
+        working-directory: tools/tailor/e2e
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 verify.py --tailor "$TAILOR_BIN" \
+            --work-order-inline "$TAILOR_WORK_ORDER" --scratch "$SCRATCH"
+
+      - name: Verify default clean honors the custom scratch base
+        working-directory: tools/tailor/e2e
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact=artifacts/appliance_net_amd64_cosi.cosi
+          if [[ -e "$artifact" ]]; then
+            "$TAILOR_BIN" clean --build-dir-base "$SCRATCH"
+            if [[ -e "$artifact" ]]; then
+              printf '%s\n' 'clean did not remove the artifact' >&2
               exit 1
             fi
           fi
-          echo "ok: per-cell build scratch reaped under $SCRATCH"
 
-      - name: Build the inter-image base-of chain (base-os → derived)
-        working-directory: tools/tailor/e2e
-        run: |
-          set -euxo pipefail
-          # `derived` bases on `base-os` (`base: { image: base-os }`). Both are `skip: true`, so the
-          # bulk build above ignored them; naming `derived` builds `base-os` first (topological
-          # order), then customizes its raw into a COSI.
-          "$TAILOR_BIN" build derived
-
-      - name: Assert the base-of chain produced both artifacts (producer built before consumer)
-        working-directory: tools/tailor/e2e
-        run: |
-          set -euxo pipefail
-          producer="artifacts/base-os_amd64_raw.raw"
-          consumer="artifacts/derived_amd64_cosi.cosi"
-          for a in "$producer" "$consumer"; do
-            test -s "$a" || { echo "missing or empty artifact: $a" >&2; exit 1; }
-            owner=$(stat -c '%U' "$a")
-            if [ "$owner" = "root" ]; then
-              echo "artifact $a is still root-owned (janitor did not run)" >&2
-              exit 1
-            fi
-            echo "ok: $a ($(stat -c '%s' "$a") bytes, owner $owner)"
-          done
-          # The consumer must be newer than the producer it was built on.
-          if [ "$consumer" -ot "$producer" ]; then
-            echo "consumer $consumer is older than producer $producer — wrong build order" >&2
-            exit 1
-          fi
-
-      - name: Clean runs sudo-free and honors the custom scratch base
-        working-directory: tools/tailor/e2e
+  e2e-complete:
+    name: e2e (sample image builds)
+    if: ${{ always() }}
+    needs: [e2e-plan, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful planning and every matrix job
+        shell: bash
         env:
-          SCRATCH: ${{ runner.temp }}/tailor-scratch
+          PLAN_RESULT: ${{ needs.e2e-plan.result }}
+          BUILD_RESULT: ${{ needs.e2e.result }}
         run: |
-          set -euxo pipefail
-          # `clean` must accept the same --build-dir-base the build used and remove the produced
-          # artifacts (the uncompressed cosi here) without needing sudo.
-          cosi="artifacts/appliance_net_amd64_cosi.cosi"
-          test -s "$cosi"
-          "$TAILOR_BIN" clean --build-dir-base "$SCRATCH"
-          if [ -e "$cosi" ]; then
-            echo "clean did not remove the artifact $cosi" >&2
+          set -euo pipefail
+          if [[ "$PLAN_RESULT" != success || "$BUILD_RESULT" != success ]]; then
+            printf '%s\n' 'e2e planning or matrix image builds did not succeed' >&2
             exit 1
           fi
-          echo "ok: clean removed the artifacts (custom scratch base honored)"

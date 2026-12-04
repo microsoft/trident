@@ -26,6 +26,7 @@ use crate::{
         BaseResolver, ExecutionContext, ExecutionResult, Executor, ResolvedBase, RuntimeConfig,
         Signer, ToolsDirPlan,
     },
+    schedule::BuildSchedule,
     selector::Selector,
     stamp,
 };
@@ -702,42 +703,41 @@ pub fn cells_selected(target: &Arc<Target>, selector: &Selector) -> Result<Vec<C
     Ok(drop_skipped(matched, selector))
 }
 
-/// How a build run chooses each node's cells. The user `selector` applies only to explicitly
-/// **requested** targets; a target pulled in purely as a transitive producer instead builds exactly
-/// the cells a downstream consumer `required` (by slug). This prevents a `-s/--cell` selection meant
-/// for a consumer from excluding a producer's paired cell — or erroring because the producer lacks
-/// the selected axis (`meta/docs/2026-09-09-inter-image-dependencies.md` §4).
+/// A legacy selector or the exact cells of a dependency-complete schedule.
 pub struct BuildSelection<'a> {
-    /// The user's cell selection.
-    pub selector: &'a Selector,
-    /// Names of explicitly requested targets; empty means "every target is requested" (the selector
-    /// applies everywhere, preserving the plain single-image behavior).
-    pub requested: BTreeSet<String>,
-    /// Per-target set of cell slugs a downstream consumer requires — always built regardless of the
-    /// selector or a cell's `skip`.
-    pub required: BTreeMap<String, BTreeSet<String>>,
+    source: SelectionSource<'a>,
+}
+
+enum SelectionSource<'a> {
+    Selector(&'a Selector),
+    Schedule(&'a BuildSchedule),
 }
 
 impl<'a> BuildSelection<'a> {
-    /// A selection that applies `selector` to every target with no extra dependency requirements —
-    /// the plain, single-target behavior.
     pub fn from_selector(selector: &'a Selector) -> Self {
         Self {
-            selector,
-            requested: BTreeSet::new(),
-            required: BTreeMap::new(),
+            source: SelectionSource::Selector(selector),
+        }
+    }
+
+    /// Preserve cell ownership and rendered configuration rather than reapplying global slugs.
+    pub fn from_schedule(schedule: &'a BuildSchedule) -> Self {
+        Self {
+            source: SelectionSource::Schedule(schedule),
         }
     }
 
     /// This target's build cells under this selection.
     pub fn cells_for(&self, target: &Arc<Target>) -> Result<Vec<Cell>, CoreError> {
-        let apply_selector = self.requested.is_empty() || self.requested.contains(target.name());
-        select_node_cells(
-            target,
-            self.selector,
-            apply_selector,
-            self.required.get(target.name()),
-        )
+        match self.source {
+            SelectionSource::Selector(selector) => cells_selected(target, selector),
+            SelectionSource::Schedule(schedule) => Ok(schedule
+                .cells()
+                .iter()
+                .filter(|cell| cell.target.name() == target.name() && cell.target.dir == target.dir)
+                .cloned()
+                .collect()),
+        }
     }
 }
 
@@ -771,7 +771,7 @@ pub fn select_node_cells(
 
 /// Output skips require an exact slug; fragment skips also allow pinning their skipped coordinate.
 /// Image-wide skips are handled during image selection.
-fn drop_skipped(cells: Vec<Cell>, selector: &Selector) -> Vec<Cell> {
+pub(crate) fn drop_skipped(cells: Vec<Cell>, selector: &Selector) -> Vec<Cell> {
     cells
         .into_iter()
         .filter(|cell| {

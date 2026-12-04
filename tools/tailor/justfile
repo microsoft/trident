@@ -22,9 +22,13 @@ release:
 run *args:
     cargo run -p {{ bin }} -- {{ args }}
 
-# Run the full test suite (locked, as in CI).
+# Run the Rust workspace tests (locked, as in CI).
 test:
     cargo test --workspace --locked
+
+# Test the read-only E2E verification helpers without an engine.
+test-e2e-helpers:
+    python3 -m unittest discover -b -s e2e -p 'test_*.py'
 
 # Lint with clippy, warnings as errors (as in CI).
 lint:
@@ -38,8 +42,8 @@ fmt:
 fmt-check:
     cargo fmt --all --check
 
-# Run the full local gate: format check, lint, tests.
-check: fmt-check lint test
+# Run the full local gate: format check, lint, Rust and E2E helper tests.
+check: fmt-check lint test test-e2e-helpers
 
 # Check dependency licenses, advisories, and sources with cargo-deny (as the CI
 # `cargo-deny` job does). Needs cargo-deny: `cargo install cargo-deny --locked`.

@@ -37,6 +37,7 @@ tokio-util = { version = "0.7", features = ["rt", "io-util"] }
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"             # maintained serde_yaml drop-in fork (see 2026-06-22-architecture.md §11.1)
 serde_json = "1"
+serde_path_to_error = "0.1.20"
 indexmap = { version = "2", features = ["serde"] }   # order-preserving maps (matrix axis order)
 
 # --- error handling ---

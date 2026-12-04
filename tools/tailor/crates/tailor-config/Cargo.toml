@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_yaml_ng = { workspace = true }
+serde_path_to_error = { workspace = true }
 indexmap = { workspace = true }
 thiserror = { workspace = true }
 semver = { workspace = true }

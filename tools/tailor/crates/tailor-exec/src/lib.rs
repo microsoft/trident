@@ -20,4 +20,4 @@ pub use container::runtime::{BollardRuntime, NoopRuntime};
 pub use executor::IcExecutor;
 pub use guard::ensure_build_dir_base_isolated;
 pub use lock::WorktreeLock;
-pub use output_artifacts::{ca_cert_name, uses_output_artifacts};
+pub use output_artifacts::{ca_cert_name, extracts_output_artifacts, uses_output_artifacts};
