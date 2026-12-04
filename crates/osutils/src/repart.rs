@@ -815,6 +815,14 @@ mod functional_test {
                     kernel_name: format!("{TEST_DISK_DEVICE_PATH}1"),
                     path: Some(format!("{TEST_DISK_DEVICE_PATH}1").into()),
                     part_uuid: Some(part1.uuid.into()),
+                    ptuuid: if crate::osrelease::is_azl4().unwrap() {
+                        block_device.ptuuid.clone()
+                    } else {
+                        None
+                    },
+                    partition_table_type: crate::osrelease::is_azl4()
+                        .unwrap()
+                        .then_some(PartitionTableType::Gpt),
                     partn: Some(1),
                     size: part1.size,
                     parent_kernel_name: Some(PathBuf::from(TEST_DISK_DEVICE_PATH)),
@@ -826,6 +834,14 @@ mod functional_test {
                     kernel_name: format!("{TEST_DISK_DEVICE_PATH}2"),
                     path: Some(format!("{TEST_DISK_DEVICE_PATH}2").into()),
                     part_uuid: Some(part2.uuid.into()),
+                    ptuuid: if crate::osrelease::is_azl4().unwrap() {
+                        block_device.ptuuid.clone()
+                    } else {
+                        None
+                    },
+                    partition_table_type: crate::osrelease::is_azl4()
+                        .unwrap()
+                        .then_some(PartitionTableType::Gpt),
                     partn: Some(2),
                     size: part2.size,
                     parent_kernel_name: Some(PathBuf::from(TEST_DISK_DEVICE_PATH)),
@@ -865,7 +881,10 @@ mod functional_test {
         let disk_bus_path = PathBuf::from(TEST_DISK_DEVICE_PATH);
         let repart = SystemdRepartInvoker::new(disk_bus_path, RepartEmptyMode::Force)
             .with_partition_entries(partition_definition);
-        assert!(repart.execute().unwrap_err().root_cause().to_string().contains("stderr:\nCan't fit requested partitions into available free space (15.9G), refusing.\nAutomatically determined minimal disk image size as 16.0G, current image size is 16.0G.\n\n"));
+        let error = repart.execute().unwrap_err().root_cause().to_string();
+        // Newer systemd omits ".0" for integral GiB values.
+        let normalized_error = error.replace("16.0G", "16G");
+        assert!(normalized_error.contains("stderr:\nCan't fit requested partitions into available free space (15.9G), refusing.\nAutomatically determined minimal disk image size as 16G, current image size is 16G.\n\n"), "{error}");
     }
 
     #[functional_test(feature = "helpers")]

@@ -37,6 +37,17 @@ FT_BASE_IMAGE = TRIDENT_REPO_DIR_PATH / "artifacts" / "trident-functest.qcow2"
 def pytest_addoption(parser):
     """Defines additional command line options for the tests."""
     parser.addoption(
+        "--distro",
+        choices=["azl3", "azl4"],
+        default="azl3",
+        help="Azure Linux version required in the functional-test guest.",
+    )
+    parser.addoption(
+        "--vm-host",
+        help="Use an already running test VM instead of creating one with VirtDeploy.",
+    )
+    parser.addoption("--ssh-port", type=int, default=22)
+    parser.addoption(
         "--keep-environment",
         action="store_true",
         help="Keep VM environment after tests complete.",
@@ -170,13 +181,17 @@ def run_rust_functional_test(
 @pytest.fixture(scope="function")
 def wipe_sdb(vm: SshNode):
     """Wipes the SDB on the VM."""
-    vm.execute("sudo wipefs -af /dev/sdb")
+    vm.execute("sudo wipefs -af /dev/sdb", expected_exit_code=0)
+    vm.execute("sudo udevadm trigger --action=change /dev/sdb", expected_exit_code=0)
+    vm.execute("sudo udevadm settle", expected_exit_code=0)
 
     yield
 
     # Clean sdb
     assert_disk_has_no_mounts(vm, "sdb")
-    vm.execute("sudo wipefs -af /dev/sdb")
+    vm.execute("sudo wipefs -af /dev/sdb", expected_exit_code=0)
+    vm.execute("sudo udevadm trigger --action=change /dev/sdb", expected_exit_code=0)
+    vm.execute("sudo udevadm settle", expected_exit_code=0)
     assert_clean_disk(vm, "sdb")
 
 
@@ -340,10 +355,19 @@ def vm(request, ssh_key_path, known_hosts_path) -> SshNode:
         ".",
         "log",
         ssh_node_address,
+        port=request.config.getoption("--ssh-port"),
         username=TEST_USER,
         key_path=priv_key,
         known_hosts_path=known_hosts_path,
     )
+
+    release = ssh_node.execute(
+        '. /etc/os-release; printf "%s %s\\n" "$ID" "$VERSION_ID"',
+        shell=True,
+        expected_exit_code=0,
+    )
+    major = request.config.getoption("--distro").removeprefix("azl")
+    assert release.stdout.strip() == f"azurelinux {major}.0"
 
     # OS modifier is now compiled into the trident binary — no separate upload needed.
 
@@ -356,7 +380,7 @@ def vm(request, ssh_key_path, known_hosts_path) -> SshNode:
     # Save the code coverage files, so we can track the overall code coverage.
     fetch_code_coverage(ssh_node)
 
-    if keep_environment:
+    if keep_environment or request.config.getoption("--vm-host"):
         # Skip fixture cleanup.
         return
 
