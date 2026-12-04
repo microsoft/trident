@@ -8,6 +8,7 @@ matrix:
     - base
   distro:
     - azl3
+    - azl4
   runtime:
     - host
     - container
@@ -113,6 +114,9 @@ variants:
       azl3:
         esp-end: 9M
 
+      azl4:
+        esp-end: 33M
+
   role:
     axes:
       - runtime
@@ -168,6 +172,7 @@ variants:
           - selinux-policy-devel
           - setools-console
           - {$select: host-package-extras}
+          - {$select: platform::host-encryption-packages}
 
       container:
         hostname: trident-containerhost-mos-testimage
@@ -207,6 +212,9 @@ variants:
     values:
       azl3: []
 
+      azl4:
+        - policycoreutils
+
   container-package-extras:
     axes:
       - distro
@@ -214,12 +222,23 @@ variants:
       azl3:
         - moby-cli
 
+      azl4:
+        - docker-cli
+        - netplan
+
   distro-packages:
     axes:
       - distro
     values:
       azl3:
         - dnf
+
+      azl4:
+        - dnf5
+        - dracut-live
+        - netplan-default-backend-networkd
+        - systemd-networkd
+        - systemd-resolved
 
   console-files:
     value:
@@ -254,12 +273,18 @@ variants:
       - distro
     values:
       azl3: $unset
+      azl4:
+        - preview-distro-version
 
   container-files:
     axes:
       - distro
     values:
       azl3: []
+
+      azl4:
+        - source: ../common/files/live-docker-daemon.json
+          destination: /etc/docker/daemon.json
 
 extraDependencies:
   - image.yaml
