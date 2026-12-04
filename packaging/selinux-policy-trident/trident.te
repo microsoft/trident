@@ -480,6 +480,8 @@ azl4_only(`
     allow trident_t machineid_t:file { unlink relabelto setattr rename };
     # Native /var labels cover extension mounts and PCRlock output directories.
     allow trident_t var_lib_t:dir { create mounton };
+    # PCRlock reads and locks the userspace TPM log in /run/log/systemd.
+    allow trident_t SYSLOGD_RUNTIME_T:file { getattr lock open read };
     allow trident_t hostname_etc_t:file read_file_perms;
     allow trident_t hostname_etc_t:file write;
     # Root-verity overlays copy up GRUB defaults while preserving their label.
