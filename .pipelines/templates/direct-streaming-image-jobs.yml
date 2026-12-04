@@ -58,14 +58,8 @@ jobs:
         micVersion: ${{ parameters.micVersion }}
         ${{ if eq(distro, 'azl3') }}:
           label: trident-direct-streaming-installer-${{ parameters.targetArchitecture }}
-          imageFile: artifacts/trident-direct-streaming-installer-${{ parameters.targetArchitecture }}.iso
-          tailorImage: trident-streaming-installer
-          tailorSelect: arch=${{ parameters.targetArchitecture }},distro=azl3
         ${{ if eq(distro, 'azl4') }}:
           label: trident-direct-streaming-installer-azl4-${{ parameters.targetArchitecture }}
-          imageFile: artifacts/trident-direct-streaming-installer-azl4-${{ parameters.targetArchitecture }}.iso
-          tailorImage: trident-streaming-installer
-          tailorSelect: arch=${{ parameters.targetArchitecture }},distro=azl3
         ${{ if eq(parameters.targetArchitecture, 'arm64') }}:
           baseimgType: core_arm64
         ${{ else }}:
@@ -85,14 +79,8 @@ jobs:
         downloadTrident: ${{ eq(distro, 'azl4') }}
         ${{ if eq(distro, 'azl3') }}:
           label: azurelinux-direct-streaming-testimage-${{ parameters.targetArchitecture }}
-          imageFile: artifacts/azurelinux-direct-streaming-testimage-${{ parameters.targetArchitecture }}.cosi
-          tailorImage: azurelinux-direct-streaming-testimage
-          tailorSelect: arch=${{ parameters.targetArchitecture }},distro=azl3
         ${{ if eq(distro, 'azl4') }}:
           label: azurelinux-direct-streaming-testimage-azl4-${{ parameters.targetArchitecture }}
-          imageFile: artifacts/azurelinux-direct-streaming-testimage-azl4-${{ parameters.targetArchitecture }}.cosi
-          tailorImage: azurelinux-direct-streaming-testimage
-          tailorSelect: arch=${{ parameters.targetArchitecture }},distro=azl3
         ${{ if eq(parameters.targetArchitecture, 'arm64') }}:
           baseimgType: core_arm64
         ${{ else }}:
