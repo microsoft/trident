@@ -9,9 +9,9 @@ parameters:
     displayName: "Prefix for the image label"
     default: "image-"
 
-  - name: makeTarget
+  - name: imageFile
     type: string
-    displayName: "Make target for the image"
+    displayName: "Published image filename"
     default: ""
 
   - name: baseimgType
@@ -73,6 +73,11 @@ parameters:
     type: number
     default: 20
 
+  - name: tailorImage
+    type: string
+  - name: tailorSelect
+    type: string
+
 jobs:
   - job: PrepareImage_${{ replace(parameters.label, '-', '_') }}
     displayName: Prepare Image ${{ parameters.label }}
@@ -127,7 +132,9 @@ jobs:
       - template: ./trident-testimg-template.yml
         parameters:
           tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
-          target: ${{ parameters.makeTarget }}
+          target: ${{ parameters.imageFile }}
+          tailorImage: ${{ parameters.tailorImage }}
+          tailorSelect: ${{ parameters.tailorSelect }}
           outputDirectory: "$(ob_outputDirectory)"
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}
@@ -142,3 +149,4 @@ jobs:
             - ${{ parameters.baseimgType }}
           useStagedSshKeys: ${{ parameters.useStagedSshKeys }}
           downloadTrident: ${{ parameters.downloadTrident }}
+          stageRcpAgent: ${{ parameters.downloadGoTools }}

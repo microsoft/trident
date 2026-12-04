@@ -37,6 +37,11 @@ parameters:
     type: string
     default: ""
 
+  - name: tailorImage
+    type: string
+  - name: tailorSelect
+    type: string
+
 stages:
   - stage: TridentTestImg_${{ replace(parameters.imageName, '-', '_') }}
     displayName: Build ${{ parameters.imageName }}
@@ -81,6 +86,8 @@ stages:
             parameters:
               tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
               imageName: ${{ parameters.imageName }}
+              tailorImage: ${{ parameters.tailorImage }}
+              tailorSelect: ${{ parameters.tailorSelect }}
               baseimgBuildType: $(BASEIMG_BUILD_TYPE)
               baseimgVersion: $(BASEIMG_VERSION)
               rpmsVersion: $(RPMS_VERSION)

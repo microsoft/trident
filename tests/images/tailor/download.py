@@ -1,3 +1,9 @@
+#!/usr/bin/env python3
+
+"""Acquire base inputs without building or defining Tailor images."""
+
+import argparse
+from types import SimpleNamespace
 import json
 import logging
 from pathlib import Path
@@ -5,52 +11,53 @@ import shutil
 import subprocess
 import tempfile
 
-from builder import (
-    BaseImageSource,
-    PipelineArtifactBaseImageManifest,
-)
 
-
-def download_base_image(image: BaseImageSource) -> None:
-    """Download a base image from MCR or a successful scheduled pipeline run."""
-    if isinstance(image, PipelineArtifactBaseImageManifest):
+def download_base_image(image) -> None:
+    """Acquire the canonical AZL3 package or scheduled ACL pipeline artifact."""
+    if image.pipeline_id is not None:
         download_pipeline_artifact(image)
         return
-
-    with tempfile.TemporaryDirectory() as tempdir:
-        subprocess.run(
+    image.image.path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=image.image.path.parent) as tempdir:
+        metadata = subprocess.check_output(
             [
-                "oras",
-                "pull",
-                f"mcr.microsoft.com/azurelinux/3.0/image/{image.image.name}:latest",
-                "--output",
+                "az",
+                "artifacts",
+                "universal",
+                "download",
+                "--organization",
+                image.org,
+                "--project",
+                image.project,
+                "--scope",
+                "project",
+                "--feed",
+                image.feed,
+                "--name",
+                image.package_name,
+                "--version",
+                image.version,
+                "--path",
                 tempdir,
-                "--platform",
-                "linux/amd64",
+                "--output",
+                "json",
+                "--only-show-errors",
             ],
-            check=True,
+            text=True,
+        )
+        files = list(Path(tempdir).glob(image.glob))
+        if len(files) != 1:
+            raise RuntimeError(
+                f"Expected one {image.glob} input for {image.image.name}."
+            )
+        metadata = json.loads(metadata)
+        shutil.move(str(files[0]), image.image.path)
+        image.image.path.with_suffix(".vhdx.metadata.json").write_text(
+            json.dumps(metadata, indent=2) + "\n"
         )
 
-        # Find and copy the .vhdx file to the target location
-        tempdir_path = Path(tempdir)
-        vhdx_files = list(tempdir_path.glob("*.vhdx"))
-        if not vhdx_files:
-            raise RuntimeError(
-                f"No .vhdx file found in downloaded image for {image.image.name}"
-            )
-        if len(vhdx_files) > 1:
-            raise RuntimeError(
-                f"Multiple .vhdx files found in downloaded image for {image.image.name}"
-            )
 
-        # Ensure the parent directory exists
-        image.image.path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Copy the .vhdx file to the target location
-        shutil.copy2(vhdx_files[0], image.image.path)
-
-
-def _az_json(image: PipelineArtifactBaseImageManifest, args: list):
+def _az_json(image, args: list):
     return json.loads(
         subprocess.check_output(
             [
@@ -67,7 +74,7 @@ def _az_json(image: PipelineArtifactBaseImageManifest, args: list):
     )
 
 
-def select_pipeline_run(image: PipelineArtifactBaseImageManifest) -> dict:
+def select_pipeline_run(image) -> dict:
     """Find the newest successful scheduled run matching all repository branches."""
     # The list command's branch filter applies only to the pipeline's own checkout.
     branch = image.repository_refs["self"]
@@ -135,7 +142,7 @@ def select_pipeline_run(image: PipelineArtifactBaseImageManifest) -> dict:
     )
 
 
-def download_pipeline_artifact(image: PipelineArtifactBaseImageManifest) -> None:
+def download_pipeline_artifact(image) -> None:
     build = select_pipeline_run(image)
     run_id = build["id"]
     logging.getLogger(__name__).info(
@@ -174,3 +181,50 @@ def download_pipeline_artifact(image: PipelineArtifactBaseImageManifest) -> None
                 f"{run_id}, found {len(matches)}"
             )
         matches[0].replace(image.image.path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Acquire genuine Tailor base inputs.")
+    commands = parser.add_subparsers(dest="kind", required=True)
+    universal = commands.add_parser("universal")
+    universal.add_argument("destination", type=Path)
+    universal.add_argument("--package-name", required=True)
+    universal.add_argument("--version", default="*")
+    universal.add_argument(
+        "--organization", dest="org", default="https://dev.azure.com/mariner-org/"
+    )
+    universal.add_argument("--project", default="36d030d6-1d99-4ebd-878b-09af1f4f722f")
+    universal.add_argument("--feed", default="AzureLinuxArtifacts")
+    universal.set_defaults(pipeline_id=None, glob="*.vhdx")
+    pipeline = commands.add_parser("pipeline")
+    pipeline.add_argument("destination", type=Path)
+    pipeline.add_argument("--pipeline-id", type=int, required=True)
+    pipeline.add_argument("--artifact-name", required=True)
+    pipeline.add_argument("--filename", required=True)
+    pipeline.add_argument("--repository-name", required=True)
+    pipeline.add_argument("--repository-ref", action="append", required=True)
+    pipeline.add_argument(
+        "--organization", dest="org", default="https://dev.azure.com/mariner-org/"
+    )
+    pipeline.add_argument("--project", default="ACL")
+    args = parser.parse_args()
+    args.image = SimpleNamespace(path=args.destination, name=args.destination.stem)
+    if args.kind == "pipeline":
+        pairs = [value.split("=", 1) for value in args.repository_ref]
+        if (
+            args.pipeline_id <= 0
+            or any(len(pair) != 2 or not all(pair) for pair in pairs)
+            or len({pair[0] for pair in pairs}) != len(pairs)
+        ):
+            parser.error(
+                "Provide a positive pipeline ID and distinct repository=ref pairs."
+            )
+        args.repository_refs = dict(pairs)
+        if "self" not in args.repository_refs:
+            parser.error("The pipeline's self repository ref is required.")
+    download_base_image(args)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    main()
