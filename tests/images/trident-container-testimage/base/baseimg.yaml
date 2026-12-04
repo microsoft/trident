@@ -53,6 +53,7 @@ os:
       - mdadm
       - netplan
       - openssh-server
+      - policycoreutils
       - tpm2-tools
       - vim
       # Packages required for functional tests, which currently use this image:
@@ -75,6 +76,8 @@ os:
     destination: /usr/lib/systemd/system/trident-container.service
   - source: files/containerd-mmap-fix.cil
     destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
+  - source: files/netplan-runtime-labels.cil
+    destination: /usr/share/selinux/packages/netplan-runtime-labels.cil
 
   services:
     enable:
@@ -85,3 +88,4 @@ scripts:
   postCustomization:
   - path: scripts/post-install.sh
   - path: scripts/load-containerd-selinux-fix.sh
+  - content: semodule -n -i /usr/share/selinux/packages/netplan-runtime-labels.cil
