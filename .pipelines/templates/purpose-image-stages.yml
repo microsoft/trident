@@ -1,0 +1,1545 @@
+# Conditional distro adoption retains individual producer stages.
+# Category barriers preserve consumer gates until the following grouping-only layer.
+parameters:
+  - name: testDistros
+    type: object
+    default: [azl3, azl4]
+  - name: stageType
+    type: string
+  - name: tridentBuildOptions
+    type: string
+    default: default
+  - name: micBuildType
+    type: string
+    default: release
+    values:
+      - dev
+      - preview
+      - release
+  - name: micVersion
+    type: string
+    default: '*.*.*'
+  - name: baseImageArtifactStage
+    type: string
+    default: ''
+  - name: includeAzure
+    type: boolean
+    default: false
+  - name: forceFunctionalTestImageRebuild
+    type: boolean
+    default: false
+  - name: includeArm64ImageGroups
+    type: boolean
+    default: false
+  - name: includeAmd64ImageGroups
+    type: boolean
+    default: true
+  - name: streamingArchitectures
+    type: object
+    default:
+      - amd64
+  - name: testSecureBoot
+    type: boolean
+    default: true
+stages:
+  - ${{ if gt(length(parameters.testDistros), 0) }}:
+      - ? ${{ if or(parameters.includeAmd64ImageGroups, parameters.includeArm64ImageGroups, and(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation', 'azl-validation'), gt(length(parameters.streamingArchitectures), 0))) }}
+        :   - stage: PrepareSSHKeys
+              displayName: Prepare shared test SSH keys
+              dependsOn: []
+              jobs:
+                - template: stages/testing_servicing/generate-ssh-keys.yml
+      - ${{ if or(parameters.includeAmd64ImageGroups, parameters.includeArm64ImageGroups) }}:
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildE2EImages_01
+                    displayName: 'Build image: trident-mos'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Maintenance_host_azl3
+                          displayName: Build azl3 host MOS ISO
+                          outputDirectory: /tmp/tailor-mos-output
+                          artifactName: trident-mos
+                          variables:
+                            imageName: trident-mos
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: $(imageName)
+                            tailorImage: trident-mos
+                            stageRcpAgent: true
+                            baseImageType: baremetal
+                            distro: azl3
+                            scenario: base
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            runtimeEnv: host
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                  - stage: ImageProducer_BuildE2EImages_02
+                    displayName: 'Build image: trident-azl4-mos'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Maintenance_host_azl4
+                          displayName: Build azl4 host MOS ISO
+                          outputDirectory: /tmp/tailor-mos-output
+                          artifactName: trident-azl4-mos
+                          variables:
+                            imageName: trident-azl4-mos
+                          build:
+                            imageName: $(imageName)
+                            tailorImage: trident-mos
+                            stageRcpAgent: true
+                            baseImageType: baremetal
+                            distro: azl4
+                            scenario: base
+                            runtimeEnv: host
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildE2EImages_03
+                    displayName: 'Build image: trident-mos-containerhost-iso'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Maintenance_container_azl3
+                          displayName: Build azl3 container MOS ISO
+                          outputDirectory: /tmp/tailor-mos-output
+                          artifactName: trident-mos-containerhost-iso
+                          variables:
+                            imageName: trident-mos-containerhost-iso
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: $(imageName)
+                            tailorImage: trident-mos
+                            baseImageType: baremetal
+                            distro: azl3
+                            scenario: base
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            runtimeEnv: container
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                  - stage: ImageProducer_BuildE2EImages_04
+                    displayName: 'Build image: trident-mos-containerhost-iso-azl4'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Maintenance_container_azl4
+                          displayName: Build azl4 container MOS ISO
+                          outputDirectory: /tmp/tailor-mos-output
+                          artifactName: trident-mos-containerhost-iso-azl4
+                          variables:
+                            imageName: trident-mos-containerhost-iso-azl4
+                          build:
+                            imageName: $(imageName)
+                            tailorImage: trident-mos
+                            baseImageType: baremetal
+                            distro: azl4
+                            scenario: base
+                            runtimeEnv: container
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildE2EImages_05
+                    displayName: 'Build image: trident-installer'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_installer
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-installer
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: trident-installer
+                            tailorImage: trident-installer
+                            stageTridentRpms: true
+                            baseImageType: baremetal
+                            runtimeEnv: host
+                            distro: azl3
+                            scenario: base
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildE2EImages_06
+                    displayName: 'Build image: trident-container-installer'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_container_installer
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-container-installer
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: trident-container-installer
+                            tailorImage: trident-installer
+                            baseImageType: baremetal
+                            runtimeEnv: container
+                            distro: azl3
+                            scenario: base
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                  - stage: ImageProducer_BuildE2EImages_07
+                    displayName: 'Build image: trident-azl4-installer'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_azl4_installer
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-azl4-installer
+                          build:
+                            imageName: trident-azl4-installer
+                            tailorImage: trident-installer
+                            stageTridentRpms: true
+                            baseImageType: baremetal
+                            runtimeEnv: host
+                            distro: azl4
+                            scenario: base
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                  - stage: ImageProducer_BuildE2EImages_08
+                    displayName: 'Build image: trident-container-azl4-installer'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_container_azl4_installer
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-container-azl4-installer
+                          build:
+                            imageName: trident-container-azl4-installer
+                            tailorImage: trident-installer
+                            baseImageType: baremetal
+                            runtimeEnv: container
+                            distro: azl4
+                            scenario: base
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildE2EImages_09
+                    displayName: 'Build image: trident-split-installer'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_split_installer
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-split-installer
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: trident-split-installer
+                            tailorImage: trident-installer
+                            stageTridentRpms: true
+                            baseImageType: baremetal
+                            runtimeEnv: host
+                            distro: azl3
+                            scenario: split
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                  - stage: ImageProducer_BuildE2EImages_10
+                    displayName: 'Build image: trident-split-installer-azl4'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_split_installer_azl4
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-split-installer-azl4
+                          build:
+                            imageName: trident-split-installer-azl4
+                            tailorImage: trident-installer
+                            stageTridentRpms: true
+                            baseImageType: baremetal
+                            runtimeEnv: host
+                            distro: azl4
+                            scenario: split
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - stage: ImageProducer_BuildE2EImages_11
+                displayName: 'Build image: trident-container-jobs'
+                dependsOn:
+                  - ${{ if parameters.includeAmd64ImageGroups }}:
+                      - BuildingTools
+                      - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                          - GetTridentBinaries_rpms_amd64
+                      - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                        :   - BuildInstallerTools
+                  - ${{ if parameters.includeArm64ImageGroups }}:
+                      - BuildingTools_arm64
+                      - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                          - GetTridentBinaries_rpms_arm64
+                  - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                      - ${{ parameters.baseImageArtifactStage }}
+                jobs:
+                  - template: stages/build_docker_image/trident-container-jobs.yml
+                    parameters:
+                      jobName: ContainerRuntime
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildE2EImages_12
+                    displayName: 'Build image: tailor-host-jobs'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_testimage
+                          outputDirectory: /tmp/tailor-host-output
+                          artifactName: trident-testimage
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: trident-testimage
+                            tailorImage: trident-testimage
+                            variant: plain
+                            baseImageType: baremetal
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            runtimeEnv: host
+                            stageTridentRpms: true
+                            distro: azl3
+                            scenario: base
+                            clones: 2
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                  - stage: ImageProducer_BuildE2EImages_13
+                    displayName: 'Build image: tailor-host-jobs'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_azl4_testimage
+                          outputDirectory: /tmp/tailor-host-output
+                          artifactName: trident-azl4-testimage
+                          build:
+                            imageName: trident-azl4-testimage
+                            tailorImage: trident-testimage
+                            variant: plain
+                            runtimeEnv: host
+                            stageTridentRpms: true
+                            distro: azl4
+                            scenario: base
+                            clones: 2
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildE2EImages_14
+                    displayName: 'Build image: trident-verity-testimage'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_verity_testimage
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-verity-testimage
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: trident-verity-testimage
+                            tailorImage: trident-testimage
+                            variant: root-verity
+                            stageTridentRpms: true
+                            baseImageType: baremetal
+                            runtimeEnv: host
+                            distro: azl3
+                            scenario: base
+                            clones: 2
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildE2EImages_15
+                    displayName: 'Build image: trident-container-verity-testimage'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_container_verity_testimage
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-container-verity-testimage
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: trident-container-verity-testimage
+                            tailorImage: trident-testimage
+                            variant: root-verity
+                            baseImageType: baremetal
+                            runtimeEnv: container
+                            distro: azl3
+                            scenario: base
+                            clones: 2
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                  - stage: ImageProducer_BuildE2EImages_16
+                    displayName: 'Build image: trident-verity-testimage-azl4'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_verity_testimage_azl4
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-verity-testimage-azl4
+                          build:
+                            imageName: trident-verity-testimage-azl4
+                            tailorImage: trident-testimage
+                            variant: root-verity
+                            stageTridentRpms: true
+                            baseImageType: baremetal
+                            runtimeEnv: host
+                            distro: azl4
+                            scenario: base
+                            clones: 2
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                  - stage: ImageProducer_BuildE2EImages_17
+                    displayName: 'Build image: trident-container-verity-testimage-azl4'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_container_verity_testimage_azl4
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-container-verity-testimage-azl4
+                          build:
+                            imageName: trident-container-verity-testimage-azl4
+                            tailorImage: trident-testimage
+                            variant: root-verity
+                            baseImageType: baremetal
+                            runtimeEnv: container
+                            distro: azl4
+                            scenario: base
+                            clones: 2
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildE2EImages_18
+                    displayName: 'Build image: trident-usrverity-testimage'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_usrverity_testimage
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-usrverity-testimage
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: trident-usrverity-testimage
+                            tailorImage: trident-usrverity-testimage
+                            publishSigningCertificate: true
+                            stageTridentRpms: true
+                            baseImageType: baremetal
+                            runtimeEnv: host
+                            distro: azl3
+                            scenario: base
+                            clones: 2
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildE2EImages_19
+                    displayName: 'Build image: trident-container-usrverity-testimage'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_container_usrverity_testimage
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-container-usrverity-testimage
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: trident-container-usrverity-testimage
+                            tailorImage: trident-usrverity-testimage
+                            publishSigningCertificate: true
+                            baseImageType: baremetal
+                            runtimeEnv: container
+                            distro: azl3
+                            scenario: base
+                            clones: 2
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                  - stage: ImageProducer_BuildE2EImages_20
+                    displayName: 'Build image: trident-usrverity-testimage-azl4'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_usrverity_testimage_azl4
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-usrverity-testimage-azl4
+                          build:
+                            imageName: trident-usrverity-testimage-azl4
+                            tailorImage: trident-usrverity-testimage
+                            publishSigningCertificate: true
+                            stageTridentRpms: true
+                            baseImageType: baremetal
+                            runtimeEnv: host
+                            distro: azl4
+                            scenario: base
+                            clones: 2
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                  - stage: ImageProducer_BuildE2EImages_21
+                    displayName: 'Build image: trident-container-usrverity-testimage-azl4'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_container_usrverity_testimage_azl4
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-container-usrverity-testimage-azl4
+                          build:
+                            imageName: trident-container-usrverity-testimage-azl4
+                            tailorImage: trident-usrverity-testimage
+                            publishSigningCertificate: true
+                            baseImageType: baremetal
+                            runtimeEnv: container
+                            distro: azl4
+                            scenario: base
+                            clones: 2
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildE2EImages_22
+                    displayName: 'Build image: tailor-host-jobs'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_container_testimage
+                          outputDirectory: /tmp/tailor-host-output
+                          artifactName: trident-container-testimage
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: trident-container-testimage
+                            tailorImage: trident-testimage
+                            variant: plain
+                            baseImageType: baremetal
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            runtimeEnv: container
+                            distro: azl3
+                            scenario: base
+                            clones: 2
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                  - stage: ImageProducer_BuildE2EImages_23
+                    displayName: 'Build image: tailor-host-jobs'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_container_testimage_azl4
+                          outputDirectory: /tmp/tailor-host-output
+                          artifactName: trident-container-testimage-azl4
+                          build:
+                            imageName: trident-container-testimage-azl4
+                            tailorImage: trident-testimage
+                            variant: plain
+                            runtimeEnv: container
+                            stageTridentRpms: true
+                            distro: azl4
+                            scenario: base
+                            clones: 2
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation') }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - stage: ImageProducer_BuildE2EImages_24
+                        displayName: 'Build image: build-installer-jobs'
+                        dependsOn:
+                          - ${{ if parameters.includeAmd64ImageGroups }}:
+                              - BuildingTools
+                              - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                                  - GetTridentBinaries_rpms_amd64
+                              - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                                :   - BuildInstallerTools
+                          - ${{ if parameters.includeArm64ImageGroups }}:
+                              - BuildingTools_arm64
+                              - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                                  - GetTridentBinaries_rpms_arm64
+                          - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                              - ${{ parameters.baseImageArtifactStage }}
+                          - ImageProducer_BuildE2EImages_12
+                        jobs:
+                          - template: stages/azl_installer/build-installer-jobs.yml
+                            parameters:
+                              micBuildType: ${{ parameters.micBuildType }}
+                              micVersion: ${{ parameters.micVersion }}
+                              jobName: AzureLinuxInstaller
+                              dependsOn: []
+          - ${{ if parameters.includeArm64ImageGroups }}:
+              - ${{ each distro in parameters.testDistros }}:
+                  - stage: ImageProducer_BuildE2EImages_25_${{ distro }}
+                    displayName: 'Build image: tailor-host-jobs'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: ${{ iif(eq(distro, 'azl3'), 'Image_trident_testimage_arm64', 'Image_trident_testimage_arm64_azl4') }}
+                          pool:
+                            type: linux
+                            name: azl3-hci-ARM64-1es-pool-westcentralus
+                            hostArchitecture: arm64
+                          outputDirectory: /tmp/tailor-host-output
+                          artifactName: ${{ iif(eq(distro, 'azl3'), 'trident-testimage-arm64', 'trident-testimage-arm64-azl4') }}
+                          build:
+                            imageName: ${{ iif(eq(distro, 'azl3'), 'trident-testimage-arm64', 'trident-testimage-arm64-azl4') }}
+                            tailorImage: trident-testimage
+                            variant: plain
+                            architecture: arm64
+                            runtimeEnv: host
+                            stageTridentRpms: true
+                            distro: ${{ distro }}
+                            scenario: base
+                            clones: 2
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+                            ${{ if eq(distro, 'azl3') }}:
+                              baseImageType: core_arm64
+                              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                              baseimgVersion: $(BASEIMG_VERSION)
+                          ${{ if eq(distro, 'azl3') }}:
+                            resolveBaseImageVersion: true
+          - ${{ if parameters.includeArm64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildE2EImages_26
+                    displayName: 'Build image: trident-installer-arm64'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_installer_arm64
+                          pool:
+                            type: linux
+                            name: azl3-hci-ARM64-1es-pool-westcentralus
+                            hostArchitecture: arm64
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-installer-arm64
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: trident-installer-arm64
+                            tailorImage: trident-installer
+                            architecture: arm64
+                            stageTridentRpms: true
+                            baseImageType: core_arm64
+                            runtimeEnv: host
+                            distro: azl3
+                            scenario: base
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeArm64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                  - stage: ImageProducer_BuildE2EImages_27
+                    displayName: 'Build image: trident-installer-arm64-azl4'
+                    dependsOn:
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                          - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                            :   - BuildInstallerTools
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: Image_trident_installer_arm64_azl4
+                          pool:
+                            type: linux
+                            name: azl3-hci-ARM64-1es-pool-westcentralus
+                            hostArchitecture: arm64
+                          outputDirectory: /tmp/tailor-installer-output
+                          artifactName: trident-installer-arm64-azl4
+                          build:
+                            imageName: trident-installer-arm64-azl4
+                            tailorImage: trident-installer
+                            architecture: arm64
+                            stageTridentRpms: true
+                            baseImageType: core_arm64
+                            runtimeEnv: host
+                            distro: azl4
+                            scenario: base
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - stage: BuildE2EImages
+            displayName: Build E2E images
+            dependsOn:
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - BuildingTools
+                  - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                      - GetTridentBinaries_rpms_amd64
+                  - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation')) }}
+                    :   - BuildInstallerTools
+              - ${{ if parameters.includeArm64ImageGroups }}:
+                  - BuildingTools_arm64
+                  - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                      - GetTridentBinaries_rpms_arm64
+              - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                  - ${{ parameters.baseImageArtifactStage }}
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildE2EImages_01
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                      - ImageProducer_BuildE2EImages_02
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildE2EImages_03
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                      - ImageProducer_BuildE2EImages_04
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildE2EImages_05
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildE2EImages_06
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                      - ImageProducer_BuildE2EImages_07
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                      - ImageProducer_BuildE2EImages_08
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildE2EImages_09
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                      - ImageProducer_BuildE2EImages_10
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ImageProducer_BuildE2EImages_11
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildE2EImages_12
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                      - ImageProducer_BuildE2EImages_13
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildE2EImages_14
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildE2EImages_15
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                      - ImageProducer_BuildE2EImages_16
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                      - ImageProducer_BuildE2EImages_17
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildE2EImages_18
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildE2EImages_19
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                      - ImageProducer_BuildE2EImages_20
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                      - ImageProducer_BuildE2EImages_21
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildE2EImages_22
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                      - ImageProducer_BuildE2EImages_23
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pr-e2e-azure', 'azl-validation') }}:
+                      - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                          - ImageProducer_BuildE2EImages_24
+              - ${{ if parameters.includeArm64ImageGroups }}:
+                  - ${{ each distro in parameters.testDistros }}:
+                      - ImageProducer_BuildE2EImages_25_${{ distro }}
+              - ${{ if parameters.includeArm64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildE2EImages_26
+              - ${{ if parameters.includeArm64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                      - ImageProducer_BuildE2EImages_27
+            jobs:
+              - job: ImageBuildsReady
+                displayName: Wait for individual image producer stages
+                pool:
+                  type: linux
+                variables:
+                  ob_outputDirectory: /tmp/image-producer-ready
+                  ob_artifactBaseName: image-ready-BuildE2EImages
+                steps:
+                  - bash: "mkdir -p \"$(ob_outputDirectory)\"\n"
+                    displayName: Confirm all individual image stages completed
+      - ${{ if or(parameters.includeAmd64ImageGroups, parameters.includeArm64ImageGroups) }}:
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildServicingImages_01
+                    displayName: 'Build VM servicing images'
+                    dependsOn:
+                      - PrepareSSHKeys
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: VM_azl3_base
+                          displayName: Build azl3 GRUB base image
+                          outputDirectory: /tmp/tailor-vm-output
+                          artifactName: image-trident-vm-grub-testimage-qcow2
+                          variables:
+                            imageName: trident-vm-grub-testimage
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: $(imageName)
+                            tailorImage: vm
+                            variant: grub
+                            stageTridentRpms: true
+                            stageSshKeys: true
+                            distro: azl3
+                            scenario: base
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: VM_azl3_update
+                          displayName: Build azl3 GRUB update image
+                          outputDirectory: /tmp/tailor-vm-output
+                          artifactName: trident-vm-grub-testimage
+                          variables:
+                            imageName: trident-vm-grub-testimage
+                          resolveBaseImageVersion: true
+                          build:
+                            imageName: $(imageName)
+                            tailorImage: vm
+                            variant: grub
+                            stageTridentRpms: true
+                            stageSshKeys: true
+                            distro: azl3
+                            scenario: update
+                            clones: 2
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                  - stage: ImageProducer_BuildServicingImages_02
+                    displayName: 'Build image: image-jobs'
+                    dependsOn:
+                      - PrepareSSHKeys
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/testing_servicing/image-jobs.yml
+                        parameters:
+                          includeQemu: true
+                          includeUKI: true
+                          includeAzure: ${{ parameters.includeAzure }}
+                          micBuildType: ${{ parameters.micBuildType }}
+                          micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                  - stage: ImageProducer_BuildServicingImages_03
+                    displayName: 'Build image: image-jobs'
+                    dependsOn:
+                      - PrepareSSHKeys
+                      - ${{ if parameters.includeAmd64ImageGroups }}:
+                          - BuildingTools
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_amd64
+                      - ${{ if parameters.includeArm64ImageGroups }}:
+                          - BuildingTools_arm64
+                          - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                              - GetTridentBinaries_rpms_arm64
+                      - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                          - ${{ parameters.baseImageArtifactStage }}
+                    jobs:
+                      - template: stages/testing_servicing/image-jobs.yml
+                        parameters:
+                          distro: azl4
+                          artifactSuffix: -azl4
+                          includeQemu: true
+                          includeUKI: true
+                          includeAzure: ${{ parameters.includeAzure }}
+                          micBuildType: ${{ parameters.micBuildType }}
+                          micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ? ${{ if or(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'), parameters.forceFunctionalTestImageRebuild) }}
+                :   - ? ${{ if or(containsValue(parameters.testDistros, 'azl4'), eq(parameters.stageType, 'ci'), parameters.forceFunctionalTestImageRebuild) }}
+                      :   - stage: ImageProducer_BuildServicingImages_04
+                            displayName: 'Build functional images'
+                            dependsOn:
+                              - PrepareSSHKeys
+                              - ${{ if parameters.includeAmd64ImageGroups }}:
+                                  - BuildingTools
+                                  - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                                      - GetTridentBinaries_rpms_amd64
+                              - ${{ if parameters.includeArm64ImageGroups }}:
+                                  - BuildingTools_arm64
+                                  - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                                      - GetTridentBinaries_rpms_arm64
+                              - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                                  - ${{ parameters.baseImageArtifactStage }}
+                            jobs:
+                              - ${{ each distro in parameters.testDistros }}:
+                                  - ${{ if or(eq(distro, 'azl4'), eq(parameters.stageType, 'ci'), parameters.forceFunctionalTestImageRebuild) }}:
+                                      - template: stages/trident_images/tailor-build-job.yml
+                                        parameters:
+                                          jobName: ${{ iif(eq(distro, 'azl3'), 'Image_trident_functest_azl3', 'Image_trident_functest_azl4') }}
+                                          displayName: ${{ iif(eq(distro, 'azl3'), 'Build azl3 functional image', 'Build azl4 functional image') }}
+                                          outputDirectory: ${{ iif(eq(distro, 'azl3'), '/tmp/tailor-functional-azl3', '/tmp/tailor-functional-azl4') }}
+                                          artifactName: ${{ iif(eq(distro, 'azl3'), 'trident-functest', 'trident-functest-azl4') }}
+                                          build:
+                                            imageName: ${{ iif(eq(distro, 'azl3'), 'trident-functest', 'trident-functest-azl4') }}
+                                            tailorImage: trident-functest
+                                            baseImageType: baremetal
+                                            distro: ${{ distro }}
+                                            micBuildType: ${{ parameters.micBuildType }}
+                                            micVersion: ${{ parameters.micVersion }}
+          - ${{ if parameters.includeArm64ImageGroups }}:
+              - stage: ImageProducer_BuildServicingImages_05
+                displayName: 'Build ARM64 VM images'
+                dependsOn:
+                  - PrepareSSHKeys
+                  - ${{ if parameters.includeAmd64ImageGroups }}:
+                      - BuildingTools
+                      - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                          - GetTridentBinaries_rpms_amd64
+                  - ${{ if parameters.includeArm64ImageGroups }}:
+                      - BuildingTools_arm64
+                      - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                          - GetTridentBinaries_rpms_arm64
+                  - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                      - ${{ parameters.baseImageArtifactStage }}
+                jobs:
+                  - ${{ each distro in parameters.testDistros }}:
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: ${{ iif(eq(distro, 'azl3'), 'PrepareImage_vm_grub_base_arm64', 'PrepareImage_vm_grub_base_arm64_azl4') }}
+                          displayName: ${{ iif(eq(distro, 'azl3'), 'Prepare Image vm-grub-base-arm64', 'Prepare Image vm-grub-base-arm64-azl4') }}
+                          timeoutInMinutes: 20
+                          pool:
+                            type: linux
+                            name: azl3-hci-ARM64-1es-pool-westcentralus
+                            hostArchitecture: arm64
+                          outputDirectory: $(Build.SourcesDirectory)/out
+                          artifactName: ${{ iif(eq(distro, 'azl3'), 'image-vm-grub-base-arm64', 'image-vm-grub-base-arm64-azl4') }}
+                          variables:
+                            tridentArtifactName: trident-binaries-arm64
+                            goToolsArtifactName: go-tools-arm64
+                          resolveBaseImageVersion: true
+                          prepareSteps:
+                            - task: DownloadPipelineArtifact@2
+                              inputs:
+                                buildType: current
+                                artifactName: ssh-keys
+                                targetPath: $(Build.ArtifactStagingDirectory)/ssh
+                              displayName: Download SSH Keys
+                          stagePlatformRpms: true
+                          build:
+                            imageName: ${{ iif(eq(distro, 'azl3'), 'trident-vm-grub-testimage-arm64', 'trident-vm-grub-azl4-testimage-arm64') }}
+                            tailorImage: vm
+                            variant: grub
+                            architecture: arm64
+                            distro: ${{ distro }}
+                            scenario: base
+                            baseImageType: core_arm64
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            stageTridentRpms: true
+                            stageSshKeys: true
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: ${{ iif(eq(distro, 'azl3'), 'PrepareImage_vm_grub_update_arm64', 'PrepareImage_vm_grub_update_arm64_azl4') }}
+                          displayName: ${{ iif(eq(distro, 'azl3'), 'Prepare Image vm-grub-update-arm64', 'Prepare Image vm-grub-update-arm64-azl4') }}
+                          timeoutInMinutes: 20
+                          pool:
+                            type: linux
+                            name: azl3-hci-ARM64-1es-pool-westcentralus
+                            hostArchitecture: arm64
+                          outputDirectory: $(Build.SourcesDirectory)/out
+                          artifactName: ${{ iif(eq(distro, 'azl3'), 'image-vm-grub-update-arm64', 'image-vm-grub-update-arm64-azl4') }}
+                          variables:
+                            tridentArtifactName: trident-binaries-arm64
+                            goToolsArtifactName: go-tools-arm64
+                          resolveBaseImageVersion: true
+                          prepareSteps:
+                            - task: DownloadPipelineArtifact@2
+                              inputs:
+                                buildType: current
+                                artifactName: ssh-keys
+                                targetPath: $(Build.ArtifactStagingDirectory)/ssh
+                              displayName: Download SSH Keys
+                          stagePlatformRpms: true
+                          build:
+                            imageName: ${{ iif(eq(distro, 'azl3'), 'trident-vm-grub-testimage-arm64', 'trident-vm-grub-azl4-testimage-arm64') }}
+                            tailorImage: vm
+                            variant: grub
+                            architecture: arm64
+                            distro: ${{ distro }}
+                            scenario: update
+                            clones: 2
+                            baseImageType: core_arm64
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            stageTridentRpms: true
+                            stageSshKeys: true
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+                      - template: stages/trident_images/tailor-build-job.yml
+                        parameters:
+                          jobName: ${{ iif(eq(distro, 'azl3'), 'PrepareImage_vm_grub_verity_update_arm64', 'PrepareImage_vm_grub_verity_update_arm64_azl4') }}
+                          displayName: ${{ iif(eq(distro, 'azl3'), 'Prepare Image vm-grub-verity-update-arm64', 'Prepare Image vm-grub-verity-update-arm64-azl4') }}
+                          timeoutInMinutes: 20
+                          pool:
+                            type: linux
+                            name: azl3-hci-ARM64-1es-pool-westcentralus
+                            hostArchitecture: arm64
+                          outputDirectory: $(Build.SourcesDirectory)/out
+                          artifactName: ${{ iif(eq(distro, 'azl3'), 'image-vm-grub-verity-update-arm64', 'image-vm-grub-verity-update-arm64-azl4') }}
+                          variables:
+                            tridentArtifactName: trident-binaries-arm64
+                            goToolsArtifactName: go-tools-arm64
+                          resolveBaseImageVersion: true
+                          prepareSteps:
+                            - task: DownloadPipelineArtifact@2
+                              inputs:
+                                buildType: current
+                                artifactName: ssh-keys
+                                targetPath: $(Build.ArtifactStagingDirectory)/ssh
+                              displayName: Download SSH Keys
+                          stagePlatformRpms: true
+                          build:
+                            imageName: ${{ iif(eq(distro, 'azl3'), 'trident-vm-grub-verity-testimage-arm64', 'trident-vm-grub-verity-azl4-testimage-arm64') }}
+                            tailorImage: vm
+                            variant: grub-verity
+                            architecture: arm64
+                            distro: ${{ distro }}
+                            scenario: update
+                            clones: 2
+                            baseImageType: core_arm64
+                            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                            baseimgVersion: $(BASEIMG_VERSION)
+                            stageTridentRpms: true
+                            stageSshKeys: true
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+          - stage: BuildServicingImages
+            displayName: Build servicing and rollback images
+            dependsOn:
+              - PrepareSSHKeys
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - BuildingTools
+                  - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                      - GetTridentBinaries_rpms_amd64
+              - ${{ if parameters.includeArm64ImageGroups }}:
+                  - BuildingTools_arm64
+                  - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                      - GetTridentBinaries_rpms_arm64
+              - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                  - ${{ parameters.baseImageArtifactStage }}
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildServicingImages_01
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+                      - ImageProducer_BuildServicingImages_02
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+                      - ImageProducer_BuildServicingImages_03
+              - ${{ if parameters.includeAmd64ImageGroups }}:
+                  - ? ${{ if or(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'), parameters.forceFunctionalTestImageRebuild) }}
+                    :   - ? ${{ if or(containsValue(parameters.testDistros, 'azl4'), eq(parameters.stageType, 'ci'), parameters.forceFunctionalTestImageRebuild) }}
+                          :   - ImageProducer_BuildServicingImages_04
+              - ${{ if parameters.includeArm64ImageGroups }}:
+                  - ImageProducer_BuildServicingImages_05
+            jobs:
+              - job: ImageBuildsReady
+                displayName: Wait for individual image producer stages
+                pool:
+                  type: linux
+                variables:
+                  ob_outputDirectory: /tmp/image-producer-ready
+                  ob_artifactBaseName: image-ready-BuildServicingImages
+                steps:
+                  - bash: "mkdir -p \"$(ob_outputDirectory)\"\n"
+                    displayName: Confirm all individual image stages completed
+          - ${{ if parameters.includeAmd64ImageGroups }}:
+              - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation')) }}
+                :   - stage: ImageProducer_BuildACLImages_01
+                      displayName: 'Build image: image-jobs'
+                      dependsOn:
+                        - BuildingTools
+                        - PrepareSSHKeys
+                        - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                            - GetTridentBinaries_rpms_amd64
+                        - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                            - ${{ parameters.baseImageArtifactStage }}
+                      jobs:
+                        - template: stages/testing_acl/image-jobs.yml
+              - stage: ImageProducer_BuildACLImages_02
+                displayName: 'Build image: image-jobs'
+                dependsOn:
+                  - BuildingTools
+                  - PrepareSSHKeys
+                  - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                      - GetTridentBinaries_rpms_amd64
+                  - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                      - ${{ parameters.baseImageArtifactStage }}
+                jobs:
+                  - template: stages/testing_acl_agent/image-jobs.yml
+                    parameters:
+                      distros: ${{ parameters.testDistros }}
+                      micBuildType: ${{ parameters.micBuildType }}
+                      micVersion: ${{ parameters.micVersion }}
+              - stage: BuildACLImages
+                displayName: Build ACL images
+                dependsOn:
+                  - BuildingTools
+                  - PrepareSSHKeys
+                  - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                      - GetTridentBinaries_rpms_amd64
+                  - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                      - ${{ parameters.baseImageArtifactStage }}
+                  - ? ${{ if and(containsValue(parameters.testDistros, 'azl3'), in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation')) }}
+                    :   - ImageProducer_BuildACLImages_01
+                  - ImageProducer_BuildACLImages_02
+                jobs:
+                  - job: ImageBuildsReady
+                    displayName: Wait for individual image producer stages
+                    pool:
+                      type: linux
+                    variables:
+                      ob_outputDirectory: /tmp/image-producer-ready
+                      ob_artifactBaseName: image-ready-BuildACLImages
+                    steps:
+                      - bash: "mkdir -p \"$(ob_outputDirectory)\"\n"
+                        displayName: Confirm all individual image stages completed
+      - ${{ if gt(length(parameters.testDistros), 0) }}:
+          - ? ${{ if and(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation', 'azl-validation'), gt(length(parameters.streamingArchitectures), 0)) }}
+            :   - ${{ each architecture in parameters.streamingArchitectures }}:
+                    - stage: ImageProducer_BuildStreamingImages_01_${{ architecture }}
+                      displayName: 'Build image: direct-streaming-image-jobs'
+                      dependsOn:
+                        - PrepareSSHKeys
+                        - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                            - ${{ parameters.baseImageArtifactStage }}
+                        - ${{ if containsValue(parameters.streamingArchitectures, 'amd64') }}:
+                            - BuildingTools
+                            - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                                - GetTridentBinaries_rpms_amd64
+                        - ${{ if containsValue(parameters.streamingArchitectures, 'arm64') }}:
+                            - BuildingTools_arm64
+                            - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                                - GetTridentBinaries_rpms_arm64
+                      jobs:
+                        - template: direct-streaming-image-jobs.yml
+                          parameters:
+                            testDistros: ${{ parameters.testDistros }}
+                            testUbuntuStreamingImage: ${{ containsValue(parameters.testDistros, 'azl3') }}
+                            pipelineArchitecture: ${{ architecture }}
+                            targetArchitecture: ${{ architecture }}
+                            micBuildType: ${{ parameters.micBuildType }}
+                            micVersion: ${{ parameters.micVersion }}
+                - stage: BuildStreamingImages
+                  displayName: Build streaming images
+                  dependsOn:
+                    - PrepareSSHKeys
+                    - ${{ if ne(parameters.baseImageArtifactStage, '') }}:
+                        - ${{ parameters.baseImageArtifactStage }}
+                    - ${{ if containsValue(parameters.streamingArchitectures, 'amd64') }}:
+                        - BuildingTools
+                        - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                            - GetTridentBinaries_rpms_amd64
+                    - ${{ if containsValue(parameters.streamingArchitectures, 'arm64') }}:
+                        - BuildingTools_arm64
+                        - ${{ if ne(parameters.tridentBuildOptions, 'prebuilt') }}:
+                            - GetTridentBinaries_rpms_arm64
+                    - ${{ each architecture in parameters.streamingArchitectures }}:
+                        - ImageProducer_BuildStreamingImages_01_${{ architecture }}
+                  jobs:
+                    - job: ImageBuildsReady
+                      displayName: Wait for individual image producer stages
+                      pool:
+                        type: linux
+                      variables:
+                        ob_outputDirectory: /tmp/image-producer-ready
+                        ob_artifactBaseName: image-ready-BuildStreamingImages
+                      steps:
+                        - bash: "mkdir -p \"$(ob_outputDirectory)\"\n"
+                          displayName: Confirm all individual image stages completed
+                - stage: StreamingTests
+                  displayName: Streaming tests
+                  dependsOn:
+                    - BuildStreamingImages
+                    - BuildingTools
+                  jobs:
+                    - ${{ each architecture in parameters.streamingArchitectures }}:
+                        - template: direct-streaming-test-jobs.yml
+                          parameters:
+                            testDistros: ${{ parameters.testDistros }}
+                            testUbuntuStreamingImage: ${{ containsValue(parameters.testDistros, 'azl3') }}
+                            targetArchitecture: ${{ architecture }}
+                            ${{ if eq(architecture, 'amd64') }}:
+                              testSecureBoot: ${{ parameters.testSecureBoot }}

@@ -1,4 +1,7 @@
 parameters:
+  - name: artifactSuffix
+    type: string
+    default: ''
   - name: updateIterationCount
     displayName: "Number of updates to test"
     type: number
@@ -76,8 +79,8 @@ jobs:
 
     variables:
       ob_outputDirectory: /tmp/deployment_logs_${{ parameters.flavor }}_${{ parameters.batchId }}
-      ob_artifactBaseName: "update-testing-${{ parameters.flavor }}-${{ parameters.batchId }}-$(System.JobPositionInPhase)"
-      TEST_RESOURCE_GROUP: trident-vm-servicing-validation-$(Build.BuildId)-${{ parameters.batchId }}-$(System.JobPositionInPhase)
+      ob_artifactBaseName: "update-testing-${{ parameters.flavor }}${{ parameters.artifactSuffix }}-${{ parameters.batchId }}-$(System.JobPositionInPhase)"
+      TEST_RESOURCE_GROUP: trident-vm-servicing-validation${{ parameters.artifactSuffix }}-$(Build.BuildId)-${{ parameters.batchId }}-$(System.JobPositionInPhase)
 
     steps:
       - template: ../common_tasks/checkout_trident.yml
@@ -85,7 +88,7 @@ jobs:
           - task: DownloadPipelineArtifact@2
             inputs:
               buildType: current
-              artifactName: image-${{ parameters.platform }}-base
+              artifactName: image-${{ parameters.platform }}-base${{ parameters.artifactSuffix }}
               targetPath: "$(Build.ArtifactStagingDirectory)/"
             displayName: Download Base Image
 
@@ -93,21 +96,21 @@ jobs:
           - task: DownloadPipelineArtifact@2
             inputs:
               buildType: current
-              artifactName: image-${{ parameters.flavor }}-base
+              artifactName: image-${{ parameters.flavor }}-base${{ parameters.artifactSuffix }}
               targetPath: "$(Build.ArtifactStagingDirectory)/"
             displayName: Download Base Image
 
       - task: DownloadPipelineArtifact@2
         inputs:
           buildType: current
-          artifactName: image-${{ parameters.flavor }}-update-a
+          artifactName: image-${{ parameters.flavor }}-update-a${{ parameters.artifactSuffix }}
           targetPath: "$(Build.ArtifactStagingDirectory)/update-a"
         displayName: Download Update Image A
 
       - task: DownloadPipelineArtifact@2
         inputs:
           buildType: current
-          artifactName: image-${{ parameters.flavor }}-update-b
+          artifactName: image-${{ parameters.flavor }}-update-b${{ parameters.artifactSuffix }}
           targetPath: "$(Build.ArtifactStagingDirectory)/update-b"
         displayName: Download Update Image B
 

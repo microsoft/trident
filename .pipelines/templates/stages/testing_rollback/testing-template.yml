@@ -1,4 +1,11 @@
 parameters:
+  - name: distro
+    type: string
+    default: azl3
+    values: [azl3, azl4]
+  - name: artifactSuffix
+    type: string
+    default: ''
   - name: updateCheckTimeoutInMinutes
     displayName: "Timeout for checking target OS deployment in minutes"
     type: number
@@ -90,7 +97,7 @@ jobs:
 
     variables:
       ob_outputDirectory: /tmp/deployment_logs_${{ parameters.flavor }}
-      ob_artifactBaseName: "rollback-testing-${{ parameters.flavor }}"
+      ob_artifactBaseName: "rollback-testing-${{ parameters.flavor }}${{ parameters.artifactSuffix }}"
       TEST_RESOURCE_GROUP: trident-vm-servicing-validation-$(Build.BuildId)
 
     steps:
@@ -98,14 +105,14 @@ jobs:
       - task: DownloadPipelineArtifact@2
         inputs:
           buildType: current
-          artifactName: image-${{ parameters.flavor }}-base
+          artifactName: image-${{ parameters.flavor }}-base${{ parameters.artifactSuffix }}
           targetPath: "$(Build.ArtifactStagingDirectory)/"
         displayName: Download Base Image
 
       - task: DownloadPipelineArtifact@2
         inputs:
           buildType: current
-          artifactName: image-${{ parameters.flavor }}-update-a
+          artifactName: image-${{ parameters.flavor }}-update-a${{ parameters.artifactSuffix }}
           targetPath: "$(Build.ArtifactStagingDirectory)"
         displayName: Download Update Image
 
@@ -158,31 +165,33 @@ jobs:
           if [ "${{ parameters.verboseLogging }}" == "True" ]; then
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --verbose"
           fi
+          STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --distro ${{ parameters.distro }}"
           if [ "${{ parameters.flavor }}" != "uki" ]; then
             if [[ "${{ parameters.testSecureBoot }}" == 'True' ]]; then
               STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --secure-boot"
             fi
           fi
-          if [ "${{ parameters.skipManualRollbackTesting }}" == "true" ]; then
+          # String-valued switches can arrive from Azure as True or true.
+          if [[ "${{ parameters.skipManualRollbackTesting }}" == [Tt]rue ]]; then
             # skip manual rollback testing
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --skip-manual-rollbacks"
           fi
-          if [ "${{ parameters.skipRuntimeUpdateTesting }}" == "true" ]; then
+          if [[ "${{ parameters.skipRuntimeUpdateTesting }}" == [Tt]rue ]]; then
             # skip runtime update testing
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --skip-runtime-updates"
           fi
-          if [ "${{ parameters.skipExtensionTesting }}" == "true" ]; then
+          if [[ "${{ parameters.skipExtensionTesting }}" == [Tt]rue ]]; then
             # Allow testing for non-extension scenarios
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --skip-extension-testing"
           fi
-          if [ "${{ parameters.skipNetplanRuntimeTesting }}" == "true" ]; then
+          if [[ "${{ parameters.skipNetplanRuntimeTesting }}" == [Tt]rue ]]; then
             # skip netplan runtime testing
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --skip-netplan-runtime-testing"
           fi
           if [[ "${{ parameters.micBuildType }}" == "dev" ]]; then
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --image-customizer-image imagecustomizer:dev"
           fi
-          if [[ "${{ parameters.isUki }}" == "true" ]]; then
+          if [[ "${{ parameters.isUki }}" == [Tt]rue ]]; then
             STORM_DYNAMIC_FLAGS="$STORM_DYNAMIC_FLAGS --uki"
           fi
 
@@ -195,7 +204,8 @@ jobs:
             --force-cleanup
         displayName: "Rollback test (${{ parameters.platform }})"
         workingDirectory: $(TRIDENT_SOURCE_DIR)
-        timeoutInMinutes: 5
+        # Full UKI sequences include multiple boots and can exceed ten minutes.
+        timeoutInMinutes: 20
 
       - bash: |
           set -eux

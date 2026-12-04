@@ -1,4 +1,11 @@
 parameters:
+  - name: imageStage
+    type: string
+    default: ''
+  - name: buildImages
+    type: boolean
+    default: true
+
   - name: micBuildType
     displayName: MIC Build Type
     type: string
@@ -27,102 +34,30 @@ stages:
     parameters:
       runCodeql: ${{ parameters.runCodeql }}
 
-  - stage: AzureLinux_Installer_ISO
-    displayName: Build azl-installer-iso
-    dependsOn:
+  - ${{ if parameters.buildImages }}:
+    - stage: AzureLinux_Installer_ISO
+      displayName: Build azl-installer-iso
+      dependsOn:
+      - ${{ if ne(parameters.imageStage, '') }}:
+        - ${{ parameters.imageStage }}
       - BuildInstallerTools
       - GetTridentBinaries_rpms_amd64
-      - TridentTestImg_trident_testimage
+      - ${{ if eq(parameters.imageStage, '') }}:
+        - TridentTestImg_trident_testimage
       - ${{ if ne(parameters.dependsOnStage, '') }}:
         - ${{ parameters.dependsOnStage }}
-
-    jobs:
-      - job: BuildAzLInstallerISO
-        displayName: Build azl-installers (attended & unattended)
-        timeoutInMinutes: 20
-        pool:
-          type: linux
-
-        variables:
-          ob_outputDirectory: /tmp/output
-          ob_artifactBaseName: azl-installer
-          BASEIMG_AZURE_LINUX_VERSION: "3.0"
-
-        steps:
-          - template: ../common_tasks/checkout_trident.yml
-          - template: ../common_tasks/avoid-pypi-usage.yml
-
-          - task: DownloadPipelineArtifact@2
-            inputs:
-              buildType: current
-              artifactName: trident-binaries
-              targetPath: "$(Build.ArtifactStagingDirectory)/trident"
-            displayName: Download Trident RPMs
-
-          - task: DownloadPipelineArtifact@2
-            displayName: "Download installer-tools"
-            inputs:
-              buildType: current
-              artifactName: installer-tools
-              targetPath: "$(Build.ArtifactStagingDirectory)/installer-tools"
-
-          - task: DownloadPipelineArtifact@2
-            displayName: "Download trident-testimage"
-            inputs:
-              buildType: current
-              artifactName: trident-testimage
-              targetPath: "$(Build.ArtifactStagingDirectory)/testimage"
-
-          - bash: |
-              set -ex
-
-              mkdir -p tests/images/tailor/azl-installer/files
-
-              # Move liveinstaller to bin directory
-              mv "$(Build.ArtifactStagingDirectory)/installer-tools/liveinstaller" tests/images/tailor/azl-installer/files/
-              chmod +x tests/images/tailor/azl-installer/files/liveinstaller
-
-              # Move .cosi file to the ISO directory. When there are clones (multiple .cosi files), we pick the first one.
-              mv $(ls $(Build.ArtifactStagingDirectory)/testimage/*.cosi | head -n 1) tests/images/tailor/azl-installer/files/embedded-azl3.cosi
-            displayName: "Prepare installer dependencies"
-            workingDirectory: $(TRIDENT_SOURCE_DIR)
-
-          - template: ../common_tasks/find-base-image-version.yml
-            parameters:
-              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
-
-          - template: ../build_image/build-image-template.yml
-            parameters:
-              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
-              imageName: azl-installer
-              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
-              baseimgVersion: $(BASEIMG_VERSION)
-              rpmsVersion: $(RPMS_VERSION)
-              micBuildType: ${{ parameters.micBuildType }}
-              micVersion: ${{ parameters.micVersion }}
-
-          - bash: |
-              set -ex
-
-              # Make isopatch executable
-              chmod +x $(Build.ArtifactStagingDirectory)/installer-tools/isopatch
-
-              # Rename to attended ISO
-              mv $(ob_outputDirectory)/azl-installer.iso $(ob_outputDirectory)/azl-installer-attended.iso
-
-              # Create unattended ISO by patching the attended ISO with Host Configuration
-              $(Build.ArtifactStagingDirectory)/installer-tools/isopatch \
-                --iso $(ob_outputDirectory)/azl-installer-attended.iso \
-                --output $(ob_outputDirectory)/azl-installer-unattended.iso \
-                --patch tests/azl-installer/host-configuration.yaml:/installer/trident-config.yaml.tmpl
-            displayName: "Create Unattended ISO"
-            workingDirectory: $(TRIDENT_SOURCE_DIR)
-
+      jobs:
+        - template: build-installer-jobs.yml
+          parameters:
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
   - stage: Test_AzureLinux_Installer_ISO_Unattended
     displayName: Test azl-installer-iso (unattended)
     dependsOn:
+    - ${{ if ne(parameters.imageStage, '') }}:
+      - ${{ parameters.imageStage }}
+    - ${{ if eq(parameters.imageStage, '') }}:
       - AzureLinux_Installer_ISO
-
     jobs:
       - job: ValidateAzLInstallerISO_Unattended
         displayName: Validate Unattended azl-installer-iso

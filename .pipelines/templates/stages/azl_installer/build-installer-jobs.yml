@@ -1,0 +1,115 @@
+# Jobs shared by standalone and purpose-grouped stages.
+parameters:
+- name: micBuildType
+  displayName: MIC Build Type
+  type: string
+  values:
+  - dev
+  - preview
+  - release
+  default: release
+- name: micVersion
+  displayName: MIC Version
+  type: string
+  default: '*.*.*'
+- name: jobName
+  type: string
+  default: BuildAzLInstallerISO
+- name: dependsOn
+  type: object
+  default: []
+
+jobs:
+  - job: ${{ parameters.jobName }}
+    ${{ if ne(length(parameters.dependsOn), 0) }}:
+      dependsOn: ${{ parameters.dependsOn }}
+    displayName: Build azl-installers (attended & unattended)
+    timeoutInMinutes: 20
+    pool:
+      type: linux
+
+    variables:
+      ob_outputDirectory: /tmp/output
+      ob_artifactBaseName: azl-installer
+      BASEIMG_AZURE_LINUX_VERSION: "3.0"
+
+    steps:
+      - template: ../common_tasks/checkout_trident.yml
+      - template: ../common_tasks/avoid-pypi-usage.yml
+
+      - task: DownloadPipelineArtifact@2
+        displayName: "Download installer-tools"
+        inputs:
+          buildType: current
+          artifactName: installer-tools
+          targetPath: "$(Build.ArtifactStagingDirectory)/installer-tools"
+
+      - task: DownloadPipelineArtifact@2
+        displayName: "Download trident-testimage"
+        inputs:
+          buildType: current
+          artifactName: trident-testimage
+          targetPath: "$(Build.ArtifactStagingDirectory)/testimage"
+
+      - bash: |
+          set -euo pipefail
+          inputs=tests/images/tailor/azl-installer/files
+          mkdir -p "$inputs"
+          install -m 755 "$(Build.ArtifactStagingDirectory)/installer-tools/liveinstaller" "$inputs/liveinstaller"
+          mapfile -t images < <(find "$(Build.ArtifactStagingDirectory)/testimage" -maxdepth 1 -type f -name '*.cosi' | sort)
+          [[ "${#images[@]}" -gt 0 ]]
+          cp -- "${images[0]}" "$inputs/embedded-azl3.cosi"
+        displayName: "Prepare installer dependencies"
+        workingDirectory: $(TRIDENT_SOURCE_DIR)
+
+      - template: ../common_tasks/find-base-image-version.yml
+        parameters:
+          tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+
+      - template: common/rpms-download-template.yaml@platform-pipelines
+        parameters:
+          rpmsVersion: $(RPMS_VERSION)
+          azureLinuxVersion: '3.0'
+          runtimeBuildType: $(BASEIMG_BUILD_TYPE)
+
+      - bash: |
+          set -euo pipefail
+          mkdir -p artifacts/rpm-overrides
+          archive="$(Build.ArtifactStagingDirectory)/rpms/rpms.tar.gz"
+          if [[ -f "$archive" ]]; then
+            tar -xf "$archive" --strip-components=2 -C artifacts/rpm-overrides
+          fi
+        displayName: Stage existing platform RPM overrides
+        workingDirectory: $(TRIDENT_SOURCE_DIR)
+
+      - template: ../trident_images/tailor-image-template.yml
+        parameters:
+          tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+          outputDirectory: $(ob_outputDirectory)
+          imageName: azl-installer
+          tailorImage: azl-installer
+          distro: azl3
+          scenario: ''
+          baseImageType: baremetal
+          stageTridentRpms: true
+          baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+          baseimgVersion: $(BASEIMG_VERSION)
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}
+
+      - bash: |
+          set -ex
+
+          # Make isopatch executable
+          chmod +x $(Build.ArtifactStagingDirectory)/installer-tools/isopatch
+
+          # Rename to attended ISO
+          mv $(ob_outputDirectory)/azl-installer.iso $(ob_outputDirectory)/azl-installer-attended.iso
+
+          # Create unattended ISO by patching the attended ISO with Host Configuration
+          $(Build.ArtifactStagingDirectory)/installer-tools/isopatch \
+            --iso $(ob_outputDirectory)/azl-installer-attended.iso \
+            --output $(ob_outputDirectory)/azl-installer-unattended.iso \
+            --patch tests/azl-installer/host-configuration.yaml:/installer/trident-config.yaml.tmpl
+        displayName: "Create Unattended ISO"
+        workingDirectory: $(TRIDENT_SOURCE_DIR)
