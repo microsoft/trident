@@ -316,7 +316,9 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           test ! -e artifacts
           IMAGE_DIR="/mnt/storage/trident-functional-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          mkdir "$IMAGE_DIR"
+          test ! -e "$IMAGE_DIR"
+          test ! -L "$IMAGE_DIR"
+          sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$IMAGE_DIR"
           ln -s "$IMAGE_DIR" artifacts
           sg libvirt -c "exec 9</var/lib/trident-cloud-agent/functional.lock; flock -n 9 || exit 1; \
             exec python3 scripts/cloud-agent/run-functional.py --reports '$REPORTS'" \
