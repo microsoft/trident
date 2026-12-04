@@ -61,18 +61,25 @@ if ! mountpoint --quiet "$DATA_DISK_MOUNT"; then
 fi
 findmnt --mountpoint "$DATA_DISK_MOUNT"
 
-sudo install -d -o "$(id -u)" -g "$(id -g)" "$CARGO_TARGET_PATH"
-
 bash scripts/cloud-agent/configure-cargo.sh
-if [[ -e target && ! -L target ]]; then
-    if [[ ! -d target || -n "$(find target -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
-        echo "Refusing to replace existing non-empty target path" >&2
-        exit 1
+if mountpoint --quiet target; then
+    expected_target="${FUNCTIONAL_DATA_DIR:?Run-owned functional directory required}/target"
+    test ! -L target
+    test ! -L "$FUNCTIONAL_DATA_DIR"
+    test ! -L "$expected_target"
+    test "$(stat -c '%d:%i' target)" = "$(stat -c '%d:%i' "$expected_target")"
+else
+    sudo install -d -o "$(id -u)" -g "$(id -g)" "$CARGO_TARGET_PATH"
+    if [[ -e target && ! -L target ]]; then
+        if [[ ! -d target || -n "$(find target -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+            echo "Refusing to replace existing non-empty target path" >&2
+            exit 1
+        fi
+        rmdir target
     fi
-    rmdir target
+    ln -sfn "$CARGO_TARGET_PATH" target
+    test "$(readlink -f target)" = "$CARGO_TARGET_PATH"
 fi
-ln -sfn "$CARGO_TARGET_PATH" target
-test "$(readlink -f target)" = "$CARGO_TARGET_PATH"
 
 cargo fetch --locked
 

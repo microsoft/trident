@@ -2,7 +2,7 @@
 set -euo pipefail
 phase="${1:?Functional phase required}"
 export PATH="$HOME/.local/bin:$PATH"
-image_dir="/mnt/storage/trident-functional-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+image_dir="${FUNCTIONAL_DATA_DIR:?Run-owned functional data directory required}/artifacts"
 
 if [[ "$phase" == prepare ]]; then
     test ! -e artifacts

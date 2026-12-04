@@ -24,6 +24,8 @@ host; each phase takes a host lock and checks its run-owned state.
 Actions checkpoints preserve image, first-pass, coverage and rerun evidence
 before the next phase. Bounded host/resource and route/link snapshots identify
 the last completed phase if a runner disconnects.
+Build output and reports use run-owned directories on `/mnt/storage`;
+`target` is bind-mounted before source validation.
 
 The checked-in SSH helpers supply the functional calls. Compared with
 `platform-tests` main `63dc0a49612e4526e1d16ee787ac9f161dc56a05`, the upstream

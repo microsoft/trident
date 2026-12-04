@@ -269,19 +269,29 @@ jobs:
           persist-credentials: false
 
       - name: Record clean source and prepare run-owned output
+        id: storage
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain)"
-          REPORTS="$RUNNER_TEMP/trident-b2-reports"
-          mkdir -p "$REPORTS"
+          FUNCTIONAL_DATA_DIR="/mnt/storage/trident-functional-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mountpoint -q /mnt/storage
+          test ! -e "$FUNCTIONAL_DATA_DIR"
+          test ! -L "$FUNCTIONAL_DATA_DIR"
+          test ! -e target
+          test ! -L target
+          sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$FUNCTIONAL_DATA_DIR"
+          mkdir "$FUNCTIONAL_DATA_DIR/target" "$FUNCTIONAL_DATA_DIR/reports" target
+          REPORTS="$FUNCTIONAL_DATA_DIR/reports"
           echo "REPORTS=$REPORTS" >> "$GITHUB_ENV"
+          echo "FUNCTIONAL_DATA_DIR=$FUNCTIONAL_DATA_DIR" >> "$GITHUB_ENV"
           {
             printf 'Candidate: %s\nRun: %s/%s/actions/runs/%s\n' \
               "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
             uname -a
             cat /etc/os-release
           } > "$REPORTS/candidate.txt"
+          sudo mount --bind "$FUNCTIONAL_DATA_DIR/target" "$PWD/target"
 
       - name: Set up Go for candidate tools
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -318,7 +328,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trident-b2-${{ github.run_id }}-${{ github.run_attempt }}-host
-          path: ${{ runner.temp }}/trident-b2-reports/
+          path: ${{ env.REPORTS }}/
           if-no-files-found: error
           retention-days: 14
 
@@ -331,7 +341,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trident-b2-${{ github.run_id }}-${{ github.run_attempt }}-image
-          path: ${{ runner.temp }}/trident-b2-reports/
+          path: ${{ env.REPORTS }}/
           if-no-files-found: error
           retention-days: 14
 
@@ -344,7 +354,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trident-b2-${{ github.run_id }}-${{ github.run_attempt }}-first
-          path: ${{ runner.temp }}/trident-b2-reports/
+          path: ${{ env.REPORTS }}/
           if-no-files-found: error
           retention-days: 14
 
@@ -357,7 +367,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trident-b2-${{ github.run_id }}-${{ github.run_attempt }}-coverage
-          path: ${{ runner.temp }}/trident-b2-reports/
+          path: ${{ env.REPORTS }}/
           if-no-files-found: error
           retention-days: 14
 
@@ -370,7 +380,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trident-b2-${{ github.run_id }}-${{ github.run_attempt }}-rerun
-          path: ${{ runner.temp }}/trident-b2-reports/
+          path: ${{ env.REPORTS }}/
           if-no-files-found: error
           retention-days: 14
 
@@ -403,6 +413,15 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trident-b2-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/trident-b2-reports/
+          path: ${{ env.REPORTS }}/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Unmount owned build output
+        if: always() && steps.storage.outcome == 'success'
+        run: |
+          set -euo pipefail
+          test ! -L target
+          mountpoint -q target
+          test "$(stat -c '%d:%i' target)" = "$(stat -c '%d:%i' "$FUNCTIONAL_DATA_DIR/target")"
+          sudo umount -- "$PWD/target"

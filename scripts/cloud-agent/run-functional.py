@@ -562,11 +562,22 @@ def telemetry(reports, phase, label):
         ),
         "links": json.loads(command("ip", "-j", "link", "show", capture=True)),
     }
-    for path in (ROOT, Path("/mnt/storage"), reports):
+    for path in (
+        ROOT,
+        ROOT / "target",
+        ROOT / "artifacts",
+        Path("/mnt/storage"),
+        reports,
+    ):
         stat = os.statvfs(path)
         record["disk"][str(path)] = {
             "availableBytes": stat.f_bavail * stat.f_frsize,
             "totalBytes": stat.f_blocks * stat.f_frsize,
+            "device": os.stat(path).st_dev,
+            "resolvedPath": str(path.resolve()),
+            "mount": json.loads(
+                command("findmnt", "--json", "--target", path, capture=True)
+            ),
         }
     record["processes"] = command(
         "bash",
