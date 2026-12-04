@@ -691,6 +691,41 @@ fn github_jobs_match_ado_orders_and_round_trip_capped_selections() {
 }
 
 #[test]
+fn job_matrices_fall_back_when_optional_filters_are_invalid() {
+    for matrix in ["variant: [' ', ordinary]", "' ': [one, two]"] {
+        let workspace = TempDir::new().unwrap();
+        fs::write(
+            workspace.path().join("image.yaml"),
+            format!(
+                "name: gizmo\nbase: {{path: ./not-read.img}}\nmatrix: {{{matrix}}}\nconfig: {{}}\n"
+            ),
+        )
+        .unwrap();
+        let expected = work_order_plan_in(workspace.path(), "schemaVersion: 1\nimages: [gizmo]");
+        assert_eq!(expected["cells"].as_array().unwrap().len(), 2);
+        for format in ["ado", "github"] {
+            let output = tailor()
+                .current_dir(workspace.path())
+                .args(["matrix", "--format", format])
+                .assert()
+                .success()
+                .get_output()
+                .stdout
+                .clone();
+            let matrix: JsonValue = serde_json::from_slice(&output).unwrap();
+            let jobs: Vec<_> = if format == "ado" {
+                matrix.as_object().unwrap().values().collect()
+            } else {
+                matrix["include"].as_array().unwrap().iter().collect()
+            };
+            assert_eq!(jobs.len(), 1);
+            let order = jobs[0]["TAILOR_WORK_ORDER"].as_str().unwrap();
+            assert_eq!(work_order_plan_in(workspace.path(), order), expected);
+        }
+    }
+}
+
+#[test]
 fn github_e2e_fixture_has_exact_default_and_packed_schedules() {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../e2e");
     let expected_cells = BTreeSet::from([

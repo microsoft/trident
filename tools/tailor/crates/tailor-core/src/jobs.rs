@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use tailor_config::WorkOrder;
+use tailor_config::{ConfigError, WorkOrder};
 
 use crate::{
     BuildSchedule, Cell, CoreError, DependencyEdge, Selector, Target, orchestrator, schedule,
@@ -257,9 +257,9 @@ fn encode(
     let names: Vec<String> = per_image.keys().cloned().collect();
     let requested: Vec<String> = component.requested.iter().cloned().collect();
     let mut candidates = vec![
-        WorkOrder::resolved(requested.clone()),
-        parse(&json!({"schemaVersion": 1, "slugs": requested}))?,
-        parse(&json!({"schemaVersion": 1, "images": names}))?,
+        json!({"schemaVersion": 1, "cells": requested}),
+        json!({"schemaVersion": 1, "slugs": requested}),
+        json!({"schemaVersion": 1, "images": names}),
     ];
     let all_roots: Vec<&Cell> = per_image.values().flatten().copied().collect();
     let common = bounding_filter(&all_roots);
@@ -272,10 +272,7 @@ fn encode(
         })
         .map(|(axis, values)| (axis.clone(), values.clone()))
         .collect::<Filter>();
-    candidates.push(parse(&order_from_slices(
-        vec![slice(&names, &shared)],
-        &[],
-    ))?);
+    candidates.push(order_from_slices(vec![slice(&names, &shared)], &[]));
     let shared_reduced = shared
         .into_iter()
         .filter(|(axis, values)| {
@@ -284,10 +281,7 @@ fn encode(
                 .any(|cells| domain(cells, axis) != *values)
         })
         .collect();
-    candidates.push(parse(&order_from_slices(
-        vec![slice(&names, &shared_reduced)],
-        &[],
-    ))?);
+    candidates.push(order_from_slices(vec![slice(&names, &shared_reduced)], &[]));
 
     let mut full = Vec::new();
     let mut reduced = Vec::new();
@@ -322,19 +316,19 @@ fn encode(
             exceptions.extend(expected);
         }
     }
-    candidates.push(parse(&order_from_slices(group_slices(full), &[]))?);
-    candidates.push(parse(&order_from_slices(group_slices(reduced), &[]))?);
+    candidates.push(order_from_slices(group_slices(full), &[]));
+    candidates.push(order_from_slices(group_slices(reduced), &[]));
     if !additive.is_empty() {
-        candidates.push(parse(&order_from_slices(
+        candidates.push(order_from_slices(
             group_slices(additive),
             &exceptions.into_iter().collect::<Vec<_>>(),
-        ))?);
+        ));
     }
     if !whole.is_empty() {
-        candidates.push(parse(&order_from_slices(
+        candidates.push(order_from_slices(
             vec![slice(&whole, &Filter::new())],
             &whole_exceptions.into_iter().collect::<Vec<_>>(),
-        ))?);
+        ));
     }
 
     let mut best: Option<(usize, String, WorkOrder)> = None;
@@ -352,6 +346,12 @@ fn encode(
     let requested_identities = identities(&component.requested)?;
     let scheduled_identities = identities(&component.scheduled)?;
     for candidate in candidates {
+        // Strict filters cannot represent every otherwise valid image matrix.
+        let candidate = match WorkOrder::parse(&serialize(&candidate)?) {
+            Ok(candidate) => candidate,
+            Err(ConfigError::WorkOrder { .. }) => continue,
+            Err(error) => return Err(error.into()),
+        };
         let Ok(selected) = schedule::select_work_order(&candidate, members) else {
             continue;
         };
@@ -490,10 +490,6 @@ fn order_from_slices(mut slices: Vec<Value>, exceptions: &[String]) -> Value {
         order["slugs"] = json!(exceptions);
     }
     order
-}
-
-fn parse(value: &Value) -> Result<WorkOrder, CoreError> {
-    Ok(WorkOrder::parse(&serialize(value)?)?)
 }
 
 fn serialize(value: &(impl Serialize + ?Sized)) -> Result<String, CoreError> {
@@ -704,6 +700,25 @@ mod tests {
                 .contains("\"slugs\"")
         );
         round_trip(&jobs, &additive, &members);
+    }
+
+    #[test]
+    fn invalid_optional_filters_preserve_whole_image_and_exact_orders() {
+        let workspace = WorkOrderWorkspace::new();
+        let members = [
+            workspace.target("foundation", PATH_BASE),
+            workspace.target(
+                "gizmo",
+                "base: {image: foundation}\nmatrix: {variant: [' ', ordinary]}",
+            ),
+        ];
+        for input in ["images: [gizmo]", "cells: ['gizmo_ _amd64_cosi']"] {
+            let plan = selected(input, &members);
+            let jobs = work_order_jobs(&plan, &members, None).unwrap();
+            assert_eq!(jobs.len(), 1);
+            assert_eq!(jobs[0].images(), ["foundation", "gizmo"]);
+            round_trip(&jobs, &plan, &members);
+        }
     }
 
     #[test]
