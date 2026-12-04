@@ -4,317 +4,110 @@ sidebar_position: 5
 
 # Functional Tests
 
-Functional testing is a `pytest` test suite (rooted in `tests/functional_tests/`) for
-tests that are meant to be run in an isolated environment. Functional testing is
-comprised of:
-
-- Native pytest test cases.
-- Unit-test like Rust functions.
-
-They are used to test:
-
-- Functionality that cannot work in isolation and depends on external resources
-  (e.g. binaries on the system)
-- The more dangerous parts of the codebase, generally things you wouldn't want
-  to test in your development environment such as:
-  - Operations that require root access.
-  - Operations that manipulate disks, RAID arrays, mounts, filesystems, etc.
-  - Operations that modify the OS in any way.
+The pytest suite in `tests/functional_tests/` runs Python cases and Rust
+functional tests inside an Azure Linux VM. Use an isolated environment:
+these tests modify disks, filesystems, mounts and OS configuration.
 
 ## Prerequisites
 
-Functional tests run inside a libvirt/QEMU virtual machine. You need:
-
-- **Linux host** with root access (functional tests manipulate disks, mounts,
-  etc.)
-- **libvirt and QEMU** installed and configured
-- **Docker** (to run Image Customizer for building the test VM image)
-- **[oras](https://oras.land/)** CLI (to download base images from MCR)
-- **Go 1.24+** (to build `virtdeploy`)
-- **Python 3.8+** with test packages:
-
-  ```bash
-  pip3 install -r tests/functional_tests/requirements.txt
-  ```
-
-## Building the Test VM Image
-
-The functional test VM image is an Azure Linux 3 QCOW2 image built with
-[Image Customizer](https://github.com/microsoft/azure-linux-image-tools). The
-build uses a container from MCR (`mcr.microsoft.com/azurelinux/imagecustomizer:latest`)
-and a base image also from MCR.
-
-1. **Download the base image:**
-
-   ```bash
-   # Downloads baremetal.vhdx from mcr.microsoft.com/azurelinux/3.0/image/baremetal:latest
-   ./tests/images/testimages.py download-image baremetal
-   ```
-
-2. **Build the functional test image:**
-
-   ```bash
-   sudo ./tests/images/testimages.py build trident-functest --output-dir ./artifacts
-   ```
-
-   This produces `artifacts/trident-functest.qcow2`. The image configuration is
-   defined in `tests/images/trident-functest/base/baseimg.yaml`.
-
-## Building Test Dependencies
-
-These dependencies are built automatically by `make functional-test`, but you
-can build them individually if needed:
+Use a Linux host with libvirt/QEMU, Docker, [oras](https://oras.land/),
+Go 1.24+ and Python 3.8+. Image building and guest tests require root access.
 
 ```bash
-# Build virtdeploy (VM management tool)
-make bin/virtdeploy
-
-# Build the functional test binaries with code coverage instrumentation
-make build-functional-test-cc
-
-# Generate the test manifest (ft.json)
-make generate-functional-test-manifest
+pip3 install -r tests/functional_tests/requirements.txt
 ```
 
-## Running the Tests
+## Build and run
 
-Run the full functional test suite:
+Build the Azure Linux 3 QCOW2 image using Image Customizer:
+
+```bash
+./tests/images/testimages.py download-image baremetal
+sudo ./tests/images/testimages.py build trident-functest --output-dir ./artifacts
+```
+
+The download supplies the MCR base image. Configuration
+`tests/images/trident-functest/base/baseimg.yaml` produces
+`artifacts/trident-functest.qcow2`.
 
 ```bash
 make functional-test
-```
-
-This will create a VM using `virtdeploy`, upload the test binaries, and run all
-tests via pytest.
-
-To rerun tests on an already-running VM (faster iteration):
-
-```bash
-make patch-functional-test
-```
-
-To run a subset of tests, use the `FILTER` variable:
-
-```bash
+make patch-functional-test  # Update binaries and rerun on the existing VM
 make functional-test FILTER="custom/test_trident_e2e.py -k test_name"
 ```
 
-## Architecture
+The full target builds dependencies, creates a VM, uploads binaries and runs
+pytest. To build dependencies individually:
 
-This section explains the architecture of how functional tests work and
-how they are implemented.
+```bash
+make bin/virtdeploy
+make build-functional-test-cc
+make generate-functional-test-manifest
+```
 
-## Native Python Tests
+### VM selection
 
-Native Python tests are pytest tests that are written in Python. They live in
-python files in the `tests/functional_tests/custom` directory.
+Pass fixture options through `FUNCTIONAL_TEST_EXTRA_PARAMS`:
 
-Generally, these leverage the `vm` fixture, which is an Azure Linux VM that has been
-created using `virt-deploy`. The `vm` fixture is defined in `conftest.py`.
+| Option | Default for a new environment |
+| --- | --- |
+| `--virtdeploy-namespace` | `virtdeploy` |
+| `--virtdeploy-network` | `192.168.242.0/24` |
+| `--functional-base-image` | Repository `artifacts/trident-functest.qcow2` |
 
-## Rust-Based Tests
+An explicit image path must exist; it expands `~` and resolves relative to
+the caller's working directory. Make still builds its normal prerequisites.
 
-### Conditional Compilation
+```bash
+make functional-test \
+  FUNCTIONAL_TEST_EXTRA_PARAMS="--virtdeploy-namespace functional-run --virtdeploy-network 192.168.243.0/24 --functional-base-image /path/to/trident-functest.qcow2"
+```
 
-Rust-based functional tests should be contained within a module called `functional_test`
-gated by the feature `functional-test`. For example:
+### Reuse and cleanup
+
+Creation caches the VM address, namespace, network and resolved image path.
+`--reuse-environment` restores that selection. Explicit options must match
+cached values, including the exact network string; missing or mismatched
+metadata requires recreating the environment.
+
+Retain the pytest cache and pass `--test-dir` pointing to the existing test
+directory, including `known_hosts`. Both Make targets default to
+`/tmp/trident-test` and pass `--keep-environment`; the patch target also
+passes `--reuse-environment`. Legacy caches without namespace metadata work
+with the default namespace when selection options are omitted, with a warning.
+
+The fixture downloads coverage before cleanup. Without `--keep-environment`,
+it runs `bin/virtdeploy clean --namespace <selected-namespace>` and clears
+cached metadata after success. Cleanup errors propagate and retain the cache.
+With `--keep-environment`, the caller owns subsequent VM cleanup.
+
+Use namespaces that do not prefix another namespace followed by `-`;
+the current cleanup implementation selects resources by namespace prefix.
+
+## Adding tests
+
+Python cases live in `tests/functional_tests/custom` and use the `vm` fixture
+from `conftest.py`.
+
+Put Rust cases in a `functional_test` module behind the `functional-test`
+feature and annotate each case with `#[functional_test]` from `pytest_gen`:
 
 ```rust
 #[cfg(feature = "functional-test")]
 #[cfg_attr(not(test), allow(unused_imports, dead_code))]
 mod functional_test {
-    // tests here
-}
-```
-
-### Test Case Definition
-
-Each test case should have the proc-macro attribute `#[functional_test]` applied
-to it. The attribute is defined in `pytest_gen`.
-
-This attribute expands roughly to the following:
-
-```rust
-inventory::submit!{pytest::TestCaseMetadata {
-    module: module_path!(),
-    function: #function,
-    negative: #negative,
-    xfail: #xfail,
-    skip: #skip,
-    feature: #feature,
-    type_: #test_type,
-}}
-
-#[test]
-#(#attrs)*
-#vis #sig {
-    #block
-}
-```
-
-For example, the following test case:
-
-```rust
-#[functional_test]
-fn test_case() {
-    // test here
-}
-```
-
-Expands to:
-
-```rust
-inventory::submit!{pytest::TestCaseMetadata {
-    module: module_path!(), // This will be `crate::module1::moduleN::functional_test`
-    function: "test_case",
-    negative: false,
-    xfail: None,
-    skip: None,
-    feature: "",
-    type_: "",
-}}
-
-#[test]
-fn test_case() {
-    // test here
-}
-```
-
-The key part is the `inventory::submit!` macro. This macro comes from the
-`inventory` crate, which is generally used to register plug-ins. In this case,
-the object being registered is a `TestCaseMetadata` object, which contains all
-the information needed to run the test case.
-
-The `inventory` crate creates a global list of all the registered objects, which
-can be consumed lated. This happens in the `pytest` crate.
-
-### Inventory Collection
-
-The `pytest` crate contains the definition of the `TestCaseMetadata` object, and
-thus, also contains the macro `inventory::collect!` which is used to collect all
-the registered `TestCaseMetadata` objects.
-
-The `pytest` crate is responsible for iterating over all the submitted test
-cases. This happens in the `generate_functional_test_manifest()` function, which
-is called by Trident's `pytest` subcommand. This subcommand is ONLY available
-when the `pytest-generator` cargo feature is enabled.
-
-### Rust-Pytest Interface
-
-To run the functional tests, pytest must be aware of all the test cases that
-exist within the test binaries.
-
-#### Rust Export to JSON
-
-The `pytest` crate collects all the test cases, and builds a tree representing
-rust's modules, and all the test cases within them. This tree is then serialized
-into a JSON file called `ft.json`, and placed in the `tests/functional_tests/`
-directory.
-
-The underlying structure of the JSON file is:
-
-```rust
-/// Represents a rust module.
-#[derive(Serialize, Default, Debug)]
-struct Module {
-    /// Test cases in this module.
-    #[serde(skip_serializing_if = "HashMap::is_empty")]
-    test_cases: HashMap<String, TestCaseInfo>,
-
-    /// Submodules of this module.
-    #[serde(skip_serializing_if = "HashMap::is_empty")]
-    submodules: HashMap<String, Module>,
-}
-
-/// Represents a specific test case.
-#[derive(Serialize, Default, Debug)]
-struct TestCaseInfo {
-    /// Pytest markers to apply to this test case.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    markers: Vec<String>,
-}
-
-let mut json_output: HashMap<String, Module> = HashMap::new();
-```
-
-An example of the JSON output is:
-
-```json
-{
-  "osutils": {
-    "submodules": {
-      "sfdisk": {
-        "submodules": {
-          "functional_test": {
-            "test_cases": {
-              "test_get": {
-                "markers": [
-                  "functional",
-                  "positive",
-                  "helpers"
-                ]
-              }
-            }
-          }
-        }
-      },
-      "container": {
-        "submodules": {
-          "functional_test": {
-            "test_cases": {
-              "test_get_host_root_path_in_simulated_container": {
-                "markers": [
-                  "functional",
-                  "positive",
-                  "helpers"
-                ]
-              },
-              "test_get_host_root_path_fails_in_simulated_container_without_host_mount": {
-                "markers": [
-                  "functional",
-                  "negative",
-                  "helpers"
-                ]
-              },
-            }
-          }
-        }
-      }
+    #[functional_test]
+    fn test_case() {
+        // Exercise the behavior under test.
     }
-  }
 }
 ```
 
-#### Pytest Collection from JSON
+The macro registers `pytest::TestCaseMetadata` through `inventory`.
+Trident's `pytest` subcommand, enabled by `pytest-generator`, collects this
+metadata into `tests/functional_tests/ft.json`.
 
-In pytest, we use the hook `pytest_collect_file` to look out for the `ft.json`
-file. When we find it, we parse it, and create a `FuncTestCollector` object,
-which returns one `RustModule` object per crate.
-
-The `RustModule` object explores the tree and recursively yields more
-`RustModule` objects, until it reaches the test cases, which it yields as
-`pytest.Function` objects.
-
-The `pytest.Function` objects are partials created from the function
-
-```python
-def run_rust_functional_test(vm, crate, module_path, test_case):
-    """Runs a rust test on the VM."""
-    from functional_tests.tools.runner import RunnerTool
-
-    testRunner = RunnerTool(vm)
-    testRunner.run(
-        crate,
-        f"{module_path}::{test_case}",
-    )
-```
-
-All the parameters except for `vm` get filled in during collection.
-
-Pytest will then run the `run_rust_functional_test` function, which will run the
-test case inside of the VM.
-
-## Isolated Environment Creation
-
-The functional test pytest suite defines the `vm` fixture. This VM is created
-using `virt-deploy` with a prebuilt Azure Linux 3 image.
+The pytest `pytest_collect_file` hook reads the manifest. `FuncTestCollector`
+and `RustModule` traverse its crate/module tree and create pytest functions.
+Each function uses `RunnerTool(vm).run(crate, module_path_and_test_case)` to
+execute the selected Rust case inside the VM.

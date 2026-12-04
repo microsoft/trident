@@ -1,0 +1,357 @@
+name: Cloud build and unit validation
+
+on:
+  push:
+    branches:
+      - user/britel/trident-test-baseline
+    paths:
+      - .github/workflows/cloud-build-validation.yml
+      - scripts/cloud-agent/**
+      - Makefile
+      - Cargo.lock
+      - "**/Cargo.toml"
+  workflow_dispatch:
+    inputs:
+      profile:
+        type: choice
+        options: [build, functional]
+        default: build
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-build-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    # Keep expensive acceptance runs explicit while this draft accumulates work.
+    if: >-
+      github.ref == 'refs/heads/user/britel/trident-test-baseline' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.profile != 'functional') ||
+      contains(github.event.head_commit.message, '[b1-run]'))
+    runs-on: trident-github-runner-ubuntu2204-amd64
+    timeout-minutes: 120
+    env:
+      TRIDENT_CARGO_FEED_MODE: public
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Record clean candidate and runner
+        id: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPORTS="$RUNNER_TEMP/trident-b1-reports"
+          echo "REPORTS=$REPORTS" >> "$GITHUB_ENV"
+          mkdir -p "$REPORTS"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          {
+            printf 'Candidate: %s\nFeed: %s\n' "$GITHUB_SHA" "$TRIDENT_CARGO_FEED_MODE"
+            printf 'Run: %s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            uname -sm
+            cat /etc/os-release
+          } > "$REPORTS/candidate.txt"
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.25.x"
+          cache: false
+
+      - name: Set up selected Cargo source and build dependencies
+        id: setup
+        run: |
+          set -euo pipefail
+          bash scripts/cloud-agent/setup.sh
+          rustup component add llvm-tools-preview
+          cargo --config "$GITHUB_WORKSPACE/.cargo/config" install cargo-nextest --locked --version 0.9.97
+          cargo --config "$GITHUB_WORKSPACE/.cargo/config" install cargo-llvm-cov --locked --version 0.6.16
+          CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo --config "$GITHUB_WORKSPACE/.cargo/config" install cargo-deny --locked --version 0.16.2
+          CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo --config "$GITHUB_WORKSPACE/.cargo/config" install cargo-about --locked --version 0.9.2 --features cli
+          {
+            rustc -vV
+            cargo --version
+            go version
+            protoc --version
+            protoc-gen-go --version
+            protoc-gen-go-grpc --version
+            cargo nextest --version
+            cargo llvm-cov --version
+            dpkg-query -W build-essential libssl-dev libclang-dev
+          } > "$REPORTS/toolchain.txt"
+
+      - name: Source checks and Rust feature selections
+        id: source
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          bash scripts/cloud-agent/test-configure-cargo.sh
+          bash scripts/cloud-agent/test-validate-go.sh
+          bash scripts/cloud-agent/validate.sh format
+          bash scripts/cloud-agent/validate.sh rust
+          bash scripts/cloud-agent/validate.sh tailor
+          cargo check --locked
+          cargo check --locked --all-features
+          make check-sh
+
+      - name: License and NOTICE checks
+        id: licenses
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cargo deny --all-features --workspace check licenses
+          make validate-notice
+
+      - name: Build candidate binaries local-test RPMs and Go tools
+        id: build
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          docker pull mcr.microsoft.com/azurelinux/base/core:3.0
+          docker image inspect mcr.microsoft.com/azurelinux/base/core:3.0 \
+            --format '{{json .RepoDigests}}' > "$REPORTS/base-image-digests.json"
+          make build
+          make bin/trident-rpms.tar.gz go-tools bin/liveinstaller bin/attendedinstaller-simulator
+          for file in target/release/trident target/release/trident-acl-agent target/release/trident-installer \
+              bin/netlaunch bin/netlisten bin/miniproxy bin/virtdeploy bin/isopatch bin/mkcosi \
+              bin/storm-trident bin/rcp-agent bin/liveinstaller bin/attendedinstaller-simulator bin/trident-rpms.tar.gz; do
+            test -s "$file"
+            sha256sum "$file" >> "$REPORTS/candidate-output-sha256.txt"
+          done
+          find bin/RPMS -type f -name '*.rpm' -exec sha256sum {} + >> "$REPORTS/candidate-output-sha256.txt"
+          docker run --rm -v "$PWD/bin/RPMS:/rpms:ro" trident/trident-build:latest \
+            sh -c 'find /rpms -name "*.rpm" -exec rpm -qp --qf "%{NAME} %{VERSION}-%{RELEASE} %{ARCH}\n" {} \;' \
+            > "$REPORTS/rpm-identities.txt"
+          test -s "$REPORTS/rpm-identities.txt"
+          printf 'Release profile; dangerous-options,grpc-preview; host-built binaries injected into local-test RPMs, not an official release build.\n' \
+            > "$REPORTS/build-profile.txt"
+
+      - name: Host configuration validation
+        id: configs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make validate-configs
+
+      - name: All Go module source and unit tests
+        id: go
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          export TRIDENT_GO_RESULTS_DIR="$REPORTS"
+          bash scripts/cloud-agent/validate.sh go
+
+      - name: Strict installer vet diagnostic (outside baseline test profile)
+        id: installer_vet
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          (cd tools/installer && go vet ./...) 2>&1 | tee "$REPORTS/installer-vet.log"
+
+      - name: Pipeline unit tests and 70 percent line coverage gate
+        id: coverage
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          make coverage-llvm
+          python3 - <<'PY'
+          import json
+          import math
+          import pathlib
+          import xml.etree.ElementTree as ET
+          coverage = json.loads(pathlib.Path("target/coverage.json").read_text())
+          percent = coverage["data"][0]["totals"]["lines"]["percent"]
+          if not isinstance(percent, (int, float)) or not math.isfinite(percent) or percent < 70:
+              raise SystemExit(f"Unit line coverage {percent!r} is below required 70% or invalid")
+          root = ET.parse("target/nextest/ci/trident_unit_tests.xml").getroot()
+          cases = list(root.iter("testcase"))
+          if not any(case.find("skipped") is None for case in cases) or any(case.find("failure") is not None or case.find("error") is not None for case in cases):
+              raise SystemExit("Missing or failing nextest cases")
+          print(f"Unit line coverage: {percent:.2f}% (required 70%)")
+          print(f"JUnit: {len(cases)} cases, {sum(case.find('skipped') is not None for case in cases)} skipped")
+          PY
+
+      - name: Record actual step outcomes and collect results
+        if: always()
+        env:
+          INSTALLER_VET_OUTCOME: ${{ steps.installer_vet.outcome }}
+          STEP_OUTCOMES: >-
+            {"candidate":"${{ steps.candidate.outcome }}","setup":"${{ steps.setup.outcome }}",
+            "source":"${{ steps.source.outcome }}","licenses":"${{ steps.licenses.outcome }}",
+            "build":"${{ steps.build.outcome }}","configs":"${{ steps.configs.outcome }}",
+            "go":"${{ steps.go.outcome }}","coverage":"${{ steps.coverage.outcome }}"}
+        run: |
+          export REPORTS="${REPORTS:-$RUNNER_TEMP/trident-b1-reports}"
+          mkdir -p "$REPORTS"
+          for file in target/lcov.info target/coverage.json target/nextest/ci/trident_unit_tests.xml; do
+            if [[ -f "$file" ]]; then cp "$file" "$REPORTS/"; fi
+          done
+          python3 - <<'PY'
+          import collections
+          import json
+          import os
+          import pathlib
+          import xml.etree.ElementTree as ET
+          outcomes = json.loads(os.environ["STEP_OUTCOMES"])
+          counts = collections.Counter(outcomes.values())
+          status = "complete" if all(value == "success" for value in outcomes.values()) else "failed"
+          if outcomes["candidate"] != "success" or outcomes["setup"] != "success":
+              status = "blocked"
+          result = {
+              "status": status, "candidate": os.environ["GITHUB_SHA"],
+              "feedMode": os.environ["TRIDENT_CARGO_FEED_MODE"], "steps": outcomes,
+              "expectedSteps": len(outcomes), "executedSteps": counts["success"] + counts["failure"],
+              "passedSteps": counts["success"], "failedSteps": counts["failure"],
+              "notRunSteps": counts["skipped"] + counts[""],
+              "installerVetDiagnostic": {
+                  "outcome": os.environ["INSTALLER_VET_OUTCOME"], "required": False,
+                  "reason": "Mapped installer pipeline builds only; baseline source tests explicitly use -vet=off. Strict vet is a separate diagnostic, not a passed check or a new acceptance gate.",
+              },
+              "cleanup": "No guests or cloud resources provisioned; job host is the disposable 1ES runner. No explicit infrastructure deletion.",
+              "scope": "B.1 only; no functional/guest/E2E or other-architecture pass implied.",
+          }
+          reports = pathlib.Path(os.environ["REPORTS"])
+          junit = reports / "trident_unit_tests.xml"
+          if junit.exists():
+              root = ET.parse(junit).getroot()
+              cases = list(root.iter("testcase"))
+              failed = sum(case.find("failure") is not None or case.find("error") is not None for case in cases)
+              skipped = sum(case.find("skipped") is not None for case in cases)
+              result["rustJUnit"] = {"recordedCases": len(cases), "passed": len(cases) - failed - skipped, "failed": failed, "skipped": skipped}
+          else:
+              result["rustJUnit"] = {"status": "not produced; unit execution not demonstrated"}
+          for module in ("tools", "installer"):
+              path = reports / (module + ".jsonl")
+              counts = collections.Counter()
+              if path.exists():
+                  for line in path.read_text().splitlines():
+                      if line.startswith("{"):
+                          event = json.loads(line)
+                          if "Test" in event and event.get("Action") in ("run", "pass", "fail", "skip"):
+                              counts[event["Action"]] += 1
+              result[module + "GoTestEvents"] = dict(counts) if counts else {"status": "not produced"}
+          text = json.dumps(result, indent=2)
+          (pathlib.Path(os.environ["REPORTS"]) / "summary.json").write_text(text + "\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("## B.1 build/unit validation\n\n```json\n" + text + "\n```\n")
+          PY
+
+      - name: Upload ordinary build identities and unit coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trident-b1-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trident-b1-reports/
+          if-no-files-found: error
+          retention-days: 14
+
+  functional:
+    if: >-
+      github.ref == 'refs/heads/user/britel/trident-test-baseline' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.profile == 'functional') ||
+      contains(github.event.head_commit.message, '[b2-run]'))
+    runs-on: trident-github-runner-ubuntu2204-amd64
+    timeout-minutes: 150
+    env:
+      TRIDENT_CARGO_FEED_MODE: public
+      LIBVIRT_DEFAULT_URI: qemu:///system
+    steps:
+      - name: Checkout exact functional candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Record clean source and prepare run-owned output
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          REPORTS="$RUNNER_TEMP/trident-b2-reports"
+          mkdir -p "$REPORTS"
+          echo "REPORTS=$REPORTS" >> "$GITHUB_ENV"
+          {
+            printf 'Candidate: %s\nRun: %s/%s/actions/runs/%s\n' \
+              "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            uname -a
+            cat /etc/os-release
+          } > "$REPORTS/candidate.txt"
+
+      - name: Set up Go for candidate tools
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.25.x"
+          cache: false
+
+      - name: Set up public Cargo and functional host dependencies
+        run: |
+          set -euo pipefail
+          bash scripts/cloud-agent/setup.sh
+          bash scripts/cloud-agent/setup-functional.sh
+          {
+            rustc -vV
+            cargo --version
+            go version
+            grcov --version
+            oras version
+            virsh --version
+            qemu-system-x86_64 --version
+          } > "$REPORTS/toolchain.txt"
+
+      - name: Validate source and functional orchestration regressions
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/cloud-agent -p test_functional.py -v
+          bash scripts/cloud-agent/validate.sh
+
+      - name: Build image and execute full functional coverage and reuse profile
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          test ! -e artifacts
+          test ! -L artifacts
+          IMAGE_DIR="/mnt/storage/trident-functional-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$IMAGE_DIR"
+          test ! -L "$IMAGE_DIR"
+          sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$IMAGE_DIR"
+          mkdir artifacts
+          sudo mount --bind "$IMAGE_DIR" "$PWD/artifacts"
+          trap 'status=$?; sudo umount -- "$PWD/artifacts" || {
+            cleanup_status=$?
+            if [[ "$status" == 0 ]]; then status=$cleanup_status; fi
+          }; exit "$status"' EXIT
+          sg libvirt -c "exec 9</var/lib/trident-cloud-agent/functional.lock; flock -n 9 || exit 1; \
+            exec python3 scripts/cloud-agent/run-functional.py --reports '$REPORTS'" \
+            2>&1 | tee "$REPORTS/functional.log"
+
+      - name: Collect functional coverage evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p "$REPORTS/coverage"
+          for file in target/coverage/covdir target/coverage/cobertura.xml; do
+            if [[ -f "$file" ]]; then cp "$file" "$REPORTS/coverage/"; fi
+          done
+          if [[ -f "$REPORTS/summary.json" ]]; then
+            {
+              echo '## B.2 functional validation'
+              echo '```json'
+              cat "$REPORTS/summary.json"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload functional identities first and rerun results coverage and cleanup
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trident-b2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trident-b2-reports/
+          if-no-files-found: error
+          retention-days: 14

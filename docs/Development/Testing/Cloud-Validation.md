@@ -1,0 +1,106 @@
+# Cloud build and unit validation
+
+The B.1 workflow builds a clean source checkout and runs x86_64 source, unit
+and coverage checks on the disposable `trident-github-runner-ubuntu2204-amd64`
+1ES pool. Runs have a 120-minute timeout and per-branch concurrency.
+
+## Running
+
+Push to `user/britel/trident-test-baseline` to run
+`.github/workflows/cloud-build-validation.yml`. Validation starts
+when the push changes a selected workflow/build file and includes `[b1-run]` in the
+commit message. Manual dispatch becomes available once the workflow is on
+the default branch. Check the Actions budget before triggering a run.
+
+Use `[b2-run]` for the functional profile (or dispatch profile `functional`).
+It builds the repository QCOW2 recipe from a digest-recorded public MCR base,
+runs the full functional set, collects combined unit/functional coverage at
+the pipeline's 78% gate, and runs `make patch-functional-test` on the retained VM.
+Artifacts separate first/rerun JUnit, VM identity, coverage, and failure/signal
+cleanup probes. The 150-minute job requires nested KVM on a fresh disposable
+host; a host lock and resource collision checks protect its unique namespace.
+
+The checked-in SSH helpers supply the functional calls. Compared with
+`platform-tests` main `63dc0a49612e4526e1d16ee787ac9f161dc56a05`, the upstream
+copies add an unused `encoding` argument; no functional caller supplies it.
+The cloud profile uses the repository copies without an ADO overlay.
+
+Setup requires Go, rustup, Docker, `GITHUB_PATH`, sudo-capable package
+installation and a mounted `/mnt/storage`.
+
+### Cargo source
+
+Set `TRIDENT_CARGO_FEED_MODE` for `scripts/cloud-agent/setup.sh`:
+
+| Mode | Setup |
+| --- | --- |
+| `public` (temporary default) | Uses crates.io through Make's `OVERRIDE_RUST_FEED=true`. The workflow explicitly selects this mode. |
+| `azure-artifacts` | Set `ADO_UMI_CLIENT_ID` to the runner identity. Setup logs in and installs the Cargo token helper. |
+| `azure-artifacts-anonymous` | Uses the checked-in feed with an isolated Cargo home. Setup defaults to `$HOME/.cache/trident-cloud-agent/cargo-anonymous`; existing config, credentials and token/provider variables are rejected. Locked package versions must already be available anonymously. |
+
+Each mode stops on errors. The helper regenerates the ignored `.cargo/config`;
+use an owned checkout because this replaces any custom generated configuration.
+Official release/pipeline feed settings remain unchanged.
+
+```bash
+bash scripts/cloud-agent/configure-cargo.sh --check  # Check prerequisites
+bash scripts/cloud-agent/configure-cargo.sh          # Configure selected source
+bash scripts/cloud-agent/test-configure-cargo.sh     # Mocked source/auth cases
+bash scripts/cloud-agent/test-validate-go.sh         # Mocked module-failure cases
+```
+
+Registry-based `cargo install` ignores project-local configuration. Pass the
+generated file explicitly: `cargo --config "$PWD/.cargo/config" install ...`.
+
+## Pipeline mapping
+
+Pipeline templates below are under `.pipelines/templates/stages/`.
+
+| Checks/builds | Commands | Pipeline reference |
+| --- | --- | --- |
+| Formatting and Rust features | `validate.sh format`, `make check`, `cargo check --locked`, `cargo check --locked --all-features` | `trident_rpms/check.yml` |
+| Schema and Rust tests | `make validate-api-schema`, `make test` | Existing source-validator recipes; includes all-feature client tests |
+| Unit coverage | `make coverage-llvm` | `trident_rpms/unit-test.yml`, `trident_rpms/build-source.yml` |
+| License / NOTICE | `cargo deny --all-features --workspace check licenses`, `make validate-notice` | Existing license/NOTICE recipes |
+| Shell / configuration | `make check-sh`, `make validate-configs` | Existing source/configuration recipes |
+| Binaries / local-test RPMs | `make build`, `make bin/trident-rpms.tar.gz` | Release profile with `dangerous-options,grpc-preview`; host-built binaries packaged for local tests |
+| Go tools | `make go-tools bin/liveinstaller bin/attendedinstaller-simulator` | `building_tools/building-tools.yml`, `azl_installer/build-installer-tools.yml` |
+| Go modules | In `tools`: `go test -mod=readonly ./...`; in `tools/installer`: `go test -mod=readonly -vet=off ./...` | Source validator; attempts both modules and retains failures |
+| Tailor | `bash scripts/cloud-agent/validate.sh tailor` | Separate workspace source checks |
+
+Run validator groups with `bash scripts/cloud-agent/validate.sh <group>`;
+omit the group to run all. Coverage uses nextest 0.9.97, llvm-cov 0.6.16,
+the CI profile, workspace defaults, `--exclude pytest_gen` and
+`COVERAGE_EXCLUDED_FILES_REGEX`. The workflow enforces **70% unit line coverage**;
+the later combined unit/functional gate is 78%.
+
+Strict installer `go vet ./...` runs as a separate diagnostic and saves
+`installer-vet.log`. Its known `Errorf` failure is tracked in #921. The installer
+pipeline builds with `CGO_ENABLED=0 go build`; its source-test baseline uses
+`-vet=off`. The VM fixture `TestFailureArtifactsSurviveVMCleanup` requires
+`TRIDENT_TEST_FAILURE_VM=1` and local libvirt, so ordinary unit runs skip it.
+
+## Current result and remaining work
+
+[Run 47247743391](https://github.com/microsoft/trident/actions/runs/47247743391)
+passed all eight required B.1 steps at
+`d368f455515bcf89791968c7b211cce186500789`: 1,429 Rust tests, 425 tools Go
+passes plus the opt-in VM skip, 64 installer Go passes, and **78.49% unit line
+coverage**. The separate strict-vet diagnostic failed as described above.
+That run also included the cleanup-safety fix in
+[microsoft/trident#1033](https://github.com/microsoft/trident/pull/1033).
+
+The [artifact](https://github.com/microsoft/trident/actions/runs/47247743391/artifacts/15802306020)
+contains candidate/toolchain/base-image/output/RPM identities, both Go JSON
+streams, JUnit, coverage and diagnostic results. The run used Rust 1.93.1,
+Tailor Rust 1.98.1 and Go 1.25.5. Official builds use the internal
+`ms-prod-1.93` toolchain and in-distro packaging.
+
+B.2 functional acceptance is pending. Later milestones cover container preparation
+and E2E execution. Full parity also requires ARM64, official release builds,
+applicable CodeQL/schema/website/template checks, Azure integration and lab
+profiles. PR jobs are selected by `trident-pr.yml`; CI batches `main` pushes,
+and `trident-full-validation.yml` runs weekly.
+
+Runs retain their results as Actions artifacts. They create no guests;
+the 1ES pool owns runner disposal.
