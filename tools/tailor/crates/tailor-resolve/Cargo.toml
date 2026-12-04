@@ -18,9 +18,12 @@ tokio = { workspace = true }
 oci-client = { workspace = true }
 tracing = { workspace = true }
 
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+xz2 = { workspace = true }
+
 [dev-dependencies]
 semver = { workspace = true }
-tempfile = { workspace = true }
 
 [lints]
 workspace = true
