@@ -31,7 +31,7 @@ config:
           dataDeviceMountIdType: part-label
           hashDeviceMountIdType: part-label
       filesystems:
-        - $include: ../../shared/layouts/filesystems/grub-boot.yaml
+        - $include: ../../shared/layouts/filesystems/esp-boot.yaml
         - deviceId: rootverity
           type: ext4
           mountPoint:

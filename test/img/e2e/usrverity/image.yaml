@@ -47,7 +47,7 @@ config:
         dataDeviceMountIdType: uuid
         hashDeviceMountIdType: uuid
     filesystems:
-      - $include: ../../shared/layouts/filesystems/grub-boot.yaml
+      - $include: ../../shared/layouts/filesystems/esp-boot.yaml
       - deviceId: root
         type: ext4
         mountPoint:
