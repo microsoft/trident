@@ -8,7 +8,7 @@ An image definition lives in an `image.yaml`. The top level belongs to tailor. T
 | `skip` | bool | no | Default `false`. When `true`, the image is excluded from **bulk** selection — any command run with no image named (`build`, `matrix`, `slugs`, `validate`, `render`, `export`, `clean`, …), so a pipeline that runs those over all images never picks it up. Build it by naming it explicitly (`tailor build <name>`); `tailor list` marks it `(skip)`. Useful for an experimental config that isn't ready to build in CI. **Also valid in a `by-<axis>/<value>.yaml` fragment** — there it drops every cell that picks that value from bulk selection, unless the run pins that value (`-s <axis>=<value>`) or names the cell (`--cell <slug>`); a non-pinning selector like `-s arch=amd64` does *not* resurrect it. Fragment `skip` merges last-wins (a more-specific fragment may set `skip: false`). |
 | `toolchain` | string or `{name, container, version?, tag?, pull?}` | no | Workspace toolchain name or inline toolchain. Defaults to workspace default or built-in `latest`; `pull` defaults to `missing`. |
 | `toolsDir` | `{source}` | no | Tailor-managed IC `--tools-dir`. `source` is a `toolsDirSources` name or inline `{container, tag?, pull?}`. Always bound writable as a per-cell copy under `runtime.buildDirBase` (which defaults to `<output>/.tailor/build`). |
-| `matrix` | ordered map `axis: [values]` | no | User-defined axes; their cartesian product is the candidate cells. Omit for one cell. Declaration order controls slug order and fragment precedence — order axes widest → most-specific (so `arch` is first). |
+| `matrix` | ordered map `axis: [values]` | no | Values are string leaves or single-entry branch maps with child axes. Independent axes cross; child axes exist only under their parent value. Omit for one cell. Declaration order controls slugs and fragment precedence. |
 | `selectors` | `{ include?, exclude? }` | no | Which cells of the `matrix:` product to build. Lists of **selectors** (sub-cubes); `include` is an allowlist, `exclude` a denylist. Requires `matrix:`; omitted ⇒ the full product. |
 | `outputs` | list of `{format, skip?, cosiCompressionLevel?, compression?}` | no | Defaults from workspace or built-in `cosi`. One artifact per cell × output; `skip: true` makes that output opt-in. |
 | `base` | one of `path`, `oci`, `azureLinux`, `ref`, `image` | conditional | Exactly one base resolves per cell. `ref: <name>` references a `baseImages:` slot; `image: <name>` bases on another workspace image's output (see [Inter-image dependencies](#inter-image-dependencies)). |
@@ -165,13 +165,52 @@ selectors (or the full product when `include` is empty), minus the union of the 
 Axes are closed: every selector and `by-<axis>/<value>.yaml` fragment path must use declared axis
 names and values. Selecting zero cells from a non-empty matrix is an error.
 
+### Conditional axes
+
+A value can open a child matrix:
+
+```yaml
+matrix:
+  arch: [amd64, arm64]
+  type:
+    - container
+    - kata:
+        runtime: [qemu, openvmm]
+```
+
+This produces six coordinates: two container cells and four kata cells.
+Container cells have no `runtime` coordinate. A branch may have several child
+axes, which cross normally, and values may branch recursively.
+
+Leaf labels must be YAML strings. Quote numbers, booleans, and null:
+`release: ['3.0']`, not `release: [3.0]`. Earlier versions implicitly converted
+such scalars to strings; they now produce an error rather than risking a changed
+label spelling.
+
+Axis lists and branch matrices must be non-empty. Duplicate axis keys and
+duplicate values are errors. An axis name may be reused across mutually
+exclusive branches, but never where both declarations could occur in one cell,
+even if selectors would exclude that combination.
+
+Selectors can name any declared conditional axis. A known coordinate absent on
+a cell does not match; an undeclared name is still an error. For example,
+`-s runtime=qemu` selects kata/qemu, while `type=container,runtime=qemu`
+matches nothing. Interpolating an absent axis remains an error, not an empty
+string.
+
+Slugs include every present value, parent before child, depth-first in declared
+order: `demo_amd64_container_cosi` or `demo_amd64_kata_qemu_cosi`.
+Flat slugs are unchanged. Slugs are opaque identifiers; use the structured
+`axes` from `tailor matrix --format json`, not positional string splitting.
+Ambiguous slugs are errors.
+
 ## Architectures
 
 `arch` is the one **reserved** axis. Its values are closed to `amd64` and `arm64`, and the cell's
 arch drives `--platform linux/<arch>`, per-arch base selection, the slug, and `${arch}`. Each cell
 has exactly one arch, resolved in this order:
 
-1. the `arch` matrix axis, one cell per value (`matrix.arch: [amd64, arm64]`);
+1. an active `arch` matrix axis, including a conditional one;
 2. else the **base image's own arch** — a `baseImages:` slot's `arch`, a local `path` base's `arch`,
    or an `oci.platform`'s arch component;
 3. else **`amd64`**.
@@ -198,6 +237,29 @@ Per-cell deltas live in `by-*/` files. Their **path** supplies a condition; an o
 several values (a disjunction, in the axis's declared value order); a directory naming **several** axes
 takes exactly one value per axis, positionally, with the axes in matrix-declared order. `image.yaml` is the
 base (applies to every cell).
+
+### Nested fragments
+
+The directory layout follows the declared branches:
+
+| Path | Applies to |
+| --- | --- |
+| `by-type/kata.yaml` | Every kata descendant |
+| `by-type/kata/by-runtime/qemu.yaml` | Kata with qemu |
+| `by-type/kata/by-runtime+mode/qemu+debug.yaml` | Kata with qemu and debug, if both child axes are declared |
+
+A branch's common YAML file is optional. Its declaration, not the file, opens
+the child scope. The same layout recurses at every depth; disjunctions and
+feature fragments work within a scope. Composites name axes declared in that
+same scope. Cross-scope composite paths are unsupported; use a supported
+composite with an inline `match` for a narrower intersection.
+
+A nested fragment's `skip: true` is opted in by its local coordinate, not its
+ancestors. For `by-type/kata/by-runtime/qemu.yaml`, `-s runtime=qemu` opts in;
+`-s type=kata` does not. Exact cells and paired dependencies also opt in.
+Feature-only fragment skips have no coordinate pin and require an exact cell
+or paired dependency. Output skips still require an exact cell or paired
+dependency, regardless of axis filters.
 
 ### Inline `match:`
 
@@ -231,9 +293,10 @@ describes the path predicate. See [Field-specific merging](directives.md#field-s
 for which top-level fields a fragment may contribute.
 
 Apply order is merge precedence; **conflicting plain scalars error** rather than silently
-overriding. Fragments are sorted by **arity** (multi-axis composites after single-axis and feature
+overriding. Within each scope, fragments are sorted by **arity** (multi-axis composites after single-axis and feature
 fragments), then **axis-declaration order** (features follow matrix axes at the same arity), then
-**breadth** (broader disjunctions first). See [Merge model](../explanation/merge-model.md).
+**breadth** (broader disjunctions first). Each axis's complete child scope follows
+its local fragments, before the next axis. See [Merge model](../explanation/merge-model.md).
 
 ## Base sources
 
@@ -306,6 +369,9 @@ builds stay correct. A dependency **cycle** is a hard error.
 `cell:` pins for producer axes the consumer lacks. An unpinned producer-only axis is ambiguous (an
 error); a coordinate that names no producer cell, an unknown output format, or a bad pin are errors —
 all surfaced by `tailor validate`.
+
+Every explicit pin must be present on the producer candidate. Pinning
+`runtime=qemu` cannot select a container cell that has no runtime coordinate.
 
 **`output`** is the producer output's **format name** (e.g. `raw`, `vhd-fixed`, `cosi`), not a file
 extension; tailor derives the extension (and appends `.zst` if that output is compressed). It is

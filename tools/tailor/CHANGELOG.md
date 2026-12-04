@@ -7,7 +7,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Recursive conditional matrix axes, scoped fragments, and declaration-order
+  child merging. Missing conditional coordinates do not match selectors;
+  nested skip opt-in requires a local coordinate, exact cell, or paired dependency.
+
 ### Changed
+
+- Matrix leaf labels must be YAML strings. Quote numeric, boolean, and null
+  labels that earlier versions implicitly converted, for example `['3.0']`.
 
 - `tailor lock`, `tailor update`, and `tailor build --locked` are now gated behind
   a new `lock-preview` Cargo feature and are **absent from default builds**.
@@ -23,6 +32,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   handshake messages accepted across encryption-level boundaries).
 
 ### Fixed
+
+- Exact cell lookup rejects ambiguous slug ownership, and dependency pins must
+  be present on a conditional producer cell rather than silently ignored.
 
 - The build-directory safety guard now resolves **symlinks** on existing path
   components before its checks. Previously a symlinked build/scratch dir (e.g.

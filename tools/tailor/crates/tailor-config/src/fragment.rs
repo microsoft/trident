@@ -387,7 +387,7 @@ fn child_scope<'a>(
             value: value.to_owned(),
             file: label.clone(),
         })?;
-    let axes = branch
+    let nested = branch
         .children()
         .ok_or_else(|| ConfigError::InvalidFragmentPath {
             file: label.clone(),
@@ -398,7 +398,7 @@ fn child_scope<'a>(
         value_index,
         dir,
         label,
-        axes,
+        axes: nested,
         guard: AxisClause {
             axis: axis.to_owned(),
             values: vec![value.to_owned()],

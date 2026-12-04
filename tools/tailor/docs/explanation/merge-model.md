@@ -30,9 +30,42 @@ fragment wins over a broader disjunction on the same axis. `tailor explain <imag
 prints the applicable order; see [Fragments](../reference/image-yaml.md#fragments) and
 [Field-specific merging](../reference/directives.md#field-specific-merging).
 
-## Fragment sort order
+## Recursive scope order
 
-For a given cell, the fragments that apply are sorted by these keys, in order, and merged base → last:
+Nesting does not grant automatic priority. Finish each declared axis's selected
+branch before moving to the next axis:
+
+```yaml
+matrix:
+  type:
+    - container
+    - kata:
+        runtime: [qemu, openvmm]
+        mode: [normal, debug]
+  arch: [amd64, arm64]
+```
+
+For kata/qemu/debug/arm64, the matching layers apply as follows:
+
+1. `image.yaml`
+2. `by-type/kata.yaml`
+3. `by-type/kata/by-runtime/qemu.yaml`
+4. `by-type/kata/by-mode/debug.yaml`
+5. `by-type/kata/by-runtime+mode/qemu+debug.yaml`
+6. `by-arch/arm64.yaml`
+7. Root feature fragments, if enabled
+8. `by-type+arch/kata+arm64.yaml`
+
+Each scope finishes its axes and their children, then features, then composites.
+A later root axis can therefore change a field set by an earlier child
+composite. Inherited parent guards do not increase local composite arity.
+Moving `arch` before `type` moves its fragments before the complete kata block;
+it also changes slug and canonical composite-path order.
+
+## Fragment sort order within a scope
+
+Local fragments retain these sort keys. A selected branch's children are
+inserted after that axis's local fragments:
 
 1. **Arity** — how many axes the fragment constrains. A single-axis fragment
    (`by-edition/pro.yaml`) applies before a multi-axis one (`by-edition+arch/pro+arm64.yaml`), so the

@@ -527,4 +527,23 @@ mod tests {
             serde_yaml_ng::from_str::<AxisValues>(yaml).unwrap_err();
         }
     }
+
+    #[test]
+    fn non_string_leaf_labels_report_how_to_quote_them() {
+        for yaml in [
+            "release: [3.0]",
+            "mode: [true]",
+            "label: [null]",
+            "revision: [0x10, 1e2]",
+            "type: [{kata: {release: [3.0]}}]",
+        ] {
+            let error = serde_yaml_ng::from_str::<AxisValues>(yaml).unwrap_err();
+            assert!(error.to_string().contains("quote"), "{yaml}: {error}");
+        }
+        let quoted = axes("release: ['3.0', 'true', 'null', '0x10', '1e2']");
+        assert_eq!(
+            coords(&expand(&quoted, None).unwrap()),
+            ["3.0", "true", "null", "0x10", "1e2"]
+        );
+    }
 }

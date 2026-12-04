@@ -51,7 +51,9 @@ impl<'de> Deserialize<'de> for AxisValue {
             type Value = AxisValue;
 
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a string or a single-entry branch mapping")
+                formatter.write_str(
+                    "a string label (quote numeric, boolean, or null labels) or a single-entry branch mapping",
+                )
             }
 
             fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
