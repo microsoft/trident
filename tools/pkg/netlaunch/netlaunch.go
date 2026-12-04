@@ -13,6 +13,8 @@ import (
 
 	"github.com/bmc-toolbox/bmclib/v2"
 	"github.com/google/uuid"
+	"github.com/microsoft/trident/proto/go/tridentpbv1"
+	"github.com/microsoft/trident/proto/go/tridentpbv1preview"
 	log "github.com/sirupsen/logrus"
 	"github.com/stmcginnis/gofish/redfish"
 	"gopkg.in/yaml.v2"
@@ -23,8 +25,6 @@ import (
 	rcpclient "tridenttools/pkg/rcp/client"
 	"tridenttools/pkg/rcp/tlscerts"
 	"tridenttools/pkg/tridentgrpc"
-	"tridenttools/pkg/tridentgrpc/tridentpbv1"
-	"tridenttools/pkg/tridentgrpc/tridentpbv1preview"
 	stormutils "tridenttools/storm/utils"
 )
 
