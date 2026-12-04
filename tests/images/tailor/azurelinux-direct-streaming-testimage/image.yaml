@@ -7,6 +7,7 @@ matrix:
     - arm64
   distro:
     - azl3
+    - azl4
 
 imports:
   platform: ../common/platform-values.yaml
@@ -122,6 +123,23 @@ variants:
         scripts: $unset
         files: $unset
         packages: []
+
+      azl4:
+        rpm-sources: {$select: 'platform::rpms'}
+        preview-features:
+          - preview-distro-version
+        scripts:
+          postCustomization:
+            - content: {$include: ../common/scripts.yaml#/azl4-rebuild-initrd}
+              arguments: {$select: 'platform::native-initrd-driver-arguments'}
+              interpreter: /bin/bash
+        files: {$select: 'platform::networking#/files'}
+        packages:
+          - netplan-default-backend-networkd
+          - policycoreutils
+          - trident-selinux
+          - systemd-networkd
+          - systemd-resolved
 
 extraDependencies:
   - image.yaml

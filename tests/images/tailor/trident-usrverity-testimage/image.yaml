@@ -11,6 +11,7 @@ matrix:
     - container
   distro:
     - azl3
+    - azl4
 
 outputs:
   - format: cosi
@@ -103,6 +104,7 @@ config:
         - rd.info
         - log_buf_len=1M
         - rd.hostonly=0
+        - {$select: platform::storage-discovery-kernel-arguments}
 
     packages:
       remove: {$select: distro-packages#/remove}
@@ -157,9 +159,15 @@ variants:
         azl3:
           usr-size: 1G
 
+        azl4:
+          usr-size: 1G
+
       container:
         azl3:
           usr-size: 1G
+
+        azl4:
+          usr-size: 1200M
 
   role:
     axes:
@@ -220,6 +228,9 @@ variants:
     values:
       azl3: []
 
+      azl4:
+        - efivar
+
   distro-packages:
     axes:
       - distro
@@ -229,11 +240,33 @@ variants:
         remove:
           - grub2-efi-binary
 
+      azl4:
+        install:
+          - attr
+          - cryptsetup
+          - sudo
+          - openssh-clients
+          - hostname
+          - selinux-policy
+          - policycoreutils
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-default-backend-networkd
+        remove: []
+
   customization:
     axes:
       - distro
     values:
       azl3: $unset
+      azl4:
+        postCustomization:
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-systemd-boot-shim-chain
+          - interpreter: /bin/bash
+            content:
+              $include: ../common/scripts.yaml#/azl4-rebuild-initrd
 
   selinux:
     axes:
@@ -242,11 +275,17 @@ variants:
       azl3:
         mode: disabled
 
+      azl4:
+        mode: enforcing
+
   preview-features:
     axes:
       - distro
     values:
       azl3: []
+
+      azl4:
+        - preview-distro-version
 
   # Extract boot artifacts for signing, then reinject them into the final COSI.
   output-artifacts:
@@ -257,6 +296,13 @@ variants:
         artifacts:
           items:
             - ukis
+          path: ./output
+
+      azl4:
+        artifacts:
+          items:
+            - ukis
+            - bootloader
           path: ./output
 
 extraDependencies:

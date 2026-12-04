@@ -15,6 +15,7 @@ matrix:
     - root-verity
   distro:
     - azl3
+    - azl4
 
 # ARM64 currently covers plain host images only.
 selectors:
@@ -59,6 +60,7 @@ config:
         - rd.info
         - log_buf_len=1M
         - {$select: boot-extras}
+        - {$select: platform::storage-discovery-kernel-arguments}
 
     packages:
       remove: {$select: removed-packages}
@@ -98,9 +100,16 @@ variants:
           disk-size: 4G
           esp-size: 8M
 
+        azl4:
+          disk-size: 5G
+          esp-size: 16M
+
       root-verity:
         azl3:
           esp-size: 8M
+
+        azl4:
+          esp-size: 32M
 
   storage:
     axes:
@@ -210,6 +219,8 @@ variants:
       - distro
     values:
       azl3: $unset
+      azl4:
+        - preview-distro-version
 
   selinux:
     axes:
@@ -218,10 +229,15 @@ variants:
     values:
       plain:
         azl3: $unset
+        azl4:
+          mode: enforcing
 
       root-verity:
         azl3:
           mode: disabled
+
+        azl4:
+          mode: permissive
 
   boot-extras:
     axes:
@@ -237,6 +253,10 @@ variants:
     values:
       azl3: []
 
+      azl4:
+        - loglevel=6
+        - systemd.journald.forward_to_console=1
+
   # AZL3 replaces the packaged GRUB binary with the noprefix build.
   removed-packages:
     axes:
@@ -246,10 +266,13 @@ variants:
       plain:
         azl3:
           - grub2-efi-binary
+        azl4: $unset
 
       root-verity:
         azl3:
           - grub2-efi-binary
+
+        azl4: []
 
   architecture-packages:
     axes:
@@ -281,10 +304,43 @@ variants:
           - dnf
           - iptables
 
+        azl4:
+          - attr
+          - cryptsetup
+          - dnf5
+          - {$select: architecture-packages#/grub}
+          - iptables-nft
+          - netplan-default-backend-networkd
+          - openssh-clients
+          - policycoreutils
+          - selinux-policy
+          - {$select: architecture-packages#/shim}
+          - sudo
+          - systemd-networkd
+          - systemd-resolved
+          - systemd-sysext
+          - systemd-confext
+          - systemd-dissect
+
       root-verity:
         azl3:
           - grub2-efi-binary-noprefix
           - dracut-overlayfs
+
+        azl4:
+          - grub2-efi-x64
+          - grub2-efi-x64-modules
+          - grub2-tools
+          - grub2-tools-efi
+          - shim
+          - dracut
+          - attr
+          - sudo
+          - openssh-clients
+          - hostname
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-default-backend-networkd
 
   package-extras:
     axes:
@@ -336,6 +392,43 @@ variants:
               - content: {$include: ../common/scripts.yaml#/audit-directory}
                 interpreter: /bin/sh
 
+          azl4:
+            hostname: trident-azl4-testimg
+
+            rpm-sources: {$select: 'platform::rpms'}
+
+            agent-packages:
+              - trident-service
+
+            audit-packages:
+              - audit
+
+            container-packages: []
+
+            services:
+              - sshd
+              - systemd-networkd
+              - systemd-resolved
+              - trident
+              - tridentd.socket
+              - netplan-configure.service
+
+            files:
+              - source: ../common/files/hostname-shim.sh
+                destination: /usr/local/bin/hostname
+                permissions: '755'
+              - source: ../common/files/use-grpc-client-commit.conf
+                destination: /etc/systemd/system/trident.service.d/override.conf
+
+            scripts:
+              - content:
+                  $include: ../common/scripts.yaml#/audit-directory
+                interpreter: /bin/bash
+              - interpreter: /bin/bash
+                content:
+                  $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+                arguments: {$select: 'platform::native-initrd-driver-arguments'}
+
         container:
           azl3:
             hostname: trident-container-testimg
@@ -369,9 +462,46 @@ variants:
               - content: {$include: ../common/scripts.yaml#/azl3-load-containerd-selinux-fix}
                 interpreter: /bin/bash
 
+          azl4:
+            hostname: trident-container-azl4-testimg
+
+            rpm-sources: {$select: 'platform::rpms'}
+
+            agent-packages:
+              - trident-selinux
+
+            audit-packages: []
+
+            container-packages:
+              - docker-cli
+              - moby-engine
+              - squashfs-tools
+              - tar
+
+            services:
+              - trident-container
+              - sshd
+              - {$select: 'platform::networking#/services'}
+
+            files:
+              - source: ../common/files/hostname-shim.sh
+                destination: /usr/local/bin/hostname
+                permissions: '755'
+              - source: ../common/files/verity-root-container.service
+                destination: /usr/lib/systemd/system/trident-container.service
+
+            scripts:
+              - content:
+                  $include: ../common/scripts.yaml#/audit-directory
+                interpreter: /bin/bash
+              - interpreter: /bin/bash
+                content:
+                  $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+                arguments: {$select: 'platform::native-initrd-driver-arguments'}
+
       root-verity:
         host:
-          azl3:
+          azl3: &root-host
             hostname: trident-verity-testimg
 
             rpm-sources: {$select: 'platform::rpms'}
@@ -393,8 +523,10 @@ variants:
               - trident-service
               - {$select: root-host-package-extras}
 
+          azl4: *root-host
+
         container:
-          azl3:
+          azl3: &root-container
             hostname: trident-container-verity-testimg
 
             rpm-sources: []
@@ -418,6 +550,8 @@ variants:
               - squashfs-tools
               - tar
 
+          azl4: *root-container
+
   # A writable /etc overlay keeps runtime changes off the verified root.
   root-files:
     value:
@@ -433,6 +567,9 @@ variants:
       - distro
     values:
       azl3: []
+
+      azl4:
+        - selinux-policy
 
   customization:
     axes:
@@ -458,12 +595,45 @@ variants:
               content:
                 $include: ../common/scripts.yaml#/verity-create-web-directory
 
+        azl4:
+          postCustomization:
+            - interpreter: /bin/bash
+              content:
+                $include: ../common/scripts.yaml#/verity-debug-trident-service
+            - interpreter: /bin/bash
+              content:
+                $include: ../common/scripts.yaml#/verity-create-web-directory
+            - interpreter: /bin/bash
+              content:
+                $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
+            - interpreter: /bin/bash
+              content:
+                $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            - interpreter: /bin/bash
+              content:
+                $include: ../common/scripts.yaml#/azl4-separate-boot-bls
+
       container:
         azl3:
           postCustomization:
             - interpreter: /bin/bash
               content:
                 $include: ../common/scripts.yaml#/verity-create-web-directory
+
+        azl4:
+          postCustomization:
+            - interpreter: /bin/bash
+              content:
+                $include: ../common/scripts.yaml#/verity-create-web-directory
+            - interpreter: /bin/bash
+              content:
+                $include: ../common/scripts.yaml#/azl4-trident-etc-overlay
+            - interpreter: /bin/bash
+              content:
+                $include: ../common/scripts.yaml#/azl4-rebuild-initrd
+            - interpreter: /bin/bash
+              content:
+                $include: ../common/scripts.yaml#/azl4-separate-boot-bls
 
 extraDependencies:
   - image.yaml

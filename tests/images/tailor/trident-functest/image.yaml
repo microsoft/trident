@@ -3,7 +3,7 @@ name: trident-functest
 
 matrix:
   arch: [amd64]
-  distro: [azl3]
+  distro: [azl3, azl4]
 
 imports:
   platform: ../common/platform-values.yaml
@@ -130,6 +130,39 @@ variants:
         services: []
 
         scripts: $unset
+
+      azl4:
+        preview-features: [preview-distro-version]
+
+        packages:
+          - attr
+          - cloud-init
+          - cryptsetup
+          - efivar
+          - grub2-efi-x64
+          - grub2-efi-x64-modules
+          - grub2-tools
+          - grub2-tools-efi
+          - netplan-default-backend-networkd
+          - policycoreutils
+          - selinux-policy
+          - shim
+          - sudo
+          - systemd-networkd
+          - systemd-resolved
+          - systemd-sysext
+          - systemd-confext
+          - systemd-dissect
+
+        files: {$select: platform::networking#/files}
+
+        services: {$select: platform::networking#/services}
+
+        scripts:
+          postCustomization:
+            - interpreter: /bin/bash
+              content:
+                $include: ../common/scripts.yaml#/azl4-rebuild-initrd
 
 extraDependencies:
   - image.yaml

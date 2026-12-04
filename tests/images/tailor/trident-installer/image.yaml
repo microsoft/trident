@@ -13,6 +13,7 @@ matrix:
     - container
   distro:
     - azl3
+    - azl4
 
 outputs:
   - format: iso
@@ -123,6 +124,9 @@ variants:
       azl3:
         esp-size: 8M
 
+      azl4:
+        esp-size: 32M
+
   role:
     axes:
       - runtime
@@ -155,6 +159,7 @@ variants:
           - ntfsprogs
           - {$select: host-tooling}
           - {$select: host-package-extras}
+          - {$select: platform::host-encryption-packages}
 
       container:
         hostname: trident-container-mos-testimg
@@ -194,11 +199,28 @@ variants:
         - selinux-policy-devel
         - audit
 
+      azl4:
+        - binutils
+        - efivar
+        - trident-static-pcrlock-files
+        - selinux-policy
+        - selinux-policy-devel
+        - container-selinux
+        - audit
+        - policycoreutils
+
   host-package-extras-split:
     axes:
       - distro
     values:
       azl3: []
+
+      azl4:
+        - efivar
+        - selinux-policy
+        - selinux-policy-devel
+        - container-selinux
+        - audit
 
   host-package-extras:
     axes:
@@ -215,11 +237,21 @@ variants:
     values:
       azl3: []
 
+      azl4:
+        - netplan
+        - policycoreutils
+
   distro-packages:
     axes:
       - distro
     values:
       azl3: []
+
+      azl4:
+        - dracut-live
+        - netplan-default-backend-networkd
+        - systemd-networkd
+        - systemd-resolved
 
   console-files:
     value:
@@ -254,10 +286,16 @@ variants:
       host:
         azl3: []
 
+        azl4: []
+
       container:
         azl3:
           - source: ../common/files/installer-container-containerd-mmap-fix.cil
             destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
+
+        azl4:
+          - source: ../common/files/live-docker-daemon.json
+            destination: /etc/docker/daemon.json
 
   customization:
     axes:
@@ -279,6 +317,8 @@ variants:
       - distro
     values:
       azl3: $unset
+      azl4:
+        - preview-distro-version
 
   container-policy:
     axes:
@@ -288,6 +328,8 @@ variants:
         - content:
             $include: ../common/scripts.yaml#/azl3-load-containerd-selinux-fix
           interpreter: /bin/bash
+
+      azl4: []
 
   host-tooling:
     value:

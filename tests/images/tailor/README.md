@@ -1,7 +1,7 @@
 # Tailor test images
 
 This workspace owns all test-image customization, conversion and signing.
-Eleven typed family manifests define the 43 retained Azure Linux 3 image cells.
+Eleven typed family manifests define 76 supported cells across Azure Linux 3 and 4.
 Shared assets live in `common/files`; shared hook bodies are named entries in
 `common/scripts.yaml`. Local aliases contain no duplicate image configuration.
 
@@ -28,21 +28,24 @@ bin/tailor --manifest tests/images/tailor/tailor.yaml validate --strict
 - `azurelinux-direct-streaming-testimage`: native AMD64/ARM64 payload COSIs.
 - `external-streaming-conversion`: unchanged Ubuntu/GB200 conversion inputs.
 
-ARM VM cells retain the
+New AZL4 standalone-installer and ACL OS variants are intentionally excluded.
+Ordinary-AZL4 ACL-agent VM cases remain supported. ARM VM cells retain the
 legacy role set; notably the ARM target named GRUB base uses verity.
 
 Each recipe preserves its role's boot, policy and storage contracts. The
 canonical VM UKI flavor is unsigned; other signing profiles are not disabled
-to accommodate it. Native IC owns SELinux configuration/labeling and service enablement; there
+to accommodate it. Native4 UKI initialization prepares the shim chain before
+offline initialization snapshots the initial ESP, including rollback files.
+Native IC owns SELinux configuration/labeling and service enablement; there
 are no manual label or xattr-stripping hooks.
 
-Public artifact aliases and distinct update outputs are preserved. Native ARM jobs run on ARM
+Public artifact aliases, distinct update outputs and distro selection are preserved. Native ARM jobs run on ARM
 agents; they do not depend on host emulation.
 
 ## Local builds
 
 See [compatibility commands](../builder/README.md) for public Make targets,
-base acquisition, architecture-isolated RPM staging, keys and clones.
+base acquisition, distro/architecture-isolated RPM staging, keys and clones.
 Direct SDK invocations require the staged inputs referenced by the recipes.
 Host MOS and streaming installers additionally stage the native RCP agent;
 MOS stages canonical policy, systemd and PCR sources into its workspace.
