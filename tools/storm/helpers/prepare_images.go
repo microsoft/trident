@@ -47,6 +47,9 @@ func (h *PrepareImages) RegisterTestCases(r storm.TestRegistrar) error {
 }
 
 func (h *PrepareImages) copyRegularImages(tc storm.TestCase) error {
+	if h.args.RegularImageName == "skip" {
+		tc.Skip("Skipping regular image copy as per configuration")
+	}
 	// Skip test if the path doesn't exist
 	if _, err := os.Stat(h.args.RegularTestImageDir); os.IsNotExist(err) {
 		tc.Skip(fmt.Sprintf("Directory %s does not exist", h.args.RegularTestImageDir))

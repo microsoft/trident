@@ -9,6 +9,7 @@ make bin/tailor
 ./tests/images/testimages.py list
 ./tests/images/testimages.py list-files --output-dir artifacts
 ./tests/images/testimages.py show-image trident-vm-grub-testimage.qcow2 tailor-cell
+make artifacts/trident-vm-grub-azl4-testimage.qcow2
 ./tests/images/testimages.py build trident-vm-grub-testimage --clones 2
 ```
 
@@ -30,6 +31,8 @@ Azure CLI authentication. AZL4 uses the native minimal-OS MCR catalogue:
 ```bash
 ./tests/images/testimages.py download-image qemu_guest
 ./tests/images/testimages.py download-image baremetal
+./tests/images/testimages.py download-image azl4
+./tests/images/testimages.py download-image azl4_arm64
 ```
 
 ACL retains its scheduled template selector and specialized Customizer;

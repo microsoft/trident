@@ -1,0 +1,51 @@
+parameters:
+- name: distros
+  type: object
+  default: [azl3, azl4]
+- name: micBuildType
+  type: string
+  default: release
+  values: [dev, preview, release]
+- name: micVersion
+  type: string
+  default: '*.*.*'
+- name: images
+  type: object
+  default:
+  - variant: grub
+    scenario: base
+    stem: trident-vm-grub
+    extension: qcow2
+    clones: 1
+  - variant: grub
+    scenario: update
+    stem: trident-vm-grub
+    extension: cosi
+    clones: 2
+  - variant: grub-verity
+    scenario: update
+    stem: trident-vm-grub-verity
+    extension: cosi
+    clones: 2
+jobs:
+- ${{ each distro in parameters.distros }}:
+  - ${{ each image in parameters.images }}:
+    - template: build-image.yml
+      parameters:
+        ${{ if eq(distro, 'azl3') }}:
+          label: vm-${{ image.variant }}-${{ image.scenario }}-arm64
+          tailorOutputName: ${{ image.stem }}-testimage-arm64
+        ${{ else }}:
+          label: vm-${{ image.variant }}-${{ image.scenario }}-arm64-azl4
+          tailorOutputName: ${{ image.stem }}-azl4-testimage-arm64
+        tailorImage: vm
+        tailorVariant: ${{ image.variant }}
+        tailorScenario: ${{ image.scenario }}
+        tailorClones: ${{ image.clones }}
+        distro: ${{ distro }}
+        baseimgType: core_arm64
+        pipelineArchitecture: arm64
+        targetArchitecture: arm64
+        useStagedSshKeys: true
+        micBuildType: ${{ parameters.micBuildType }}
+        micVersion: ${{ parameters.micVersion }}

@@ -474,7 +474,7 @@ build-functional-test: .cargo/config
 	cargo build --tests --features functional-test --all
 
 FUNCTIONAL_TEST_DIR := /tmp/trident-test
-FUNCTIONAL_TEST_IMAGE := artifacts/trident-functest.qcow2
+FUNCTIONAL_TEST_IMAGE := artifacts/trident-functest$(if $(filter azl4,$(DISTRO)),-azl4).qcow2
 FUNCTIONAL_TEST_JUNIT_XML := target/trident_functional_tests.xml
 TRIDENT_COVERAGE_TARGET := target/coverage
 BUILD_OUTPUT := $(shell mktemp)
@@ -521,6 +521,7 @@ functional-test-core: build-functional-test-cc generate-functional-test-manifest
 		${FUNCTIONAL_TEST_EXTRA_PARAMS} \
 		--keep-environment \
 		--test-dir $(FUNCTIONAL_TEST_DIR) \
+		--distro $(DISTRO) \
 		--build-output $(BUILD_OUTPUT)
 
 .PHONY: patch-functional-test
@@ -536,6 +537,7 @@ patch-functional-test: build-functional-test-cc generate-functional-test-manifes
 		${FUNCTIONAL_TEST_EXTRA_PARAMS} \
 		--keep-environment \
 		--test-dir $(FUNCTIONAL_TEST_DIR) \
+		--distro $(DISTRO) \
 		--build-output $(BUILD_OUTPUT) \
 		--reuse-environment
 
@@ -952,13 +954,13 @@ bin/trident-mos.iso: artifacts/trident-mos.iso
 
 .PHONY: recreate-verity-image
 recreate-verity-image: bin/trident-rpms.tar.gz bin/tailor
-	./tests/images/testimages.py build trident-verity-testimage \
+	./tests/images/testimages.py build trident-verity-testimage$(if $(filter azl4,$(DISTRO)),-azl4) \
 		--clones 2 --output-dir artifacts \
 		$(if $(strip $(MIC_CONTAINER_IMAGE)),--container $(MIC_CONTAINER_IMAGE)) \
 		$(if $(strip $(MIC_ARCHITECTURE)),--image-architecture $(MIC_ARCHITECTURE))
 	mkdir -p artifacts/test-image
-	cp artifacts/trident-verity-testimage_0.cosi artifacts/test-image/verity.cosi
-	cp artifacts/trident-verity-testimage_1.cosi artifacts/test-image/verity_v2.cosi
+	cp artifacts/trident-verity-testimage$(if $(filter azl4,$(DISTRO)),-azl4)_0.cosi artifacts/test-image/verity.cosi
+	cp artifacts/trident-verity-testimage$(if $(filter azl4,$(DISTRO)),-azl4)_1.cosi artifacts/test-image/verity_v2.cosi
 
 .PHONY: website-clear
 website-clear:
@@ -1088,6 +1090,12 @@ $(MINIMAL_IMAGE_AARCH64):
 
 artifacts/core_arm64.vhdx:
 	./tests/images/testimages.py download-image core_arm64
+
+artifacts/azl4_minimal_os.vhdx:
+	./tests/images/testimages.py download-image azl4
+
+artifacts/azl4_minimal_os_arm64.vhdx:
+	./tests/images/testimages.py download-image azl4_arm64
 
 .PHONY: imagecustomizer-dev-amd64
 imagecustomizer-dev-amd64:
