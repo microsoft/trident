@@ -5,6 +5,12 @@ variants:
     values:
       azl3: ['3']
 
+      azl4: ['4']
+
+  azl4-base:
+    value:
+      ref: azl4_minimal_os
+
   live-base:
     axes:
       - distro
@@ -12,14 +18,18 @@ variants:
       azl3:
         ref: baremetal
 
+      azl4: {$select: azl4-base}
+
   native-serial-console:
     axes: [arch, distro]
     values:
       amd64:
         azl3: console=ttyS0
+        azl4: console=ttyS0
 
       arm64:
         azl3: console=ttyS0
+        azl4: console=ttyAMA0
 
   native-base:
     axes: [arch]
@@ -35,6 +45,9 @@ variants:
       azl3:
         ref: core_arm64
 
+      azl4:
+        ref: azl4_minimal_os_arm64
+
   packages:
     axes:
       - distro
@@ -42,6 +55,10 @@ variants:
       azl3:
         manager: dnf
         firewall: iptables
+
+      azl4:
+        manager: dnf5
+        firewall: iptables-nft
 
   network-tools:
     value:
@@ -60,6 +77,15 @@ variants:
         services: []
         files: []
 
+      azl4:
+        services:
+          - systemd-networkd
+          - systemd-resolved
+          - netplan-configure.service
+        files:
+          - source: ../common/files/10-live-ethernet-dhcp.network
+            destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+
   native-initrd-driver-arguments:
     axes: [arch]
     values:
@@ -72,3 +98,28 @@ variants:
       - distro
     values:
       azl3: []
+
+      azl4:
+        - source: ../common/files/live-networkd-dbus.conf
+          destination: /usr/lib/systemd/system/systemd-networkd.service.d/10-live-dbus-ordering.conf
+
+  # Native AZL4 live hosts need explicit cryptsetup and PCRlock providers.
+  host-encryption-packages:
+    axes:
+      - distro
+    values:
+      azl3: []
+
+      azl4:
+        - cryptsetup
+        - systemd-udev
+
+  # Dracut 107 requires auto-discovery when no MD UUIDs are on the kernel command line.
+  storage-discovery-kernel-arguments:
+    axes:
+      - distro
+    values:
+      azl3: []
+
+      azl4:
+        - rd.auto=1
