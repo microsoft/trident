@@ -376,7 +376,7 @@ allow trident_t etc_t:file { create execute execute_no_trans link relabelfrom re
 allow trident_t etc_t:dir { mounton relabelfrom };
 allow trident_t faillog_t:file relabelto;
 allow trident_t fs_t:filesystem { mount unmount };
-allow trident_t fsadm_t:process { siginh rlimitinh noatsecure transition };
+allow trident_t fsadm_t:process { siginh rlimitinh noatsecure transition sigkill };
 allow trident_t fsadm_t:fd use;
 allow trident_t fsadm_t:fifo_file { read write };
 allow trident_t fsadm_exec_t:file { getattr open read execute execute_no_trans relabelto setattr unlink write };
@@ -1030,6 +1030,7 @@ dev_getattr_xserver_misc_dev(trident_t)
 dev_list_sysfs(trident_t)
 dev_manage_generic_blk_files(trident_t)
 dev_manage_generic_dirs(trident_t)
+dev_delete_generic_symlinks(trident_t)
 dev_mounton(trident_t)
 # AZL3: dev_mounton_sysfs_dirs / AZL4: dev_mounton_sysfs
 ifdef(`dev_mounton_sysfs_dirs',`

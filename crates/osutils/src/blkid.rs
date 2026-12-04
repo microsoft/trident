@@ -1,6 +1,7 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use anyhow::{Context, Error};
+use log::warn;
 use uuid::Uuid;
 
 use crate::dependencies::Dependency;
@@ -20,6 +21,35 @@ fn run(device_path: impl AsRef<Path>, tag: &str) -> Result<String, Error> {
     // leading and trailing spaces, which are legal in a filesystem label and
     // must survive if the label is to be reproduced faithfully.
     Ok(output.trim_end_matches(['\n', '\r']).to_owned())
+}
+
+pub fn probe_uuid_encoded(device: &Path) -> Result<Option<String>, Error> {
+    let output = Dependency::Blkid
+        .cmd()
+        .args(["-p", "-o", "udev", "--"])
+        .arg(device)
+        .timeout(Duration::from_secs(2))
+        .output()
+        .with_context(|| format!("Failed to probe '{}'", device.display()))?;
+
+    if output.code() == Some(2) {
+        warn!(
+            "UUID probe inconclusive for '{}': blkid exited with status 2; stderr={:?}",
+            device.display(),
+            output.error_output()
+        );
+        return Ok(None);
+    }
+
+    let output = output
+        .check_output()
+        .with_context(|| format!("Failed to probe '{}'", device.display()))?;
+
+    Ok(output
+        .lines()
+        .find_map(|line| line.strip_prefix("ID_FS_UUID_ENC="))
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned))
 }
 
 fn get_filesystem_uuid_raw(device_path: impl AsRef<Path>) -> Result<String, Error> {
