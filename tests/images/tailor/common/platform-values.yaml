@@ -103,14 +103,15 @@ variants:
         - source: ../common/files/live-networkd-dbus.conf
           destination: /usr/lib/systemd/system/systemd-networkd.service.d/10-live-dbus-ordering.conf
 
-  # Native AZL4 live hosts need the full udev package that provides systemd-pcrlock.
-  pcrlock-packages:
+  # Native AZL4 live hosts need explicit cryptsetup and PCRlock providers.
+  host-encryption-packages:
     axes:
       - distro
     values:
       azl3: []
 
       azl4:
+        - cryptsetup
         - systemd-udev
 
   # Dracut 107 requires auto-discovery when no MD UUIDs are on the kernel command line.
