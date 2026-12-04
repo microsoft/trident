@@ -39,7 +39,8 @@ offline initialization snapshots the initial ESP, including rollback files.
 Native IC owns SELinux configuration/labeling and service enablement; there
 are no manual label or xattr-stripping hooks.
 
-Public artifact aliases, distinct update outputs and distro selection are preserved. Native ARM jobs run on ARM
+Pipeline producers retain the four purpose groups, public artifact aliases,
+distinct update outputs and distro selection. Native ARM jobs run on ARM
 agents; they do not depend on host emulation.
 
 ## Local builds
