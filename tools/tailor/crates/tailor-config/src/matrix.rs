@@ -33,6 +33,7 @@ impl AxisValues {
 
     fn collect_domain(&self, domain: &mut IndexMap<String, Vec<String>>) {
         for (axis, values) in &self.axes {
+            domain.entry(axis.clone()).or_default();
             for value in values {
                 let declared = domain.entry(axis.clone()).or_default();
                 if !declared.iter().any(|name| name == value.name()) {

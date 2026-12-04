@@ -266,8 +266,11 @@ base:
 
     #[test]
     fn add_axis_rejects_a_duplicate() {
-        let image = "name: img\nmatrix:\n  variant: [a]\nbase:\n  path: ./b.img\n";
-        add_axis(image, "variant", "TODO").unwrap_err();
+        for values in ["[a]", "[]"] {
+            let image =
+                format!("name: img\nmatrix:\n  variant: {values}\nbase:\n  path: ./b.img\n");
+            add_axis(&image, "variant", "TODO").unwrap_err();
+        }
     }
 
     #[test]
