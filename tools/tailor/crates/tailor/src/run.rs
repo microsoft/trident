@@ -27,7 +27,7 @@ use tailor_core::{
     CoreError, ExecutionContext, Executor, LocalImage, LockedBase, LockedContainer, LockedRuntime,
     Lockfile, MissingPrerequisite, Orchestrator, ResolveError, ResolvedBase, ResolvedToolchain,
     ResolvedToolsDirSource, Selector, SignError, Signer, SigningRequirement, SlotSource,
-    SlotSummary, Target, ado_matrix, cells, cells_selected, download, imagedep, is_valid_var_name,
+    SlotSummary, Target, ado_matrix, cells_selected, download, imagedep, is_valid_var_name,
     resolve_cells, runtime_config, select_node_cells, summarize, toolchain_for, toolchain_key,
     tools_dir_key, verify,
 };
@@ -2790,7 +2790,7 @@ mod tests {
 
     use tailor_config::{AzureLinuxBase, BaseSource, OciBase, defaults::default_tool_config};
     use tailor_core::{
-        ContainerConfig, ContainerResult, DaemonInfo, ExecError, LocalImage,
+        ContainerConfig, ContainerResult, DaemonInfo, ExecError, LocalImage, cells,
         testing::{FakeExecutor, FakeResolver},
     };
     use tokio_util::sync::CancellationToken;
