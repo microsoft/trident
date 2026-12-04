@@ -1,0 +1,185 @@
+# Azure Linux installer ISO with the embedded payload used by installer acceptance tests.
+name: azl-installer
+
+matrix:
+  arch:
+    - amd64
+  distro:
+    - azl3
+
+base:
+  path: ../../../../artifacts/baremetal.vhdx
+
+rpmSources:
+  - ../../../../bin/RPMS
+  - ../../../../artifacts/rpm-overrides
+
+params:
+  # Leave shell ${...} substitutions for the generated script, not Tailor.
+  shellDollar: $
+
+outputs:
+  - format: iso
+
+config:
+  storage:
+    bootType: efi
+
+    disks:
+      - partitionTableType: gpt
+        maxSize: 4G
+        partitions:
+          - id: esp
+            type: esp
+            size: 8M
+
+          - id: rootfs
+            size: grow
+
+    filesystems:
+      - deviceId: esp
+        type: fat32
+        mountPoint:
+          path: /boot/efi
+          options: umask=0077
+
+      - deviceId: rootfs
+        type: ext4
+        mountPoint:
+          path: /
+
+  os:
+    hostname: azl-installer
+
+    bootloader:
+      resetType: hard-reset
+
+    selinux:
+      mode: disabled
+
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.info
+        - log_buf_len=1M
+
+    packages:
+      install:
+        - curl
+        - device-mapper
+        - dnf
+        - dosfstools
+        - efibootmgr
+        - iproute
+        - iptables
+        - jq
+        - lsof
+        - mdadm
+        - nano
+        - netplan
+        - openssh-server
+        - squashfs-tools
+        - tar
+        - tpm2-tools
+        - trident-provisioning
+        - vim
+        - veritysetup
+        - pcaudiolib
+
+    additionalFiles:
+      - source: ../common/files/live-getty@.service
+        destination: /usr/lib/systemd/system/getty@.service
+      - source: ../common/files/live-serial-getty@.service
+        destination: /usr/lib/systemd/system/serial-getty@.service
+      - destination: /root/installer/installation.sh
+        content: |-
+          #!/bin/bash
+          set -ex
+          trap '/bin/bash' ERR
+
+          # Both VGA and serial autologins run this script; prevent competing disk writes.
+          # The open descriptor holds the lock for this attempt; other consoles get a shell.
+          exec 9>/run/azl-installer.lock
+          if ! flock -n 9; then
+              echo "Installation is already running on another console."
+              exec /bin/bash
+          fi
+
+          CDROM_MOUNT="/mnt/cdrom"
+          WORKING_DIR="/root/installer"
+          MAGIC_PLACEHOLDER="8505c8ab802dd717290331acd0592804c4e413b030150c53f5018ac998b7831d"
+
+          # Mount CD-ROM using symlink
+          mkdir -p "$CDROM_MOUNT"
+          mount /dev/cdrom "$CDROM_MOUNT"
+
+          # CD-ROM paths
+          LIVEINSTALLER_PATH="$CDROM_MOUNT/installer/liveinstaller"
+          POSSIBLE_HC_TEMPLATE="$CDROM_MOUNT/installer/trident-config.yaml.tmpl"
+          IMAGES_DIR="$CDROM_MOUNT/images/"
+
+          # WORKING_DIR paths
+          LIVEINSTALLER_BIN="$WORKING_DIR/liveinstaller"
+          TRIDENT_CONFIG_DESTINATION="/etc/trident/config.yaml"
+          LOG_FILE="$WORKING_DIR/liveinstaller.log"
+          OUTPUT_LOG="$WORKING_DIR/output_liveinstaller.log"
+
+          # Copy to WORKING_DIR to execute liveinstaller
+          cp "$LIVEINSTALLER_PATH" "$LIVEINSTALLER_BIN"
+
+          # Check if placeholder magic string is present (ISO not patched)
+          if grep -q "^#${shellDollar}{MAGIC_PLACEHOLDER}:" "$POSSIBLE_HC_TEMPLATE"; then
+              # Placeholder found - execute attended installation (interactive UI)
+              cd "$WORKING_DIR"
+              "$LIVEINSTALLER_BIN" \
+                --images-dir="$IMAGES_DIR" \
+                --host-config-output="$TRIDENT_CONFIG_DESTINATION" \
+                --log-level=trace \
+                --log-file="$LOG_FILE" 2>&1 | tee "$OUTPUT_LOG"
+          else
+              # Placeholder was replaced by a Host Configuration - execute unattended installation
+              echo "Pre-configured Host Configuration found. Starting unattended installation..."
+              # Save template in WORKING_DIR in case of failure
+              TEMPLATE_FILE="$WORKING_DIR/template.yaml"
+              cp "$POSSIBLE_HC_TEMPLATE" "$TEMPLATE_FILE"
+              # Execute liveinstaller (unattended)
+              cd "$WORKING_DIR"
+              "$LIVEINSTALLER_BIN" \
+                --unattended \
+                --template-file="$TEMPLATE_FILE" \
+                --log-level=trace \
+                --log-file="$LOG_FILE" 2>&1 | tee "$OUTPUT_LOG"
+          fi
+
+          /bin/bash
+        permissions: '644'
+
+  iso:
+    initramfsType: full-os
+    additionalFiles:
+      - source: files/embedded-azl3.cosi
+        destination: /images/azure-linux-core.cosi
+      - source: files/liveinstaller
+        destination: /installer/liveinstaller
+      - source: files/hostconfig-placeholder.slot
+        destination: /installer/trident-config.yaml.tmpl
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=tty1
+        - console=ttyS0
+        - loglevel=6
+
+  scripts:
+    postCustomization:
+      - content: |
+          #!/bin/bash
+          INSTALLATION="/root/installer/installation.sh"
+          chmod +x "$INSTALLATION"
+
+          chsh -s "$INSTALLATION" root
+
+extraDependencies:
+  - image.yaml
+  - files
