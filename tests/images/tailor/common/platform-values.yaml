@@ -1,0 +1,74 @@
+# Shared native inputs and distro-specific package/networking choices.
+variants:
+  selinux-build-arguments:
+    axes: [distro]
+    values:
+      azl3: ['3']
+
+  live-base:
+    axes:
+      - distro
+    values:
+      azl3:
+        ref: baremetal
+
+  native-serial-console:
+    axes: [arch, distro]
+    values:
+      amd64:
+        azl3: console=ttyS0
+
+      arm64:
+        azl3: console=ttyS0
+
+  native-base:
+    axes: [arch]
+    values:
+      amd64: {$select: live-base}
+
+      arm64: {$select: arm64-live-base}
+
+  # ARM64 needs native core/minimal-OS inputs rather than the AMD64 base.
+  arm64-live-base:
+    axes: [distro]
+    values:
+      azl3:
+        ref: core_arm64
+
+  packages:
+    axes:
+      - distro
+    values:
+      azl3:
+        manager: dnf
+        firewall: iptables
+
+  network-tools:
+    value:
+      - iproute
+      - {$select: packages#/firewall}
+
+  rpms:
+    value:
+      - ../../../../bin/RPMS/${distro}/${arch}
+
+  networking:
+    axes:
+      - distro
+    values:
+      azl3:
+        services: []
+        files: []
+
+  native-initrd-driver-arguments:
+    axes: [arch]
+    values:
+      amd64: $unset
+      arm64: ["ahci ata_piix sata_sil"]
+
+  # On AZL4 live overlays, networkd must wait for the system bus socket.
+  live-networking-files:
+    axes:
+      - distro
+    values:
+      azl3: []
