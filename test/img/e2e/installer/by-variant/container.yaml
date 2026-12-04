@@ -21,11 +21,6 @@ config:
       - path: scripts/post-install.sh
       - path: ../shared/scripts/load-containerd-selinux-fix.sh
   iso:
-    additionalFiles:
-      - source: ../../shared/files/iso/config-placeholder.yaml
-        destination: /trident-config.yaml
-      - source: files/iso/override-placeholder.conf
-        destination: /trident-override.conf
     kernelCommandLine:
       extraCommandLine:
         - enforcing=0

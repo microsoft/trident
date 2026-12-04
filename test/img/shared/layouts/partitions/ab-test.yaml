@@ -1,0 +1,16 @@
+- id: esp
+  type: esp
+  label: esp
+  size: 50M
+- id: root-a
+  type: root
+  label: root-a
+  size: 4G
+- id: root-b
+  type: root
+  label: root-b
+  size: 4G
+- id: swap
+  type: swap
+  label: swap
+  size: 2G

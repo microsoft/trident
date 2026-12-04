@@ -32,11 +32,7 @@ config:
         dataDeviceMountIdType: uuid
         hashDeviceMountIdType: uuid
     filesystems:
-      - deviceId: esp
-        type: fat32
-        mountPoint:
-          path: /boot/efi
-          options: umask=0077
+      - $include: layouts/filesystems/grub-esp.yaml
       - deviceId: boot
         type: ext4
         mountPoint: /boot
