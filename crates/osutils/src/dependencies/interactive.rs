@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io,
+    io::{Error as IoError, ErrorKind, Result as IoResult},
     os::unix::process::CommandExt,
     process::{Command as StdCommand, Output},
 };
@@ -17,13 +17,25 @@ impl Command {
     ///
     /// Unlike `output()`, a shell needs the real TTY for job control, and keyboard
     /// signals must reach the shell rather than its caller. The former foreground
-    /// group is restored after exit; nonzero exits become [`DependencyError`].
+    /// group is restored after exit; nonzero exits become [`DependencyError`]. Interactive
+    /// execution does not support [`Command::timeout`] because forcibly terminating a foreground
+    /// process group would require separate TTY recovery semantics.
     pub fn run_interactive(&self, terminal: &File) -> Result<(), Box<DependencyError>> {
+        if self.timeout.is_some() {
+            return Err(Box::new(DependencyError::CouldNotExecute {
+                dependency: self.dependency,
+                inner: IoError::new(
+                    ErrorKind::InvalidInput,
+                    "Interactive commands cannot use a timeout",
+                ),
+            }));
+        }
+
         let binary = self.dependency.path()?;
-        let execute = || -> Result<Output, io::Error> {
+        let execute = || -> Result<Output, IoError> {
             if self.stdin_data.is_some() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
+                return Err(IoError::new(
+                    ErrorKind::InvalidInput,
                     "Interactive commands cannot pipe stdin",
                 ));
             }
@@ -38,7 +50,7 @@ impl Command {
                 .stderr(terminal.try_clone()?)
                 .process_group(0);
             let mut child = command.spawn()?;
-            let child_group = Pid::from_raw(i32::try_from(child.id()).map_err(io::Error::other)?);
+            let child_group = Pid::from_raw(i32::try_from(child.id()).map_err(IoError::other)?);
             let foreground = set_foreground_group(terminal, child_group);
             if let Err(error) = foreground {
                 child.kill()?;
@@ -71,7 +83,7 @@ impl Command {
 }
 
 /// A background process must block SIGTTOU to reclaim the TTY from its child.
-pub fn set_foreground_group(terminal: &File, group: Pid) -> io::Result<()> {
+pub fn set_foreground_group(terminal: &File, group: Pid) -> IoResult<()> {
     let mut blocked = SigSet::empty();
     blocked.add(Signal::SIGTTOU);
     let mut previous = SigSet::empty();
@@ -99,7 +111,22 @@ mod tests {
         assert!(matches!(
             *error,
             DependencyError::CouldNotExecute { inner, .. }
-                if inner.kind() == io::ErrorKind::InvalidInput
+                if inner.kind() == ErrorKind::InvalidInput
+        ));
+    }
+
+    #[test]
+    fn interactive_command_rejects_timeout() {
+        let terminal = File::open("/dev/null").unwrap();
+        let error = Dependency::Echo
+            .cmd()
+            .timeout(std::time::Duration::from_secs(1))
+            .run_interactive(&terminal)
+            .unwrap_err();
+        assert!(matches!(
+            *error,
+            DependencyError::CouldNotExecute { inner, .. }
+                if inner.kind() == ErrorKind::InvalidInput
         ));
     }
 }
