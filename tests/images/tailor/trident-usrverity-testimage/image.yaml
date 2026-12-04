@@ -11,6 +11,7 @@ matrix:
     - container
   distro:
     - azl3
+
 outputs:
   - format: cosi
 
@@ -48,6 +49,7 @@ config:
           - id: usr-data
             label: usr
             size: {$select: geometry#/usr-size}
+
           - id: usr-hash
             label: usr-hash
             size: 128M
@@ -172,6 +174,7 @@ variants:
           - sshd
           - trident
           - tridentd.socket
+
         files:
           - source: ../common/files/sudoers-wheel
             destination: /etc/sudoers.d/wheel
@@ -196,6 +199,7 @@ variants:
         services:
           - trident-container
           - sshd
+
         files:
           - source: ../common/files/dracut-nohostonly.conf
             destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
@@ -209,11 +213,13 @@ variants:
           - moby-engine
           - squashfs-tools
           - tar
+
   host-package-extras:
     axes:
       - distro
     values:
       azl3: []
+
   distro-packages:
     axes:
       - distro
@@ -228,6 +234,7 @@ variants:
       - distro
     values:
       azl3: $unset
+
   selinux:
     axes:
       - distro
@@ -240,6 +247,8 @@ variants:
       - distro
     values:
       azl3: []
+
+  # Extract boot artifacts for signing, then reinject them into the final COSI.
   output-artifacts:
     axes:
       - distro

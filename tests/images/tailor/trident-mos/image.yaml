@@ -11,6 +11,7 @@ matrix:
   runtime:
     - host
     - container
+
 outputs:
   - format: iso
 
@@ -35,6 +36,7 @@ config:
             type: esp
             start: 1M
             end: {$select: geometry#/esp-end}
+
           - id: rootfs
             start: {$select: geometry#/esp-end}
 
@@ -120,6 +122,7 @@ variants:
 
         package-updates:
           - systemd
+
         payload-dirs:
           - source: ../common/files/mos/static-pcrlock-files/
             destination: /var/lib/pcrlock.d/
@@ -127,8 +130,10 @@ variants:
         services:
           - rcp-agent
           - tridentd.socket
+
         disabled-services:
           - trident-install
+
         customization:
           - content:
               $include: ../common/scripts.yaml#/mos-post-install
@@ -142,6 +147,7 @@ variants:
         iso-arguments:
           - selinux=1
           - enforcing=0
+
         files:
           - {$select: host-inputs}
 
@@ -172,6 +178,7 @@ variants:
 
         services:
           - download-trident-container
+
         disabled-services: []
 
         customization:
@@ -183,6 +190,7 @@ variants:
 
         iso-arguments:
           - selinux=0
+
         files:
           - source: ../common/files/mos-container-download-trident.service
             destination: /usr/lib/systemd/system/download-trident-container.service
@@ -198,18 +206,21 @@ variants:
       - distro
     values:
       azl3: []
+
   container-package-extras:
     axes:
       - distro
     values:
       azl3:
         - moby-cli
+
   distro-packages:
     axes:
       - distro
     values:
       azl3:
         - dnf
+
   console-files:
     value:
       - source: ../common/files/live-getty@.service
@@ -243,11 +254,13 @@ variants:
       - distro
     values:
       azl3: $unset
+
   container-files:
     axes:
       - distro
     values:
       azl3: []
+
 extraDependencies:
   - image.yaml
   - ../common/scripts.yaml

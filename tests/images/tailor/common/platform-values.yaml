@@ -4,6 +4,7 @@ variants:
     axes: [distro]
     values:
       azl3: ['3']
+
   live-base:
     axes:
       - distro
@@ -11,14 +12,15 @@ variants:
       azl3:
         path: ../../../../artifacts/baremetal.vhdx
 
-
   native-serial-console:
     axes: [arch, distro]
     values:
       amd64:
         azl3: console=ttyS0
+
       arm64:
         azl3: console=ttyS0
+
   native-base:
     axes: [arch]
     values:
@@ -49,6 +51,7 @@ variants:
   rpms:
     value:
       - ../../../../bin/RPMS
+
   networking:
     axes:
       - distro
@@ -56,6 +59,7 @@ variants:
       azl3:
         services: []
         files: []
+
   native-initrd-driver-arguments:
     axes: [arch]
     values:

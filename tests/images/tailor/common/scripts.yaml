@@ -144,7 +144,6 @@ ssh-create-host-key-directory: |
   mkdir -p "$SSH_VAR_DIR"
 
 network-duid-link-layer: sed -i 's/#DUIDType=vendor/DUIDType=link-layer/' /etc/systemd/networkd.conf
-
 test-update-os-release-date: |-
   printf -v DATE '%(%Y%m%d)T' -1
   sed -i "s/VERSION=\".*\"/VERSION=\"$DATE\"/" /etc/os-release
@@ -161,7 +160,6 @@ verity-debug-trident-service: |-
   sed -i 's/--verbosity INFO/--verbosity DEBUG/' /usr/lib/systemd/system/trident.service
 
 
-# Prepare the shim chain before offline initialization snapshots the ESP.
 vm-create-rw-overlay-directories: |-
   mkdir -p /var/lib/trident-overlay/etc-rw/upper
   mkdir -p /var/lib/trident-overlay/etc-rw/work

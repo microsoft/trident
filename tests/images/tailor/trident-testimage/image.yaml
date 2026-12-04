@@ -15,6 +15,8 @@ matrix:
     - root-verity
   distro:
     - azl3
+
+# ARM64 currently covers plain host images only.
 selectors:
   exclude:
     - arch: arm64
@@ -114,6 +116,7 @@ variants:
               - id: esp
                 type: esp
                 size: {$select: geometry#/esp-size}
+
               - id: rootfs
                 size: grow
 
@@ -138,6 +141,7 @@ variants:
               - id: esp
                 type: esp
                 size: {$select: geometry#/esp-size}
+
               - id: boot
                 size: 1G
 
@@ -206,6 +210,7 @@ variants:
       - distro
     values:
       azl3: $unset
+
   selinux:
     axes:
       - variant
@@ -213,6 +218,7 @@ variants:
     values:
       plain:
         azl3: $unset
+
       root-verity:
         azl3:
           mode: disabled
@@ -230,6 +236,8 @@ variants:
       - distro
     values:
       azl3: []
+
+  # AZL3 replaces the packaged GRUB binary with the noprefix build.
   removed-packages:
     axes:
       - variant
@@ -238,6 +246,7 @@ variants:
       plain:
         azl3:
           - grub2-efi-binary
+
       root-verity:
         azl3:
           - grub2-efi-binary
@@ -271,10 +280,12 @@ variants:
           - grub2-efi-binary-noprefix
           - dnf
           - iptables
+
       root-verity:
         azl3:
           - grub2-efi-binary-noprefix
           - dracut-overlayfs
+
   package-extras:
     axes:
       - variant
@@ -306,14 +317,17 @@ variants:
 
             agent-packages:
               - trident-service
+
             audit-packages:
               - audit
+
             container-packages: []
 
             services:
               - sshd
               - trident
               - tridentd.socket
+
             files:
               - source: ../common/files/use-grpc-client-commit.conf
                 destination: /etc/systemd/system/trident.service.d/override.conf
@@ -338,9 +352,11 @@ variants:
               - selinux-policy
               - squashfs-tools
               - tar
+
             services:
               - trident-container
               - sshd
+
             files:
               - source: ../common/files/testimage-container-azl3.service
                 destination: /usr/lib/systemd/system/trident-container.service
@@ -376,7 +392,6 @@ variants:
             packages:
               - trident-service
               - {$select: root-host-package-extras}
-
 
         container:
           azl3:
@@ -418,6 +433,7 @@ variants:
       - distro
     values:
       azl3: []
+
   customization:
     axes:
       - variant

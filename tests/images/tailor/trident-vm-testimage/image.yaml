@@ -17,6 +17,7 @@ matrix:
     - update
   distro:
     - azl3
+
 imports:
   platform: ../common/platform-values.yaml
 
@@ -89,6 +90,7 @@ variants:
           - lsof
         remove:
           - grub2-efi-binary
+
   azl3-services:
     axes:
       - scenario
@@ -96,10 +98,12 @@ variants:
       base:
         enable:
           - tridentd.socket
+
       update:
         enable:
           - trident
           - tridentd.socket
+
   azl3-files:
     axes:
       - scenario
@@ -847,6 +851,7 @@ variants:
       azl3:
         - grub2-efi-binary
         - trident
+
   grub-verity-update-package-extras:
     axes:
       - distro
@@ -854,6 +859,7 @@ variants:
       azl3:
         - dracut-overlayfs
         - grub2-efi-binary-noprefix
+
   grub-verity-scenario-packages:
     axes:
       - scenario
@@ -874,6 +880,7 @@ variants:
       azl3:
         - dnf
         - iptables
+
   grub-verity-package-options:
     axes:
       - distro
@@ -886,6 +893,7 @@ variants:
         update:
           remove:
             - grub2-efi-binary
+
   grub-verity-files:
     axes:
       - distro
@@ -927,12 +935,14 @@ variants:
             - etc-mount
             - kdump
             - tridentd.socket
+
         update:
           enable:
             - etc-mount
             - kdump
             - trident
             - tridentd.socket
+
   grub-verity-customization:
     axes:
       - distro
@@ -986,18 +996,23 @@ variants:
       grub-verity:
         - ../../../../bin/RPMS
         - ../../../../artifacts/rpm-overrides
+
       root-verity:
         - ../../../../bin/RPMS
         - ../../../../artifacts/rpm-overrides
+
       usr-verity:
         - ../../../../bin/RPMS
         - ../../../../artifacts/rpm-overrides
+
       acl-agent:
         - ../../../../bin/RPMS
         - ../../../../artifacts/rpm-overrides
+
       azure-grub-verity:
         - ../../../../bin/RPMS
         - ../../../../artifacts/rpm-overrides
+
   variant-base:
     axes:
       - variant
@@ -1050,6 +1065,7 @@ variants:
       - distro
     values:
       azl3: $unset
+
   preview-features:
     axes:
       - variant
@@ -1078,6 +1094,7 @@ variants:
     values:
       azl3:
         - uki
+
   esp-filesystem:
     axes:
       - variant
@@ -1170,10 +1187,13 @@ variants:
 
       root-verity:
         - rd.hostonly=0
+
       usr-verity:
         - rd.hostonly=0
+
       acl-agent:
         - rd.hostonly=0
+
       azure-grub-verity: []
 
   root-verity-partitions:
@@ -1300,6 +1320,7 @@ variants:
           - kdump
           - trident
           - tridentd.socket
+
   uki-customization:
     axes:
       - distro
@@ -1556,12 +1577,14 @@ variants:
           enable:
             - kdump
             - tridentd.socket
+
         update:
           enable:
             - kdump
             - tridentd.socket
             - trident-acl-agent-cert-install.service
             - trident-acl-agent.service
+
   selinux-mode:
     axes:
       - variant
@@ -1583,34 +1606,40 @@ variants:
             - files/id_rsa.pub
           secondaryGroups:
             - wheel
+
       grub-verity:
         - name: testuser
           sshPublicKeyPaths:
             - files/id_rsa.pub
           secondaryGroups:
             - wheel
+
       root-verity:
         - name: testuser
           sshPublicKeyPaths:
             - files/id_rsa.pub
           secondaryGroups:
             - wheel
+
       usr-verity:
         - name: testuser
           sshPublicKeyPaths:
             - files/id_rsa.pub
           secondaryGroups:
             - wheel
+
       acl-agent:
         - name: testuser
           sshPublicKeyPaths:
             - files/id_rsa.pub
           secondaryGroups:
             - wheel
+
       azure-grub-verity:
         - name: testuser
           secondaryGroups:
             - wheel
+
   azure-base:
     axes:
       - distro
@@ -1625,8 +1654,10 @@ variants:
     values:
       base:
         azl3: 16M
+
       update:
         azl3: 8M
+
   azure-hostname:
     axes:
       - scenario
@@ -1660,6 +1691,7 @@ variants:
       azl3:
         - grub2-efi-binary
         - trident
+
   azure-update-package-extras:
     axes:
       - distro
@@ -1667,6 +1699,7 @@ variants:
       azl3:
         - dracut-overlayfs
         - grub2-efi-binary-noprefix
+
   azure-scenario-packages:
     axes:
       - scenario
@@ -1688,6 +1721,7 @@ variants:
       azl3:
         - dnf
         - iptables
+
   azure-package-options:
     axes:
       - distro
@@ -1700,6 +1734,7 @@ variants:
         update:
           remove:
             - grub2-efi-binary
+
   azure-files:
     axes:
       - distro
@@ -1741,12 +1776,14 @@ variants:
             - etc-mount
             - kdump
             - tridentd.socket
+
         update:
           enable:
             - etc-mount
             - kdump
             - trident
             - tridentd.socket
+
   azure-customization:
     axes:
       - distro
@@ -2096,6 +2133,8 @@ extraDependencies:
   - ../common/scripts.yaml
   - ../common/files
   - files
+
+# Retain the existing architecture, boot-flavor and output combinations.
 selectors:
   exclude:
     - arch: arm64

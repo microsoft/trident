@@ -13,6 +13,7 @@ matrix:
     - container
   distro:
     - azl3
+
 outputs:
   - format: iso
 
@@ -48,6 +49,7 @@ config:
           - id: esp
             type: esp
             size: {$select: geometry#/esp-size}
+
           - id: rootfs
             size: grow
 
@@ -110,6 +112,7 @@ config:
         - console=tty0
         - {$select: 'platform::native-serial-console'}
         - rd.luks=0
+
   previewFeatures: {$select: preview-features}
 
 variants:
@@ -137,6 +140,7 @@ variants:
           - sshd
           - trident-install
           - tridentd.socket
+
         selinux:
           mode: enforcing
 
@@ -164,10 +168,12 @@ variants:
         services:
           - trident-container
           - sshd
+
         selinux: $unset
 
         iso-prefix:
           - enforcing=0
+
         packages:
           - docker-cli
           - moby-engine
@@ -187,11 +193,13 @@ variants:
         - selinux-policy
         - selinux-policy-devel
         - audit
+
   host-package-extras-split:
     axes:
       - distro
     values:
       azl3: []
+
   host-package-extras:
     axes:
       - scenario
@@ -206,11 +214,13 @@ variants:
       - distro
     values:
       azl3: []
+
   distro-packages:
     axes:
       - distro
     values:
       azl3: []
+
   console-files:
     value:
       - source: ../common/files/live-getty@.service
@@ -269,6 +279,7 @@ variants:
       - distro
     values:
       azl3: $unset
+
   container-policy:
     axes:
       - distro
@@ -278,7 +289,6 @@ variants:
             $include: ../common/scripts.yaml#/azl3-load-containerd-selinux-fix
           interpreter: /bin/bash
 
-
   host-tooling:
     value:
       - squashfs-tools
@@ -287,6 +297,7 @@ variants:
       - trident
       - vim
       - veritysetup
+
 extraDependencies:
   - image.yaml
   - ../common/scripts.yaml

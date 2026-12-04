@@ -7,6 +7,7 @@ matrix:
     - arm64
   distro:
     - azl3
+
 imports:
   platform: ../common/platform-values.yaml
 
@@ -32,6 +33,7 @@ config:
           - id: esp
             type: esp
             size: {$select: extras#/esp-size}
+
           - id: rootfs
             size: grow
 
@@ -56,6 +58,7 @@ config:
     packages:
       update:
         - systemd
+
       install:
         - binutils
         - curl
@@ -81,6 +84,7 @@ config:
         - trident
         - trident-selinux
         - trident-install-service
+
     services:
       enable:
         - sshd
@@ -89,6 +93,7 @@ config:
         - {$select: 'platform::networking#/services'}
       disable:
         - trident-install
+
     additionalFiles:
       - source: ../common/files/live-getty@.service
         destination: /usr/lib/systemd/system/getty@.service
@@ -126,6 +131,7 @@ config:
         - {$select: 'platform::native-serial-console'}
         - rd.luks=0
         - selinux=1
+
   previewFeatures: {$select: extras#/preview-features}
 
 variants:
@@ -138,6 +144,7 @@ variants:
         preview-features: $unset
         packages: []
         files: []
+
 extraDependencies:
   - image.yaml
   - ../common/platform-values.yaml

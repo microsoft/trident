@@ -14,12 +14,15 @@ matrix:
     - update
   distro:
     - azl3
+
+# ACL boot metadata must come from the genuine template, not a generic VM base.
 base:
   path: ../../../../artifacts/acl_template_image.vhdx
 
 rpmSources:
   - ../../../../bin/RPMS
   - ../../../../artifacts/rpm-overrides
+
 outputs:
   $select: formats
 
@@ -31,6 +34,7 @@ config:
     - reinitialize-verity
     - acl-oem-id
     - acl-regenerate-usr-fs-uuid
+
   acl:
     oemId: metal
     regenerateUsrFsUuid: true
@@ -68,12 +72,14 @@ config:
           - files/id_rsa.pub
         secondaryGroups:
           - wheel
+
     services:
       enable:
         - sshd
         - systemd-networkd
       disable:
         - trident-acl-agent
+
     additionalFiles:
       - source: files/10-dhcp.network
         destination: /etc/systemd/network/10-dhcp.network
@@ -108,6 +114,7 @@ variants:
           - trident-selinux
           - trident-static-pcrlock-files
           - trident
+
       mshv:
         install:
           - kernel-mshv
@@ -124,6 +131,7 @@ variants:
           - trident
           - kernel
           - shim
+
   kernel-arguments:
     axes:
       - variant
@@ -133,6 +141,7 @@ variants:
       mshv:
         - no5lvl
         - overlay.index=off
+
   customization:
     axes:
       - variant

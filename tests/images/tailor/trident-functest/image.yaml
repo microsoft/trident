@@ -84,6 +84,7 @@ config:
         - console=ttyS0
         - rd.info
         - log_buf_len=1M
+
     packages:
       install:
         - curl
