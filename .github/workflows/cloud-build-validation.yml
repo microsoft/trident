@@ -315,11 +315,17 @@ jobs:
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
           test ! -e artifacts
+          test ! -L artifacts
           IMAGE_DIR="/mnt/storage/trident-functional-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           test ! -e "$IMAGE_DIR"
           test ! -L "$IMAGE_DIR"
           sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$IMAGE_DIR"
-          ln -s "$IMAGE_DIR" artifacts
+          mkdir artifacts
+          sudo mount --bind "$IMAGE_DIR" "$PWD/artifacts"
+          trap 'status=$?; sudo umount -- "$PWD/artifacts" || {
+            cleanup_status=$?
+            if [[ "$status" == 0 ]]; then status=$cleanup_status; fi
+          }; exit "$status"' EXIT
           sg libvirt -c "exec 9</var/lib/trident-cloud-agent/functional.lock; flock -n 9 || exit 1; \
             exec python3 scripts/cloud-agent/run-functional.py --reports '$REPORTS'" \
             2>&1 | tee "$REPORTS/functional.log"
