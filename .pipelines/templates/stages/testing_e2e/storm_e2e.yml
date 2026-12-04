@@ -1,4 +1,11 @@
 parameters:
+  - name: includeAzl3
+    type: boolean
+    default: true
+  - name: imageStage
+    type: string
+    default: ''
+
   - name: "stageType"
     displayName: "Pipeline configuration type"
     type: string
@@ -14,66 +21,95 @@ parameters:
   - name: testingRun
     type: boolean
     default: false
+  - name: includeAzl4
+    type: boolean
+    default: false
 
 stages:
-  - stage: DefineTests_E2E
-    displayName: Define all E2E test matrices
-    dependsOn:
-      - BuildingTools
-    jobs:
-      - job: DefineTests
-        displayName: Get List of tests to run
-        timeoutInMinutes: 15
-        pool:
-          type: linux
+  - ${{ if or(parameters.includeAzl3, parameters.includeAzl4) }}:
+    - stage: DefineTests_E2E
+      displayName: Define all E2E test matrices
+      dependsOn:
+        - BuildingTools
+      jobs:
+        - job: DefineTests
+          displayName: Get List of tests to run
+          timeoutInMinutes: 15
+          pool:
+            type: linux
 
-        variables:
-          ob_outputDirectory: /tmp/build
-          ob_artifactBaseName: storm-e2e-select-tests
+          variables:
+            ob_outputDirectory: /tmp/build
+            ob_artifactBaseName: storm-e2e-select-tests
 
-        steps:
-          - template: ../common_tasks/checkout_trident.yml
-          # storm-trident always comes from the in-pipeline BuildingTools
-          # build, so it is built from the branch under test in both the real
-          # CI and shortcut paths.
-          - task: DownloadPipelineArtifact@2
-            displayName: "Download go-tools"
-            inputs:
-              buildType: current
-              artifactName: "go-tools"
-              patterns: |
-                storm-trident
-              targetPath: "$(TRIDENT_SOURCE_DIR)/bin"
-          - bash: |
-              chmod +x ./bin/storm-trident
-              ./bin/storm-trident script e2e-matrix "${{ parameters.stageType }}"
-            name: matrices
-            workingDirectory: $(TRIDENT_SOURCE_DIR)
-            displayName: Matrix of Trident configurations for E2E Tests
+          steps:
+            - template: ../common_tasks/checkout_trident.yml
+            # storm-trident always comes from the in-pipeline BuildingTools
+            # build, so it is built from the branch under test in both the real
+            # CI and shortcut paths.
+            - task: DownloadPipelineArtifact@2
+              displayName: "Download go-tools"
+              inputs:
+                buildType: current
+                artifactName: "go-tools"
+                patterns: |
+                  storm-trident
+                targetPath: "$(TRIDENT_SOURCE_DIR)/bin"
+            - bash: |
+                chmod +x ./bin/storm-trident
+                ./bin/storm-trident script e2e-matrix "${{ parameters.stageType }}"
+              name: matrices
+              workingDirectory: $(TRIDENT_SOURCE_DIR)
+              displayName: Matrix of Trident configurations for E2E Tests
 
-  - template: test_execution_template.yml
-    parameters:
-      hardwareType: "VM"
-      runtimeType: "HOST"
-      testingRun: ${{ parameters.testingRun }}
-      acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
+    - ${{ if parameters.includeAzl3 }}:
+      - template: test_execution_template.yml
+        parameters:
+          hardwareType: "VM"
+          runtimeType: "HOST"
+          testingRun: ${{ parameters.testingRun }}
+          imageStage: ${{ parameters.imageStage }}
+          acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
 
-  - template: test_execution_template.yml
-    parameters:
-      hardwareType: "VM"
-      runtimeType: "CONTAINER"
-      testingRun: ${{ parameters.testingRun }}
-      acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
+    - ${{ if parameters.includeAzl3 }}:
+      - template: test_execution_template.yml
+        parameters:
+          hardwareType: "VM"
+          runtimeType: "CONTAINER"
+          testingRun: ${{ parameters.testingRun }}
+          imageStage: ${{ parameters.imageStage }}
+          acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
 
-  # TODO: enable once bare-metal host setup is supported in storm
-  # - template: test_execution_template.yml
-  #   parameters:
-  #     hardwareType: "BM"
-  #     runtimeType: "HOST"
-  #     maxParallel: 1
+    - ${{ if parameters.includeAzl4 }}:
+        - template: test_execution_template.yml
+          parameters:
+            hardwareType: "VM"
+            runtimeType: "HOST"
+            distro: azl4
+            stageSuffix: "_AZL4"
+            testingRun: ${{ parameters.testingRun }}
+            imageStage: ${{ parameters.imageStage }}
+            acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
 
-  # - template: test_execution_template.yml
-  #   parameters:
-  #     hardwareType: "BM"
-  #     runtimeType: "CONTAINER"
-  #     maxParallel: 1
+        - template: test_execution_template.yml
+          parameters:
+            hardwareType: "VM"
+            runtimeType: "CONTAINER"
+            distro: azl4
+            stageSuffix: "_AZL4"
+            testingRun: ${{ parameters.testingRun }}
+            imageStage: ${{ parameters.imageStage }}
+            acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
+
+    # TODO: enable once bare-metal host setup is supported in storm
+    # - template: test_execution_template.yml
+    #   parameters:
+    #     hardwareType: "BM"
+    #     runtimeType: "HOST"
+    #     maxParallel: 1
+
+    # - template: test_execution_template.yml
+    #   parameters:
+    #     hardwareType: "BM"
+    #     runtimeType: "CONTAINER"
+    #     maxParallel: 1

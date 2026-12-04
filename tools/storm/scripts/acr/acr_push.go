@@ -13,6 +13,7 @@ import (
 
 // Define AcrPushScript
 type AcrPushScript struct {
+	Distro                string   `default:"azl3" enum:"azl3,azl4" help:"Execution distro"`
 	Config                string   `required:"" help:"Trident configuration's name (e.g., 'extensions')" enum:"misc,extensions"`
 	DeploymentEnvironment string   `required:"" help:"Deployment environment (virtualMachine or bareMetal)" enum:"virtualMachine,bareMetal"`
 	AcrName               string   `required:"" help:"Azure Container Registry name"`
@@ -31,7 +32,7 @@ func (s *AcrPushScript) Run(suite core.SuiteContext) error {
 	}
 
 	// Push all specified files
-	tagBase := generateTagBase(s.BuildId, s.Config, s.DeploymentEnvironment)
+	tagBase := generateTagBase(s.BuildId, s.Config, s.DeploymentEnvironment, s.Distro)
 	err = s.pushFiles(tagBase)
 	if err != nil {
 		return fmt.Errorf("failed to push files: %w", err)

@@ -119,10 +119,6 @@ parameters:
 steps:
   - template: ../common_tasks/avoid-pypi-usage.yml
 
-  - template: ../trident_images/tailor-local-tool.yml
-    parameters:
-      tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
-
   - ${{ if eq(parameters.downloadTrident, true) }}:
       - task: DownloadPipelineArtifact@2
         inputs:
@@ -161,7 +157,7 @@ steps:
       else
         # Ubuntu is used for building and testing of VM images suitable for
         # servicing by Trident
-        sudo apt install -y createrepo-c swtpm squashfs-tools lsof jq
+        sudo apt install -y createrepo-c swtpm squashfs-tools lsof
       fi
 
       if [[ "${{ parameters.micArchitecture }}" != "${{ parameters.pipelineArchitecture }}" ]]; then
@@ -278,9 +274,15 @@ steps:
     workingDirectory: ${{ parameters.tridentSourceDirectory }}
     displayName: "Prepare and move requirements"
 
-  - template: tailor-local-tool.yml
-    parameters:
-      tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
+  - task: DownloadPipelineArtifact@2
+    inputs:
+      buildType: current
+      ${{ if eq(parameters.pipelineArchitecture, 'amd64') }}:
+        artifactName: tailor
+      ${{ else }}:
+        artifactName: tailor-arm64
+      targetPath: ${{ parameters.tridentSourceDirectory }}/artifacts/tailor-tool
+    displayName: Download native Tailor
   - bash: |
       set -euo pipefail
       echo "##vso[task.setvariable variable=TAILOR_IMAGE_NAME]$(basename "$IMAGE_FILE" | sed 's/\.[^.]*$//')"
@@ -292,6 +294,7 @@ steps:
       tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
       outputDirectory: ${{ parameters.outputDirectory }}
       imageName: $(TAILOR_IMAGE_NAME)
+      tailorPath: artifacts/tailor-tool/tailor
       tailorImage: ${{ parameters.tailorImage }}
       tailorSelect: ${{ parameters.tailorSelect }}
       micBuildType: ${{ parameters.micBuildType }}

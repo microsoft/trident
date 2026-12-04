@@ -1,53 +1,29 @@
-stages:
-  - stage: BuildAclImages
-    displayName: Build ACL images (regular kernel and MSHV)
-    dependsOn:
-      - GetTridentBinaries_rpms_amd64
-      - PrepareSSHKeys
-      - BuildingTools
-    jobs:
-      - job: ResolveAclTemplate
-        displayName: Select and download latest scheduled ACL-T
-        timeoutInMinutes: 30
-        pool:
-          type: linux
-          name: trident-ubuntu-1es-pool-eastus2
-          hostArchitecture: amd64
-        variables:
-          ob_outputDirectory: $(Pipeline.Workspace)/acl-template-source
-          ob_artifactBaseName: acl-template-source
-        steps:
-          - template: ../common_tasks/checkout_trident.yml
-          - template: ../common_tasks/avoid-pypi-usage.yml
-          - task: Bash@3
-            displayName: Download latest successful scheduled aclmain/main source
-            inputs:
-              targetType: inline
-              workingDirectory: $(TRIDENT_SOURCE_DIR)
-              script: |
-                set -euo pipefail
-                sudo apt-get update
-                sudo apt-get install -y python3-yaml python3-cryptography
-                az extension show --name azure-devops > /dev/null 2>&1 || az extension add --name azure-devops
-                python3 tests/images/tailor/download.py pipeline artifacts/acl_template_image.vhdx --pipeline-id 5304 --artifact-name drop_build_acl_template_amd64_customize_and_sign --filename acl_template_image.vhdx --repository-name acl-pipelines --repository-ref self=refs/heads/main --repository-ref azure_container_linux=refs/heads/aclmain
-                mkdir -p '$(ob_outputDirectory)'
-                cp --reflink=auto artifacts/acl_template_image.vhdx '$(ob_outputDirectory)/'
-            env:
-              AZURE_DEVOPS_EXT_PAT: $(System.AccessToken)
-          - template: ../testing_common/fix-output-directory-for-one-branch-step.yml
-            parameters:
-              outputDir: $(ob_outputDirectory)
-              condition: always()
-      - template: prepare-image.yml
-        parameters:
-          variant: standard
-      - template: prepare-image.yml
-        parameters:
-          variant: mshv
+parameters:
+- name: imageStage
+  type: string
+  default: ''
+- name: buildImages
+  type: boolean
+  default: true
 
+stages:
+  - ${{ if parameters.buildImages }}:
+    - stage: BuildAclImages
+      displayName: Build ACL images (regular kernel and MSHV)
+      dependsOn:
+        - GetTridentBinaries_rpms_amd64
+        - PrepareSSHKeys
+        - BuildingTools
+      jobs:
+        - template: image-jobs.yml
   - stage: TestAcl
     displayName: ACL manual A/B updates (Linux QEMU)
-    dependsOn: BuildAclImages
+    dependsOn:
+    - ${{ if ne(parameters.imageStage, '') }}:
+      - ${{ parameters.imageStage }}
+    - ${{ if eq(parameters.imageStage, '') }}:
+      - BuildAclImages
+
     jobs:
       - ${{ each variant in split('standard,mshv', ',') }}:
           - job: AclQemu_${{ variant }}
