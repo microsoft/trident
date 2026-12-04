@@ -1,16 +1,6 @@
 filesystems:
   $replace:
-    - deviceId: esp
-      type: fat32
-      mountPoint:
-        idType: part-label
-        path: /boot/efi
-        options: umask=0077
-    - deviceId: boot-a
-      type: ext4
-      mountPoint:
-        idType: uuid
-        path: /boot
+    - $include: layouts/filesystems/uki-boot.yaml
     - deviceId: usrverity
       type: ext4
       mountPoint:

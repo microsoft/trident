@@ -76,22 +76,8 @@ config:
             - id: esp
               type: esp
               size: 32M
-            - id: boot-a
-              size: 256M
-            - id: boot-b
-              size: 256M
-            - id: root-a
-              size: 4G
-            - id: root-b
-              size: 4G
-            - id: root-hash-a
-              size: 128M
-            - id: root-hash-b
-              size: 128M
-            - id: var-a
-              size: 1G
-            - id: var-b
-              size: 1G
+            - $include: layouts/partitions/boot-root-ab.yaml
+            - $include: layouts/partitions/root-verity-state.yaml
             - id: trident-overlay-a
               size: 32M
             - id: trident-overlay-b

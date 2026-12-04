@@ -28,30 +28,7 @@ storage:
         dataDeviceMountIdType: uuid
         hashDeviceMountIdType: uuid
     filesystems:
-      - $include: layouts/filesystems/grub-esp.yaml
-      - deviceId: boot-a
-        type: ext4
-        mountPoint: /boot
-      - deviceId: rootverity
-        type: ext4
-        mountPoint:
-          path: /
-          options: defaults,ro
-      - deviceId: var-a
-        type: ext4
-        mountPoint: /var
-      - deviceId: trident-overlay-a
-        type: ext4
-        mountPoint: /var/lib/trident-overlay
-      - deviceId: trident
-        type: ext4
-        mountPoint: /var/lib/trident
-      - deviceId: home
-        type: ext4
-        mountPoint: /home
-      - deviceId: srv
-        type: ext4
-        mountPoint: /srv
+      - $include: layouts/filesystems/grub-verity-base.yaml
 os:
   hostname:
     $set: trident-vm-verity-testimg
