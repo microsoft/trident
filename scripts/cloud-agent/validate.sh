@@ -45,11 +45,6 @@ validate_go() {
         run go generate pkg/tridentgrpc/grpc.go
         run go test -mod=readonly ./...
     )
-    (
-        cd tools/installer
-        # Go 1.25 vet rejects a pre-existing logrus Errorf call in this module.
-        run go test -mod=readonly -vet=off ./...
-    )
 }
 
 validate_tailor() (

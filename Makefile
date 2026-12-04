@@ -544,7 +544,7 @@ generate-functional-test-manifest: .cargo/config
 
 .PHONY: validate-configs
 validate-configs: target/release/trident
-	$(eval DETECTED_HC_FILES := $(shell grep -R '^storage:' . --include '*.yaml' -l | grep -E -v '\./(target|dev|azure-linux-image-tools|crates/docbuilder|tests/images|tests/azl-installer)'))
+	$(eval DETECTED_HC_FILES := $(shell grep -R '^storage:' . --include '*.yaml' -l | grep -E -v '\./(target|dev|azure-linux-image-tools|crates/docbuilder|tests/images)'))
 	@for file in $(DETECTED_HC_FILES); do \
 		echo "Validating $$file"; \
 		$< validate $$file -v info || exit 1; \
@@ -566,8 +566,6 @@ bin/netlisten: tools/cmd/netlisten/* tools/go.sum tools/pkg/*
 	cd tools && go build -o ../bin/netlisten ./cmd/netlisten
 
 # isopatch injects files into an ISO with placeholders without rebuilding the ISO.
-# It can be used to transform the AZL INSTALLER ISO from attended to unattended
-# by injecting a Host Configuration file.
 bin/isopatch: tools/cmd/isopatch/* tools/go.sum tools/pkg/isopatcher/*
 	@mkdir -p bin
 	cd tools && go build -o ../bin/isopatch ./cmd/isopatch
@@ -606,59 +604,6 @@ bin/rcp-agent: tools/cmd/rcp-agent/* tools/go.sum tools/pkg/rcp/* tools/pkg/rcp/
 # (eg. go build)
 .PHONY: FORCE
 FORCE:
-
-# Installer tools
-
-INSTALLER_OUT_DIR := bin
-INSTALLER_DIR := tools/installer
-
-bin/liveinstaller: \
-	$(shell find $(INSTALLER_DIR)/ -type f) \
-	$(INSTALLER_DIR)/go.sum
-	@mkdir -p bin
-	cd $(INSTALLER_DIR)/liveinstaller && \
-		CGO_ENABLED=0 go build -o $(CURDIR)/$(INSTALLER_OUT_DIR)/liveinstaller
-
-bin/attendedinstaller-simulator: \
-	$(shell find $(INSTALLER_DIR)/imagegen/ -type f) \
-	$(INSTALLER_DIR)/go.sum
-	@mkdir -p bin
-	cd $(INSTALLER_DIR)/imagegen/attendedinstaller/attendedinstaller_tests && \
-		CGO_ENABLED=0 go build -o $(CURDIR)/$(INSTALLER_OUT_DIR)/attendedinstaller-simulator attendedinstaller_simulator.go
-
-.PHONY: run-attendedinstaller-simulator
-run-attendedinstaller-simulator: bin/attendedinstaller-simulator
-	@cd bin && ./attendedinstaller-simulator && cd -
-
-# AZL INSTALLER ISO
-
-# Test image paths
-ARTIFACTS_TEST_IMAGE_DIR := artifacts/test-image
-AZL_INSTALLER_DIR := tests/images/azl-installer
-AZL_INSTALLER_ISO_DIR := $(AZL_INSTALLER_DIR)/iso
-
-# If regular.cosi is not present, download runtime images
-$(ARTIFACTS_TEST_IMAGE_DIR)/regular.cosi: download-runtime-images
-
-# Build the installer ISO using the builder
-$(ARTIFACTS_TEST_IMAGE_DIR)/azl-installer.iso: \
-	bin/RPMS \
-	bin/liveinstaller \
-	artifacts/baremetal.vhdx \
-	$(ARTIFACTS_TEST_IMAGE_DIR)/regular.cosi \
-	$(AZL_INSTALLER_DIR)/installer-iso.yaml \
-	$(shell find $(AZL_INSTALLER_DIR)/ -type f 2>/dev/null)
-	# Prepare dependencies
-	# Copy runtime image
-	rm -rf $(AZL_INSTALLER_ISO_DIR)/images
-	mkdir -p $(AZL_INSTALLER_ISO_DIR)/images
-	cp $(ARTIFACTS_TEST_IMAGE_DIR)/regular.cosi $(AZL_INSTALLER_ISO_DIR)/images/trident-testimage.cosi
-	# Copy installer binary
-	rm -rf $(AZL_INSTALLER_ISO_DIR)/bin
-	mkdir -p $(AZL_INSTALLER_ISO_DIR)/bin
-	cp bin/liveinstaller $(AZL_INSTALLER_ISO_DIR)/bin/
-	# Build ISO
-	./tests/images/testimages.py build azl-installer --output-dir $(ARTIFACTS_TEST_IMAGE_DIR)
 
 .PHONY: validate
 validate: $(TRIDENT_CONFIG) target/release/trident
@@ -761,6 +706,8 @@ run-netlaunch-sample: build-api-docs
 	$(eval TMP := $(shell mktemp))
 	yq '.os.users += [{"name": "$(shell whoami)", "sshPublicKeys": ["$(shell cat ~/.ssh/id_rsa.pub)"], "sshMode": "key-only", "secondaryGroups": ["wheel"]}] | (.. | select(tag == "!!str")) |= sub("file:///trident_cdrom/data", "http://NETLAUNCH_HOST_ADDRESS/files") | del(.storage.encryption.recoveryKeyUrl) | (.storage.filesystems[] | select(has("source")) | .source).sha256 = "ignored" | .storage.verityFilesystems[].dataImage.sha256 = "ignored" | .storage.verityFilesystems[].hashImage.sha256 = "ignored"' docs/Reference/Host-Configuration/Samples/$(HOST_CONFIG) > $(TMP)
 	TRIDENT_CONFIG=$(TMP) make run-netlaunch
+
+ARTIFACTS_TEST_IMAGE_DIR := artifacts/test-image
 
 # Downloads regular, verity, and container COSI images from the latest successful
 # pipeline run. The images are downloaded to ./artifacts/test-image.
