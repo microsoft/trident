@@ -3,7 +3,7 @@
 This workspace owns all test-image customization, conversion and signing.
 Ten typed family manifests define the 42 retained Azure Linux 3 image cells.
 Shared assets live in `common/files`; shared hook bodies are named entries in
-`common/scripts.yaml`. Local aliases contain no duplicate image configuration.
+`common/scripts.yaml`.
 
 ```bash
 make bin/tailor
@@ -35,21 +35,123 @@ canonical VM UKI flavor is unsigned; other signing profiles are not disabled
 to accommodate it. Native IC owns SELinux configuration/labeling and service enablement; there
 are no manual label or xattr-stripping hooks.
 
-Public artifact aliases and distinct update outputs are preserved. Native ARM jobs run on ARM
+Pipeline artifact filenames and distinct update outputs are preserved. Native ARM jobs run on ARM
 agents; they do not depend on host emulation.
 
-## Local builds
+## Building images directly
 
-See [compatibility commands](../builder/README.md) for public Make targets,
-base acquisition, architecture-isolated RPM staging, keys and clones.
-Direct SDK invocations require the staged inputs referenced by the recipes.
-Host MOS and streaming installers additionally stage the native RCP agent;
-MOS stages canonical policy, systemd and PCR sources into its workspace.
+Run these commands from the Trident repository root on a native Linux build
+host of the selected architecture. Keep separate checkouts for concurrent
+distro/architecture builds. Image Make targets and their filename catalogue
+are removed; `make bin/tailor` builds only the CLI.
 
-Functional suites must run inside a VM, never directly on the build host.
-Rendering and successful image construction do not establish a VM test pass.
+```bash
+make bin/tailor
+manifest=tests/images/tailor/tailor.yaml
+bin/tailor --manifest "$manifest" bases list
+bin/tailor --manifest "$manifest" matrix --format json
+```
 
-Base inputs are catalogue slots in `tailor.yaml`; registry sources support
-`tailor bases download <slot>`, and sourceless slots are populated from CI feeds.
-Native RPM inputs are isolated in `bin/RPMS/<distro>/<arch>` and
-`artifacts/rpm-overrides/<distro>/<arch>`.
+### Base OS inputs
+
+`baseImages` in `tailor.yaml` owns each local path, architecture and supported
+registry source. Download the required slot, not every architecture:
+
+```bash
+bin/tailor --manifest "$manifest" bases download baremetal
+```
+
+This downloads the official Azure Linux 3 baremetal image. Sourceless slots
+must be supplied from their genuine upstream feeds; a generic baremetal
+image is not a substitute for QEMU, SELinux, ARM or ACL inputs. For example:
+
+```bash
+python3 tests/images/tailor/download.py universal artifacts/qemu_guest.vhdx \
+    --package-name qemu_guest_vhdx-3.0-stable
+python3 tests/images/tailor/download.py universal artifacts/core_selinux.vhdx \
+    --package-name core_selinux_vhdx-3.0-stable
+python3 tests/images/tailor/download.py universal artifacts/core_arm64.vhdx \
+    --package-name core_vhdx-arm64-3.0-stable
+```
+
+The small acquisition helper is only for Azure DevOps universal packages and
+scheduled pipeline artifacts, which Tailor's registry downloader does not
+support. ACL uses pipeline 5304's
+`drop_build_acl_template_amd64_customize_and_sign` artifact from a successful
+scheduled run with `self=refs/heads/main` and
+`azure_container_linux=refs/heads/aclmain`:
+
+```bash
+python3 tests/images/tailor/download.py pipeline artifacts/acl_template_image.vhdx \
+    --pipeline-id 5304 --artifact-name drop_build_acl_template_amd64_customize_and_sign \
+    --filename acl_template_image.vhdx --repository-name acl-pipelines \
+    --repository-ref self=refs/heads/main \
+    --repository-ref azure_container_linux=refs/heads/aclmain
+```
+
+Do not replace the ACL template or MSHV loader with ordinary VM fixtures.
+Ubuntu/GB200 conversions likewise require their genuine vendor inputs.
+Use `bases list` to see the expected paths.
+
+### Other recipe inputs
+
+Build the required Trident RPMs using the normal product build, then place
+only the matching distro/architecture packages in the recipe's isolated
+directory. Container-runtime and functional images do not require Trident RPMs.
+
+```bash
+mkdir -p bin/RPMS/azl3/amd64 artifacts/rpm-overrides/azl3/amd64
+find bin/RPMS -maxdepth 1 -name '*.azl3.x86_64.rpm' \
+    -exec cp -- '{}' bin/RPMS/azl3/amd64/ \;
+```
+
+Use `azl4` and/or `arm64` (`aarch64` RPM suffix) when appropriate. Keep any
+platform overrides and the genuine MSHV loader in the corresponding
+`artifacts/rpm-overrides/<distro>/<arch>` directory.
+
+VM/ACL recipes need a public SSH key and its retained private counterpart:
+
+```bash
+mkdir -p artifacts tests/images/tailor/trident-vm-testimage/files tests/images/tailor/acl/files
+ssh-keygen -t rsa -b 2048 -f artifacts/id_rsa -q -N ""
+cp artifacts/id_rsa.pub tests/images/tailor/trident-vm-testimage/files/
+cp artifacts/id_rsa.pub tests/images/tailor/acl/files/
+```
+
+For host MOS and native streaming installers, build `bin/rcp-agent` on the
+target architecture and stage the referenced assets:
+
+```bash
+make bin/rcp-agent
+common=tests/images/tailor/common/files
+install -D -m 755 bin/rcp-agent "$common/rcp-agent"
+install -D -m 755 bin/rcp-agent tests/images/tailor/trident-mos/files/rcp-agent
+cp tools/cmd/rcp-agent/rcp-agent.service "$common/rcp-agent.service"
+mkdir -p "$common/mos/"{systemd,selinux-policy,static-pcrlock-files}
+cp packaging/systemd/trident-install.service packaging/systemd/tridentd.{socket,service} \
+    tools/cmd/rcp-agent/rcp-agent.service "$common/mos/systemd/"
+cp packaging/selinux-policy-trident/trident.{if,fc,te} "$common/mos/selinux-policy/"
+cp -a packaging/static-pcrlock-files/. "$common/mos/static-pcrlock-files/"
+```
+
+The signed `/usr` family additionally needs `openssl` and native `sbsign`.
+
+### Select, plan and build
+
+```bash
+bin/tailor --manifest "$manifest" build trident-testimage \
+    -s arch=amd64,distro=azl3,runtime=host,scenario=base,variant=plain \
+    --clones 2 --output-dir artifacts --plan --format json
+bin/tailor --manifest "$manifest" build trident-testimage \
+    -s arch=amd64,distro=azl3,runtime=host,scenario=base,variant=plain \
+    --clones 2 --output-dir artifacts
+```
+
+The plan's `steps[].output` gives the actual output filenames. Clones have
+`_clone0`, `_clone1`, etc.; there is no local legacy filename aliasing.
+The signed `/usr` image publishes `<slug>.ca_cert.pem` alongside its COSI.
+CI copies planned outputs into its existing public artifact names so
+downstream consumers are unchanged.
+
+Functional suites must run inside a VM, never on the build host. A rendered
+plan or successful image build does not establish a VM test pass.

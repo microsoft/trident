@@ -29,7 +29,7 @@ stages:
                 sudo apt-get update
                 sudo apt-get install -y python3-yaml python3-cryptography
                 az extension show --name azure-devops > /dev/null 2>&1 || az extension add --name azure-devops
-                python3 tests/images/testimages.py download-image acl-t
+                python3 tests/images/tailor/download.py pipeline artifacts/acl_template_image.vhdx --pipeline-id 5304 --artifact-name drop_build_acl_template_amd64_customize_and_sign --filename acl_template_image.vhdx --repository-name acl-pipelines --repository-ref self=refs/heads/main --repository-ref azure_container_linux=refs/heads/aclmain
                 mkdir -p '$(ob_outputDirectory)'
                 cp --reflink=auto artifacts/acl_template_image.vhdx '$(ob_outputDirectory)/'
             env:
