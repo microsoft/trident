@@ -1,0 +1,9 @@
+- deviceId: esp
+  type: fat32
+  mountPoint:
+    path: /boot/efi
+    options: umask=0077
+- deviceId: boot
+  type: ext4
+  mountPoint:
+    path: /boot

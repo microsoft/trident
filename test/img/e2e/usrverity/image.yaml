@@ -47,15 +47,7 @@ config:
         dataDeviceMountIdType: uuid
         hashDeviceMountIdType: uuid
     filesystems:
-      - deviceId: esp
-        type: fat32
-        mountPoint:
-          path: /boot/efi
-          options: umask=0077
-      - deviceId: boot
-        type: ext4
-        mountPoint:
-          path: /boot
+      - $include: ../../shared/layouts/filesystems/grub-boot.yaml
       - deviceId: root
         type: ext4
         mountPoint:
@@ -75,10 +67,7 @@ config:
       mode: create
     kernelCommandLine:
       extraCommandLine:
-        - console=tty0
-        - console=ttyS0
-        - rd.info
-        - log_buf_len=1M
+        - $include: ../../shared/kernel-command-line.yaml
         - rd.hostonly=0
     packages:
       remove:
