@@ -230,17 +230,6 @@ stages:
       micVersion: ${{ parameters.micVersion }}
       dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
-  # Build AzL installer ISO (attended and unattended)
-  - ${{ if or(eq(parameters.stageType, 'pr-e2e'), eq(parameters.stageType, 'ci'), eq(parameters.stageType, 'pr-e2e-azure'), eq(parameters.stageType, 'azl-validation')) }}:
-      - template: stages/azl_installer/azl-installer.yml
-        parameters:
-          micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
-          dependsOnStage: ${{ parameters.baseImageArtifactStage }}
-          ${{ if eq(parameters.stageType, 'ci') }}:
-            # Run CodeQL for this in CI only
-            runCodeql: true
-
   # dom0 is failing for not known reasons ... comment out for now to unblock.
   # If this stage is re-enabled later, update the disabled template first to finish
   # the migration away from the old test-images repository references.
