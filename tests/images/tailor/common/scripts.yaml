@@ -144,9 +144,171 @@ ssh-create-host-key-directory: |
   mkdir -p "$SSH_VAR_DIR"
 
 network-duid-link-layer: sed -i 's/#DUIDType=vendor/DUIDType=link-layer/' /etc/systemd/networkd.conf
+
+azl4-move-host-keys: |
+  #!/bin/bash
+  # AZL4-compatible variant of ssh-move-host-keys.sh.
+  #
+  # AZL3 sshd reads the main /etc/ssh/sshd_config and we appended HostKey
+  # lines to it. AZL4 sshd 10.0+ supports drop-ins under /etc/ssh/sshd_config.d/
+  # which is the cleaner approach.
+  SSH_VAR_DIR="/var/srv/etc/ssh"
+  mkdir -p /etc/ssh/sshd_config.d
+  cat > /etc/ssh/sshd_config.d/50-trident-host-keys.conf <<EOC
+  HostKey ${shellDollar}{SSH_VAR_DIR}/ssh_host_rsa_key
+  HostKey ${shellDollar}{SSH_VAR_DIR}/ssh_host_ecdsa_key
+  HostKey ${shellDollar}{SSH_VAR_DIR}/ssh_host_ed25519_key
+  EOC
+
+azl4-rebuild-initrd: |
+  #!/bin/bash
+  # Regenerate initrd with --no-hostonly so all storage drivers are
+  # included, not just the ones MIC's build environment happens to need.
+  #
+  # Why: storm-trident's rollback test (tools/storm/utils/vm/qemu/qemu.go)
+  # attaches the qcow2 to a virt-install VM with `bus=sata`. MIC builds
+  # the qcow2 in a virtio-backed environment, so dracut's default
+  # hostonly mode produces an initramfs with only virtio drivers. On a
+  # SATA-backed boot, the initramfs can't find the root partition by
+  # UUID and systemd hangs forever waiting for /dev/disk/by-uuid/<root>.
+  #
+  # Rebuilding with --no-hostonly bakes in ahci, ata_piix, sata_sil, etc.
+  # along with virtio so the same qcow2 boots regardless of the bus type
+  # the consumer chooses.
+  #
+  # Runs inside the MIC chroot where /sys and /proc are bind-mounted but
+  # the host's SELinux is not loaded (MIC strips that), so dracut's
+  # cp -a can preserve target metadata without a loaded host policy.
+
+  set -euo pipefail
+
+  # Find the kernel version installed in this image. We require exactly
+  # one — `ls | head -1` would silently pick the wrong one if any future
+  # AZL4 variant ships multiple (kernel + kernel-hyperv, extramodules-*,
+  # etc.). Fail loudly rather than generate an initramfs for the wrong
+  # kernel: the failure mode of that misstep is "boot hangs waiting for
+  # /dev/disk/by-uuid/<root>", which is the exact bug this script is
+  # meant to prevent.
+  # nullglob so an empty/missing modules dir yields a zero-length array
+  # (reaching the 0) arm below) instead of the literal glob pattern.
+  shopt -s nullglob
+  KVERS=( /usr/lib/modules/* )
+  case ${shellDollar}{#KVERS[@]} in
+      0)
+          echo "ERROR: no kernel modules dir under /usr/lib/modules" >&2
+          exit 1
+          ;;
+      1)
+          KVER=$(basename "${shellDollar}{KVERS[0]}")
+          ;;
+      *)
+          echo "ERROR: expected exactly one kernel under /usr/lib/modules, found:" >&2
+          printf '  %s\n' "${shellDollar}{KVERS[@]}" >&2
+          exit 1
+          ;;
+  esac
+  echo "Regenerating initramfs for kernel $KVER with --no-hostonly"
+
+  # `--no-hostonly` includes all storage modules; `--no-hostonly-cmdline`
+  # prevents dracut from baking the build-host's /proc/cmdline parameters
+  # into the initramfs (which would fight the qcow2's grub cmdline at
+  # runtime); `--reproducible` keeps the output bit-stable across builds
+  # so we can detect spurious regenerations.
+  dracut \
+      --no-hostonly \
+      --no-hostonly-cmdline \
+      --reproducible \
+      --add-drivers "${shellDollar}{1:-ahci ata_piix sata_sil sata_nv sata_via sd_mod}" \
+      --force \
+      --kver "$KVER"
+
+  echo "Regenerated initramfs:"
+  ls -lh /boot/initramfs-*
+
 test-update-os-release-date: |-
   printf -v DATE '%(%Y%m%d)T' -1
   sed -i "s/VERSION=\".*\"/VERSION=\"$DATE\"/" /etc/os-release
+
+
+azl4-separate-boot-bls: |
+  #!/bin/bash
+  set -euxo pipefail
+
+  # /boot is a separate filesystem: GRUB paths are relative to its root.
+  boot=/boot
+  found=false
+  for entry in "$boot"/loader/entries/*.conf; do
+      test -f "$entry"
+      found=true
+      sed -E -i '/^[[:space:]]*(linux|initrd)[[:space:]]/s@([[:space:]])/boot/@\1/@g' "$entry"
+      while read -r key paths; do
+          case "$key" in
+              linux|initrd)
+                  for path in $paths; do
+                      test -f "$boot$path"
+                  done
+                  ;;
+          esac
+      done < "$entry"
+  done
+  test "$found" = true
+
+
+azl4-trident-etc-overlay: |
+  #!/bin/bash
+  set -euxo pipefail
+
+  module=/usr/lib/dracut/modules.d/91trident-overlay
+  mkdir -p "$module"
+  cat > "$module/module-setup.sh" <<'SETUP'
+  #!/bin/bash
+  check() { return 0; }
+  depends() { echo base; }
+  installkernel() { instmods overlay ext4; }
+  install() {
+      inst_multiple mount mkdir udevadm bash
+      inst_hook pre-pivot 40 /usr/lib/dracut/modules.d/91trident-overlay/mount-trident-overlay.sh
+  }
+  SETUP
+  cat > "$module/mount-trident-overlay.sh" <<'HOOK'
+  #!/bin/bash
+  # shellcheck source=/dev/null
+  . /lib/dracut-lib.sh
+
+  mount_trident_overlays() {
+      local settings setting lower upper work device extra path scratch index=0
+      settings=$(getargs rd.overlayfs) || return 0
+      for setting in $settings; do
+          case "$setting" in
+              *,*,*,*,*) die "Invalid rd.overlayfs tuple" ;;
+          esac
+          IFS=, read -r lower upper work device extra <<< "$setting"
+          if [[ -z "$device" || -n "$extra" ]]; then
+              die "Invalid rd.overlayfs tuple"
+          fi
+          for path in "$lower" "$upper" "$work"; do
+              case "$path" in
+                  ""|/*|..|../*|*/../*|*/..) die "Invalid relative overlay path" ;;
+              esac
+          done
+          case "$device" in /dev/*) ;; *) die "Invalid overlay device" ;; esac
+          udevadm settle --timeout=30 || die "Overlay devices did not settle"
+          test -b "$device" || die "Overlay block device missing"
+          scratch=/run/trident-overlays/$index
+          mkdir -p "$scratch" || die "Cannot create overlay mount"
+          mount "$device" "$scratch" || die "Cannot mount overlay data"
+          if [[ ! -d "$scratch/$upper" || ! -d "$scratch/$work" ]]; then
+              die "Overlay directories missing"
+          fi
+          mount -t overlay overlay \
+              -o "lowerdir=$NEWROOT/$lower,upperdir=$scratch/$upper,workdir=$scratch/$work" \
+              "$NEWROOT/$lower" || die "Cannot mount early Trident overlay"
+          index=$((index + 1))
+      done
+  }
+  mount_trident_overlays
+  HOOK
+  chmod 0755 "$module/module-setup.sh" "$module/mount-trident-overlay.sh"
 
 
 verity-create-web-directory: |-
@@ -158,6 +320,28 @@ verity-debug-trident-service: |-
   #!/bin/bash
 
   sed -i 's/--verbosity INFO/--verbosity DEBUG/' /usr/lib/systemd/system/trident.service
+
+
+# Prepare the shim chain before offline initialization snapshots the ESP.
+azl4-systemd-boot-shim-chain: |
+  #!/bin/bash
+  set -euxo pipefail
+
+  for arch in x64 aa64; do
+      loader="/usr/lib/systemd/boot/efi/systemd-boot$arch.efi"
+      if [[ -f "$loader" ]]; then
+          # Keep shim despite its hard dependency on the replaced GRUB EFI RPM.
+          package="grub2-efi-$arch"
+          if rpm -q "$package"; then
+              rpm -e --nodeps "$package"
+          fi
+          install -D -m 0755 "$loader" "/boot/efi/EFI/azurelinux/grub$arch.efi"
+          install -D -m 0755 "$loader" "/boot/efi/EFI/BOOT/grub$arch.efi"
+          exit 0
+      fi
+  done
+  echo "Missing native systemd-boot EFI binary" >&2
+  exit 1
 
 
 vm-create-rw-overlay-directories: |-

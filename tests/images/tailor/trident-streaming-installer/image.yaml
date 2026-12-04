@@ -7,6 +7,7 @@ matrix:
     - arm64
   distro:
     - azl3
+    - azl4
 
 imports:
   platform: ../common/platform-values.yaml
@@ -144,6 +145,25 @@ variants:
         preview-features: $unset
         packages: []
         files: []
+
+      azl4:
+        esp-size: 32M
+        preview-features:
+          - preview-distro-version
+        packages:
+          - dracut-live
+          - efivar
+          - netplan-default-backend-networkd
+          - policycoreutils
+          - selinux-policy
+          - audit
+          - systemd-networkd
+          - systemd-resolved
+        files:
+          - {$select: 'platform::networking#/files'}
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
 
 extraDependencies:
   - image.yaml
