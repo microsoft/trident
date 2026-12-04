@@ -1,8 +1,10 @@
 config:
   os:
     additionalFiles:
-      - source: files/systemd/trident-container.service
+      - source: ../shared/files/systemd/trident-container.service
         destination: /usr/lib/systemd/system/trident-container.service
+      - source: files/systemd/trident-container-disable-selinux.conf
+        destination: /etc/systemd/system/trident-container.service.d/10-disable-selinux.conf
       - source: ../shared/files/selinux/containerd-mmap-fix.cil
         destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
   scripts:

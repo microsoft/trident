@@ -17,32 +17,9 @@ config:
       - partitionTableType: gpt
         maxSize: 15G
         partitions:
-          - id: esp
-            type: esp
-            label: esp
-            size: 50M
-          - id: root-a
-            type: root
-            label: root-a
-            size: 4G
-          - id: root-b
-            type: root
-            label: root-b
-            size: 4G
-          - id: swap
-            type: swap
-            label: swap
-            size: 2G
+          - $include: ../../shared/layouts/partitions/ab-test.yaml
     filesystems:
-      - deviceId: esp
-        type: fat32
-        mountPoint:
-          path: /boot/efi
-          options: umask=0077
-      - deviceId: root-a
-        type: ext4
-        mountPoint:
-          path: /
+      - $include: ../../shared/layouts/filesystems/ab-test.yaml
   os:
     hostname: trident-rawcosi-testimage
     bootloader:
@@ -51,10 +28,7 @@ config:
       mode: permissive
     kernelCommandLine:
       extraCommandLine:
-        - console=tty0
-        - console=ttyS0
-        - rd.info
-        - log_buf_len=1M
+        - $include: ../../shared/kernel-command-line.yaml
     packages:
       install:
         - $include: ../../packages.yaml
