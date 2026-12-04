@@ -42,7 +42,7 @@ go_tests() {
     local module="$1"
     shift
     if [[ -n "${TRIDENT_GO_RESULTS_DIR:-}" ]]; then
-        mkdir -p "$TRIDENT_GO_RESULTS_DIR"
+        mkdir -p "$TRIDENT_GO_RESULTS_DIR" || return
         run go test -json "$@" | tee "$TRIDENT_GO_RESULTS_DIR/$module.jsonl"
     else
         run go test "$@"
@@ -50,17 +50,19 @@ go_tests() {
 }
 
 validate_go() {
+    local result=0
     (
-        cd tools
-        run go generate pkg/rcp/tlscerts/certs.go
-        run go generate pkg/tridentgrpc/grpc.go
+        cd tools &&
+        run go generate pkg/rcp/tlscerts/certs.go &&
+        run go generate pkg/tridentgrpc/grpc.go &&
         go_tests tools -mod=readonly ./...
-    )
+    ) || result=1
     (
-        cd tools/installer
+        cd tools/installer &&
         # Go 1.25 vet rejects a pre-existing logrus Errorf call in this module.
         go_tests installer -mod=readonly -vet=off ./...
-    )
+    ) || result=1
+    return "$result"
 }
 
 validate_tailor() (

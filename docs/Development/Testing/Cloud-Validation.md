@@ -34,6 +34,8 @@ developer checkout with a custom generated config.
 Run `bash scripts/cloud-agent/test-configure-cargo.sh` for isolated mocked
 selection/authentication-error regressions. These tests do not demonstrate
 real feed authentication or package availability.
+`bash scripts/cloud-agent/test-validate-go.sh` checks that both Go modules
+record results even when one fails, without invoking the real Go toolchain.
 
 Registry-based `cargo install` ignores project-local Cargo configuration.
 The B.1 workflow therefore passes the absolute generated `.cargo/config`
@@ -62,6 +64,24 @@ these targets; do not download prebuilt candidate binaries or candidate images.
 | Local-test RPMs | `make bin/trident-rpms.tar.gz` | Build from those source-built binaries using existing Azure Linux packaging; record base image digest, output RPM names/versions/architectures and SHA256. This fast local packaging injects host-built binaries and is **not** the official in-distro release build or attestation. |
 | Go tools | `make go-tools bin/liveinstaller bin/attendedinstaller-simulator` | Existing targets build both modules and generate required protobuf/TLS inputs. `go-tools` includes isopatch. Record Go/protoc/plugin versions and produced file identities. |
 | Go module source/unit tests | Existing validator generates protobuf/TLS inputs, runs `go test -mod=readonly ./...` in `tools`, then `go test -mod=readonly -vet=off ./...` in `tools/installer` | No package exclusions in the current validator. Installer vet remains an explicit existing deviation awaiting a separate product fix; disabling it is not full vet parity. Do not silently import unrelated fixes or report this gap as green. |
+
+Both Go modules are attempted even if the first fails, with failure preserved.
+The workflow also runs strict installer vet independently of module-test
+failures, saves `installer-vet.log` and records its separate non-blocking
+diagnostic outcome in `summary.json`; it is not included in the eight required
+step totals. The mapped installer pipeline
+(`azl_installer/build-installer-tools.yml:45,54`) calls
+`make bin/liveinstaller` and `make bin/attendedinstaller-simulator`, whose
+Make recipes use `CGO_ENABLED=0 go build`, not `go test` or `go vet`.
+The existing source validator at baseline `9089f7d` explicitly uses
+`go test -mod=readonly -vet=off ./...` for the installer module.
+Keep that required invocation and the known separate #921 strict-vet issue
+distinct; a failed probe is not a strict-vet pass or a new parity gate.
+The cloud run records Go 1.25.5; the mapped installer job does not pin a Go
+version in its YAML, so no baked-in toolchain equivalence is assumed. The opt-in
+`TestFailureArtifactsSurviveVMCleanup` requires `TRIDENT_TEST_FAILURE_VM=1`
+and local libvirt; its normal source/unit-run skip is visible, not evidence
+of a failure-artifact VM pass or a full runtime-matrix pass.
 
 Pipeline source paths in this table are under
 `.pipelines/templates/stages/`. Unit coverage commands and the 70% assertion
@@ -104,4 +124,13 @@ selected authenticated Azure Artifacts, contrary to the temporary crates.io
 choice, and stopped during managed-identity login with `AADSTS53003`. It
 demonstrated clean candidate provenance but no build, unit or coverage pass.
 That failed run remains historical evidence; it does not establish a failure
-of public-mode execution. Acceptance of the corrected public mode is pending.
+of public-mode execution. Complete B.1 acceptance remains pending.
+
+The [first public-mode run](https://github.com/microsoft/trident/actions/runs/47241685261)
+passed setup, source checks, license/NOTICE, candidate builds, config checks
+and unit coverage (1,429 nextest cases passed; 78.49% unit line coverage).
+It failed `TestUefiFallbackScriptMatchesLegacy`: the embedded copy lacked
+three explanatory comments added to the authoritative legacy script in #934.
+No shell behavior differed. The copy is synchronized without weakening the
+verbatim-drift assertion. That run did not reach installer module tests or
+strict vet; it is not a complete B.1 pass.
