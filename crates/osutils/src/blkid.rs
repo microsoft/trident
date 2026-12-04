@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use anyhow::{Context, Error};
 use log::warn;
@@ -24,10 +24,11 @@ fn run(device_path: impl AsRef<Path>, tag: &str) -> Result<String, Error> {
 }
 
 pub fn probe_uuid_encoded(device: &Path) -> Result<Option<String>, Error> {
-    let output = Dependency::Timeout
+    let output = Dependency::Blkid
         .cmd()
-        .args(["--signal=KILL", "2s", "blkid", "-p", "-o", "udev", "--"])
+        .args(["-p", "-o", "udev", "--"])
         .arg(device)
+        .timeout(Duration::from_secs(2))
         .output()
         .with_context(|| format!("Failed to probe '{}'", device.display()))?;
 
