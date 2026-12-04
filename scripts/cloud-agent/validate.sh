@@ -38,38 +38,40 @@ validate_rust() {
     run make test
 }
 
+go_tests() {
+    local module="$1"
+    shift
+    if [[ -n "${TRIDENT_GO_RESULTS_DIR:-}" ]]; then
+        mkdir -p "$TRIDENT_GO_RESULTS_DIR"
+        run go test -json "$@" | tee "$TRIDENT_GO_RESULTS_DIR/$module.jsonl"
+    else
+        run go test "$@"
+    fi
+}
+
 validate_go() {
     (
         cd tools
         run go generate pkg/rcp/tlscerts/certs.go
         run go generate pkg/tridentgrpc/grpc.go
-        run go test -mod=readonly ./...
+        go_tests tools -mod=readonly ./...
     )
     (
         cd tools/installer
         # Go 1.25 vet rejects a pre-existing logrus Errorf call in this module.
-        run go test -mod=readonly -vet=off ./...
+        go_tests installer -mod=readonly -vet=off ./...
     )
 }
 
 validate_tailor() (
     local cargo_target_base
-    local scratch_dir
     cargo_target_base="${CARGO_TARGET_DIR:-target}"
     if [[ "$cargo_target_base" != /* ]]; then
         cargo_target_base="$REPO_ROOT/$cargo_target_base"
     fi
     export CARGO_TARGET_DIR="$cargo_target_base/tailor"
-    scratch_dir="$(mktemp -d)"
-    trap 'rm -rf "$scratch_dir"' EXIT
-
-    # Tailor uses public crates.io. Copy its self-contained workspace outside
-    # the repository so both Cargo and nested Cargo commands from build scripts
-    # cannot inherit Trident's private crates.io replacement. Keep Cargo output
-    # under the repository target, which cloud-agent setup maps to mounted storage.
-    tar --exclude=target -C "$REPO_ROOT/tools/tailor" -cf - . |
-        tar -C "$scratch_dir" -xf -
-    cd "$scratch_dir"
+    # Keep the selected repository feed for the separate workspace as well.
+    cd "$REPO_ROOT/tools/tailor"
     run cargo "+$TAILOR_RUST_TOOLCHAIN" fmt --all --check
     run cargo "+$TAILOR_RUST_TOOLCHAIN" clippy \
         --workspace \
