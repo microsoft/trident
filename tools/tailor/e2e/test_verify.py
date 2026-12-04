@@ -27,7 +27,11 @@ class VerificationTests(unittest.TestCase):
             images = ["base-os", "derived"]
             names = ["base-os_amd64_raw.raw", "derived_amd64_cosi.cosi"]
         for name in names:
-            data = verify.ZSTD_MAGIC + b"synthetic frame" if name.endswith(".zst") else b"image"
+            data = (
+                verify.ZSTD_MAGIC + b"synthetic frame"
+                if name.endswith(".zst")
+                else b"image"
+            )
             (self.artifacts / name).write_bytes(data)
         return {
             "cells": [{"image": image} for image in images],
@@ -43,13 +47,19 @@ class VerificationTests(unittest.TestCase):
 
     def test_valid_artifacts_for_both_real_jobs(self):
         for appliance in [True, False]:
-            with self.subTest(appliance=appliance), patch("verify.subprocess.run") as run:
+            with self.subTest(appliance=appliance), patch(
+                "verify.subprocess.run"
+            ) as run:
                 verify.verify_artifacts(
                     self.plan(appliance), self.workspace, owner=os.getuid()
                 )
                 if appliance:
                     run.assert_called_once_with(
-                        ["zstd", "-t", str(self.artifacts / "appliance_min_amd64_raw.raw.zst")],
+                        [
+                            "zstd",
+                            "-t",
+                            str(self.artifacts / "appliance_min_amd64_raw.raw.zst"),
+                        ],
                         check=True,
                     )
                 else:
@@ -118,7 +128,9 @@ class VerificationTests(unittest.TestCase):
                         verify.verify_skipped_outputs(Path("tailor"), self.workspace)
                     else:
                         with self.assertRaises(RuntimeError):
-                            verify.verify_skipped_outputs(Path("tailor"), self.workspace)
+                            verify.verify_skipped_outputs(
+                                Path("tailor"), self.workspace
+                            )
 
     def test_scratch_allows_only_the_runner_owned_lock(self):
         scratch = self.workspace / "scratch"

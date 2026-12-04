@@ -90,8 +90,13 @@ def main():
     plan = json.loads(
         subprocess.check_output(
             [
-                str(args.tailor), "build", "--work-order-inline", args.work_order_inline,
-                "--plan", "--format", "json",
+                str(args.tailor),
+                "build",
+                "--work-order-inline",
+                args.work_order_inline,
+                "--plan",
+                "--format",
+                "json",
             ],
             cwd=workspace,
             text=True,
