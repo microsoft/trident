@@ -1,0 +1,71 @@
+base:
+  $set:
+    ref: azl4-amd64
+config:
+  os:
+    additionalFiles:
+      $append:
+        - source: ../../shared/files/systemd/regen-sshd-keys.service
+          destination: /etc/systemd/system/regen-sshd-keys.service
+        - source: ../../shared/files/bin/hostname-shim.sh
+          destination: /usr/local/bin/hostname
+          permissions: '755'
+    kernelCommandLine:
+      $include: ../../shared/azl4/vm-uki-kernel-command-line.yaml
+    packages:
+      install:
+        $replace:
+          - attr
+          - device-mapper
+          - dnf5
+          - efibootmgr
+          - grub2-efi-x64
+          - grub2-efi-x64-modules
+          - grub2-tools
+          - grub2-tools-efi
+          - iproute
+          - iptables-nft
+          - jq
+          - kexec-tools
+          - lvm2
+          - netplan
+          - netplan-default-backend-networkd
+          - openssh-clients
+          - openssh-server
+          - policycoreutils
+          - selinux-policy
+          - shim
+          - sudo
+          - systemd-confext
+          - systemd-dissect
+          - systemd-networkd
+          - systemd-resolved
+          - systemd-sysext
+          - systemd-udev
+          - trident-service
+          - veritysetup
+          - vim
+    services:
+      enable:
+        $append:
+          - netplan-configure.service
+          - regen-sshd-keys.service
+          - systemd-networkd
+          - systemd-resolved
+          - trident
+  previewFeatures:
+    - preview-distro-version
+  scripts:
+    postCustomization:
+      $replace:
+        - path: ../../shared/scripts/audit-log-dir.sh
+        - path: scripts/create-rw-overlay-dirs.sh
+        - path: scripts/update-host-status.sh
+        - path: scripts/prepare-update-config-verity.sh
+        - path: ../../shared/scripts/azl4-move-host-keys.sh
+        - path: ../../shared/scripts/azl4-trident-etc-overlay.sh
+        - path: ../../shared/scripts/azl4-rebuild-initrd.sh
+        - path: ../../shared/scripts/azl4-separate-boot-bls.sh
+  storage:
+    disks:
+      $include: ../../shared/azl4/vm-root-verity-disks.yaml

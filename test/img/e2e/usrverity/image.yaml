@@ -3,6 +3,9 @@ matrix:
   runtime:
     - native
     - container
+  distro:
+    - azl3
+    - azl4
 base:
   ref: bm-amd64
 signing: true

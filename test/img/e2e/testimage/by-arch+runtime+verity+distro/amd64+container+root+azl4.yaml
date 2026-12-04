@@ -1,0 +1,62 @@
+base:
+  $set:
+    ref: azl4-amd64
+config:
+  os:
+    additionalFiles:
+      $append:
+        - source: ../../shared/files/network/10-live-ethernet-dhcp.network
+          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+    kernelCommandLine:
+      extraCommandLine:
+        $append:
+          - rd.auto=1
+    packages:
+      install:
+        $remove:
+          - audit
+          - dnf
+          - dracut-overlayfs
+          - grub2-efi-binary-noprefix
+          - iptables
+          - ntfs-3g
+          - ntfsprogs
+          - selinux-policy
+        $append:
+          - attr
+          - dnf5
+          - dracut
+          - grub2-efi-x64
+          - grub2-efi-x64-modules
+          - grub2-tools
+          - grub2-tools-efi
+          - hostname
+          - iptables-nft
+          - netplan-default-backend-networkd
+          - openssh-clients
+          - shim
+          - sudo
+          - systemd-networkd
+          - systemd-resolved
+      remove:
+        $replace: []
+    selinux:
+      mode:
+        $set: permissive
+    services:
+      enable:
+        $append:
+          - netplan-configure.service
+          - systemd-networkd
+          - systemd-resolved
+  previewFeatures:
+    - preview-distro-version
+  scripts:
+    postCustomization:
+      $replace:
+        - path: scripts/create-web-dir.sh
+        - path: ../../shared/scripts/azl4-trident-etc-overlay.sh
+        - path: ../../shared/scripts/azl4-rebuild-initrd.sh
+        - path: ../../shared/scripts/azl4-separate-boot-bls.sh
+  storage:
+    $include: ../../shared/azl4/testimage-root-storage.yaml

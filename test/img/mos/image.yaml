@@ -77,3 +77,7 @@ config:
         - rd.luks=0
         - selinux=1
         - enforcing=0
+matrix:
+  distro:
+    - azl3
+    - azl4

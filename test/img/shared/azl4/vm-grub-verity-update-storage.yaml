@@ -1,0 +1,21 @@
+disks:
+  $replace:
+    - partitionTableType: gpt
+      partitions:
+        - id: esp
+          type: esp
+          size: 16M
+        - id: boot
+          size: 256M
+        - id: root
+          size: 4G
+        - id: root-hash
+          size: 128M
+        - id: var
+          size: 1G
+        - id: trident-overlay
+          size: 32M
+        - id: srv
+          size: 1G
+        - id: home
+          size: 32M

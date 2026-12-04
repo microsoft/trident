@@ -13,6 +13,9 @@ matrix:
   stage:
     - base
     - update
+  distro:
+    - azl3
+    - azl4
 selectors:
   include:
     - arch: amd64
@@ -20,11 +23,15 @@ selectors:
       scenario:
         - grub
         - grub-verity
+  exclude:
+    - arch: arm64
+      scenario: grub-verity
+      stage: base
+      distro: azl4
 base:
   ref: vm-${arch}
 rpmSources:
   - ../../../../bin/RPMS
-  - ../../../../artifacts/rpm-overrides
 extraDependencies:
   - files
   - ../../shared

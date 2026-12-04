@@ -62,3 +62,9 @@ config:
     services:
       enable:
         - sshd
+matrix:
+  distro:
+    - azl3
+    - azl4
+extraDependencies:
+  - ../shared

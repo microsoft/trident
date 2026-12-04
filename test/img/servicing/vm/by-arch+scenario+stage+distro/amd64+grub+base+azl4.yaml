@@ -1,0 +1,55 @@
+base:
+  $set:
+    ref: azl4-amd64
+config:
+  os:
+    additionalFiles:
+      $remove:
+        - source: files/systemd/sshd-keygen.service
+          destination: /usr/lib/systemd/system/sshd-keygen.service
+      $append:
+        - source: ../../shared/files/systemd/regen-sshd-keys.service
+          destination: /etc/systemd/system/regen-sshd-keys.service
+        - source: ../../shared/files/bin/hostname-shim.sh
+          destination: /usr/local/bin/hostname
+          permissions: '755'
+    kernelCommandLine:
+      $include: ../../shared/azl4/vm-uki-kernel-command-line.yaml
+    packages:
+      install:
+        $include: ../../shared/azl4/vm-grub-packages.yaml
+    services:
+      enable:
+        $append:
+          - netplan-configure.service
+          - regen-sshd-keys.service
+          - systemd-networkd
+          - systemd-resolved
+          - trident
+  previewFeatures:
+    - preview-distro-version
+  scripts:
+    postCustomization:
+      $replace:
+        - path: ../../shared/scripts/audit-log-dir.sh
+        - path: scripts/update-host-status.sh
+        - path: scripts/prepare-update-config.sh
+        - path: ../../shared/scripts/azl4-move-host-keys.sh
+        - path: ../../shared/scripts/azl4-rebuild-initrd.sh
+  storage:
+    disks:
+      $replace:
+        - partitionTableType: gpt
+          maxSize: 10G
+          partitions:
+            - id: esp
+              type: esp
+              size: 32M
+            - id: root-a
+              size: 4G
+            - id: root-b
+              size: 4G
+            - id: trident
+              size: 1G
+            - id: srv
+              size: grow

@@ -7,6 +7,9 @@ matrix:
     - native
     - split
     - container
+  distro:
+    - azl3
+    - azl4
 selectors:
   include:
     - arch: amd64

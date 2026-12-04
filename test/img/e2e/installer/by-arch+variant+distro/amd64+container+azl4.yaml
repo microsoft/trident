@@ -1,0 +1,60 @@
+base:
+  $set:
+    ref: azl4-amd64
+config:
+  iso:
+    kernelCommandLine:
+      extraCommandLine:
+        $replace:
+          - enforcing=0
+          - console=tty0
+          - console=ttyS0
+          - rd.luks=0
+  os:
+    additionalFiles:
+      $remove:
+        - source: ../shared/files/selinux/containerd-mmap-fix.cil
+          destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
+      $append:
+        - source: ../../shared/files/docker/live-docker-daemon.json
+          destination: /etc/docker/daemon.json
+        - source: ../../shared/files/network/10-live-ethernet-dhcp.network
+          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+        - source: ../../shared/files/systemd/live-networkd-dbus.conf
+          destination: /usr/lib/systemd/system/systemd-networkd.service.d/10-live-dbus-ordering.conf
+    packages:
+      install:
+        $remove:
+          - audit
+          - dnf
+          - dosfstools
+          - efibootmgr
+          - iptables
+          - lsof
+          - lvm2
+          - ntfs-3g
+          - ntfsprogs
+          - tpm2-tools
+          - veritysetup
+        $append:
+          - dnf5
+          - dracut-live
+          - iptables-nft
+          - netplan-default-backend-networkd
+          - policycoreutils
+          - systemd-networkd
+          - systemd-resolved
+    services:
+      enable:
+        $append:
+          - netplan-configure.service
+          - systemd-networkd
+          - systemd-resolved
+  previewFeatures:
+    - preview-distro-version
+  scripts:
+    postCustomization:
+      $replace:
+        - path: scripts/post-install.sh
+  storage:
+    $include: ../../shared/azl4/live-storage.yaml

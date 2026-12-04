@@ -1,0 +1,58 @@
+base:
+  $set:
+    ref: azl4-amd64
+config:
+  os:
+    additionalDirs:
+      $replace:
+        - source: ../../../packaging/static-pcrlock-files/
+          destination: /var/lib/pcrlock.d/
+    additionalFiles:
+      $append:
+        - source: ../shared/files/network/10-live-ethernet-dhcp.network
+          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+        - source: ../shared/files/systemd/live-networkd-dbus.conf
+          destination: /usr/lib/systemd/system/systemd-networkd.service.d/10-live-dbus-ordering.conf
+    packages:
+      install:
+        $remove:
+          - audit
+          - dnf
+          - iptables
+          - lvm2
+        $append:
+          - cryptsetup
+          - dnf5
+          - dracut-live
+          - iptables-nft
+          - netplan-default-backend-networkd
+          - policycoreutils
+          - systemd-networkd
+          - systemd-resolved
+          - systemd-udev
+    services:
+      enable:
+        $append:
+          - netplan-configure.service
+          - systemd-networkd
+          - systemd-resolved
+  previewFeatures:
+    - preview-distro-version
+  scripts:
+    postCustomization:
+      $replace:
+        - arguments:
+            - '4'
+          path: ../shared/scripts/mos-post-install.sh
+  storage:
+    disks:
+      $replace:
+        - partitionTableType: gpt
+          maxSize: 4G
+          partitions:
+            - id: esp
+              type: esp
+              start: 1M
+              end: 33M
+            - id: rootfs
+              start: 33M

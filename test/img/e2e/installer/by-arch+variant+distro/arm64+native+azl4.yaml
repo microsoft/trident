@@ -1,0 +1,17 @@
+base:
+  $set:
+    ref: azl4-arm64
+config:
+  iso:
+    kernelCommandLine:
+      extraCommandLine:
+        $replace:
+          - console=tty0
+          - console=ttyAMA0
+          - rd.luks=0
+  os:
+    $include: ../../shared/azl4/installer-native-os.yaml
+  previewFeatures:
+    - preview-distro-version
+  storage:
+    $include: ../../shared/azl4/live-storage.yaml

@@ -1,0 +1,58 @@
+base:
+  $set:
+    ref: azl4-amd64
+config:
+  os:
+    additionalFiles:
+      $append:
+        - source: ../../shared/files/network/10-live-ethernet-dhcp.network
+          destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+    kernelCommandLine:
+      extraCommandLine:
+        $append:
+          - rd.auto=1
+    packages:
+      install:
+        $remove:
+          - dnf
+          - dosfstools
+          - iptables
+          - lsof
+          - ntfs-3g
+          - ntfsprogs
+        $append:
+          - attr
+          - cryptsetup
+          - efivar
+          - hostname
+          - iptables-nft
+          - netplan-default-backend-networkd
+          - openssh-clients
+          - policycoreutils
+          - selinux-policy
+          - sudo
+          - systemd-networkd
+          - systemd-resolved
+      remove:
+        $replace: []
+    selinux:
+      mode:
+        $set: enforcing
+    services:
+      enable:
+        $append:
+          - netplan-configure.service
+          - systemd-networkd
+          - systemd-resolved
+  output:
+    artifacts:
+      items:
+        $append:
+          - bootloader
+  previewFeatures:
+    $append:
+      - preview-distro-version
+  scripts:
+    postCustomization:
+      - path: ../../shared/scripts/azl4-systemd-boot-shim-chain.sh
+      - path: ../../shared/scripts/azl4-rebuild-initrd.sh

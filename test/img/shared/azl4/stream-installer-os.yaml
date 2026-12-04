@@ -1,0 +1,42 @@
+additionalFiles:
+  $replace:
+    - source: ../../shared/files/profiles/installer.profile
+      destination: /root/.profile
+    - source: ../../../../bin/rcp-agent
+      destination: /usr/bin/rcp-agent
+      permissions: '755'
+    - source: ../../shared/files/network/10-live-ethernet-dhcp.network
+      destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+    - source: ../../shared/files/systemd/getty@.service
+      destination: /usr/lib/systemd/system/getty@.service
+    - source: ../../../../tools/cmd/rcp-agent/rcp-agent.service
+      destination: /usr/lib/systemd/system/rcp-agent.service
+    - source: ../../shared/files/systemd/serial-getty@.service
+      destination: /usr/lib/systemd/system/serial-getty@.service
+    - source: ../../shared/files/systemd/live-networkd-dbus.conf
+      destination: /usr/lib/systemd/system/systemd-networkd.service.d/10-live-dbus-ordering.conf
+    - source: ../../shared/files/bin/hostname-shim.sh
+      destination: /usr/local/bin/hostname
+      permissions: '755'
+packages:
+  install:
+    $remove:
+      - dnf
+      - iptables
+      - lvm2
+      - trident-static-pcrlock-files
+    $append:
+      - dnf5
+      - dracut-live
+      - efivar
+      - iptables-nft
+      - netplan-default-backend-networkd
+      - policycoreutils
+      - systemd-networkd
+      - systemd-resolved
+services:
+  enable:
+    $append:
+      - netplan-configure.service
+      - systemd-networkd
+      - systemd-resolved

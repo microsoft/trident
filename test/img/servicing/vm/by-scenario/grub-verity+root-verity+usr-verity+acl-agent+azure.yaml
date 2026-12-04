@@ -1,0 +1,4 @@
+match:
+  distro: azl4
+rpmSources:
+  - ../../../../artifacts/rpm-overrides

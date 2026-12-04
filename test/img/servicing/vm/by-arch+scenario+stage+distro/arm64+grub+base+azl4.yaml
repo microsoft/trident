@@ -1,0 +1,125 @@
+base:
+  $set:
+    ref: azl4-arm64
+config:
+  os:
+    additionalFiles:
+      $append:
+        - source: files/systemd/etc-mount-mic.service
+          destination: /etc/systemd/system/etc-mount.service
+        - source: ../../shared/files/systemd/regen-sshd-keys.service
+          destination: /etc/systemd/system/regen-sshd-keys.service
+        - source: files/bin/etc-mount.sh
+          destination: /usr/local/bin/etc-mount.sh
+        - source: ../../shared/files/bin/hostname-shim.sh
+          destination: /usr/local/bin/hostname
+          permissions: '755'
+    hostname:
+      $set: trident-vm-verity-testimg
+    kernelCommandLine:
+      extraCommandLine:
+        $replace:
+          - console=tty0
+          - console=tty1
+          - console=ttyAMA0
+          - net.ifnames=0
+          - rd.debug
+          - loglevel=6
+          - log_buf_len=1M
+          - systemd.journald.forward_to_console=1
+    packages:
+      install:
+        $replace:
+          - attr
+          - device-mapper
+          - dnf5
+          - efibootmgr
+          - grub2-efi-aa64
+          - grub2-efi-aa64-modules
+          - grub2-tools
+          - iproute
+          - iptables-nft
+          - jq
+          - kexec-tools
+          - lvm2
+          - netplan
+          - netplan-default-backend-networkd
+          - openssh-clients
+          - openssh-server
+          - policycoreutils
+          - selinux-policy
+          - shim-aa64
+          - sudo
+          - systemd
+          - systemd-container
+          - systemd-networkd
+          - systemd-resolved
+          - systemd-udev
+          - trident-service
+          - veritysetup
+          - vim
+    services:
+      enable:
+        $append:
+          - etc-mount
+          - kdump
+          - netplan-configure.service
+          - regen-sshd-keys.service
+          - systemd-networkd
+          - systemd-resolved
+          - trident
+  previewFeatures:
+    - preview-distro-version
+  scripts:
+    postCustomization:
+      $replace:
+        - path: ../../shared/scripts/audit-log-dir.sh
+        - path: scripts/create-rw-overlay-dirs.sh
+        - path: scripts/update-host-status.sh
+        - path: scripts/prepare-update-config-verity.sh
+        - path: ../../shared/scripts/azl4-move-host-keys.sh
+        - path: ../../shared/scripts/azl4-trident-etc-overlay.sh
+        - arguments:
+            - ahci ata_piix sata_sil
+          path: ../../shared/scripts/azl4-rebuild-initrd.sh
+        - path: ../../shared/scripts/azl4-separate-boot-bls.sh
+  storage:
+    disks:
+      $include: ../../shared/azl4/vm-root-verity-disks.yaml
+    filesystems:
+      $replace:
+        - deviceId: esp
+          type: fat32
+          mountPoint:
+            path: /boot/efi
+            options: umask=0077
+        - deviceId: boot-a
+          type: ext4
+          mountPoint: /boot
+        - deviceId: rootverity
+          type: ext4
+          mountPoint:
+            path: /
+            options: defaults,ro
+        - deviceId: var-a
+          type: ext4
+          mountPoint: /var
+        - deviceId: trident-overlay-a
+          type: ext4
+          mountPoint: /var/lib/trident-overlay
+        - deviceId: trident
+          type: ext4
+          mountPoint: /var/lib/trident
+        - deviceId: home
+          type: ext4
+          mountPoint: /home
+        - deviceId: srv
+          type: ext4
+          mountPoint: /srv
+    verity:
+      - id: rootverity
+        name: root
+        dataDeviceId: root-a
+        hashDeviceId: root-hash-a
+        dataDeviceMountIdType: uuid
+        hashDeviceMountIdType: uuid

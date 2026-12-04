@@ -9,6 +9,9 @@ matrix:
   verity:
     - none
     - root
+  distro:
+    - azl3
+    - azl4
 selectors:
   include:
     - arch: amd64

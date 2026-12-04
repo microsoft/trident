@@ -1,0 +1,13 @@
+base:
+  $set:
+    ref: azl4-amd64
+config:
+  os:
+    $include: ../../shared/azl4/vm-common-os.yaml
+  previewFeatures:
+    $append:
+      - preview-distro-version
+  scripts:
+    $include: ../../shared/azl4/vm-uki-scripts.yaml
+  storage:
+    $include: ../../shared/azl4/vm-acl-agent-filesystems.yaml
