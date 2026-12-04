@@ -1,0 +1,8 @@
+- id: root-hash-a
+  size: 128M
+- id: root-hash-b
+  size: 128M
+- id: var-a
+  size: 1G
+- id: var-b
+  size: 1G

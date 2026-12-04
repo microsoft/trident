@@ -18,11 +18,7 @@ config:
             - id: srv
               size: grow
       filesystems:
-        - deviceId: esp
-          type: fat32
-          mountPoint:
-            path: /boot/efi
-            options: umask=0077
+        - $include: layouts/filesystems/grub-esp.yaml
         - deviceId: root-a
           type: ext4
           mountPoint: /

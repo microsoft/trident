@@ -1,0 +1,8 @@
+- id: boot-a
+  size: 256M
+- id: boot-b
+  size: 256M
+- id: root-a
+  size: 4G
+- id: root-b
+  size: 4G

@@ -4,29 +4,7 @@ config:
     disks:
       - partitionTableType: gpt
         partitions:
-          - id: esp
-            type: esp
-            label: esp
-            size: 512M
-          - id: boot-a
-            size: 256M
-          - id: boot-b
-            size: 256M
-          - id: root-a
-            size: 4G
-          - id: root-b
-            size: 4G
-          - id: usr-a
-            size: 1G
-          - id: usr-b
-            size: 1G
-          - id: usr-hash-a
-            size: 128M
-          - id: usr-hash-b
-            size: 128M
-          - id: trident
-            label: trident
-            size: 512M
+          - $include: layouts/partitions/usr-verity-system.yaml
           - id: home
             label: home
             size: 1G
@@ -41,17 +19,7 @@ config:
         dataDeviceMountIdType: uuid
         hashDeviceMountIdType: uuid
     filesystems:
-      - deviceId: esp
-        type: fat32
-        mountPoint:
-          idType: part-label
-          path: /boot/efi
-          options: umask=0077
-      - deviceId: boot-a
-        type: ext4
-        mountPoint:
-          idType: uuid
-          path: /boot
+      - $include: layouts/filesystems/uki-boot.yaml
       - deviceId: usrverity
         type: ext4
         mountPoint:
@@ -62,18 +30,4 @@ config:
         mountPoint:
           idType: uuid
           path: /
-      - deviceId: trident
-        type: ext4
-        mountPoint:
-          idType: part-label
-          path: /var/lib/trident
-      - deviceId: home
-        type: ext4
-        mountPoint:
-          idType: part-label
-          path: /home
-      - deviceId: srv
-        type: ext4
-        mountPoint:
-          idType: part-label
-          path: /srv
+      - $include: layouts/filesystems/uki-state.yaml

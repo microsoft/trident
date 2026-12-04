@@ -4,29 +4,7 @@ config:
       $replace:
         - partitionTableType: gpt
           partitions:
-            - id: esp
-              type: esp
-              label: esp
-              size: 512M
-            - id: boot-a
-              size: 256M
-            - id: boot-b
-              size: 256M
-            - id: root-a
-              size: 4G
-            - id: root-b
-              size: 4G
-            - id: usr-a
-              size: 1G
-            - id: usr-b
-              size: 1G
-            - id: usr-hash-a
-              size: 128M
-            - id: usr-hash-b
-              size: 128M
-            - id: trident
-              label: trident
-              size: 512M
+            - $include: layouts/partitions/usr-verity-system.yaml
             - id: trident-acl-agent
               label: trident-acl-agent
               size: 128M

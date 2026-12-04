@@ -1,0 +1,15 @@
+- deviceId: trident
+  type: ext4
+  mountPoint:
+    idType: part-label
+    path: /var/lib/trident
+- deviceId: home
+  type: ext4
+  mountPoint:
+    idType: part-label
+    path: /home
+- deviceId: srv
+  type: ext4
+  mountPoint:
+    idType: part-label
+    path: /srv
