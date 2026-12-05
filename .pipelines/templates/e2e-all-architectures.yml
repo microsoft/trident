@@ -3236,4 +3236,3 @@ stages:
       stageType: ${{ parameters.stageType }}
       baseImageArtifactStage: ${{ parameters.baseImageArtifactStage }}
       tridentBuildOptions: ${{ parameters.tridentBuildOptions }}
-      composeImageGroups: false
