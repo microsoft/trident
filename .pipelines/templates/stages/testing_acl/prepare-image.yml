@@ -95,6 +95,8 @@ jobs:
             printf 'ACL input RPM packages (name-epoch:version-release.arch):\n'
             find bin/RPMS/azl3/amd64 artifacts/rpm-overrides/azl3/amd64 -maxdepth 1 -type f -name '*.rpm' \
               -exec rpm -qp --queryformat '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' '{}' +
+      # Resolve Tailor's native cell names while preserving the stable
+      # base.qcow2/update.cosi filenames consumed by ACL servicing tests.
       - task: Bash@3
         displayName: Build native images through Tailor and publish servicing artifacts
         inputs:
