@@ -1,34 +1,22 @@
-parameters:
-  - name: imageStage
-    displayName: "Stage providing test images"
-    type: string
-    default: ''
-
-  - name: buildImages
-    displayName: "Build test images in this template"
-    type: boolean
-    default: true
-
 stages:
-  - ${{ if parameters.buildImages }}:
-    - stage: BuildAclImages
-      displayName: Build ACL images (regular kernel and MSHV)
-      dependsOn:
-        - GetTridentBinaries_rpms_amd64
-        - PrepareSSHKeys
-        - BuildingTools
-      jobs:
-        - job: ResolveAclTemplate
-          displayName: Select and download latest scheduled ACL-T
-          timeoutInMinutes: 30
-          pool:
-            type: linux
-            name: trident-ubuntu-1es-pool-eastus2
-            hostArchitecture: amd64
-          variables:
-            ob_outputDirectory: $(Pipeline.Workspace)/acl-template-source
-            ob_artifactBaseName: acl-template-source
-          steps:
+  - stage: BuildAclImages
+    displayName: Build ACL images (regular kernel and MSHV)
+    dependsOn:
+      - GetTridentBinaries_rpms_amd64
+      - PrepareSSHKeys
+      - BuildingTools
+    jobs:
+      - job: ResolveAclTemplate
+        displayName: Select and download latest scheduled ACL-T
+        timeoutInMinutes: 30
+        pool:
+          type: linux
+          name: trident-ubuntu-1es-pool-eastus2
+          hostArchitecture: amd64
+        variables:
+          ob_outputDirectory: $(Pipeline.Workspace)/acl-template-source
+          ob_artifactBaseName: acl-template-source
+        steps:
           - template: ../common_tasks/checkout_trident.yml
           - template: ../common_tasks/avoid-pypi-usage.yml
           - task: Bash@3
@@ -50,20 +38,16 @@ stages:
             parameters:
               outputDir: $(ob_outputDirectory)
               condition: always()
-        - template: prepare-image.yml
-          parameters:
-            variant: standard
-        - template: prepare-image.yml
-          parameters:
-            variant: mshv
+      - template: prepare-image.yml
+        parameters:
+          variant: standard
+      - template: prepare-image.yml
+        parameters:
+          variant: mshv
+
   - stage: TestAcl
     displayName: ACL manual A/B updates (Linux QEMU)
-    dependsOn:
-    - ${{ if ne(parameters.imageStage, '') }}:
-      - ${{ parameters.imageStage }}
-    - ${{ if eq(parameters.imageStage, '') }}:
-      - BuildAclImages
-
+    dependsOn: BuildAclImages
     jobs:
       - ${{ each variant in split('standard,mshv', ',') }}:
           - job: AclQemu_${{ variant }}

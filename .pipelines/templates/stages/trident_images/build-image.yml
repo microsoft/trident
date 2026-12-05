@@ -1,37 +1,4 @@
 parameters:
-  - name: tailorClones
-    displayName: "Number of Tailor image clones"
-    type: number
-    default: 1
-
-  - name: tailorVariant
-    displayName: "Tailor image variant"
-    type: string
-    default: ''
-
-  - name: tailorScenario
-    displayName: "Tailor image scenario"
-    type: string
-    default: ''
-
-  - name: tailorOutputName
-    displayName: "Published Tailor image name"
-    type: string
-    default: ''
-
-  - name: tailorImage
-    displayName: "Tailor image definition"
-    type: string
-    default: ""
-
-  - name: distro
-    displayName: "Azure Linux distribution"
-    type: string
-    default: azl3
-    values:
-      - azl3
-      - azl4
-
   - name: label
     type: string
     displayName: "Label for the image"
@@ -106,10 +73,13 @@ parameters:
     type: number
     default: 20
 
+  - name: tailorImage
+    displayName: "Tailor image definition"
+    type: string
+
   - name: tailorSelect
     displayName: "Tailor matrix selection"
     type: string
-    default: ''
 
 jobs:
   - job: PrepareImage_${{ replace(parameters.label, '-', '_') }}
@@ -139,7 +109,7 @@ jobs:
       - template: ../common_tasks/checkout_trident.yml
       - template: ../common_tasks/avoid-pypi-usage.yml
 
-      - ${{ if and(parameters.downloadGoTools, eq(parameters.tailorImage, '')) }}:
+      - ${{ if parameters.downloadGoTools }}:
         - task: DownloadPipelineArtifact@2
           displayName: "Download $(goToolsArtifactName)"
           inputs:
@@ -162,70 +132,24 @@ jobs:
         parameters:
           architecture: ${{ parameters.targetArchitecture }}
           tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
-      - ${{ if eq(parameters.tailorImage, 'vm') }}:
-        - ${{ if and(ne(parameters.distro, 'azl4'), not(startsWith(parameters.baseimgAzlVersion, '4.'))) }}:
-          - template: common/rpms-download-template.yaml@platform-pipelines
-            parameters:
-              rpmsVersion: $(RPMS_VERSION)
-              azureLinuxVersion: '3.0'
-              runtimeBuildType: $(BASEIMG_BUILD_TYPE)
-        - bash: |
-            set -euo pipefail
-            mkdir -p artifacts/rpm-overrides
-            archive="$(Build.ArtifactStagingDirectory)/rpms/rpms.tar.gz"
-            mapfile -d "" -t stale < <(find artifacts/rpm-overrides -type f -name "*.rpm" -print0)
-            if [[ "${#stale[@]}" -gt 0 ]]; then rm -- "${stale[@]}"; fi
-            if [[ "$REQUESTED_DISTRO" != azl4 && "$REQUESTED_AZL_VERSION" != 4.* && -f "$archive" ]]; then
-              tar -xf "$archive" --strip-components=2 -C artifacts/rpm-overrides
-            fi
-          env:
-            REQUESTED_DISTRO: ${{ parameters.distro }}
-            REQUESTED_AZL_VERSION: ${{ parameters.baseimgAzlVersion }}
-          displayName: Stage existing VM platform RPM overrides
-          workingDirectory: $(TRIDENT_SOURCE_DIR)
-
-      - ${{ if ne(parameters.tailorImage, 'external-streaming-conversion') }}:
-        - template: ./tailor-image-template.yml
-          parameters:
-            tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
-            outputDirectory: "$(ob_outputDirectory)"
-            imageName: ${{ coalesce(parameters.tailorOutputName, parameters.label) }}
-            tailorImage: ${{ parameters.tailorImage }}
-            variant: ${{ parameters.tailorVariant }}
-            architecture: ${{ parameters.targetArchitecture }}
-            ${{ if or(eq(parameters.distro, 'azl4'), startsWith(parameters.baseimgAzlVersion, '4.')) }}:
-              distro: azl4
-            ${{ else }}:
-              distro: azl3
-            scenario: ${{ parameters.tailorScenario }}
-            clones: ${{ parameters.tailorClones }}
-            baseImageType: ${{ parameters.baseimgType }}
-            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
-            baseimgVersion: $(BASEIMG_VERSION)
-            micBuildType: ${{ parameters.micBuildType }}
-            micVersion: ${{ parameters.micVersion }}
-            stageTridentRpms: ${{ parameters.downloadTrident }}
-            stageSshKeys: ${{ parameters.useStagedSshKeys }}
-            stageRcpAgent: ${{ parameters.downloadGoTools }}
-      - ${{ else }}:
-        - template: ./trident-testimg-template.yml
-          parameters:
-            tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
-            target: ${{ parameters.imageFile }}
-            tailorImage: ${{ parameters.tailorImage }}
-            tailorSelect: ${{ parameters.tailorSelect }}
-            outputDirectory: "$(ob_outputDirectory)"
-            micBuildType: ${{ parameters.micBuildType }}
-            micVersion: ${{ parameters.micVersion }}
-            micArchitecture: ${{ parameters.targetArchitecture }}
-            pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
-            tridentArtifactName: $(tridentArtifactName)
-            baseimgBuildType: $(BASEIMG_BUILD_TYPE)
-            baseimgVersion: $(BASEIMG_VERSION)
-            rpmsVersion: $(RPMS_VERSION)
-            baseimgAzureLinuxVersion: ${{ parameters.baseimgAzlVersion }}
-            baseimgTypes:
-              - ${{ parameters.baseimgType }}
-            useStagedSshKeys: ${{ parameters.useStagedSshKeys }}
-            downloadTrident: ${{ parameters.downloadTrident }}
-            stageRcpAgent: ${{ parameters.downloadGoTools }}
+      - template: ./trident-testimg-template.yml
+        parameters:
+          tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+          target: ${{ parameters.imageFile }}
+          tailorImage: ${{ parameters.tailorImage }}
+          tailorSelect: ${{ parameters.tailorSelect }}
+          outputDirectory: "$(ob_outputDirectory)"
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}
+          micArchitecture: ${{ parameters.targetArchitecture }}
+          pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
+          tridentArtifactName: $(tridentArtifactName)
+          baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+          baseimgVersion: $(BASEIMG_VERSION)
+          rpmsVersion: $(RPMS_VERSION)
+          baseimgAzureLinuxVersion: ${{ parameters.baseimgAzlVersion }}
+          baseimgTypes:
+            - ${{ parameters.baseimgType }}
+          useStagedSshKeys: ${{ parameters.useStagedSshKeys }}
+          downloadTrident: ${{ parameters.downloadTrident }}
+          stageRcpAgent: ${{ parameters.downloadGoTools }}
