@@ -13,13 +13,13 @@ jobs:
       cancel-in-progress: false
     runs-on: trident-github-runner-ubuntu2204-amd64
     timeout-minutes: 75
-    env:
-      REPORTS: ${{ runner.temp }}/runner-lifetime-control
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Initialize control reports path
+        run: printf 'REPORTS=%s/runner-lifetime-control\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Validate control harness
         run: python3 -m unittest discover -s scripts/runner-control -p 'test_*.py' -v
       - name: Idle minutes 0-5
