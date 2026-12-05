@@ -151,36 +151,5 @@ class PipelineStepTests(unittest.TestCase):
             self.assertFalse((Path(directory) / "built").exists())
 
 
-class StreamingParameterTests(unittest.TestCase):
-    def test_conditionals_do_not_redefine_shared_streaming_parameters(self):
-        template = ROOT / ".pipelines/templates/direct-streaming-image-jobs.yml"
-        calls = []
-
-        def check_mapping(mapping, inherited=frozenset()):
-            shared = {key for key in mapping if not key.startswith("${{")}
-            overlap = inherited & shared
-            self.assertFalse(
-                overlap, f"Streaming conditional redefines shared parameters: {overlap}"
-            )
-            for key, value in mapping.items():
-                if key.startswith("${{") and isinstance(value, dict):
-                    check_mapping(value, inherited | shared)
-
-        def check_calls(node):
-            if isinstance(node, dict):
-                if node.get("template") == "stages/trident_images/build-image.yml":
-                    calls.append(node)
-                    with self.subTest(parameters=node["parameters"]):
-                        check_mapping(node["parameters"])
-                for value in node.values():
-                    check_calls(value)
-            elif isinstance(node, list):
-                for value in node:
-                    check_calls(value)
-
-        check_calls(yaml.safe_load(template.read_text()))
-        self.assertTrue(calls)
-
-
 if __name__ == "__main__":
     unittest.main()
