@@ -181,6 +181,7 @@ steps:
           azureLinuxVersion: '3.0'
       - bash: |
           set -euo pipefail
+          # Stage the platform-provided VHDX at the path expected by the native recipe.
           mapfile -t bases < <(find "$BASE_DIRECTORY" -maxdepth 1 -type f -name '*.vhdx')
           [[ "${#bases[@]}" -eq 1 ]]
           mkdir -p "$SOURCE_DIRECTORY/artifacts"
@@ -196,9 +197,12 @@ steps:
           tailor="$SOURCE_DIRECTORY/artifacts/tailor-tool/tailor"
           chmod +x "$tailor"
           manifest="$SOURCE_DIRECTORY/tests/images/tailor/tailor.yaml"
+          # Inspect matching AZL4 matrix cells as JSON without building any images.
+          # Require one shared baseImages catalogue slot across this architecture's cells.
           slot=$("$tailor" --manifest "$manifest" matrix "$TAILOR_IMAGE" \
             -s "arch=$ARCHITECTURE,distro=azl4" --format json \
             | jq -er 'map(.baseImage) | unique | select(length == 1) | .[0]')
+          # Let the catalogue resolve that slot's source and destination on disk.
           "$tailor" --manifest "$manifest" bases download "$slot"
         env:
           SOURCE_DIRECTORY: ${{ parameters.tridentSourceDirectory }}
@@ -210,6 +214,7 @@ steps:
       set -euo pipefail
       mkdir -p bin/RPMS artifacts
       if [[ "${STAGE_TRIDENT_RPMS,,}" == true ]]; then
+        # Replace stale flat inputs with only this run's requested distro packages.
         mapfile -d "" -t stale < <(find bin/RPMS -maxdepth 1 -type f -name '*.rpm' -print0)
         if [[ "${#stale[@]}" -gt 0 ]]; then rm -- "${stale[@]}"; fi
         mapfile -t rpms < <(find artifacts/tailor-inputs/rpms -type f -name "*.${DISTRO}.*.rpm")
@@ -223,10 +228,12 @@ steps:
       if [[ "${STAGE_RCP_AGENT,,}" == true ]]; then
         install -D -m 755 artifacts/tailor-inputs/tools/rcp-agent bin/rcp-agent
       fi
+      # Leave optional matrix axes unconstrained unless the caller selects them.
       selection="arch=$ARCHITECTURE,distro=$DISTRO"
       if [[ -n "$VARIANT" ]]; then selection+=",variant=$VARIANT"; fi
       if [[ -n "$SCENARIO" ]]; then selection+=",scenario=$SCENARIO"; fi
       if [[ -n "$RUNTIME_ENV" ]]; then selection+=",runtime=$RUNTIME_ENV"; fi
+      # Reuse this selector in tailor-run.yml for cell selection and planned outputs.
       echo "##vso[task.setvariable variable=TAILOR_SELECTION]$selection"
     env:
       ARCHITECTURE: ${{ parameters.architecture }}
