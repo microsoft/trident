@@ -21,9 +21,6 @@ jobs:
       ACL_CUSTOMIZER_BRANCH: user/frhuelsz/acl-baremetal
     steps:
       - template: ../common_tasks/checkout_trident.yml
-      - template: ../trident_images/tailor-local-tool.yml
-        parameters:
-          tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
       - template: ../common_tasks/avoid-pypi-usage.yml
       - task: GoTool@0
         inputs:
@@ -57,6 +54,12 @@ jobs:
               tags: nightly
               artifactName: drop_build_efitreeloader_rpm
               targetPath: $(ACL_INPUT_DIR)/efitreeloader
+      - task: DownloadPipelineArtifact@2
+        displayName: Download native Tailor
+        inputs:
+          buildType: current
+          artifactName: tailor
+          targetPath: $(TRIDENT_SOURCE_DIR)/artifacts/tailor-tool
       - task: Bash@3
         displayName: Build ACL Image Customizer and stage native inputs
         inputs:
@@ -99,7 +102,8 @@ jobs:
           workingDirectory: $(TRIDENT_SOURCE_DIR)
           script: |
             set -euo pipefail
-            tailor="$PWD/bin/tailor"
+            tailor="$PWD/artifacts/tailor-tool/tailor"
+            chmod 755 "$tailor"
             cp '$(ACL_INPUT_DIR)/ssh/id_rsa.pub' tests/images/tailor/acl/files/id_rsa.pub
             for phase in base update; do
               selection="arch=amd64,variant=${{ parameters.variant }},scenario=$phase,distro=azl3"

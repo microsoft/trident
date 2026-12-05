@@ -70,9 +70,15 @@ parameters:
 steps:
   - template: ../common_tasks/avoid-pypi-usage.yml
 
-  - template: ../trident_images/tailor-local-tool.yml
-    parameters:
-      tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
+  - task: DownloadPipelineArtifact@2
+    inputs:
+      buildType: current
+      ${{ if eq(parameters.architecture, 'amd64') }}:
+        artifactName: tailor
+      ${{ else }}:
+        artifactName: tailor-arm64
+      targetPath: ${{ parameters.tridentSourceDirectory }}/artifacts/tailor-tool
+    displayName: Download native Tailor
 
   - template: common/sfi-enforce-isolation-with-etc-hosts.yaml@platform-pipelines
 
@@ -95,7 +101,8 @@ steps:
 
   - bash: |
       set -euo pipefail
-      base=$(bin/tailor --manifest tests/images/tailor/tailor.yaml matrix "$TAILOR_IMAGE" \
+      chmod +x artifacts/tailor-tool/tailor
+      base=$(artifacts/tailor-tool/tailor --manifest tests/images/tailor/tailor.yaml matrix "$TAILOR_IMAGE" \
         -s "$TAILOR_SELECT" --format json | jq -er 'map(.baseImage) | unique | select(length == 1) | .[0]')
       echo "##vso[task.setvariable variable=baseImageType]$base"
     env:
@@ -176,6 +183,7 @@ steps:
       tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
       outputDirectory: $(ob_outputDirectory)
       imageName: ${{ parameters.imageName }}
+      tailorPath: artifacts/tailor-tool/tailor
       tailorImage: ${{ parameters.tailorImage }}
       tailorSelect: ${{ parameters.tailorSelect }}
       micBuildType: ${{ parameters.micBuildType }}
