@@ -235,7 +235,7 @@ steps:
                       gb200_2404_arm64)
                         BLOB_NAME="gb200/arm64/20260318/image.vhdx"
                         ;;
-                    esac              
+                    esac
 
                     mkdir -p $(Build.ArtifactStagingDirectory)/images
                     az storage blob download \
