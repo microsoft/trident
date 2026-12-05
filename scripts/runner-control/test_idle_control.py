@@ -1,4 +1,4 @@
-"""Mocks plus two Linux-only owned-process tests; no network or environment changes."""
+"""Mocked telemetry, network-free isolated startup, and Linux-only owned-process tests."""
 
 import copy
 import ctypes
@@ -16,6 +16,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import idle_control as control
+import guest_allocations
+import host_metadata
 
 
 class Clock:
@@ -117,6 +119,10 @@ class OwnedCommand:
         if number == 9:
             self.descendant_alive = False
 
+    def has_live_members(self):
+        self.waitid(control.os.P_PID, self.pid, control.os.WNOWAIT)
+        return self.exit_status is None or self.descendant_alive
+
 
 class ControlTests(unittest.TestCase):
     def setUp(self):
@@ -144,6 +150,10 @@ class ControlTests(unittest.TestCase):
                 control.os, "killpg",
                 side_effect=lambda *args: OwnedCommand.current.kill_group(*args),
                 create=True,
+            ),
+            patch.object(
+                control, "command_group_has_live_members",
+                side_effect=lambda child: child.has_live_members(),
             ),
         ]
         for mocked in self.patches:
@@ -587,20 +597,19 @@ class ControlTests(unittest.TestCase):
             self.clock.sleep(seconds)
 
         instance = self.create(sleep=interrupted_sleep)
+        instance.command_cleanup_grace = 600
         with (
             patch.object(control.subprocess, "Popen", return_value=child),
             patch.object(control.signal, "signal", side_effect=register),
             patch.object(control.os, "killpg", side_effect=child.kill_group, create=True),
         ):
             self.assertEqual(instance.observe_command(["bash", "setup.sh"], 60), 143)
-        self.assertEqual(
-            child.signals,
-            [control.signal.SIGTERM, control.signal.SIGTERM, control.signal.SIGKILL],
-        )
+        self.assertEqual(child.signals, [control.signal.SIGTERM])
         self.assertEqual(child.waits, [5])
         self.assertEqual(installed[-1], "previous")
         self.assertEqual(instance.state["command_observation"]["status"], "interrupted")
         self.assertEqual(instance.state["command_observation"]["returncode"], -15)
+        self.assertEqual(instance.state["command_observation"]["cleanup_grace_seconds"], 600)
 
     def test_timeout_escalates_only_owned_group_and_frozen_clock_also_reaps(self):
         kill_signal = 9
@@ -664,7 +673,7 @@ class ControlTests(unittest.TestCase):
             patch.object(child, "wait", side_effect=subprocess.TimeoutExpired(["private-token"], 5)) as wait,
         ):
             with self.assertRaises(control.ControlError) as raised:
-                control.stop_owned_command(child, self.clock.sleep)
+                control.stop_owned_command(child, self.clock.sleep, self.clock.monotonic)
         self.assertNotIn("private", str(raised.exception))
         self.assertEqual(wait.call_count, 1)
 
@@ -715,7 +724,9 @@ class ControlTests(unittest.TestCase):
     def test_descendant_ignoring_term_is_killed_before_leader_pid_is_released(self):
         child = OwnedCommand(self.clock, descendant=True)
         with patch.object(control.os, "killpg", side_effect=child.kill_group, create=True):
-            self.assertEqual(control.stop_owned_command(child, self.clock.sleep), -15)
+            self.assertEqual(
+                control.stop_owned_command(child, self.clock.sleep, self.clock.monotonic), -15
+            )
         self.assertEqual(child.signals, [control.signal.SIGTERM, control.signal.SIGKILL])
         self.assertEqual(child.waits, [5])
         self.assertTrue(child.leader_reaped)
@@ -774,12 +785,132 @@ class ControlTests(unittest.TestCase):
         self.assertNotIn("exit_code", observation)
         self.assertFalse(any(item.get("event") == "command_complete" for item in self.messages))
 
+    def test_pending_guest_state_does_not_mask_root_pressure_or_original_identity(self):
+        def collector(reports, unit):
+            sample = self.clock.sample(reports, unit)
+            sample["root_filesystem"] = {"status": "ok", "available_bytes": 42}
+            return sample
+
+        instance = self.create(collector)
+        instance.guest_state = Path("mock-summary.json")
+        with patch.object(
+            control, "sample_guest_state",
+            return_value={"namespace": None, "status": "pending_state"},
+        ) as guest:
+            sample = instance.snapshot()
+        guest.assert_called_once_with(Path("mock-summary.json"))
+        self.assertEqual(sample["root_filesystem"]["available_bytes"], 42)
+        self.assertEqual(sample["guest_allocations"]["status"], "pending_state")
+        self.assertEqual(instance.state["original"]["listener"]["pid"], 10)
+
+    def test_scheduled_events_default_does_not_call_metadata_and_opt_in_samples_it(self):
+        expected = {"status": "unavailable", "error": "transport"}
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                instance = self.create()
+                self.assertFalse(instance.scheduled_events)
+                instance.scheduled_events = enabled
+                with (
+                    patch.object(
+                        host_metadata, "scheduled_events", return_value=expected
+                    ) as events,
+                    patch.object(host_metadata, "read_metadata") as imds,
+                ):
+                    first = instance.snapshot()
+                    second = instance.snapshot()
+                imds.assert_not_called()
+                if enabled:
+                    self.assertEqual(events.call_count, 2)
+                    self.assertEqual(first["scheduled_events"], expected)
+                    self.assertEqual(second["scheduled_events"], expected)
+                else:
+                    events.assert_not_called()
+                    self.assertNotIn("scheduled_events", first)
+                    self.assertNotIn("scheduled_events", second)
+
+    def test_cleanup_grace_validation_and_normal_exit_without_descendants_do_not_wait(self):
+        for grace in (0, 601, float("nan"), float("inf"), True):
+            with self.subTest(grace=grace):
+                with self.assertRaisesRegex(control.ControlError, "between 1 and 600"):
+                    control.Control(
+                        Path("mock-reports"), "runner.service", command_cleanup_grace=grace
+                    )
+        child = OwnedCommand(self.clock, finish_after=0)
+        instance = self.create()
+        self.assertEqual(instance.command_cleanup_grace, 5)
+        instance.command_cleanup_grace = 600
+        with (
+            patch.object(control.subprocess, "Popen", return_value=child),
+            patch.object(control.signal, "signal"),
+        ):
+            self.assertEqual(instance.observe_command(["bash", "source.sh"]), 0)
+        self.assertEqual(self.clock.sleeps, [])
+        self.assertEqual(child.signals, [])
+        self.assertEqual(instance.state["command_observation"]["cleanup_grace_seconds"], 600)
+        self.assertEqual(
+            instance.state["command_observation"]["cleanup_scope"],
+            "observed_command_process_group",
+        )
+
+    def test_selected_cleanup_grace_is_forwarded_on_completion_timeout_and_monitor_error(self):
+        for outcome in ("completed", "timed_out", "monitor_failed", "cleanup_failed"):
+            with self.subTest(outcome=outcome):
+                self.files.clear()
+                child = OwnedCommand(
+                    self.clock, finish_after=0 if outcome in ("completed", "cleanup_failed") else 100
+                )
+                instance = self.create(
+                    sleep=(lambda seconds: None) if outcome == "monitor_failed" else None
+                )
+                instance.command_cleanup_grace = 600
+                with (
+                    patch.object(control.subprocess, "Popen", return_value=child),
+                    patch.object(control.signal, "signal"),
+                    patch.object(
+                        control, "stop_owned_command",
+                        return_value=0 if outcome == "completed" else -15,
+                        side_effect=(
+                            control.ControlError("cleanup failed")
+                            if outcome == "cleanup_failed" else None
+                        ),
+                    ) as cleanup,
+                ):
+                    if outcome in ("monitor_failed", "cleanup_failed"):
+                        with self.assertRaises(control.ControlError):
+                            instance.observe_command(["bash", "source.sh"], 15)
+                    else:
+                        self.assertEqual(
+                            instance.observe_command(["bash", "source.sh"], 15),
+                            0 if outcome == "completed" else 124,
+                        )
+                cleanup.assert_called_once_with(
+                    child, instance.sleep, self.clock.monotonic, 600
+                )
+                self.assertEqual(
+                    instance.state["command_observation"]["status"],
+                    "monitor_failed" if outcome == "cleanup_failed" else outcome,
+                )
+
+    def test_membership_read_failure_still_cleans_owned_group_and_reports_failure(self):
+        child = OwnedCommand(self.clock, finish_after=0)
+        with patch.object(
+            control, "command_group_has_live_members",
+            side_effect=control.ControlError("membership unavailable"),
+        ):
+            with self.assertRaisesRegex(control.ControlError, "membership unavailable"):
+                control.stop_owned_command(
+                    child, self.clock.sleep, self.clock.monotonic, grace=1
+                )
+        self.assertTrue(child.leader_reaped)
+        self.assertEqual(child.returncode, 0)
+        self.assertEqual(child.signals, [control.signal.SIGTERM, control.signal.SIGKILL])
+
     def test_reaped_leader_never_authorizes_signalling_potentially_reused_group(self):
         child = OwnedCommand(self.clock, finish_after=0, descendant=True)
         child.wait(timeout=5)
         with patch.object(control.os, "killpg", side_effect=child.kill_group, create=True):
             with self.assertRaisesRegex(control.ControlError, "reaped command group"):
-                control.stop_owned_command(child, self.clock.sleep)
+                control.stop_owned_command(child, self.clock.sleep, self.clock.monotonic)
         self.assertEqual(child.signals, [])
 
     def test_group_remaining_after_kill_is_explicit_and_never_signalled_after_reap(self):
@@ -792,14 +923,71 @@ class ControlTests(unittest.TestCase):
 
         with patch.object(control.os, "killpg", side_effect=group_signal, create=True):
             with self.assertRaisesRegex(control.ControlError, "group remains"):
-                control.stop_owned_command(child, self.clock.sleep)
+                control.stop_owned_command(child, self.clock.sleep, self.clock.monotonic)
             with self.assertRaisesRegex(control.ControlError, "reaped command group"):
-                control.stop_owned_command(child, self.clock.sleep)
+                control.stop_owned_command(child, self.clock.sleep, self.clock.monotonic)
         self.assertEqual(child.signals, [control.signal.SIGTERM, control.signal.SIGKILL])
         self.assertEqual(self.clock.sleeps, [1] * 10)
 
 
 class CliTests(unittest.TestCase):
+    def test_cleanup_grace_cli_is_forwarded_before_command_remainder(self):
+        with (
+            patch.object(
+                control.sys, "argv",
+                ["idle_control.py", "--reports", "mock", "--command-cleanup-grace", "600",
+                 "--observe-command", "bash", "source.sh"],
+            ),
+            patch.object(control.sys, "platform", "linux"),
+            patch.object(control, "Control") as constructor,
+        ):
+            constructor.return_value.observe_command.return_value = 0
+            self.assertEqual(control.main(), 0)
+        constructor.assert_called_once_with(
+            Path("mock"), None, guest_state=None, scheduled_events=False,
+            command_cleanup_grace=600,
+        )
+
+    def test_optional_guest_state_is_forwarded_without_consuming_command_remainder(self):
+        with (
+            patch.object(
+                control.sys, "argv",
+                ["idle_control.py", "--reports", "mock", "--guest-state", "summary.json",
+                 "--observe-command", "bash", "source.sh"],
+            ),
+            patch.object(control.sys, "platform", "linux"),
+            patch.object(control, "Control") as constructor,
+        ):
+            constructor.return_value.observe_command.return_value = 0
+            self.assertEqual(control.main(), 0)
+        constructor.assert_called_once_with(
+            Path("mock"), None, guest_state=Path("summary.json"), scheduled_events=False,
+            command_cleanup_grace=5,
+        )
+        constructor.return_value.observe_command.assert_called_once_with(
+            ["bash", "source.sh"], 3600,
+        )
+
+    def test_scheduled_events_cli_enables_sampling_without_changing_command_remainder(self):
+        with (
+            patch.object(
+                control.sys, "argv",
+                ["idle_control.py", "--reports", "mock", "--scheduled-events",
+                 "--observe-command", "bash", "source.sh"],
+            ),
+            patch.object(control.sys, "platform", "linux"),
+            patch.object(control, "Control") as constructor,
+        ):
+            constructor.return_value.observe_command.return_value = 0
+            self.assertEqual(control.main(), 0)
+        constructor.assert_called_once_with(
+            Path("mock"), None, guest_state=None, scheduled_events=True,
+            command_cleanup_grace=5,
+        )
+        constructor.return_value.observe_command.assert_called_once_with(
+            ["bash", "source.sh"], 3600,
+        )
+
     def test_observe_remainder_keeps_child_flags_and_propagates_return_status(self):
         with (
             patch.object(
@@ -862,6 +1050,185 @@ class CliTests(unittest.TestCase):
                     control.main()
                 self.assertEqual(raised.exception.code, 2)
                 constructor.assert_not_called()
+
+
+class IsolatedStartupTests(unittest.TestCase):
+    def test_real_isolated_help_starts_without_sibling_imports(self):
+        result = subprocess.run(
+            [sys.executable, "-I", str(Path(control.__file__).resolve()), "--help"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--command-cleanup-grace", result.stdout)
+
+    def test_real_isolated_connectivity_dispatch_uses_only_mocked_socket(self):
+        bootstrap = """
+import runpy
+import sys
+from unittest.mock import MagicMock, patch
+
+class NoSiblingImports:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname in ("guest_allocations", "host_metadata"):
+            raise AssertionError("connectivity probe imported an optional helper")
+        return None
+
+script = sys.argv[1]
+sys.meta_path.insert(0, NoSiblingImports())
+sys.argv = [script, "--connectivity-only"]
+with patch("socket.create_connection", return_value=MagicMock()) as connect:
+    try:
+        runpy.run_path(script, run_name="__main__")
+    except SystemExit as error:
+        if error.code != 0:
+            raise
+    connect.assert_called_once_with(("github.com", 443), timeout=3)
+"""
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", bootstrap, str(Path(control.__file__).resolve())],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["success"])
+
+
+class GuestStateTests(unittest.TestCase):
+    def test_missing_and_invalid_state_never_sample_guest_or_export_input(self):
+        for content, status in (
+            (FileNotFoundError("private-state-path"), "pending_state"),
+            (b"x" * (control.GUEST_STATE_BYTE_LIMIT + 1), "state_truncated"),
+            (b'{"namespace": "private-token"', "state_invalid_json"),
+            (b'["private-token"]', "state_invalid_namespace"),
+            (b'{"namespace": "../private-token"}', "state_invalid_namespace"),
+            (b'{"other": "private-token"}', "state_invalid_namespace"),
+        ):
+            with (
+                self.subTest(status=status),
+                patch.object(control, "read_guest_state") as read,
+                patch.object(guest_allocations, "sample") as helper,
+            ):
+                if isinstance(content, Exception):
+                    read.side_effect = content
+                else:
+                    read.return_value = content
+                observed = control.sample_guest_state(Path("mock-summary.json"))
+            self.assertEqual(observed, {"namespace": None, "status": status})
+            helper.assert_not_called()
+            self.assertNotIn("private", json.dumps(observed))
+
+    def test_valid_namespace_only_is_passed_to_reviewed_helper(self):
+        namespace = "trident-b2-" + "a" * 32
+        summary = {"namespace": namespace, "token": "private", "path": "/unrelated"}
+        expected = {
+            "namespace": namespace, "status": "ok",
+            "root_filesystem": {"status": "ok"},
+            "paths": {"libvirt": {"status": "absent", "allocated_bytes": None}},
+        }
+        with (
+            patch.object(control, "read_guest_state", return_value=json.dumps(summary).encode()),
+            patch.object(guest_allocations, "sample", return_value=expected) as helper,
+        ):
+            observed = control.sample_guest_state(Path("mock-summary.json"))
+        helper.assert_called_once_with(namespace)
+        self.assertEqual(observed, expected)
+        self.assertNotIn("private", json.dumps(observed))
+        self.assertNotIn("unrelated", json.dumps(observed))
+
+    def test_helper_errors_remain_explicit_without_raw_error_messages(self):
+        namespace = "trident-b2-" + "a" * 32
+        with (
+            patch.object(
+                control, "read_guest_state",
+                return_value=json.dumps({"namespace": namespace}).encode(),
+            ),
+            patch.object(
+                guest_allocations, "sample",
+                side_effect=PermissionError("private-token /unrelated/path"),
+            ),
+        ):
+            observed = control.sample_guest_state(Path("mock-summary.json"))
+        self.assertEqual(observed["status"], "helper_error")
+        self.assertEqual(observed["error_class"], "PermissionError")
+        self.assertNotIn("private", json.dumps(observed))
+        record = {
+            "namespace": namespace, "status": "error", "paths": {},
+            "root_filesystem": {
+                "status": "error",
+                "error": {"code": "private-token", "errno": 5, "message": "/unrelated"},
+            },
+        }
+        with (
+            patch.object(
+                control, "read_guest_state",
+                return_value=json.dumps({"namespace": namespace}).encode(),
+            ),
+            patch.object(guest_allocations, "sample", return_value=record),
+        ):
+            observed = control.sample_guest_state(Path("mock-summary.json"))
+        self.assertEqual(
+            observed["root_filesystem"]["error"], {"code": "measurement_error", "errno": 5}
+        )
+        self.assertNotIn("private", json.dumps(observed))
+        self.assertNotIn("unrelated", json.dumps(observed))
+
+    def test_state_reader_is_regular_nofollow_and_bounded_to_128_kib(self):
+        with (
+            patch.object(control.os.path, "abspath", return_value="/run-owned/reports/summary.json"),
+            patch.object(control.os, "O_DIRECTORY", 0x10000, create=True),
+            patch.object(control.os, "O_NOFOLLOW", 0x20000, create=True),
+            patch.object(control.os, "O_NONBLOCK", 0x40000, create=True),
+            patch.object(control.os, "O_CLOEXEC", 0x80000, create=True),
+            patch.object(control.os, "open", side_effect=[10, 11, 12, 13]) as opened,
+            patch.object(
+                control.os, "fstat",
+                return_value=SimpleNamespace(st_mode=control.stat.S_IFREG),
+            ),
+            patch.object(control.os, "read", return_value=b"x" * 131073) as read,
+            patch.object(control.os, "close") as close,
+        ):
+            observed = control.sample_guest_state(Path("mock-summary.json"))
+            self.assertTrue(all(call.args[1] & control.os.O_NOFOLLOW for call in opened.call_args_list))
+        self.assertEqual(observed["status"], "state_truncated")
+        self.assertEqual(
+            [call.args[0] for call in opened.call_args_list],
+            ["/", "run-owned", "reports", "summary.json"],
+        )
+        self.assertEqual(opened.call_args_list[-1].kwargs, {"dir_fd": 12})
+        read.assert_called_once_with(13, 131073)
+        self.assertEqual([call.args[0] for call in close.call_args_list], [10, 11, 13, 12])
+
+    def test_state_symlinks_and_nonregular_files_are_rejected_without_reading(self):
+        for failure in ("ancestor", "leaf", "nonregular"):
+            with (
+                self.subTest(failure=failure),
+                patch.object(control.os.path, "abspath", return_value="/run-owned/reports/summary.json"),
+                patch.object(control.os, "O_DIRECTORY", 0x10000, create=True),
+                patch.object(control.os, "O_NOFOLLOW", 0x20000, create=True),
+                patch.object(control.os, "O_NONBLOCK", 0x40000, create=True),
+                patch.object(control.os, "O_CLOEXEC", 0x80000, create=True),
+                patch.object(control.os, "open") as opened,
+                patch.object(
+                    control.os, "fstat",
+                    return_value=SimpleNamespace(st_mode=control.stat.S_IFIFO),
+                ),
+                patch.object(control.os, "read") as read,
+                patch.object(control.os, "close"),
+                patch.object(guest_allocations, "sample") as helper,
+            ):
+                symlink = OSError(control.errno.ELOOP, "private-state-path")
+                opened.side_effect = (
+                    [10, symlink] if failure == "ancestor"
+                    else [10, 11, 12, symlink] if failure == "leaf"
+                    else [10, 11, 12, 13]
+                )
+                observed = control.sample_guest_state(Path("mock-summary.json"))
+            self.assertEqual(
+                observed["status"],
+                "state_not_regular" if failure == "nonregular" else "state_symlink_rejected",
+            )
+            read.assert_not_called()
+            helper.assert_not_called()
+            self.assertNotIn("private", json.dumps(observed))
 
 
 class CgroupTests(unittest.TestCase):
@@ -1036,6 +1403,26 @@ class CgroupTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
+    def test_live_group_membership_is_filtered_to_owned_group_and_ignores_zombies(self):
+        child = SimpleNamespace(pid=80)
+        with (
+            patch.object(control, "command_exited", return_value=True),
+            patch.object(
+                control, "read_command",
+                return_value={"text": "80 Z\n81 S\n", "truncated": False},
+            ) as read,
+        ):
+            self.assertFalse(control.command_group_has_live_members(child))
+            read.assert_called_once_with(["ps", "-s", "80", "-o", "pgid=,stat="])
+        with (
+            patch.object(control, "command_exited", return_value=True),
+            patch.object(
+                control, "read_command",
+                return_value={"text": "80 Z\n80 S\n", "truncated": False},
+            ),
+        ):
+            self.assertTrue(control.command_group_has_live_members(child))
+
     def test_observation_collection_keeps_original_cgroup_and_never_uses_replacement_logs(self):
         original = Clock().sample(None, None)["runner_processes"]["listener"]
         replacement = copy.deepcopy(original)
@@ -1068,7 +1455,12 @@ class CommandTests(unittest.TestCase):
             self.assertNotIn("private", json.dumps(sample))
 
     def test_collection_keeps_only_process_names_and_allowed_service_properties(self):
-        filesystem = SimpleNamespace(f_bfree=10, f_frsize=4096, f_bavail=8, f_ffree=20)
+        filesystem = SimpleNamespace(
+            f_blocks=100, f_bfree=10, f_frsize=4096, f_bavail=8, f_ffree=20
+        )
+        root_filesystem = SimpleNamespace(
+            f_blocks=200, f_bfree=20, f_frsize=4096, f_bavail=15, f_ffree=40
+        )
         commands = [
             {"text": "\n".join(["runner"] * 100), "truncated": False},
             {
@@ -1085,8 +1477,14 @@ class CommandTests(unittest.TestCase):
         with (
             patch.object(control, "read_text", return_value={"text": "boot-a\n"}),
             patch.object(control, "read_command", side_effect=commands) as command,
-            patch.object(control.os, "statvfs", return_value=filesystem, create=True),
-            patch.object(control.os, "stat", return_value=SimpleNamespace(st_dev=7)),
+            patch.object(
+                control.os, "statvfs",
+                side_effect=[filesystem, root_filesystem], create=True,
+            ),
+            patch.object(
+                control.os, "stat",
+                side_effect=[SimpleNamespace(st_dev=7), SimpleNamespace(st_dev=8)],
+            ),
             patch.object(control.time, "time", return_value=10000),
             patch.object(control.time, "monotonic", return_value=1000),
             patch.object(control.os, "getpid", return_value=42),
@@ -1117,6 +1515,14 @@ class CommandTests(unittest.TestCase):
         )
         self.assertNotIn("private", json.dumps(sample))
         self.assertEqual(sample["filesystem"]["available_bytes"], 32768)
+        self.assertEqual(sample["filesystem"]["device"], 7)
+        self.assertEqual(
+            sample["root_filesystem"],
+            {
+                "status": "ok", "device": 8, "total_bytes": 819200,
+                "free_bytes": 81920, "available_bytes": 61440, "free_inodes": 40,
+            },
+        )
         cgroup.assert_called_once_with(sample["runner_processes"]["listener"])
         self.assertEqual(sample["listener_cgroup"]["status"], "unavailable")
 
@@ -1151,6 +1557,10 @@ class CommandTests(unittest.TestCase):
         control.verify_identity(None, sample)
         self.assertEqual(sample["runner_service"], {"returncode": 1})
         self.assertEqual(sample["filesystem"], {"error": "OSError"})
+        self.assertEqual(
+            sample["root_filesystem"],
+            {"status": "inaccessible", "error_class": "OSError"},
+        )
         self.assertNotIn("private", json.dumps(sample))
 
     def test_failed_missing_and_timed_out_commands_do_not_dump_output(self):
@@ -1625,7 +2035,9 @@ class AdditionalDiagnosticsTests(unittest.TestCase):
     "requires real Linux waitid, process groups and orphan reaping",
 )
 class PosixCommandTests(unittest.TestCase):
-    def _exercise_owned_group(self, normal_completion):
+    def _exercise_owned_group(
+        self, normal_completion, cleanup_grace=5, slow_handler=False
+    ):
         # This process-local flag is restored after reaping only the known
         # fixture orphan, avoiding dependence on a container's PID 1 behavior.
         set_subreaper, get_subreaper = 36, 37
@@ -1650,6 +2062,12 @@ import sys
 import time
 
 root = Path(sys.argv[1])
+if sys.argv[2] == "grace":
+    def cleanup(number, frame):
+        time.sleep(7)
+        (root / "cleanup-done").write_text("done", encoding="ascii")
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, cleanup)
 pid = os.fork()
 if pid == 0:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -1679,6 +2097,7 @@ sys.exit(2)
                     child = subprocess.Popen(
                         [
                             sys.executable, "-I", "-c", program, str(root),
+                            "grace" if slow_handler else
                             "normal" if normal_completion else "cancel",
                         ],
                         shell=False,
@@ -1729,9 +2148,16 @@ sys.exit(2)
                     else:
                         self.assertFalse(control.command_exited(child))
                     started = time.monotonic()
-                    result = control.stop_owned_command(child)
+                    result = control.stop_owned_command(child, grace=cleanup_grace)
                     self.assertLess(time.monotonic() - started, 12)
-                    self.assertEqual(result, 0 if normal_completion else -signal.SIGTERM)
+                    self.assertEqual(
+                        result, 0 if normal_completion or slow_handler else -signal.SIGTERM
+                    )
+                    if slow_handler:
+                        self.assertEqual(
+                            (root / "cleanup-done").read_text(encoding="ascii"), "done"
+                        )
+                        self.assertGreaterEqual(time.monotonic() - started, 7)
                     self.assertEqual(child.returncode, result)
                     self.assertFalse(control.command_group_exists(child))
                     self.assertTrue(orphan_reaped.wait(1), "fixture orphan was not reaped")
@@ -1787,6 +2213,11 @@ sys.exit(2)
 
     def test_real_cancellation_reaps_leader_and_term_ignoring_descendant(self):
         self._exercise_owned_group(normal_completion=False)
+
+    def test_real_selected_grace_preserves_cleanup_handler_longer_than_default(self):
+        self._exercise_owned_group(
+            normal_completion=False, cleanup_grace=10, slow_handler=True
+        )
 
 
 if __name__ == "__main__":

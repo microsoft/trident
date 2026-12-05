@@ -28,10 +28,18 @@ rebasing or stopping the command; subsequent snapshots/idle controls stay strict
 Command output inherits the caller's streams; argv/output are not stored here.
 The foreground child owns a session/group (Python 3.10-compatible). Cancellation
 keeps its leader unreaped until group escalation, preventing PID/group-ID reuse.
+--guest-state optionally reads only namespace from a bounded run-owned summary
+and samples its reviewed guest allocation helper. Missing state remains pending;
+input contents and raw helper error messages are never exported.
+filesystem describes report storage; root_filesystem always describes /.
+--scheduled-events opts into bounded scheduled-event metadata on every sample.
+--command-cleanup-grace selects 1..600 seconds (default 5) for the observed
+command process group only, never functional VM/resource verification.
 """
 
 import argparse
 from datetime import datetime
+import errno
 import json
 import math
 import os
@@ -63,6 +71,15 @@ CGROUP_DEPTH_LIMIT = 64
 OBSERVATION_SAMPLE_SECONDS = 15
 OBSERVATION_LIMIT_SECONDS = 3600
 COMMAND_REAP_SECONDS = 5
+DEFAULT_COMMAND_CLEANUP_GRACE = 5
+MAX_COMMAND_CLEANUP_GRACE = 600
+GUEST_STATE_BYTE_LIMIT = 128 * 1024
+GUEST_ERROR_CODES = {
+    "entry_changed", "symlink_rejected", "non_regular_entry",
+    "not_directory", "entry_limit_exceeded", "FileNotFoundError",
+    "PermissionError", "NotADirectoryError", "IsADirectoryError",
+    "BlockingIOError", "TimeoutError", "OSError", "AttributeError",
+}
 CGROUP_METRICS = {
     "memory.current": None,
     "memory.high": None,
@@ -196,6 +213,91 @@ def read_command(arguments):
         "text": result.stdout[:TEXT_LIMIT],
         "truncated": len(result.stdout) > TEXT_LIMIT,
     }
+
+
+def read_guest_state(path):
+    parts = os.path.abspath(os.fspath(path)).split("/")
+    directory = descriptor = None
+    try:
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        directory = os.open("/", directory_flags)
+        for component in parts[1:-1]:
+            child = os.open(component, directory_flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        descriptor = os.open(
+            parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+            dir_fd=directory,
+        )
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ControlError("guest state is not a regular file")
+        data = b""
+        while len(data) <= GUEST_STATE_BYTE_LIMIT:
+            chunk = os.read(descriptor, GUEST_STATE_BYTE_LIMIT + 1 - len(data))
+            if not chunk:
+                break
+            data += chunk
+        return data
+    finally:
+        try:
+            if descriptor is not None:
+                os.close(descriptor)
+        finally:
+            if directory is not None:
+                os.close(directory)
+
+
+def sample_guest_state(path):
+    result = {"namespace": None}
+    try:
+        data = read_guest_state(path)
+    except FileNotFoundError:
+        return {**result, "status": "pending_state"}
+    except ControlError:
+        return {**result, "status": "state_not_regular"}
+    except OSError as error:
+        return {
+            **result,
+            "status": (
+                "state_symlink_rejected" if error.errno == errno.ELOOP
+                else "state_read_error"
+            ),
+            "error_class": type(error).__name__,
+        }
+    if len(data) > GUEST_STATE_BYTE_LIMIT:
+        return {**result, "status": "state_truncated"}
+    try:
+        summary = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return {**result, "status": "state_invalid_json"}
+    import guest_allocations
+
+    namespace = summary.get("namespace") if isinstance(summary, dict) else None
+    if (
+        not isinstance(namespace, str)
+        or guest_allocations.NAMESPACE_PATTERN.fullmatch(namespace) is None
+    ):
+        return {**result, "status": "state_invalid_namespace"}
+    try:
+        result = guest_allocations.sample(namespace)
+    except (OSError, ValueError, AttributeError) as error:
+        return {
+            "namespace": namespace, "status": "helper_error",
+            "error_class": type(error).__name__,
+        }
+    # The reviewed helper reports useful errno/codes, but OS exception text can
+    # include arbitrary paths. Retain only enumerated error metadata.
+    for item in [result.get("root_filesystem", {}), *result.get("paths", {}).values()]:
+        error = item.get("error")
+        if error:
+            item["error"] = {
+                "code": (
+                    error.get("code") if error.get("code") in GUEST_ERROR_CODES
+                    else "measurement_error"
+                ),
+                "errno": error.get("errno") if isinstance(error.get("errno"), int) else None,
+            }
+    return result
 
 
 def process_identity(pid):
@@ -722,6 +824,20 @@ def collect(reports, unit, original_listener=None):
         }
     except OSError as error:
         sample["filesystem"] = {"error": type(error).__name__}
+    try:
+        root = os.statvfs("/")
+        sample["root_filesystem"] = {
+            "status": "ok",
+            "device": os.stat("/").st_dev,
+            "total_bytes": root.f_blocks * root.f_frsize,
+            "free_bytes": root.f_bfree * root.f_frsize,
+            "available_bytes": root.f_bavail * root.f_frsize,
+            "free_inodes": root.f_ffree,
+        }
+    except OSError as error:
+        sample["root_filesystem"] = {
+            "status": "inaccessible", "error_class": type(error).__name__
+        }
     processes = read_command(["ps", "-eo", "comm="])
     if "text" in processes:
         names = processes.pop("text").splitlines()
@@ -861,20 +977,65 @@ def command_group_exists(child):
         return False
 
 
-def stop_owned_command(child, sleep=time.sleep):
+def command_group_has_live_members(child):
+    command_exited(child)
+    result = read_command(
+        ["ps", "-s", str(child.pid), "-o", "pgid=,stat="]
+    )
+    if "text" not in result or result.get("truncated"):
+        raise ControlError("owned command group membership unavailable")
+    for line in result["text"].splitlines():
+        fields = line.split()
+        if len(fields) != 2 or not fields[0].isdigit():
+            raise ControlError("owned command group membership invalid")
+        if int(fields[0]) == child.pid and fields[1][0] not in ("Z", "X"):
+            return True
+    return False
+
+
+def validate_cleanup_grace(grace):
+    if (
+        isinstance(grace, bool)
+        or not isinstance(grace, (int, float))
+        or not math.isfinite(grace)
+        or not 1 <= grace <= MAX_COMMAND_CLEANUP_GRACE
+    ):
+        raise ControlError("command cleanup grace must be finite and between 1 and 600")
+
+
+def stop_owned_command(
+    child, sleep=time.sleep, clock=time.monotonic,
+    grace=DEFAULT_COMMAND_CLEANUP_GRACE,
+):
+    validate_cleanup_grace(grace)
     if child.returncode is not None:
         if command_group_exists(child):
             raise ControlError("cannot signal a reaped command group safely")
         return child.returncode
-    signal_owned_command(child, signal.SIGTERM)
+    membership_unavailable = False
+
+    def live_members():
+        nonlocal membership_unavailable
+        try:
+            return command_group_has_live_members(child)
+        except ControlError:
+            membership_unavailable = True
+            return True
+
     # WNOWAIT reserves the leader PID even if it exits before its descendants.
     # All terminating signals happen before wait() can release that identity.
-    for _ in range(COMMAND_REAP_SECONDS):
-        if not command_group_exists(child):
-            break
-        sleep(1)
-    if command_group_exists(child):
-        signal_owned_command(child, signal.SIGKILL)
+    if live_members():
+        signal_owned_command(child, signal.SIGTERM)
+        start = clock()
+        for _ in range(math.ceil(grace)):
+            if not live_members():
+                break
+            remaining = grace - (clock() - start)
+            if remaining <= 0:
+                break
+            sleep(min(1, remaining))
+        if live_members():
+            signal_owned_command(child, signal.SIGKILL)
     try:
         returncode = child.wait(timeout=COMMAND_REAP_SECONDS)
     except subprocess.TimeoutExpired:
@@ -883,10 +1044,14 @@ def stop_owned_command(child, sleep=time.sleep):
         ) from None
     for _ in range(COMMAND_REAP_SECONDS):
         if not command_group_exists(child):
+            if membership_unavailable:
+                raise ControlError("owned command group membership unavailable during cleanup")
             return returncode
         sleep(1)
     if command_group_exists(child):
         raise ControlError("command group remains after bounded cleanup")
+    if membership_unavailable:
+        raise ControlError("owned command group membership unavailable during cleanup")
     return returncode
 
 
@@ -899,12 +1064,19 @@ class Control:
         clock=time.monotonic,
         sleep=time.sleep,
         emit=print,
+        guest_state=None,
+        scheduled_events=False,
+        command_cleanup_grace=DEFAULT_COMMAND_CLEANUP_GRACE,
     ):
+        validate_cleanup_grace(command_cleanup_grace)
         self.reports = Path(reports)
         self.collector = collector
         self.clock = clock
         self.sleep = sleep
         self.emit = emit
+        self.guest_state = guest_state
+        self.scheduled_events = scheduled_events
+        self.command_cleanup_grace = command_cleanup_grace
         self.reports.mkdir(parents=True, exist_ok=True)
         self.state_path = self.reports / "state.json"
         self.state = None
@@ -933,6 +1105,12 @@ class Control:
             )
         else:
             sample = self.collector(self.reports, self.unit)
+        if self.guest_state is not None:
+            sample["guest_allocations"] = sample_guest_state(self.guest_state)
+        if self.scheduled_events:
+            import host_metadata
+
+            sample["scheduled_events"] = host_metadata.scheduled_events()
         sample.update(
             {
                 "schema": SCHEMA,
@@ -1040,6 +1218,7 @@ class Control:
             raise ControlError("invalid observation monotonic clock")
         child = None
         interrupted = False
+        cleanup_attempted = False
 
         def on_sigterm(number, frame):
             nonlocal interrupted
@@ -1056,6 +1235,8 @@ class Control:
                 "start_monotonic_seconds": start,
                 "requested_seconds": seconds,
                 "sample_interval_seconds": OBSERVATION_SAMPLE_SECONDS,
+                "cleanup_grace_seconds": self.command_cleanup_grace,
+                "cleanup_scope": "observed_command_process_group",
             }
             self._record_command()
             previous = start
@@ -1088,7 +1269,10 @@ class Control:
                 self.checkpoint("command-observe", now - start, observe=True)
             else:
                 raise ControlError("command deadline not reached within bounded samples")
-            returncode = stop_owned_command(child, self.sleep)
+            cleanup_attempted = True
+            returncode = stop_owned_command(
+                child, self.sleep, self.clock, self.command_cleanup_grace
+            )
             self.checkpoint("command-exit", self.clock() - start, observe=True)
             exit_code = (
                 128 + signal.SIGTERM
@@ -1119,8 +1303,14 @@ class Control:
         except BaseException:
             if child is not None:
                 try:
-                    returncode = stop_owned_command(child, self.sleep)
-                    reap_status = "reaped"
+                    if cleanup_attempted:
+                        returncode = child.returncode
+                        reap_status = "unavailable_after_bounded_cleanup"
+                    else:
+                        returncode = stop_owned_command(
+                            child, self.sleep, self.clock, self.command_cleanup_grace
+                        )
+                        reap_status = "reaped"
                 except (ControlError, OSError):
                     returncode = child.returncode
                     reap_status = "unavailable_after_bounded_cleanup"
@@ -1249,6 +1439,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reports", required=True, type=Path)
     parser.add_argument("--runner-unit")
+    parser.add_argument("--guest-state", type=Path)
+    parser.add_argument("--scheduled-events", action="store_true")
+    parser.add_argument(
+        "--command-cleanup-grace", type=float,
+        default=DEFAULT_COMMAND_CLEANUP_GRACE,
+    )
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--snapshot", action="store_true")
     actions.add_argument("--segment", type=int)
@@ -1261,7 +1457,13 @@ def main():
     if args.runner_unit and not UNIT_PATTERN.fullmatch(args.runner_unit):
         parser.error("--runner-unit must be an explicit systemd service unit name")
     try:
-        control = Control(args.reports, args.runner_unit)
+        control = Control(
+            args.reports,
+            args.runner_unit,
+            guest_state=args.guest_state,
+            scheduled_events=args.scheduled_events,
+            command_cleanup_grace=args.command_cleanup_grace,
+        )
         if args.snapshot:
             control.snapshot()
         elif args.observe_command is not None:

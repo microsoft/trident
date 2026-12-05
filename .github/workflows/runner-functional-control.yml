@@ -1,0 +1,198 @@
+name: Observed B2 functional workload
+on:
+  push:
+    branches: [user/britel/runner-lifetime-control]
+    paths: [.github/workflows/runner-functional-control.yml, scripts/runner-control/**]
+permissions:
+  contents: read
+jobs:
+  functional:
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[runner-functional-control-1]')
+    concurrency:
+      group: runner-lifetime-control
+      cancel-in-progress: false
+    runs-on: trident-github-runner-ubuntu2204-amd64
+    timeout-minutes: 150
+    env:
+      TRIDENT_CARGO_FEED_MODE: public
+      LIBVIRT_DEFAULT_URI: qemu:///system
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostics
+          persist-credentials: false
+      - name: Validate observer before host setup
+        working-directory: diagnostics
+        run: python3 -m unittest discover -s scripts/runner-control -p 'test_*.py' -v
+      - name: Prepare run-owned diagnostic reports
+        id: reports
+        working-directory: diagnostics
+        run: |
+          set -euo pipefail
+          FUNCTIONAL_DATA_DIR="/mnt/storage/trident-functional-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mountpoint -q /mnt/storage
+          test ! -e "$FUNCTIONAL_DATA_DIR"
+          test ! -L "$FUNCTIONAL_DATA_DIR"
+          sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$FUNCTIONAL_DATA_DIR"
+          mkdir "$FUNCTIONAL_DATA_DIR/target" "$FUNCTIONAL_DATA_DIR/reports" "$FUNCTIONAL_DATA_DIR/observer"
+          echo "FUNCTIONAL_DATA_DIR=$FUNCTIONAL_DATA_DIR" >> "$GITHUB_ENV"
+          echo "REPORTS=$FUNCTIONAL_DATA_DIR/reports" >> "$GITHUB_ENV"
+          echo "DIAG_REPORTS=$FUNCTIONAL_DATA_DIR/observer" >> "$GITHUB_ENV"
+          git rev-parse HEAD > "$FUNCTIONAL_DATA_DIR/observer/diagnostic-source.txt"
+      - name: Capture original runner before Go and package setup
+        working-directory: diagnostics
+        run: |
+          set -euo pipefail
+          python3 scripts/runner-control/idle_control.py --reports "$DIAG_REPORTS" --guest-state "$REPORTS/summary.json" --scheduled-events --snapshot
+          python3 scripts/runner-control/host_metadata.py --output "$DIAG_REPORTS/host-metadata.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trident-observed-b2-${{ github.run_id }}-entry
+          path: ${{ env.DIAG_REPORTS }}/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ca52d25f9f437be3386efe318c212e9ebde05d84
+          path: source
+          persist-credentials: false
+      - name: Record exact clean functional source and isolate target
+        id: storage
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = ca52d25f9f437be3386efe318c212e9ebde05d84
+          test -z "$(git status --porcelain)"
+          test ! -e ../.cargo/config
+          test ! -e ../.cargo/config.toml
+          test ! -e target
+          test ! -L target
+          mkdir target
+          git rev-parse HEAD > "$REPORTS/candidate.txt"
+          sha256sum scripts/cloud-agent/setup.sh scripts/cloud-agent/setup-functional.sh > "$REPORTS/setup-inputs.sha256"
+          sudo mount --bind "$FUNCTIONAL_DATA_DIR/target" "$PWD/target"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: "1.25.x"
+          cache: false
+      - name: Observe exact source and functional dependencies
+        id: dependencies
+        run: |
+          python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$DIAG_REPORTS" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash -c 'set -euo pipefail; bash scripts/cloud-agent/setup.sh; bash scripts/cloud-agent/setup-functional.sh'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.dependencies.outcome != 'skipped'
+        with:
+          name: trident-observed-b2-${{ github.run_id }}-dependencies
+          path: |
+            ${{ env.REPORTS }}/
+            ${{ env.DIAG_REPORTS }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe source validation and orchestration regressions
+        run: |
+          python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$DIAG_REPORTS" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash -c '
+            set -euo pipefail
+            {
+              rustc -vV
+              cargo --version
+              go version
+              grcov --version
+              oras version
+              virsh --version
+              qemu-system-x86_64 --version
+            } > "$REPORTS/toolchain.txt"
+            python3 -m unittest discover -s scripts/cloud-agent -p test_functional.py -v
+            bash scripts/cloud-agent/validate.sh
+          '
+      - name: Observe initial host and network preparation
+        id: prepare
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$DIAG_REPORTS" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh prepare
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trident-observed-b2-${{ github.run_id }}-host
+          path: |
+            ${{ env.REPORTS }}/
+            ${{ env.DIAG_REPORTS }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe source-built functional image
+        id: image
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$DIAG_REPORTS" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh image
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.image.outcome != 'skipped'
+        with:
+          name: trident-observed-b2-${{ github.run_id }}-image
+          path: |
+            ${{ env.REPORTS }}/
+            ${{ env.DIAG_REPORTS }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe full first-pass functional suite
+        id: first
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$DIAG_REPORTS" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh first
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.first.outcome != 'skipped'
+        with:
+          name: trident-observed-b2-${{ github.run_id }}-first
+          path: |
+            ${{ env.REPORTS }}/
+            ${{ env.DIAG_REPORTS }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe unit coverage and combined 78 percent gate
+        id: coverage
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$DIAG_REPORTS" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh coverage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.coverage.outcome != 'skipped'
+        with:
+          name: trident-observed-b2-${{ github.run_id }}-coverage
+          path: |
+            ${{ env.REPORTS }}/
+            ${{ env.DIAG_REPORTS }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe same-VM patch and full rerun
+        id: rerun
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$DIAG_REPORTS" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh rerun
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.rerun.outcome != 'skipped'
+        with:
+          name: trident-observed-b2-${{ github.run_id }}-rerun
+          path: |
+            ${{ env.REPORTS }}/
+            ${{ env.DIAG_REPORTS }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe owned functional cleanup
+        if: always() && steps.prepare.outcome == 'success'
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$DIAG_REPORTS" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh cleanup
+      - name: Observe failure and SIGTERM cleanup probes
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$DIAG_REPORTS" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh probes
+      - name: Retain final coverage
+        if: always() && steps.storage.outcome == 'success'
+        run: |
+          set -euo pipefail
+          mkdir -p "$REPORTS/coverage"
+          for file in target/coverage/covdir target/coverage/cobertura.xml; do
+            if [[ -f "$file" ]]; then cp "$file" "$REPORTS/coverage/"; fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.reports.outcome == 'success'
+        with:
+          name: trident-observed-b2-${{ github.run_id }}-final
+          path: |
+            ${{ env.REPORTS }}/
+            ${{ env.DIAG_REPORTS }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Unmount owned build output
+        if: always() && steps.storage.outcome == 'success'
+        run: |
+          set -euo pipefail
+          test ! -L target
+          mountpoint -q target
+          test "$(stat -c '%d:%i' target)" = "$(stat -c '%d:%i' "$FUNCTIONAL_DATA_DIR/target")"
+          sudo umount -- "$PWD/target"
