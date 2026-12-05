@@ -2,10 +2,9 @@
 //! image file to its path (`meta/docs/2026-06-29-base-image-catalogue.md` §5.2). Reuses `oci_client` (already a
 //! dep for digest resolution) to stay self-contained — no shelling out to `oras`.
 //!
-//! The Azure Linux image artifact is an OCI image index; its per-`linux/<arch>` manifest carries the
-//! disk image as a **raw** layer (title-annotated `*.vhdx`, no tar/compression — the layer bytes are
-//! the file), plus SPDX/signature metadata layers. We pick the image layer and stream it to the slot
-//! path, so the written file's hash is exactly the layer digest.
+//! Azure Linux OCI indexes carry per-platform disk images and SPDX/signature metadata. Select the
+//! disk layer, decode XZ payloads when needed, and publish atomically. The returned hash and size
+//! describe the final disk image, not its compressed registry payload.
 
 use std::path::Path;
 
@@ -54,15 +53,27 @@ impl BaseImageFetcher for OciFetcher {
         let layer = select_image_layer(&manifest.layers, dest)
             .ok_or_else(|| registry_error(&reference, "manifest has no image layer".to_owned()))?;
 
-        let file = File::create(dest)
+        let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|source| ResolveError::LocalRead {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        let staged = tempfile::NamedTempFile::new_in(parent)
+            .map_err(|source| ResolveError::LocalRead {
+                path: dest.to_path_buf(),
+                source,
+            })?
+            .into_temp_path();
+        let file = File::create(&staged)
             .await
             .map_err(|source| ResolveError::LocalRead {
                 path: dest.to_path_buf(),
                 source,
             })?;
         let mut writer = BufWriter::new(file);
-        // `pull_blob` streams the layer and verifies it against `layer.digest`; the raw layer bytes are
-        // the disk image, so they land at `dest` directly.
+        // Verify the registry payload before decoding and publishing the disk image.
         client
             .pull_blob(&image, layer, &mut writer)
             .await
@@ -81,10 +92,20 @@ impl BaseImageFetcher for OciFetcher {
                 format!("unexpected layer digest `{}`", layer.digest),
             )
         })?;
+        drop(writer);
+        let compressed = layer_is_xz(layer, &staged)?;
+        let destination = dest.to_path_buf();
+        let (sha256, size) = tokio::task::spawn_blocking(move || {
+            materialize_layer(staged, &destination, compressed, sha256)
+        })
+        .await
+        .map_err(|error| {
+            registry_error(&reference, format!("image decoding task failed: {error}"))
+        })??;
         Ok(FetchedBase {
             source_digest,
             sha256,
-            size: u64::try_from(layer.size).unwrap_or(0),
+            size,
         })
     }
 }
@@ -110,7 +131,7 @@ fn select_image_layer<'a>(layers: &'a [OciDescriptor], dest: &Path) -> Option<&'
             .cloned()
     };
     let has_ext = |layer: &OciDescriptor, ext: &str| {
-        title(layer).is_some_and(|t| t.ends_with(&format!(".{ext}")))
+        title(layer).is_some_and(|t| t.trim_end_matches(".xz").ends_with(&format!(".{ext}")))
     };
 
     let by_ext = dest
@@ -217,5 +238,159 @@ mod tests {
             .unwrap();
         assert!(dest.exists());
         assert_eq!(fetched.size, fs::metadata(&dest).unwrap().len());
+    }
+}
+
+fn materialize_layer(
+    staged: tempfile::TempPath,
+    destination: &Path,
+    compressed: bool,
+    raw_hash: [u8; 32],
+) -> Result<([u8; 32], u64), ResolveError> {
+    use std::io::{Read, Write};
+
+    use sha2::{Digest, Sha256};
+
+    let local_error = |source| ResolveError::LocalRead {
+        path: destination.to_path_buf(),
+        source,
+    };
+    if !compressed {
+        let size = std::fs::metadata(&staged).map_err(local_error)?.len();
+        staged
+            .persist(destination)
+            .map_err(|error| local_error(error.error))?;
+        return Ok((raw_hash, size));
+    }
+
+    let source = std::fs::File::open(&staged).map_err(local_error)?;
+    let mut decoder = xz2::read::XzDecoder::new(source);
+    let mut output =
+        tempfile::NamedTempFile::new_in(destination.parent().unwrap_or_else(|| Path::new(".")))
+            .map_err(local_error)?;
+    let mut hash = Sha256::new();
+    let mut size = 0_u64;
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = decoder.read(&mut buffer).map_err(local_error)?;
+        if count == 0 {
+            break;
+        }
+        output.write_all(&buffer[..count]).map_err(local_error)?;
+        hash.update(&buffer[..count]);
+        size += u64::try_from(count).expect("a buffer length fits u64");
+    }
+    output.flush().map_err(local_error)?;
+    output
+        .persist(destination)
+        .map_err(|error| local_error(error.error))?;
+    Ok((hash.finalize().into(), size))
+}
+
+fn layer_is_xz(layer: &OciDescriptor, path: &Path) -> Result<bool, ResolveError> {
+    use std::io::Read;
+
+    if layer
+        .annotations
+        .as_ref()
+        .and_then(|annotations| annotations.get(TITLE_ANNOTATION))
+        .is_some_and(|title| title.ends_with(".xz"))
+        || layer.media_type.ends_with("+xz")
+        || layer.media_type == "application/x-xz"
+    {
+        return Ok(true);
+    }
+    let mut file = std::fs::File::open(path).map_err(|source| ResolveError::LocalRead {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut prefix = [0_u8; 6];
+    let count = file
+        .read(&mut prefix)
+        .map_err(|source| ResolveError::LocalRead {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    Ok(count == prefix.len() && prefix == *b"\xfd7zXZ\0")
+}
+
+#[cfg(test)]
+mod materialization_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::{collections::BTreeMap, io::Write};
+
+    #[test]
+    fn image_selection_recognizes_compressed_disk_titles() {
+        let descriptor = |title: &str, size| OciDescriptor {
+            media_type: "application/octet-stream".to_owned(),
+            digest: format!("sha256:{size:064x}"),
+            size,
+            urls: None,
+            annotations: Some(BTreeMap::from([(
+                TITLE_ANNOTATION.to_owned(),
+                title.to_owned(),
+            )])),
+        };
+        let layers = [
+            descriptor("metadata.spdx.json", 1000),
+            descriptor("disk.vhdx.xz", 10),
+        ];
+        let selected = select_image_layer(&layers, Path::new("disk.vhdx")).unwrap();
+        assert_eq!(
+            selected.annotations.as_ref().unwrap()[TITLE_ANNOTATION],
+            "disk.vhdx.xz"
+        );
+    }
+
+    #[test]
+    fn materializes_raw_and_xz_with_the_hash_of_the_final_image() {
+        for compressed in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let mut input = tempfile::NamedTempFile::new_in(root.path()).unwrap();
+            let contents = b"disk image test fixture";
+            if compressed {
+                let mut encoder = xz2::write::XzEncoder::new(input.as_file_mut(), 1);
+                encoder.write_all(contents).unwrap();
+                encoder.finish().unwrap();
+            } else {
+                input.write_all(contents).unwrap();
+            }
+            let destination = root.path().join("base.vhdx");
+            let expected: [u8; 32] = Sha256::digest(contents).into();
+            let (hash, size) =
+                materialize_layer(input.into_temp_path(), &destination, compressed, expected)
+                    .unwrap();
+            assert_eq!(std::fs::read(destination).unwrap(), contents);
+            assert_eq!(hash, expected);
+            assert_eq!(size, u64::try_from(contents.len()).unwrap());
+        }
+    }
+
+    #[test]
+    fn malformed_xz_preserves_the_existing_cache() {
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("base.vhdx");
+        std::fs::write(&destination, b"cached image fixture").unwrap();
+        let mut input = tempfile::NamedTempFile::new_in(root.path()).unwrap();
+        input.write_all(b"not an xz stream").unwrap();
+        assert!(materialize_layer(input.into_temp_path(), &destination, true, [0; 32],).is_err());
+        assert_eq!(std::fs::read(destination).unwrap(), b"cached image fixture");
+    }
+
+    #[test]
+    fn detects_xz_from_the_payload_when_annotations_are_absent() {
+        let mut input = tempfile::NamedTempFile::new().unwrap();
+        let mut encoder = xz2::write::XzEncoder::new(input.as_file_mut(), 1);
+        encoder.write_all(b"fixture").unwrap();
+        encoder.finish().unwrap();
+        let layer = OciDescriptor {
+            media_type: "application/octet-stream".to_owned(),
+            digest: String::new(),
+            size: 0,
+            urls: None,
+            annotations: None,
+        };
+        assert!(layer_is_xz(&layer, input.path()).unwrap());
     }
 }
