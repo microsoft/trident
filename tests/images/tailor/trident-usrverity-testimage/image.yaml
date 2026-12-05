@@ -1,0 +1,266 @@
+# E2E COSI profiles with verified /usr and locally signed UKIs.
+name: trident-usrverity-testimage
+
+matrix:
+  arch:
+    - amd64
+  scenario:
+    - base
+  runtime:
+    - host
+    - container
+  distro:
+    - azl3
+
+outputs:
+  - format: cosi
+
+params:
+  # Leave shell ${...} substitutions for the generated script, not Tailor.
+  shellDollar: $
+
+# The install/update clone pair shares the test CA enrolled by Secure Boot tests.
+signing: usr-test-ca
+
+imports:
+  platform: ../common/platform-values.yaml
+
+base: {$select: platform::live-base}
+
+rpmSources: {$select: role#/rpm-sources}
+
+config:
+  storage:
+    disks:
+      - partitionTableType: gpt
+        maxSize: 5G
+        partitions:
+          - id: esp
+            type: esp
+            size: 500M
+            label: esp
+
+          - id: boot
+            size: 150M
+
+          - id: root
+            size: 2G
+
+          - id: usr-data
+            label: usr
+            size: {$select: geometry#/usr-size}
+
+          - id: usr-hash
+            label: usr-hash
+            size: 128M
+
+    bootType: efi
+
+    verity:
+      - id: usr
+        name: usr
+        dataDeviceId: usr-data
+        hashDeviceId: usr-hash
+        dataDeviceMountIdType: uuid
+        hashDeviceMountIdType: uuid
+
+    filesystems:
+      - deviceId: esp
+        type: fat32
+        mountPoint:
+          path: /boot/efi
+          options: umask=0077
+
+      - deviceId: boot
+        type: ext4
+        mountPoint:
+          path: /boot
+
+      - deviceId: root
+        type: ext4
+        mountPoint:
+          path: /
+
+      - deviceId: usr
+        type: ext4
+        mountPoint:
+          path: /usr
+          options: defaults,ro
+
+  os:
+    bootloader:
+      resetType: hard-reset
+
+    hostname: {$select: role#/hostname}
+
+    selinux: {$select: selinux}
+
+    # Keep console and early-boot diagnostics that customization would otherwise replace.
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.info
+        - log_buf_len=1M
+        - rd.hostonly=0
+
+    packages:
+      remove: {$select: distro-packages#/remove}
+
+      install:
+        - curl
+        - device-mapper
+        - efibootmgr
+        - iproute
+        - {$select: 'platform::packages#/firewall'}
+        - lvm2
+        - mdadm
+        - netplan
+        - openssh-server
+        - systemd-udev
+        - tpm2-tools
+        - veritysetup
+        - vim
+        - systemd-ukify
+        - systemd-boot
+        - {$select: role#/packages}
+        - {$select: distro-packages#/install}
+
+    services:
+      enable:
+        - {$select: role#/services}
+        - {$select: 'platform::networking#/services'}
+
+    uki:
+      mode: create
+
+    additionalFiles:
+      - {$select: role#/files}
+      - {$select: 'platform::networking#/files'}
+
+  output: {$select: output-artifacts}
+
+  previewFeatures:
+    - uki
+    - output-artifacts
+    - {$select: preview-features}
+
+  scripts: {$select: customization}
+
+variants:
+  geometry:
+    axes:
+      - runtime
+      - distro
+    values:
+      host:
+        azl3:
+          usr-size: 1G
+
+      container:
+        azl3:
+          usr-size: 1G
+
+  role:
+    axes:
+      - runtime
+    values:
+      host:
+        hostname: trident-usrverity-testimg
+
+        rpm-sources: {$select: 'platform::rpms-amd64'}
+
+        services:
+          - sshd
+          - trident
+          - tridentd.socket
+
+        files:
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/dracut-nohostonly.conf
+            destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
+          - source: ../common/files/use-grpc-client-commit.conf
+            destination: /etc/systemd/system/trident.service.d/override.conf
+
+        packages:
+          - binutils
+          - trident-service
+          - trident-static-pcrlock-files
+          - audit
+          - selinux-policy-devel
+          - {$select: host-package-extras}
+
+      container:
+        hostname: trident-container-usrverity-testimg
+
+        rpm-sources: []
+
+        services:
+          - trident-container
+          - sshd
+
+        files:
+          - source: ../common/files/dracut-nohostonly.conf
+            destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
+          - source: ../common/files/sudoers-wheel
+            destination: /etc/sudoers.d/wheel
+          - source: ../common/files/verity-root-container.service
+            destination: /usr/lib/systemd/system/trident-container.service
+
+        packages:
+          - docker-cli
+          - moby-engine
+          - squashfs-tools
+          - tar
+
+  host-package-extras:
+    axes:
+      - distro
+    values:
+      azl3: []
+
+  distro-packages:
+    axes:
+      - distro
+    values:
+      azl3:
+        install: []
+        remove:
+          - grub2-efi-binary
+
+  customization:
+    axes:
+      - distro
+    values:
+      azl3: $unset
+
+  selinux:
+    axes:
+      - distro
+    values:
+      azl3:
+        mode: disabled
+
+  preview-features:
+    axes:
+      - distro
+    values:
+      azl3: []
+
+  # Extract boot artifacts for signing, then reinject them into the final COSI.
+  output-artifacts:
+    axes:
+      - distro
+    values:
+      azl3:
+        artifacts:
+          items:
+            - ukis
+          path: ./output
+
+extraDependencies:
+  - image.yaml
+  - ../common/scripts.yaml
+  - ../common/files
+  - ../common/platform-values.yaml
