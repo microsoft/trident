@@ -45,14 +45,12 @@ parameters:
 stages:
   - stage: TridentTestImg_${{ replace(parameters.imageName, '-', '_') }}
     displayName: Build ${{ parameters.imageName }}
-    ${{ if and(eq(parameters.runtimeEnv, 'host'), parameters.dependsOnTrident) }}:
-      dependsOn:
-        - GetTridentBinaries_rpms_amd64
-        - ${{ if ne(parameters.dependsOnStage, '') }}:
+    dependsOn:
+      - BuildingTools
+      - ${{ if and(eq(parameters.runtimeEnv, 'host'), parameters.dependsOnTrident) }}:
+          - GetTridentBinaries_rpms_amd64
+      - ${{ if and(ne(parameters.dependsOnStage, ''), ne(parameters.dependsOnStage, 'BuildingTools')) }}:
           - ${{ parameters.dependsOnStage }}
-    ${{ elseif ne(parameters.dependsOnStage, '') }}:
-      dependsOn:
-        - ${{ parameters.dependsOnStage }}
 
     jobs:
       - job: BuildTridentTestImg
