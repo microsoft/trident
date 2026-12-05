@@ -1,0 +1,161 @@
+# Standard/MSHV ACL base and update images, built from the genuine ACL template.
+name: acl
+
+toolchain: acl-imagecustomizer
+
+matrix:
+  arch:
+    - amd64
+  variant:
+    - standard
+    - mshv
+  scenario:
+    - base
+    - update
+  distro:
+    - azl3
+
+# ACL boot metadata must come from the genuine template, not a generic VM base.
+base:
+  ref: acl_template_image
+
+rpmSources:
+  - ../../../../bin/RPMS/azl3/amd64
+  - ../../../../artifacts/rpm-overrides/azl3/amd64
+
+outputs:
+  $select: formats
+
+config:
+  previewFeatures:
+    - preview-distro-version
+    - package-manifest
+    - uki
+    - reinitialize-verity
+    - acl-oem-id
+    - acl-regenerate-usr-fs-uuid
+
+  acl:
+    oemId: metal
+    regenerateUsrFsUuid: true
+
+  storage:
+    # Package changes invalidate the template's verity hashes.
+    reinitializeVerity: all
+
+  os:
+    uki:
+      mode: create
+
+    kernelCommandLine:
+      extraCommandLine:
+        - console=ttyS0,115200n8
+        - {$select: kernel-arguments}
+
+    packages:
+      manifest:
+        mode: create
+
+      remove: {$select: variant-packages#/remove}
+
+      install:
+        - trident
+        - trident-acl
+        - trident-selinux
+        - trident-static-pcrlock-files
+        - sudo
+        - {$select: variant-packages#/install}
+
+    users:
+      - name: testuser
+        sshPublicKeyPaths:
+          - files/id_rsa.pub
+        secondaryGroups:
+          - wheel
+
+    services:
+      enable:
+        - sshd
+        - systemd-networkd
+      disable:
+        - trident-acl-agent
+
+    additionalFiles:
+      - source: files/10-dhcp.network
+        destination: /etc/systemd/network/10-dhcp.network
+      - source: files/sshd.conf
+        destination: /etc/ssh/sshd_config.d/90-acl-test.conf
+      - source: files/sudoers-wheel
+        destination: /etc/sudoers.d/wheel
+        permissions: '440'
+
+  scripts:
+    $select: customization
+
+variants:
+  formats:
+    axes:
+      - scenario
+    values:
+      base:
+        - format: qcow2
+
+      update:
+        - format: cosi
+
+  variant-packages:
+    axes:
+      - variant
+    values:
+      standard:
+        install: []
+        remove:
+          - trident-acl
+          - trident-selinux
+          - trident-static-pcrlock-files
+          - trident
+
+      mshv:
+        install:
+          - kernel-mshv
+          - edk2-hvloader
+          - mshv
+          - mshv-bootloader-lx
+          - efitreeloader
+          - rpm
+          - shim-15.8-6.azl3
+        remove:
+          - trident-acl
+          - trident-selinux
+          - trident-static-pcrlock-files
+          - trident
+          - kernel
+          - shim
+
+  kernel-arguments:
+    axes:
+      - variant
+    values:
+      standard: []
+
+      mshv:
+        - no5lvl
+        - overlay.index=off
+
+  customization:
+    axes:
+      - variant
+    values:
+      standard: $unset
+      mshv:
+        postCustomization:
+          - content: "set -eu\n# RPMs use the conventional /boot/efi mount; ACL mounts the ESP at /boot.\nbundle=/boot/EFI/BOOT\n\
+              install -m 0644 /boot/efi/EFI/BOOT/bootx64.efi \"$bundle/bootx64.efi\"\nmv \"$bundle/grubx64.efi\"\
+              \ \"$bundle/second.efi\"\ninstall -m 0644 /boot/efi/efitreeloader.efi \"$bundle/grubx64.efi\"\ninstall
+              -d \"$bundle/Windows/System32\"\nfor name in HvLoader.efi lxhvloader.dll; do\n  install -m 0644 \"\
+              /boot/efi/$name\" \"$bundle/$name\"\ndone\nfor name in hvix64.exe hvax64.exe kdstub.dll; do\n  install
+              -m 0644 \"/boot/efi/Windows/System32/$name\" \"$bundle/Windows/System32/$name\"\ndone\n"
+
+extraDependencies:
+  - image.yaml
+  - files
