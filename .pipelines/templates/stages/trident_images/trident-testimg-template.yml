@@ -157,7 +157,7 @@ steps:
       else
         # Ubuntu is used for building and testing of VM images suitable for
         # servicing by Trident
-        sudo apt install -y createrepo-c swtpm squashfs-tools lsof jq
+        sudo apt install -y createrepo-c swtpm squashfs-tools lsof
       fi
 
       if [[ "${{ parameters.micArchitecture }}" != "${{ parameters.pipelineArchitecture }}" ]]; then

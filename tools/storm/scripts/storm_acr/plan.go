@@ -3,6 +3,8 @@ package storm_acr
 import (
 	"fmt"
 	"path/filepath"
+
+	"tridenttools/storm/utils/acr"
 )
 
 // maxOciImageVersion is how many versions of an OCI-hosted OS image are
@@ -71,6 +73,6 @@ func ociImageName(v int) string {
 
 // TagBase namespaces a run's images so concurrent builds and the legacy suite
 // cannot collide.
-func TagBase(buildId, config, deploymentEnvironment string) string {
-	return fmt.Sprintf("v%s.%s.%s", buildId, config, deploymentEnvironment)
+func TagBase(buildId, config, deploymentEnvironment, distro string) string {
+	return acr.TagBase(buildId, config, deploymentEnvironment, distro)
 }

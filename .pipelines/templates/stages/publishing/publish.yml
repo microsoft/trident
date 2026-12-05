@@ -1,96 +1,103 @@
 parameters:
-  - name: "feed"
-    displayName: "Target feed to publish to"
-    type: string
-    default: ECF/Trident
+- name: testDistros
+  type: object
+  default:
+  - azl3
+- name: "feed"
+  displayName: "Target feed to publish to"
+  type: string
+  default: ECF/Trident
 
-  - name: "stageType"
-    displayName: "Pipeline configuration type"
-    type: string
-    default: ci
-    values:
-      - ci
-      - pre
-      - rel
+- name: "stageType"
+  displayName: "Pipeline configuration type"
+  type: string
+  default: ci
+  values:
+  - ci
+  - pre
+  - rel
 
 stages:
-  - stage: Publishing
-    dependsOn:
-      - GetTridentBinaries_rpms_amd64
-      - GetTridentBinaries_rpms_arm64
-      - ${{ if eq(parameters.stageType, 'pre') }}:
-          - E2ETesting_VM_HOST
-          - E2ETesting_VM_CONTAINER
-          - FunctionalTesting
-          # - BaremetalDeploymentTesting_host
-          # - BaremetalDeploymentTesting_container
-          - ServicingTesting
-    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main') )
+- stage: Publishing
+  dependsOn:
+  - GetTridentBinaries_rpms_amd64
+  - GetTridentBinaries_rpms_arm64
+  - ${{ if eq(parameters.stageType, 'pre') }}:
+    - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
+      - E2ETesting_VM_HOST
+      - E2ETesting_VM_CONTAINER
+      - ServicingTesting
+    - ${{ if containsValue(parameters.testDistros, 'azl4') }}:
+      - E2ETesting_VM_HOST_AZL4
+      - E2ETesting_VM_CONTAINER_AZL4
+      - ServicingTesting_azl4
+    - FunctionalTesting
+  condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main') )
 
-    jobs:
-      - job: Publishing
-        displayName: Publish Trident RPMs and Provisioning OS Template ISO to Universal Packages
-        pool:
-          type: linux
+  jobs:
+  - job: Publishing
+    displayName: Publish Trident RPMs and Provisioning OS Template ISO to Universal Packages
+    pool:
+      type: linux
 
-        variables:
-          - template: ../../feed-staging-vars.yml
-          - name: ob_outputDirectory
-            value: /tmp/build
-          - name: "artifactSuffix"
-            ${{ if eq(parameters.stageType, 'ci') }}:
-              value: "${{ variables.stage_ci_suffix }}"
-            ${{ if eq(parameters.stageType, 'pre') }}:
-              value: "${{ variables.stage_pre_suffix }}"
-            ${{ if eq(parameters.stageType, 'rel') }}:
-              value: "${{ variables.stage_rel_suffix }}"
+    variables:
+    - template: ../../feed-staging-vars.yml
+    - name: ob_outputDirectory
+      value: /tmp/build
+    - name: "artifactSuffix"
+      ${{ if eq(parameters.stageType, 'ci') }}:
+        value: "${{ variables.stage_ci_suffix }}"
+      ${{ if eq(parameters.stageType, 'pre') }}:
+        value: "${{ variables.stage_pre_suffix }}"
+      ${{ if eq(parameters.stageType, 'rel') }}:
+        value: "${{ variables.stage_rel_suffix }}"
 
-        steps:
-          - template: ../common_tasks/checkout_trident.yml
-          - script: echo $(Build.BuildNumber)
-            displayName: "Print Trident Version"
+    steps:
+    - template: ../common_tasks/checkout_trident.yml
+    - script: echo $(Build.BuildNumber)
+      displayName: "Print Trident Version"
 
-          - task: DownloadPipelineArtifact@2
-            inputs:
-              buildType: current
-              patterns: |
-                **/*.rpm
-              targetPath: /tmp/rpms
-              artifactName: trident-binaries
-            displayName: "Download Trident RPMs"
+    - task: DownloadPipelineArtifact@2
+      inputs:
+        buildType: current
+        patterns: |
+          **/*.rpm
+        targetPath: /tmp/rpms
+        artifactName: trident-binaries
+      displayName: "Download Trident RPMs"
 
-          - task: DownloadPipelineArtifact@2
-            inputs:
-              buildType: current
-              patterns: |
-                **/*.rpm
-              targetPath: /tmp/rpms
-              artifactName: trident-binaries-arm64
-            displayName: "Download Trident RPMs (arm64)"
+    - task: DownloadPipelineArtifact@2
+      inputs:
+        buildType: current
+        patterns: |
+          **/*.rpm
+        targetPath: /tmp/rpms
+        artifactName: trident-binaries-arm64
+      displayName: "Download Trident RPMs (arm64)"
 
-          - script: |
-              set -eux
+    - script: |
+        set -eux
 
-              alreadyPublished=$(./scripts/get-packages.py --debug \
-                  --package '${{ variables.rpmsPackageBaseName }}${{ variables.artifactSuffix }}' \
-                  --version '$(Build.BuildNumber)' \
-                  --action=exists)
+        alreadyPublished=$(./scripts/get-packages.py --debug \
+            --package '${{ variables.rpmsPackageBaseName }}${{ variables.artifactSuffix }}' \
+            --version '$(Build.BuildNumber)' \
+            --action=exists)
 
-              # Save variable to know if package needs to be published
-              set +x
-              echo "##vso[task.setvariable variable=isVersionInFeed;]$alreadyPublished"
-            displayName: "Check if package version has already been published in the feed."
-            workingDirectory: $(TRIDENT_SOURCE_DIR)
-            env:
-              AZURE_DEVOPS_EXT_PAT: $(System.AccessToken)
+        # Save variable to know if package needs to be published
+        set +x
+        echo "##vso[task.setvariable variable=isVersionInFeed;]$alreadyPublished"
+      displayName: "Check if package version has already been published in the feed."
+      workingDirectory: $(TRIDENT_SOURCE_DIR)
+      env:
+        AZURE_DEVOPS_EXT_PAT: $(System.AccessToken)
 
-          - task: UniversalPackages@0
-            displayName: "Publish rpms Universal Package"
-            condition: and(succeeded(), eq(variables.isVersionInFeed, false))
-            inputs:
-              command: publish
-              vstsFeedPublish: ${{ parameters.feed }}
-              vstsFeedPackagePublish: "${{ variables.rpmsPackageBaseName }}${{ variables.artifactSuffix }}"
-              publishDirectory: "/tmp/rpms"
-              versionPublish: $(Build.BuildNumber)
-              versionOption: custom
+    - task: UniversalPackages@0
+      displayName: "Publish rpms Universal Package"
+      condition: and(succeeded(), eq(variables.isVersionInFeed, false))
+      inputs:
+        command: publish
+        vstsFeedPublish: ${{ parameters.feed }}
+        vstsFeedPackagePublish: "${{ variables.rpmsPackageBaseName }}${{ variables.artifactSuffix }}"
+        publishDirectory: "/tmp/rpms"
+        versionPublish: $(Build.BuildNumber)
+        versionOption: custom

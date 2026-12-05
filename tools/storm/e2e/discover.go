@@ -39,7 +39,10 @@ func DiscoverTridentScenarios(log *logrus.Logger) ([]scenario.TridentE2EScenario
 	// Iterate over all top-level host configurations and produce all relevant scenarios.
 	for name, conf := range cfg {
 		// Get the path to the host configuration file for this scenario, read it and unmarshal it to a map.
-		configPath := getConfigPath(name)
+		if conf.Parameters.Configuration == "" {
+			conf.Parameters.Configuration = name
+		}
+		configPath := getConfigPath(conf.Parameters.Configuration)
 
 		configYaml, err := content.ReadFile(configPath)
 		if err != nil {
