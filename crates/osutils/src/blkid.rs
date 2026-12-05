@@ -23,6 +23,11 @@ fn run(device_path: impl AsRef<Path>, tag: &str) -> Result<String, Error> {
     Ok(output.trim_end_matches(['\n', '\r']).to_owned())
 }
 
+/// Probes an uncached filesystem UUID in udev's encoded form.
+///
+/// Returns `None` when blkid exits with status 2 or reports no UUID; neither
+/// proves that a UUID is absent. Other failures, including exceeding the
+/// two-second timeout, are returned as errors.
 pub fn probe_uuid_encoded(device: &Path) -> Result<Option<String>, Error> {
     let output = Dependency::Blkid
         .cmd()

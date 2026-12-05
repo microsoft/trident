@@ -125,67 +125,23 @@ fn inspect_alias(path: &Path) -> Result<Option<(u64, u64)>, Error> {
 }
 
 fn owned_device_paths(ctx: &EngineContext) -> Result<BTreeSet<PathBuf>, Error> {
-    let mut paths = BTreeSet::new();
-
-    for disk in &ctx.spec.storage.disks {
-        for partition in &disk.partitions {
-            paths.insert(device_path(ctx, &partition.id)?);
-        }
-    }
-
-    for raid in &ctx.spec.storage.raid.software {
-        paths.insert(raid.device_path());
-    }
-
-    if let Some(encryption) = &ctx.spec.storage.encryption {
-        for volume in &encryption.volumes {
-            paths.insert(volume.device_path());
-        }
-    }
-
-    for verity in &ctx.spec.storage.verity {
-        paths.insert(verity.temporary_device_path());
-        paths.insert(device_path(ctx, &verity.data_device_id)?);
-        paths.insert(device_path(ctx, &verity.hash_device_id)?);
-    }
-
-    for filesystem in &ctx.filesystems {
-        if filesystem.as_adopted().is_some() {
-            continue;
-        }
-
-        let Some(id) = filesystem.device_id() else {
-            continue;
-        };
-
-        if ctx
+    let device_path = |id: &BlockDeviceId| -> Result<PathBuf, Error> {
+        if let Some(verity) = ctx
             .spec
             .storage
             .verity
             .iter()
-            .any(|verity| &verity.id == id)
+            .find(|verity| &verity.id == id)
         {
-            continue;
+            return Ok(verity.temporary_device_path());
         }
 
-        if filesystem.as_image().is_some()
-            && filesystem.mount_point_path() == Some(ctx.esp_mount_path.as_path())
-            && ctx.storage_graph.is_adopted(id).unwrap_or_default()
-        {
-            continue;
-        }
+        ctx.get_block_device_path(id)
+            .with_context(|| format!("Missing block-device path for '{id}'"))
+    };
 
-        paths.insert(device_path(ctx, id)?);
-    }
-
-    for swap in &ctx.spec.storage.swap {
-        paths.insert(device_path(ctx, &swap.device_id)?);
-    }
-
-    Ok(paths)
-}
-
-fn device_path(ctx: &EngineContext, id: &BlockDeviceId) -> Result<PathBuf, Error> {
-    ctx.get_block_device_path(id)
-        .with_context(|| format!("Missing block-device path for '{id}'"))
+    ctx.storage_graph
+        .managed_device_ids()
+        .map(device_path)
+        .collect()
 }
