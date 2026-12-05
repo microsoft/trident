@@ -1,0 +1,102 @@
+name: Runner lifetime idle control
+on:
+  push:
+    branches: [user/britel/runner-lifetime-control]
+    paths: [.github/workflows/runner-lifetime-control.yml, scripts/runner-control/**]
+permissions:
+  contents: read
+concurrency:
+  group: runner-lifetime-control
+  cancel-in-progress: false
+jobs:
+  idle:
+    runs-on: trident-github-runner-ubuntu2204-amd64
+    timeout-minutes: 75
+    env:
+      REPORTS: ${{ runner.temp }}/runner-lifetime-control
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate control harness
+        run: python3 -m unittest discover -s scripts/runner-control -p 'test_*.py' -v
+      - name: Idle minutes 0-5
+        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --segment 0 --seconds 300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-control-${{ github.run_id }}-05
+          path: ${{ env.REPORTS }}/
+          retention-days: 14
+      - name: Idle minutes 5-10
+        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --segment 1 --seconds 300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-control-${{ github.run_id }}-10
+          path: ${{ env.REPORTS }}/
+          retention-days: 14
+      - name: Idle minutes 10-15
+        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --segment 2 --seconds 300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-control-${{ github.run_id }}-15
+          path: ${{ env.REPORTS }}/
+          retention-days: 14
+      - name: Idle minutes 15-20
+        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --segment 3 --seconds 300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-control-${{ github.run_id }}-20
+          path: ${{ env.REPORTS }}/
+          retention-days: 14
+      - name: Idle minutes 20-25
+        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --segment 4 --seconds 300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-control-${{ github.run_id }}-25
+          path: ${{ env.REPORTS }}/
+          retention-days: 14
+      - name: Idle minutes 25-30
+        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --segment 5 --seconds 300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-control-${{ github.run_id }}-30
+          path: ${{ env.REPORTS }}/
+          retention-days: 14
+      - name: Idle minutes 30-35
+        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --segment 6 --seconds 300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-control-${{ github.run_id }}-35
+          path: ${{ env.REPORTS }}/
+          retention-days: 14
+      - name: Idle minutes 35-40
+        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --segment 7 --seconds 300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-control-${{ github.run_id }}-40
+          path: ${{ env.REPORTS }}/
+          retention-days: 14
+      - name: Idle minutes 40-45
+        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --segment 8 --seconds 300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-control-${{ github.run_id }}-45
+          path: ${{ env.REPORTS }}/
+          retention-days: 14
+      - name: Idle minutes 45-50
+        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --segment 9 --seconds 300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-control-${{ github.run_id }}-50
+          path: ${{ env.REPORTS }}/
+          retention-days: 14
+      - name: Idle minutes 50-55
+        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --segment 10 --seconds 300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: runner-control-${{ github.run_id }}-final
+          path: ${{ env.REPORTS }}/
+          if-no-files-found: error
+          retention-days: 14
