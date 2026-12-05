@@ -12,6 +12,18 @@
 # ensure that e2e-template waits for the base image artifact to be created.
 #
 parameters:
+  - name: testDistros
+    displayName: "Azure Linux distributions to test"
+    type: object
+    default:
+      - azl3
+      - azl4
+
+  - name: composeImageGroups
+    displayName: "Build images in shared producer stages"
+    type: boolean
+    default: true
+
   - name: "stageType"
     displayName: "Pipeline configuration type"
     type: string
@@ -23,6 +35,7 @@ parameters:
       - pre
       - rel
       - full-validation
+      - azl-validation
 
   # We have three options for how to handle the Trident binaries artifact in this pipeline:
   # 1) default: use the default behavior for this pipeline
@@ -56,33 +69,32 @@ parameters:
     default: release
 
 stages:
-  # Trident Build/Download
-  - template: stages/trident_rpms/trident-stage.yml
+- ${{ if and(gt(length(parameters.testDistros), 0), parameters.composeImageGroups, in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation')) }}:
+  - template: stages/building_tools/building-tools.yml
+  - template: purpose-image-stages.yml
     parameters:
       stageType: ${{ parameters.stageType }}
-      tridentArtifactName: trident-binaries
-      codeCoverage: false
+      testDistros: ${{ parameters.testDistros }}
       tridentBuildOptions: ${{ parameters.tridentBuildOptions }}
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
-      targetArchitecture: arm64
-
-  - ${{ if or(eq(parameters.stageType, 'pr-e2e'), eq(parameters.stageType, 'ci'), eq(parameters.stageType, 'pre'), eq(parameters.stageType, 'full-validation')) }}:
-    # Build tools (Go stuff)
-    - template: stages/building_tools/building-tools.yml
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      baseImageArtifactStage: ${{ parameters.baseImageArtifactStage }}
+      includeAmd64ImageGroups: false
+      includeArm64ImageGroups: true
+      streamingArchitectures:
+      - arm64
+- template: stages/trident_rpms/trident-stage.yml
+  parameters:
+    stageType: ${{ parameters.stageType }}
+    tridentArtifactName: trident-binaries
+    codeCoverage: false
+    tridentBuildOptions: ${{ parameters.tridentBuildOptions }}
+    dependsOnStage: ${{ parameters.baseImageArtifactStage }}
+    targetArchitecture: arm64
+- ? ${{ if and(gt(length(parameters.testDistros), 0), or(eq(parameters.stageType, 'pr-e2e'), eq(parameters.stageType, 'ci'), eq(parameters.stageType, 'pre'), eq(parameters.stageType, 'full-validation'))) }}
+  : - template: stages/building_tools/building-tools.yml
       parameters:
         architecture: arm64
         stageName: BuildingTools_arm64
         ${{ if eq(parameters.stageType, 'ci') }}:
-          # Run CodeQL for this in CI only
           runCodeql: true
-
-    # Run direct streaming tests for arm64 with streaming images
-    - template: direct-streaming-test.yml
-      parameters:
-        pipelineArchitecture: arm64
-        targetArchitecture: arm64
-        micBuildType: ${{ parameters.micBuildType }}
-        micVersion: ${{ parameters.micVersion }}
-        # ${{ if ne(parameters.stageType, 'pr-e2e') }}:
-        #   # Run gb200 streaming test for ci/pre/full
-        #   testGB200StreamingImage: true

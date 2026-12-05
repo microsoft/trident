@@ -31,6 +31,15 @@ const (
 )
 
 type TridentE2EHostConfigParams struct {
+	// Canonical source directory; empty preserves legacy name-based callers.
+	Configuration string `yaml:"configuration"`
+
+	// Empty preserves AZL3 for existing configurations.
+	Distro string `yaml:"distro"`
+
+	// Nil preserves Secure Boot for existing configurations.
+	SecureBoot *bool `yaml:"secureBoot"`
+
 	// Maximum expected failures for this scenario
 	MaxExpectedFailures uint `yaml:"maxExpectedFailures"`
 
@@ -132,6 +141,20 @@ func NewTridentE2EScenario(
 	runtime trident.RuntimeType,
 	testRings testrings.TestRingSet,
 ) (*TridentE2EScenario, error) {
+	if configParams.Distro == "" {
+		configParams.Distro = "azl3"
+	}
+	if configParams.Distro != "azl3" && configParams.Distro != "azl4" {
+		return nil, fmt.Errorf("unsupported E2E distro %q", configParams.Distro)
+	}
+	if configParams.Distro == "azl4" &&
+		((hardware != HardwareTypeVM && hardware != HardwareTypeBM) || (runtime != trident.RuntimeTypeHost && runtime != trident.RuntimeTypeContainer)) {
+		return nil, fmt.Errorf("AZL4 E2E supports VM/baremetal host/container scenarios only")
+	}
+	originalClone, err := config.Clone()
+	if err != nil {
+		return nil, fmt.Errorf("failed to clone original Host Configuration: %w", err)
+	}
 	configClone, err := config.Clone()
 	if err != nil {
 		return nil, fmt.Errorf("failed to clone Host Configuration: %w", err)
@@ -140,7 +163,7 @@ func NewTridentE2EScenario(
 	return &TridentE2EScenario{
 		name:           name,
 		tags:           tags,
-		originalConfig: config,
+		originalConfig: originalClone,
 		configParams:   configParams,
 		hardware:       hardware,
 		runtime:        runtime,
@@ -204,6 +227,18 @@ func (s *TridentE2EScenario) HardwareType() HardwareType {
 
 func (s *TridentE2EScenario) RuntimeType() trident.RuntimeType {
 	return s.runtime
+}
+
+func (s *TridentE2EScenario) ConfigurationName() string {
+	return s.configName()
+}
+
+func (s *TridentE2EScenario) Distro() string {
+	return s.configParams.Distro
+}
+
+func (s *TridentE2EScenario) secureBootEnabled() bool {
+	return s.configParams.SecureBoot == nil || *s.configParams.SecureBoot
 }
 
 func (s *TridentE2EScenario) RegisterTestCases(r storm.TestRegistrar) error {

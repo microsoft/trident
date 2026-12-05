@@ -1,4 +1,17 @@
 parameters:
+  - name: distro
+    displayName: "Azure Linux distribution"
+    type: string
+    default: azl3
+    values:
+      - azl3
+      - azl4
+
+  - name: imageStage
+    displayName: "Stage providing test images"
+    type: string
+    default: ''
+
   # Define which service connection to use for accessing ACR.
   #   `maritimus-dev-acr-write-umi` is the service connection for the Polar SC
   #   `trident-dev-acr-write-umi-ECF` is the service connection for the ECF SC
@@ -39,35 +52,37 @@ parameters:
     default: ""
 
 stages:
-  - stage: BaremetalDeploymentTesting_${{ parameters.runtimeEnv }}
-    displayName: Baremetal Deployment Testing ${{ parameters.runtimeEnv }}
+  - stage: BaremetalDeploymentTesting_${{ parameters.runtimeEnv }}${{ iif(eq(parameters.distro, 'azl4'), '_azl4', '') }}
+    displayName: Baremetal Deployment Testing ${{ parameters.runtimeEnv }} (${{ parameters.distro }})
     dependsOn:
-      - ${{ if ne(parameters.extraDependsOn, '') }}:
-          - ${{ parameters.extraDependsOn }}
-      - ${{ if eq(parameters.testingRun, true) }}:
-          - DownloadTestingElements
-          # go-tools is published by BuildingTools, not by DownloadTestingElements.
-          - BuildingTools
-      - ${{ else }}:
-          - BuildingTools
-          - ${{ if eq(parameters.runtimeEnv, 'container') }}:
-              - BuildTridentContainerImage
-              - TridentTestImg_trident_container_installer
-              - TridentTestImg_trident_container_testimage
-              - TridentTestImg_trident_container_verity_testimage
-              - TridentTestImg_trident_container_usrverity_testimage
-          - ${{ else }}:
-              - TridentTestImg_trident_verity_testimage
-              - TridentTestImg_trident_installer
-              - TridentTestImg_trident_testimage
-              - TridentTestImg_trident_usrverity_testimage
-
+    - ${{ if and(ne(parameters.imageStage, ''), not(parameters.testingRun)) }}:
+      - ${{ parameters.imageStage }}
+    - ${{ if ne(parameters.extraDependsOn, '') }}:
+      - ${{ parameters.extraDependsOn }}
+    - ${{ if eq(parameters.testingRun, true) }}:
+      - DownloadTestingElements
+      - BuildingTools
+    - ${{ else }}:
+      - BuildingTools
+      - ${{ if eq(parameters.imageStage, '') }}:
+        - ${{ if eq(parameters.runtimeEnv, 'container') }}:
+          - BuildTridentContainerImage
+          - TridentTestImg_trident_container_installer
+          - TridentTestImg_trident_container_testimage
+          - TridentTestImg_trident_container_verity_testimage
+          - TridentTestImg_trident_container_usrverity_testimage
+        - ${{ else }}:
+          - TridentTestImg_trident_verity_testimage
+          - TridentTestImg_trident_installer
+          - TridentTestImg_trident_testimage
+          - TridentTestImg_trident_usrverity_testimage
     jobs:
       - template: ../testing_common/get-tests.yml
         parameters:
           buildPurpose: ${{ parameters.buildPurpose }}
           deploymentEnvironment: bareMetal
           runtimeEnv: ${{ parameters.runtimeEnv }}
+          distro: ${{ parameters.distro }}
 
       - job: ${{ parameters.jobName }}
         displayName: Run E2E Test
@@ -86,6 +101,8 @@ stages:
           # Sourced from the matrix
           - name: TRIDENT_CONFIGURATION_NAME
             value: $(configuration)
+          - name: TRIDENT_EXECUTION_NAME
+            value: $(executionName)
 
           - name: TRIDENT_CONFIG_PATH
             value: tests/e2e_tests/trident_configurations/$(TRIDENT_CONFIGURATION_NAME)
@@ -100,34 +117,31 @@ stages:
             value: /tmp/deployment_logs
 
           - name: ob_artifactBaseName
-            value: $(TRIDENT_CONFIGURATION_NAME)_baremetal_${{ parameters.runtimeEnv }}_deployment_log_$(System.JobAttempt)
+            value: $(TRIDENT_EXECUTION_NAME)_baremetal_${{ parameters.runtimeEnv }}_deployment_log_$(System.JobAttempt)
 
           - name: NETLAUNCH_PORT
             value: 4000
 
           - name: INSTALLER_ISO_NAME
-            ${{ if eq(parameters.runtimeEnv, 'container') }}:
-              value: "trident-container-installer"
-            ${{ else }}:
-              value: "trident-installer"
+            value: $(installerISOName)
 
           - name: IMAGE_NAME
             ${{ if eq(parameters.runtimeEnv, 'container') }}:
-              value: "trident-container-testimage"
+              value: ${{ iif(eq(parameters.distro, 'azl4'), 'trident-container-testimage-azl4', 'trident-container-testimage') }}
             ${{ else }}:
-              value: "trident-testimage"
+              value: ${{ iif(eq(parameters.distro, 'azl4'), 'trident-azl4-testimage', 'trident-testimage') }}
 
           - name: VERITY_IMAGE_NAME
             ${{ if eq(parameters.runtimeEnv, 'container') }}:
-              value: "trident-container-verity-testimage"
+              value: ${{ iif(eq(parameters.distro, 'azl4'), 'trident-container-verity-testimage-azl4', 'trident-container-verity-testimage') }}
             ${{ else }}:
-              value: "trident-verity-testimage"
+              value: ${{ iif(eq(parameters.distro, 'azl4'), 'trident-verity-testimage-azl4', 'trident-verity-testimage') }}
 
           - name: USRVERITY_IMAGE_NAME
             ${{ if eq(parameters.runtimeEnv, 'container') }}:
-              value: "trident-container-usrverity-testimage"
+              value: ${{ iif(eq(parameters.distro, 'azl4'), 'trident-container-usrverity-testimage-azl4', 'trident-container-usrverity-testimage') }}
             ${{ else }}:
-              value: "trident-usrverity-testimage"
+              value: ${{ iif(eq(parameters.distro, 'azl4'), 'trident-usrverity-testimage-azl4', 'trident-usrverity-testimage') }}
 
           - group: baremetal_controller
 
@@ -374,6 +388,8 @@ stages:
               tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
               buildPurpose: ${{ parameters.buildPurpose }}
               deploymentEnvironment: bareMetal
+              distro: ${{ parameters.distro }}
+              executionName: $(TRIDENT_EXECUTION_NAME)
               tridentConfigurationName: $(TRIDENT_CONFIGURATION_NAME)
               hostIp: "$(baremetal_controller.oam_ip)"
               tridentConfigPath: $(TRIDENT_SOURCE_DIR)/$(TRIDENT_CONFIG_PATH)
