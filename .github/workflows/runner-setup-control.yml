@@ -19,13 +19,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
+          path: diagnostics
           persist-credentials: false
       - name: Initialize control reports path
         run: printf 'REPORTS=%s/runner-setup-control\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Validate control harness
-        run: python3 -m unittest discover -s scripts/runner-control -p 'test_*.py' -v
+        run: python3 -m unittest discover -s diagnostics/scripts/runner-control -p 'test_*.py' -v
       - name: Capture original worker before setup
-        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --snapshot
+        run: python3 diagnostics/scripts/runner-control/idle_control.py --reports "$REPORTS" --snapshot
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: runner-setup-${{ github.run_id }}-entry
@@ -40,11 +41,14 @@ jobs:
       - name: Record exact setup inputs
         working-directory: source
         run: |
+          test ! -e ../.cargo/config
+          test ! -e ../.cargo/config.toml
+          test "$(dirname "$(realpath .)")" = "$(dirname "$(realpath ../diagnostics)")"
           git rev-parse HEAD > "$REPORTS/setup-source.txt"
           sha256sum scripts/cloud-agent/setup.sh scripts/cloud-agent/setup-functional.sh > "$REPORTS/setup-inputs.sha256"
       - name: Observe ordinary source dependency setup
         working-directory: source
-        run: python3 ../scripts/runner-control/idle_control.py --reports "$REPORTS" --seconds 3600 --observe-command bash scripts/cloud-agent/setup.sh
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$REPORTS" --seconds 3600 --observe-command bash scripts/cloud-agent/setup.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: runner-setup-${{ github.run_id }}-dependencies
@@ -53,7 +57,7 @@ jobs:
           retention-days: 14
       - name: Observe functional dependency setup
         working-directory: source
-        run: python3 ../scripts/runner-control/idle_control.py --reports "$REPORTS" --seconds 3600 --observe-command bash scripts/cloud-agent/setup-functional.sh
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$REPORTS" --seconds 3600 --observe-command bash scripts/cloud-agent/setup-functional.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: runner-setup-${{ github.run_id }}-functional-setup
@@ -61,7 +65,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Observe 55 minutes after setup without a guest
-        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --seconds 3600 --observe-command sleep 3300
+        run: python3 diagnostics/scripts/runner-control/idle_control.py --reports "$REPORTS" --seconds 3600 --observe-command sleep 3300
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
