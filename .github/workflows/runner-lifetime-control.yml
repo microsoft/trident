@@ -1,14 +1,16 @@
 name: Runner lifetime idle control
 on:
-  workflow_dispatch:
+  push:
+    branches: [user/britel/runner-lifetime-control]
+    paths: [.github/workflows/runner-lifetime-control.yml, scripts/runner-control/**]
 permissions:
   contents: read
-concurrency:
-  group: runner-lifetime-control
-  cancel-in-progress: false
 jobs:
   idle:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control'
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[runner-idle-control-1]')
+    concurrency:
+      group: runner-lifetime-control
+      cancel-in-progress: false
     runs-on: trident-github-runner-ubuntu2204-amd64
     timeout-minutes: 75
     env:
