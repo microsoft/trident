@@ -55,27 +55,27 @@ stages:
   - stage: BaremetalDeploymentTesting_${{ parameters.runtimeEnv }}${{ iif(eq(parameters.distro, 'azl4'), '_azl4', '') }}
     displayName: Baremetal Deployment Testing ${{ parameters.runtimeEnv }} (${{ parameters.distro }})
     dependsOn:
-      - ${{ if and(ne(parameters.imageStage, ''), not(parameters.testingRun)) }}:
-          - ${{ parameters.imageStage }}
-      - ${{ if ne(parameters.extraDependsOn, '') }}:
-          - ${{ parameters.extraDependsOn }}
-      - ${{ if eq(parameters.testingRun, true) }}:
-          - DownloadTestingElements
-          - BuildingTools
-      - ${{ else }}:
-          - BuildingTools
-          - ${{ if eq(parameters.imageStage, '') }}:
-              - ${{ if eq(parameters.runtimeEnv, 'container') }}:
-                  - BuildTridentContainerImage
-                  - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_container_installer', 'TridentTestImg_trident_container_azl4_installer') }}
-                  - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_container_testimage', 'TridentTestImg_trident_container_testimage_azl4') }}
-                  - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_container_verity_testimage', 'TridentTestImg_trident_container_verity_testimage_azl4') }}
-                  - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_container_usrverity_testimage', 'TridentTestImg_trident_container_usrverity_testimage_azl4') }}
-              - ${{ else }}:
-                  - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_verity_testimage', 'TridentTestImg_trident_verity_testimage_azl4') }}
-                  - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_installer', 'TridentTestImg_trident_azl4_installer') }}
-                  - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_testimage', 'TridentTestImg_trident_azl4_testimage') }}
-                  - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_usrverity_testimage', 'TridentTestImg_trident_usrverity_testimage_azl4') }}
+    - ${{ if and(ne(parameters.imageStage, ''), not(parameters.testingRun)) }}:
+      - ${{ parameters.imageStage }}
+    - ${{ if ne(parameters.extraDependsOn, '') }}:
+      - ${{ parameters.extraDependsOn }}
+    - ${{ if eq(parameters.testingRun, true) }}:
+      - DownloadTestingElements
+      - BuildingTools
+    - ${{ else }}:
+      - BuildingTools
+      - ${{ if eq(parameters.imageStage, '') }}:
+        - ${{ if eq(parameters.runtimeEnv, 'container') }}:
+          - BuildTridentContainerImage
+          - TridentTestImg_trident_container_installer
+          - TridentTestImg_trident_container_testimage
+          - TridentTestImg_trident_container_verity_testimage
+          - TridentTestImg_trident_container_usrverity_testimage
+        - ${{ else }}:
+          - TridentTestImg_trident_verity_testimage
+          - TridentTestImg_trident_installer
+          - TridentTestImg_trident_testimage
+          - TridentTestImg_trident_usrverity_testimage
     jobs:
       - template: ../testing_common/get-tests.yml
         parameters:
