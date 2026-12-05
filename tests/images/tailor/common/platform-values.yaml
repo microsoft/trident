@@ -75,6 +75,13 @@ variants:
         arm64:
           trident: ../../../../bin/RPMS/azl3/arm64
           overrides: ../../../../artifacts/rpm-overrides/azl3/arm64
+      azl4:
+        amd64:
+          trident: ../../../../bin/RPMS/azl4/amd64
+          overrides: ../../../../artifacts/rpm-overrides/azl4/amd64
+        arm64:
+          trident: ../../../../bin/RPMS/azl4/arm64
+          overrides: ../../../../artifacts/rpm-overrides/azl4/arm64
 
   native-rpm-inputs:
     axes: [arch]
