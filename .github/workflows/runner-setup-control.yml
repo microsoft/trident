@@ -1,0 +1,71 @@
+name: Runner setup continuity control
+on:
+  push:
+    branches: [user/britel/runner-lifetime-control]
+    paths: [.github/workflows/runner-setup-control.yml, scripts/runner-control/**]
+permissions:
+  contents: read
+jobs:
+  setup:
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[runner-setup-control-1]')
+    concurrency:
+      group: runner-lifetime-control
+      cancel-in-progress: false
+    runs-on: trident-github-runner-ubuntu2204-amd64
+    timeout-minutes: 100
+    env:
+      TRIDENT_CARGO_FEED_MODE: public
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Initialize control reports path
+        run: printf 'REPORTS=%s/runner-setup-control\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Validate control harness
+        run: python3 -m unittest discover -s scripts/runner-control -p 'test_*.py' -v
+      - name: Capture original worker before setup
+        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --snapshot
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-setup-${{ github.run_id }}-entry
+          path: ${{ env.REPORTS }}/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ca52d25f9f437be3386efe318c212e9ebde05d84
+          path: source
+          persist-credentials: false
+      - name: Record exact setup inputs
+        working-directory: source
+        run: |
+          git rev-parse HEAD > "$REPORTS/setup-source.txt"
+          sha256sum scripts/cloud-agent/setup.sh scripts/cloud-agent/setup-functional.sh > "$REPORTS/setup-inputs.sha256"
+      - name: Observe ordinary source dependency setup
+        working-directory: source
+        run: python3 ../scripts/runner-control/idle_control.py --reports "$REPORTS" --seconds 3600 --observe-command bash scripts/cloud-agent/setup.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-setup-${{ github.run_id }}-dependencies
+          path: ${{ env.REPORTS }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe functional dependency setup
+        working-directory: source
+        run: python3 ../scripts/runner-control/idle_control.py --reports "$REPORTS" --seconds 3600 --observe-command bash scripts/cloud-agent/setup-functional.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-setup-${{ github.run_id }}-functional-setup
+          path: ${{ env.REPORTS }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe 55 minutes after setup without a guest
+        run: python3 scripts/runner-control/idle_control.py --reports "$REPORTS" --seconds 3600 --observe-command sleep 3300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: runner-setup-${{ github.run_id }}-final
+          path: ${{ env.REPORTS }}/
+          if-no-files-found: error
+          retention-days: 14

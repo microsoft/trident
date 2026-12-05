@@ -18,6 +18,16 @@ Each sample also makes one unauthenticated TCP connection to github.com:443.
 Version metadata is a candidate only; deployed version is not confirmed here.
 Renewal expiry accepts ISO, or numeric DateTimeOffset with an explicit offset
 when the same bounded log tail declares invariant/en-US culture. Otherwise null.
+Cgroup-v2 counters cover only the listener's observed group, not host headroom,
+other groups or ancestors. Missing/limited metrics do not establish zero events.
+Groups can be recreated at the same observed path; counters are per sample.
+--observe-command runs the remaining argv directly (no shell evaluation), with
+15-second foreground sampling and a --seconds deadline (default/max 3600).
+Take --snapshot before setup. Observation records continuity failures without
+rebasing or stopping the command; subsequent snapshots/idle controls stay strict.
+Command output inherits the caller's streams; argv/output are not stored here.
+The foreground child owns a session/group (Python 3.10-compatible). Cancellation
+keeps its leader unreaped until group escalation, preventing PID/group-ID reuse.
 """
 
 import argparse
@@ -27,6 +37,7 @@ import math
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import stat
 import subprocess
@@ -47,6 +58,21 @@ PROBE_PROCESS_TIMEOUT = 4
 LOG_FILE_LIMIT = 2
 LOG_BYTE_LIMIT = 65536
 LOG_DIRECTORY_LIMIT = 512
+CGROUP_BYTE_LIMIT = 4096
+CGROUP_DEPTH_LIMIT = 64
+OBSERVATION_SAMPLE_SECONDS = 15
+OBSERVATION_LIMIT_SECONDS = 3600
+COMMAND_REAP_SECONDS = 5
+CGROUP_METRICS = {
+    "memory.current": None,
+    "memory.high": None,
+    "memory.max": None,
+    "memory.events": ("low", "high", "max", "oom", "oom_kill", "oom_group_kill"),
+    "pids.current": None,
+    "pids.max": None,
+    "pids.events": ("max",),
+}
+CGROUP_MAX_METRICS = ("memory.high", "memory.max", "pids.max")
 UNIT_PATTERN = re.compile(r"[A-Za-z0-9_.@:\\-]+\.service")
 ISO_TIMESTAMP = (
     r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}" r"(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})"
@@ -71,6 +97,14 @@ RUNNER_VALID_TILL_PATTERN = re.compile(
     r"\bvalid till\s+"
     r"(\d{1,2}/\d{1,2}/\d{4} \d{1,2}:\d{2}:\d{2}"
     r"(?: [AP]M)? [+-]\d{2}:\d{2})(?=$|[\s'\",;\]])"
+)
+RUN_SERVICE_RENEWAL = re.compile(
+    r"\bSuccessfully renew job "
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}, job is valid till\b"
+)
+CLASSIC_RENEWAL = re.compile(
+    r"\bSuccessfully renew job request [0-9]{1,20}, job is valid till\b"
 )
 ERROR_PATTERN = re.compile(
     r"\b(?:err|error|warn|warning|exception|failed|failure|[A-Za-z]+Exception)\b",
@@ -111,6 +145,12 @@ SERVICE_PROPERTIES = (
     "MainPID",
     "NRestarts",
     "ExecMainStartTimestampMonotonic",
+    "MemoryMax",
+    "MemoryHigh",
+    "TasksMax",
+    "KillMode",
+    "RuntimeMaxUSec",
+    "WatchdogUSec",
 )
 
 
@@ -217,6 +257,135 @@ def discover_runner_unit(listener):
     if len(candidates) != 1:
         raise ControlError("runner unit discovery unavailable; supply --runner-unit")
     return candidates.pop()
+
+
+def cgroup_error(error):
+    status = (
+        "missing"
+        if isinstance(error, FileNotFoundError)
+        else "permission_denied"
+        if isinstance(error, PermissionError)
+        else "inaccessible"
+    )
+    return {"status": status, "error_class": type(error).__name__}
+
+
+def parse_cgroup_metric(name, data):
+    if name not in CGROUP_METRICS:
+        raise ControlError("cgroup metric not allowed")
+    if len(data) > CGROUP_BYTE_LIMIT:
+        return {"status": "truncated"}
+    try:
+        text = data.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return {"status": "invalid"}
+
+    def counter(value):
+        if not re.fullmatch(r"[0-9]{1,20}", value):
+            raise ValueError
+        parsed = int(value)
+        if parsed > (1 << 64) - 1:
+            raise ValueError
+        return parsed
+
+    keys = CGROUP_METRICS[name]
+    try:
+        if keys is None:
+            value = "max" if name in CGROUP_MAX_METRICS and text == "max" else counter(text)
+            return {"status": "ok", "value": value}
+        counts = {}
+        for line in text.splitlines():
+            fields = line.split()
+            if not fields or fields[0] not in keys:
+                continue
+            if len(fields) != 2 or fields[0] in counts:
+                raise ValueError
+            counts[fields[0]] = counter(fields[1])
+        missing = [key for key in keys if key not in counts]
+        return {
+            "status": "partial" if missing else "ok",
+            "counts": counts,
+            "missing_keys": missing,
+        }
+    except ValueError:
+        return {"status": "invalid"}
+
+
+def open_cgroup_directory(components):
+    # Descriptor-relative traversal rejects symlinks at every ancestor, including
+    # the mount root, and cannot be redirected by a concurrent path replacement.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    descriptor = os.open("/", flags)
+    try:
+        for component in ("sys", "fs", "cgroup", *components):
+            child = os.open(component, flags, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        return descriptor
+    except OSError:
+        os.close(descriptor)
+        raise
+
+
+def read_cgroup_metric(directory, name):
+    if name not in CGROUP_METRICS:
+        raise ControlError("cgroup metric not allowed")
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    descriptor = os.open(name, flags, dir_fd=directory)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return {"status": "not_regular"}
+        data = b""
+        while len(data) <= CGROUP_BYTE_LIMIT:
+            chunk = os.read(descriptor, CGROUP_BYTE_LIMIT + 1 - len(data))
+            if not chunk:
+                break
+            data += chunk
+        return parse_cgroup_metric(name, data)
+    finally:
+        os.close(descriptor)
+
+
+def listener_cgroup_metrics(listener):
+    result = {"status": "unavailable", "scope": "exact_listener_cgroup_v2", "metrics": {}}
+    records = listener.get("cgroup", []) if listener else []
+    unified = [record[3:] for record in records if record.startswith("0::")]
+    if len(unified) != 1:
+        return result
+    path = unified[0]
+    components = path[1:].split("/") if path != "/" else []
+    if (
+        not path.startswith("/")
+        or len(path) > CGROUP_BYTE_LIMIT
+        or len(components) > CGROUP_DEPTH_LIMIT
+        or any(
+            component in ("", ".", "..")
+            or "\\" in component
+            or any(ord(character) < 32 or ord(character) == 127 for character in component)
+            for component in components
+        )
+    ):
+        return {**result, "status": "invalid_observed_path"}
+    result["observed_cgroup"] = path
+    try:
+        directory = open_cgroup_directory(components)
+    except OSError as error:
+        return {**result, **cgroup_error(error)}
+    try:
+        for name in CGROUP_METRICS:
+            try:
+                metric = read_cgroup_metric(directory, name)
+            except OSError as error:
+                metric = cgroup_error(error)
+            result["metrics"][name] = metric
+    finally:
+        os.close(directory)
+    result["status"] = (
+        "ok"
+        if all(metric["status"] == "ok" for metric in result["metrics"].values())
+        else "partial"
+    )
+    return result
 
 
 def connectivity_probe():
@@ -362,6 +531,13 @@ def error_counts(data):
                 {
                     "timestamp": timestamp,
                     "valid_till": renewal_valid_till(line, numeric_culture_confirmed),
+                    "path": (
+                        "run_service"
+                        if RUN_SERVICE_RENEWAL.search(line)
+                        else "classic"
+                        if CLASSIC_RENEWAL.search(line)
+                        else "unknown"
+                    ),
                 },
             )
         for category in categories:
@@ -499,7 +675,7 @@ def runner_version(listener, log_capture=None):
     return result
 
 
-def collect(reports, unit):
+def collect(reports, unit, original_listener=None):
     boot = read_text("/proc/sys/kernel/random/boot_id")
     uptime = read_text("/proc/uptime")
     sample = {
@@ -516,11 +692,24 @@ def collect(reports, unit):
         },
         "runner_processes": runner_processes(os.getpid()),
     }
-    sample["error_event_capture"] = runner_error_counts(
-        sample["runner_processes"].get("listener")
+    diagnostic_listener = sample["runner_processes"].get("listener")
+    if original_listener is not None:
+        try:
+            original_present = (
+                process_identity(original_listener["pid"]) == original_listener
+            )
+        except (ControlError, OSError, KeyError, ValueError):
+            original_present = False
+        diagnostic_listener = original_listener if original_present else None
+        sample["original_listener_status"] = (
+            "identity_verified" if original_present else "unavailable_or_changed"
+        )
+    sample["error_event_capture"] = runner_error_counts(diagnostic_listener)
+    sample["listener_cgroup"] = listener_cgroup_metrics(
+        original_listener or diagnostic_listener
     )
     sample["runner_version"] = runner_version(
-        sample["runner_processes"].get("listener"), sample["error_event_capture"]
+        diagnostic_listener, sample["error_event_capture"]
     )
     sample["connectivity"] = bounded_connectivity_probe()
     try:
@@ -602,6 +791,103 @@ def verify_identity(state, sample):
             and current_restarts != original_restarts
         ):
             raise ControlError("runner service NRestarts changed")
+        for name in ("MainPID", "ExecMainStartTimestampMonotonic"):
+            original_value = state["original"].get("service_properties", {}).get(name)
+            current_value = (
+                sample.get("runner_service", {}).get("properties", {}).get(name)
+            )
+            if (
+                original_value is not None
+                and current_value is not None
+                and original_value != current_value
+            ):
+                raise ControlError(f"runner service {name} changed")
+
+
+def identity_comparison(original, sample):
+    processes = sample.get("runner_processes", {})
+    service = sample.get("runner_service", {}).get("properties", {})
+    pairs = {
+        "boot_id": (original.get("boot_id"), sample.get("boot_id")),
+        "listener": (original.get("listener"), processes.get("listener")),
+        "worker": (original.get("worker"), processes.get("worker")),
+    }
+    pairs.update(
+        {
+            name: (original.get("service_properties", {}).get(name), service.get(name))
+            for name in ("MainPID", "ExecMainStartTimestampMonotonic", "NRestarts")
+        }
+    )
+    return {
+        name: (
+            "baseline_unavailable"
+            if previous is None
+            else "unavailable"
+            if current is None
+            else "unchanged"
+            if previous == current
+            else "changed"
+        )
+        for name, (previous, current) in pairs.items()
+    }
+
+
+def signal_owned_command(child, number):
+    if child.returncode is not None:
+        raise ControlError("cannot signal a reaped command group safely")
+    command_exited(child)
+    try:
+        os.killpg(child.pid, number)
+    except ProcessLookupError:
+        pass
+
+
+def command_exited(child):
+    if child.returncode is not None:
+        return True
+    try:
+        return os.waitid(
+            os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT
+        ) is not None
+    except ChildProcessError:
+        raise ControlError("owned command wait identity unavailable") from None
+
+
+def command_group_exists(child):
+    try:
+        os.killpg(child.pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def stop_owned_command(child, sleep=time.sleep):
+    if child.returncode is not None:
+        if command_group_exists(child):
+            raise ControlError("cannot signal a reaped command group safely")
+        return child.returncode
+    signal_owned_command(child, signal.SIGTERM)
+    # WNOWAIT reserves the leader PID even if it exits before its descendants.
+    # All terminating signals happen before wait() can release that identity.
+    for _ in range(COMMAND_REAP_SECONDS):
+        if not command_group_exists(child):
+            break
+        sleep(1)
+    if command_group_exists(child):
+        signal_owned_command(child, signal.SIGKILL)
+    try:
+        returncode = child.wait(timeout=COMMAND_REAP_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise ControlError(
+            "owned command could not be reaped after kill deadline"
+        ) from None
+    for _ in range(COMMAND_REAP_SECONDS):
+        if not command_group_exists(child):
+            return returncode
+        sleep(1)
+    if command_group_exists(child):
+        raise ControlError("command group remains after bounded cleanup")
+    return returncode
 
 
 class Control:
@@ -615,9 +901,6 @@ class Control:
         emit=print,
     ):
         self.reports = Path(reports)
-        self.unit = unit or discover_runner_unit(
-            runner_processes(os.getpid()).get("listener")
-        )
         self.collector = collector
         self.clock = clock
         self.sleep = sleep
@@ -627,17 +910,29 @@ class Control:
         self.state = None
         if self.state_path.exists():
             self.state = json.loads(self.state_path.read_text(encoding="utf-8"))
+            self.unit = unit or self.state["runner_unit"]
             if (
                 self.state["schema"] != SCHEMA
                 or self.state["runner_unit"] != self.unit
                 or self.state["reports_path"] != str(self.reports.resolve())
             ):
                 raise ControlError("checkpoint schema, reports path or unit changed")
+        else:
+            self.unit = unit or discover_runner_unit(
+                runner_processes(os.getpid()).get("listener")
+            )
         self.invocation = uuid.uuid4().hex
         self.sample_index = 0
 
-    def checkpoint(self, action, elapsed=None):
-        sample = self.collector(self.reports, self.unit)
+    def checkpoint(self, action, elapsed=None, *, observe=False):
+        if observe and self.state and self.collector is collect:
+            sample = self.collector(
+                self.reports,
+                self.unit,
+                original_listener=self.state["original"]["listener"],
+            )
+        else:
+            sample = self.collector(self.reports, self.unit)
         sample.update(
             {
                 "schema": SCHEMA,
@@ -654,7 +949,11 @@ class Control:
         except ControlError as error:
             failure = error
             sample["continuity_error"] = str(error)
-        if not failure:
+        if self.state:
+            sample["original_identity_comparison"] = identity_comparison(
+                self.state["original"], sample
+            )
+        if not failure or observe:
             sample["last_successful_renewal_observed"] = later_renewal(
                 self.state.get("last_successful_renewal") if self.state else None,
                 sample.get("error_event_capture", {}).get("last_successful_renewal"),
@@ -678,6 +977,13 @@ class Control:
         self.sample_index += 1
         self.emit(json.dumps(sample, sort_keys=True, allow_nan=False), flush=True)
         if failure:
+            if observe and self.state:
+                self.state["last_observation"] = sample
+                self.state["last_successful_renewal"] = sample[
+                    "last_successful_renewal_observed"
+                ]
+                atomic_json(self.state_path, self.state)
+                return sample
             raise failure
         if self.state is None:
             self.state = {
@@ -698,7 +1004,13 @@ class Control:
             self.state["original"]["service_nrestarts"] = (
                 sample.get("runner_service", {}).get("properties", {}).get("NRestarts")
             )
+            self.state["original"]["service_properties"] = {
+                name: sample.get("runner_service", {}).get("properties", {}).get(name)
+                for name in ("MainPID", "ExecMainStartTimestampMonotonic", "NRestarts")
+            }
         self.state["last_sample"] = sample
+        if observe:
+            self.state["last_observation"] = sample
         self.state["last_successful_renewal"] = sample[
             "last_successful_renewal_observed"
         ]
@@ -707,6 +1019,127 @@ class Control:
 
     def snapshot(self):
         return self.checkpoint("snapshot")
+
+    def _record_command(self):
+        atomic_json(
+            self.reports / f"command-{self.invocation}.json",
+            self.state["command_observation"],
+        )
+        atomic_json(self.state_path, self.state)
+
+    def observe_command(self, arguments, seconds=OBSERVATION_LIMIT_SECONDS):
+        if not arguments:
+            raise ControlError("--observe-command requires command argv")
+        if not math.isfinite(seconds) or not 1 <= seconds <= OBSERVATION_LIMIT_SECONDS:
+            raise ControlError("observation seconds must be finite and between 1 and 3600")
+        if self.state and self.state["in_progress"] is not None:
+            raise ControlError("previous idle segment interrupted; cannot observe command")
+        self.checkpoint("command-entry", observe=True)
+        start = self.clock()
+        if not math.isfinite(start):
+            raise ControlError("invalid observation monotonic clock")
+        child = None
+        interrupted = False
+
+        def on_sigterm(number, frame):
+            nonlocal interrupted
+            interrupted = True
+            if child is not None and child.returncode is None:
+                signal_owned_command(child, number)
+
+        previous_handler = signal.signal(signal.SIGTERM, on_sigterm)
+        try:
+            # Session creation owns the group; we still monitor and reap it here.
+            child = subprocess.Popen(arguments, shell=False, start_new_session=True)
+            self.state["command_observation"] = {
+                "status": "running",
+                "start_monotonic_seconds": start,
+                "requested_seconds": seconds,
+                "sample_interval_seconds": OBSERVATION_SAMPLE_SECONDS,
+            }
+            self._record_command()
+            previous = start
+            sample_started = start
+            status = "completed"
+            for _ in range(math.ceil(seconds / OBSERVATION_SAMPLE_SECONDS) + 2):
+                if interrupted:
+                    status = "interrupted"
+                    break
+                if command_exited(child):
+                    break
+                now = self.clock()
+                if not math.isfinite(now) or now < previous:
+                    raise ControlError("invalid observation monotonic clock")
+                remaining = seconds - (now - start)
+                if remaining <= 0:
+                    status = "timed_out"
+                    break
+                self.sleep(
+                    min(
+                        remaining,
+                        max(0, sample_started + OBSERVATION_SAMPLE_SECONDS - now),
+                    )
+                )
+                now = self.clock()
+                if not math.isfinite(now) or now <= previous:
+                    raise ControlError("observation monotonic clock failed to advance")
+                previous = now
+                sample_started = now
+                self.checkpoint("command-observe", now - start, observe=True)
+            else:
+                raise ControlError("command deadline not reached within bounded samples")
+            returncode = stop_owned_command(child, self.sleep)
+            self.checkpoint("command-exit", self.clock() - start, observe=True)
+            exit_code = (
+                128 + signal.SIGTERM
+                if status == "interrupted"
+                else 124
+                if status == "timed_out"
+                else 128 - returncode
+                if returncode < 0
+                else returncode
+            )
+            self.state["command_observation"].update(
+                {
+                    "status": status,
+                    "returncode": returncode,
+                    "exit_code": exit_code,
+                    "elapsed_seconds": self.clock() - start,
+                    "group_cleanup": "verified_gone",
+                }
+            )
+            self._record_command()
+            self.emit(
+                json.dumps(
+                    {"event": "command_complete", **self.state["command_observation"]}
+                ),
+                flush=True,
+            )
+            return exit_code
+        except BaseException:
+            if child is not None:
+                try:
+                    returncode = stop_owned_command(child, self.sleep)
+                    reap_status = "reaped"
+                except (ControlError, OSError):
+                    returncode = child.returncode
+                    reap_status = "unavailable_after_bounded_cleanup"
+                self.state["command_observation"].update(
+                    {
+                        "status": "monitor_failed",
+                        "returncode": returncode,
+                        "reap_status": reap_status,
+                        "group_cleanup": (
+                            "verified_gone"
+                            if reap_status == "reaped"
+                            else "unavailable_after_bounded_cleanup"
+                        ),
+                    }
+                )
+                self._record_command()
+            raise
+        finally:
+            signal.signal(signal.SIGTERM, previous_handler)
 
     def segment(self, index, seconds):
         self._reside(index, seconds, single_step=False)
@@ -820,6 +1253,7 @@ def main():
     actions.add_argument("--snapshot", action="store_true")
     actions.add_argument("--segment", type=int)
     actions.add_argument("--single-step", action="store_true")
+    actions.add_argument("--observe-command", nargs=argparse.REMAINDER)
     parser.add_argument("--seconds", type=float)
     args = parser.parse_args()
     if not sys.platform.startswith("linux"):
@@ -830,6 +1264,11 @@ def main():
         control = Control(args.reports, args.runner_unit)
         if args.snapshot:
             control.snapshot()
+        elif args.observe_command is not None:
+            return control.observe_command(
+                args.observe_command,
+                OBSERVATION_LIMIT_SECONDS if args.seconds is None else args.seconds,
+            )
         elif args.single_step:
             control.single_step(
                 SINGLE_STEP_SECONDS if args.seconds is None else args.seconds
