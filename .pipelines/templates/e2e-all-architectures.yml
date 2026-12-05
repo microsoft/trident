@@ -1,4 +1,4 @@
-# Compose purpose groups once, then retain architecture-specific build/tool/test gates.
+# Coordinate optional distro/architecture producers and retain build/tool/test gates.
 parameters:
 - name: testDistros
   type: object
@@ -70,22 +70,3125 @@ parameters:
   type: boolean
   default: true
 stages:
-- template: purpose-image-stages.yml
-  parameters:
-    testDistros: ${{ parameters.testDistros }}
-    forceFunctionalTestImageRebuild: ${{ parameters.forceFunctionalTestImageRebuild }}
-    micBuildType: ${{ parameters.micBuildType }}
-    micVersion: ${{ parameters.micVersion }}
-    stageType: ${{ parameters.stageType }}
-    baseImageArtifactStage: ${{ parameters.baseImageArtifactStage }}
-    testSecureBoot: ${{ parameters.testSecureBoot }}
-    tridentBuildOptions: ${{ parameters.tridentBuildOptions }}
-    includeAzure: ${{ parameters.includeAzure }}
-    includeArm64ImageGroups: ${{ in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}
-    streamingArchitectures:
-    - amd64
+- ${{ if gt(length(parameters.testDistros),0) }}:
+  - ? ${{ if or(true,in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'),and(in(parameters.stageType,'pr-e2e','ci','pre','full-validation','azl-validation'),gt(length(split(format('{0}{1}','amd64',iif(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'),format(',{0}','arm64'),'')),',')),0))) }}
+    : - stage: PrepareSSHKeys
+        displayName: Prepare shared test SSH keys
+        dependsOn: []
+        jobs:
+        - template: stages/testing_servicing/generate-ssh-keys.yml
+  - ${{ if or(true,in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation')) }}:
+    - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+      - stage: ImageProducer_BuildE2EImages_01
+        displayName: 'Build image: trident-mos'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Maintenance_host_azl3
+          displayName: Build azl3 host MOS ISO
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-mos-output
+            ob_artifactBaseName: trident-mos
+            imageName: trident-mos
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/common_tasks/find-base-image-version.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              architecture: amd64
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: $(imageName)
+              tailorImage: trident-mos
+              stageRcpAgent: true
+              baseImageType: baremetal
+              distro: azl3
+              scenario: base
+              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+              baseimgVersion: $(BASEIMG_VERSION)
+              runtimeEnv: host
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+      - stage: ImageProducer_BuildE2EImages_02
+        displayName: 'Build image: trident-azl4-mos'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Maintenance_host_azl4
+          displayName: Build azl4 host MOS ISO
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-mos-output
+            ob_artifactBaseName: trident-azl4-mos
+            imageName: trident-azl4-mos
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: $(imageName)
+              tailorImage: trident-mos
+              stageRcpAgent: true
+              baseImageType: baremetal
+              distro: azl4
+              scenario: base
+              runtimeEnv: host
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+      - stage: ImageProducer_BuildE2EImages_03
+        displayName: 'Build image: trident-mos-containerhost-iso'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Maintenance_container_azl3
+          displayName: Build azl3 container MOS ISO
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-mos-output
+            ob_artifactBaseName: trident-mos-containerhost-iso
+            imageName: trident-mos-containerhost-iso
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/common_tasks/find-base-image-version.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              architecture: amd64
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: $(imageName)
+              tailorImage: trident-mos
+              baseImageType: baremetal
+              distro: azl3
+              scenario: base
+              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+              baseimgVersion: $(BASEIMG_VERSION)
+              runtimeEnv: container
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+      - stage: ImageProducer_BuildE2EImages_04
+        displayName: 'Build image: trident-mos-containerhost-iso-azl4'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Maintenance_container_azl4
+          displayName: Build azl4 container MOS ISO
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-mos-output
+            ob_artifactBaseName: trident-mos-containerhost-iso-azl4
+            imageName: trident-mos-containerhost-iso-azl4
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: $(imageName)
+              tailorImage: trident-mos
+              baseImageType: baremetal
+              distro: azl4
+              scenario: base
+              runtimeEnv: container
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+      - stage: ImageProducer_BuildE2EImages_05
+        displayName: 'Build image: trident-installer'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_installer
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-installer
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/common_tasks/find-base-image-version.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              architecture: amd64
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-installer
+              tailorImage: trident-installer
+              stageTridentRpms: true
+              baseImageType: baremetal
+              runtimeEnv: host
+              distro: azl3
+              scenario: base
+              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+              baseimgVersion: $(BASEIMG_VERSION)
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+      - stage: ImageProducer_BuildE2EImages_06
+        displayName: 'Build image: trident-container-installer'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_container_installer
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-container-installer
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/common_tasks/find-base-image-version.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              architecture: amd64
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-container-installer
+              tailorImage: trident-installer
+              baseImageType: baremetal
+              runtimeEnv: container
+              distro: azl3
+              scenario: base
+              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+              baseimgVersion: $(BASEIMG_VERSION)
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+      - stage: ImageProducer_BuildE2EImages_07
+        displayName: 'Build image: trident-azl4-installer'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_azl4_installer
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-azl4-installer
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-azl4-installer
+              tailorImage: trident-installer
+              stageTridentRpms: true
+              baseImageType: baremetal
+              runtimeEnv: host
+              distro: azl4
+              scenario: base
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+      - stage: ImageProducer_BuildE2EImages_08
+        displayName: 'Build image: trident-container-azl4-installer'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_container_azl4_installer
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-container-azl4-installer
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-container-azl4-installer
+              tailorImage: trident-installer
+              baseImageType: baremetal
+              runtimeEnv: container
+              distro: azl4
+              scenario: base
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+      - stage: ImageProducer_BuildE2EImages_09
+        displayName: 'Build image: trident-split-installer'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_split_installer
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-split-installer
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/common_tasks/find-base-image-version.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              architecture: amd64
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-split-installer
+              tailorImage: trident-installer
+              stageTridentRpms: true
+              baseImageType: baremetal
+              runtimeEnv: host
+              distro: azl3
+              scenario: split
+              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+              baseimgVersion: $(BASEIMG_VERSION)
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+      - stage: ImageProducer_BuildE2EImages_10
+        displayName: 'Build image: trident-split-installer-azl4'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_split_installer_azl4
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-split-installer-azl4
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-split-installer-azl4
+              tailorImage: trident-installer
+              stageTridentRpms: true
+              baseImageType: baremetal
+              runtimeEnv: host
+              distro: azl4
+              scenario: split
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - stage: ImageProducer_BuildE2EImages_11
+      displayName: 'Build image: trident-container-jobs'
+      dependsOn:
+      - BuildingTools
+      - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+        - GetTridentBinaries_rpms_amd64
+      - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+        - BuildingTools_arm64
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_arm64
+      - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+        - ${{ parameters.baseImageArtifactStage }}
+      jobs:
+      - job: ContainerRuntime
+        displayName: Build Image
+        pool:
+          type: linux
+
+        variables:
+          ob_outputDirectory: "/tmp/trident-docker-image"
+          ob_artifactBaseName: "trident-docker-image"
+
+        steps:
+        - template: stages/common_tasks/checkout_trident.yml
+        - template: stages/common_tasks/avoid-pypi-usage.yml
+
+        - script: |
+            set -eux
+            mkdir -p bin/RPMS
+          displayName: Prepare to build docker image
+          retryCountOnTaskFailure: 3
+          workingDirectory: $(TRIDENT_SOURCE_DIR)
+
+        - task: DownloadPipelineArtifact@2
+          displayName: "Download Trident rpms"
+          inputs:
+            buildType: current
+            artifactName: "trident-binaries"
+            patterns: "**/*azl3*.rpm"
+            targetPath: "$(TRIDENT_SOURCE_DIR)/bin/RPMS/x86_64"
+
+        - script: |
+            set -eux
+            # azl4 RPMs are published under an azl4/ subdirectory in the artifact;
+            # flatten any nested RPMs so Dockerfile.runtime's bin/RPMS/x86_64 glob finds them.
+            find bin/RPMS/x86_64 -mindepth 2 -name '*.rpm' -type f -exec mv -t bin/RPMS/x86_64 {} +
+            find bin/RPMS/x86_64 -name '*.rpm' -type f
+          displayName: Flatten nested RPMs
+          workingDirectory: $(TRIDENT_SOURCE_DIR)
+
+        - template: stages/common_tasks/preview-container.yml
+          parameters:
+            dockerfilePath: $(TRIDENT_SOURCE_DIR)/packaging/docker/Dockerfile.runtime
+            tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+
+        - script: |
+            set -euxo pipefail
+
+            AZL_IMAGE="$(DISTRO=azl3 make azl-version-vars | grep AZL_IMAGE | cut -d '=' -f2)"
+            RPM_PACKAGES="$(DISTRO=azl3 make azl-version-vars | grep RPM_PACKAGES | cut -d '=' -f2)"
+
+            mkdir -p $(ob_outputDirectory)
+            DOCKER_BUILDKIT=1 docker build -f \
+                packaging/docker/Dockerfile.runtime \
+                --progress plain \
+                -t trident/trident:latest \
+                . \
+                --build-arg AZL_IMAGE="$AZL_IMAGE" \
+                --build-arg RPM_PACKAGES="$RPM_PACKAGES"
+
+            docker save trident/trident:latest | gzip > $(ob_outputDirectory)/trident-container.tar.gz
+          workingDirectory: $(TRIDENT_SOURCE_DIR)
+          displayName: Build Docker image
+    - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+      - stage: ImageProducer_BuildE2EImages_12
+        displayName: 'Build image: tailor-host-jobs'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_testimage
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-host-output
+            ob_artifactBaseName: trident-testimage
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/common_tasks/find-base-image-version.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              architecture: amd64
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-testimage
+              tailorImage: trident-testimage
+              variant: plain
+              baseImageType: baremetal
+              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+              baseimgVersion: $(BASEIMG_VERSION)
+              runtimeEnv: host
+              stageTridentRpms: true
+              distro: azl3
+              scenario: base
+              clones: 2
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+      - stage: ImageProducer_BuildE2EImages_13
+        displayName: 'Build image: tailor-host-jobs'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_azl4_testimage
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-host-output
+            ob_artifactBaseName: trident-azl4-testimage
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-azl4-testimage
+              tailorImage: trident-testimage
+              variant: plain
+              runtimeEnv: host
+              stageTridentRpms: true
+              distro: azl4
+              scenario: base
+              clones: 2
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+      - stage: ImageProducer_BuildE2EImages_14
+        displayName: 'Build image: trident-verity-testimage'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_verity_testimage
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-verity-testimage
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/common_tasks/find-base-image-version.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              architecture: amd64
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-verity-testimage
+              tailorImage: trident-testimage
+              variant: root-verity
+              stageTridentRpms: true
+              baseImageType: baremetal
+              runtimeEnv: host
+              distro: azl3
+              scenario: base
+              clones: 2
+              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+              baseimgVersion: $(BASEIMG_VERSION)
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+      - stage: ImageProducer_BuildE2EImages_15
+        displayName: 'Build image: trident-container-verity-testimage'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_container_verity_testimage
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-container-verity-testimage
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/common_tasks/find-base-image-version.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              architecture: amd64
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-container-verity-testimage
+              tailorImage: trident-testimage
+              variant: root-verity
+              baseImageType: baremetal
+              runtimeEnv: container
+              distro: azl3
+              scenario: base
+              clones: 2
+              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+              baseimgVersion: $(BASEIMG_VERSION)
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+      - stage: ImageProducer_BuildE2EImages_16
+        displayName: 'Build image: trident-verity-testimage-azl4'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_verity_testimage_azl4
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-verity-testimage-azl4
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-verity-testimage-azl4
+              tailorImage: trident-testimage
+              variant: root-verity
+              stageTridentRpms: true
+              baseImageType: baremetal
+              runtimeEnv: host
+              distro: azl4
+              scenario: base
+              clones: 2
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+      - stage: ImageProducer_BuildE2EImages_17
+        displayName: 'Build image: trident-container-verity-testimage-azl4'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_container_verity_testimage_azl4
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-container-verity-testimage-azl4
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-container-verity-testimage-azl4
+              tailorImage: trident-testimage
+              variant: root-verity
+              baseImageType: baremetal
+              runtimeEnv: container
+              distro: azl4
+              scenario: base
+              clones: 2
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+      - stage: ImageProducer_BuildE2EImages_18
+        displayName: 'Build image: trident-usrverity-testimage'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_usrverity_testimage
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-usrverity-testimage
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/common_tasks/find-base-image-version.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              architecture: amd64
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-usrverity-testimage
+              tailorImage: trident-usrverity-testimage
+              publishSigningCertificate: true
+              stageTridentRpms: true
+              baseImageType: baremetal
+              runtimeEnv: host
+              distro: azl3
+              scenario: base
+              clones: 2
+              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+              baseimgVersion: $(BASEIMG_VERSION)
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+      - stage: ImageProducer_BuildE2EImages_19
+        displayName: 'Build image: trident-container-usrverity-testimage'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_container_usrverity_testimage
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-container-usrverity-testimage
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/common_tasks/find-base-image-version.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              architecture: amd64
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-container-usrverity-testimage
+              tailorImage: trident-usrverity-testimage
+              publishSigningCertificate: true
+              baseImageType: baremetal
+              runtimeEnv: container
+              distro: azl3
+              scenario: base
+              clones: 2
+              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+              baseimgVersion: $(BASEIMG_VERSION)
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+      - stage: ImageProducer_BuildE2EImages_20
+        displayName: 'Build image: trident-usrverity-testimage-azl4'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_usrverity_testimage_azl4
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-usrverity-testimage-azl4
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-usrverity-testimage-azl4
+              tailorImage: trident-usrverity-testimage
+              publishSigningCertificate: true
+              stageTridentRpms: true
+              baseImageType: baremetal
+              runtimeEnv: host
+              distro: azl4
+              scenario: base
+              clones: 2
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+      - stage: ImageProducer_BuildE2EImages_21
+        displayName: 'Build image: trident-container-usrverity-testimage-azl4'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_container_usrverity_testimage_azl4
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-installer-output
+            ob_artifactBaseName: trident-container-usrverity-testimage-azl4
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-container-usrverity-testimage-azl4
+              tailorImage: trident-usrverity-testimage
+              publishSigningCertificate: true
+              baseImageType: baremetal
+              runtimeEnv: container
+              distro: azl4
+              scenario: base
+              clones: 2
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+      - stage: ImageProducer_BuildE2EImages_22
+        displayName: 'Build image: tailor-host-jobs'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_container_testimage
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-host-output
+            ob_artifactBaseName: trident-container-testimage
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/common_tasks/find-base-image-version.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              architecture: amd64
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-container-testimage
+              tailorImage: trident-testimage
+              variant: plain
+              baseImageType: baremetal
+              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+              baseimgVersion: $(BASEIMG_VERSION)
+              runtimeEnv: container
+              distro: azl3
+              scenario: base
+              clones: 2
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+      - stage: ImageProducer_BuildE2EImages_23
+        displayName: 'Build image: tailor-host-jobs'
+        dependsOn:
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: Image_trident_container_testimage_azl4
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-host-output
+            ob_artifactBaseName: trident-container-testimage-azl4
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: trident-container-testimage-azl4
+              tailorImage: trident-testimage
+              variant: plain
+              runtimeEnv: container
+              stageTridentRpms: true
+              distro: azl4
+              scenario: base
+              clones: 2
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
     - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
-      - arm64
+      - ${{ each layer6Inline5Distro in parameters.testDistros }}:
+        - stage: ImageProducer_BuildE2EImages_25_${{ layer6Inline5Distro }}
+          displayName: 'Build image: tailor-host-jobs'
+          dependsOn:
+          - BuildingTools
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_amd64
+          - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+            - BuildingTools_arm64
+            - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+              - GetTridentBinaries_rpms_arm64
+          - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+            - ${{ parameters.baseImageArtifactStage }}
+          jobs:
+          - job: ${{ iif(eq(layer6Inline5Distro,'azl3'),'Image_trident_testimage_arm64','Image_trident_testimage_arm64_azl4') }}
+            timeoutInMinutes: 30
+            pool:
+              type: linux
+              name: azl3-hci-ARM64-1es-pool-westcentralus
+              hostArchitecture: arm64
+            variables:
+              ob_outputDirectory: /tmp/tailor-host-output
+              ob_artifactBaseName: ${{ iif(eq(layer6Inline5Distro,'azl3'),'trident-testimage-arm64','trident-testimage-arm64-azl4') }}
+            steps:
+            - template: stages/common_tasks/checkout_trident.yml
+            - template: stages/common_tasks/avoid-pypi-usage.yml
+            - ${{ if iif(eq(layer6Inline5Distro,'azl3'),true,false) }}:
+              - template: stages/common_tasks/find-base-image-version.yml
+                parameters:
+                  tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+                  architecture: arm64
+            - template: stages/trident_images/tailor-image-template.yml
+              parameters:
+                tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+                outputDirectory: $(ob_outputDirectory)
+                imageName: ${{ iif(eq(layer6Inline5Distro,'azl3'),'trident-testimage-arm64','trident-testimage-arm64-azl4') }}
+                tailorImage: trident-testimage
+                variant: plain
+                architecture: arm64
+                runtimeEnv: host
+                stageTridentRpms: true
+                distro: ${{ layer6Inline5Distro }}
+                scenario: base
+                clones: 2
+                micBuildType: ${{ parameters.micBuildType }}
+                micVersion: ${{ parameters.micVersion }}
+                ${{ if eq(layer6Inline5Distro,'azl3') }}:
+                  baseImageType: core_arm64
+                  baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                  baseimgVersion: $(BASEIMG_VERSION)
+    - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - stage: ImageProducer_BuildE2EImages_26
+          displayName: 'Build image: trident-installer-arm64'
+          dependsOn:
+          - BuildingTools
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_amd64
+          - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+            - BuildingTools_arm64
+            - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+              - GetTridentBinaries_rpms_arm64
+          - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+            - ${{ parameters.baseImageArtifactStage }}
+          jobs:
+          - job: Image_trident_installer_arm64
+            timeoutInMinutes: 30
+            pool:
+              type: linux
+              name: azl3-hci-ARM64-1es-pool-westcentralus
+              hostArchitecture: arm64
+            variables:
+              ob_outputDirectory: /tmp/tailor-installer-output
+              ob_artifactBaseName: trident-installer-arm64
+            steps:
+            - template: stages/common_tasks/checkout_trident.yml
+            - template: stages/common_tasks/avoid-pypi-usage.yml
+            - template: stages/common_tasks/find-base-image-version.yml
+              parameters:
+                tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+                architecture: arm64
+            - template: stages/trident_images/tailor-image-template.yml
+              parameters:
+                tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+                outputDirectory: $(ob_outputDirectory)
+                imageName: trident-installer-arm64
+                tailorImage: trident-installer
+                architecture: arm64
+                stageTridentRpms: true
+                baseImageType: core_arm64
+                runtimeEnv: host
+                distro: azl3
+                scenario: base
+                baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                baseimgVersion: $(BASEIMG_VERSION)
+                micBuildType: ${{ parameters.micBuildType }}
+                micVersion: ${{ parameters.micVersion }}
+    - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+      - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+        - stage: ImageProducer_BuildE2EImages_27
+          displayName: 'Build image: trident-installer-arm64-azl4'
+          dependsOn:
+          - BuildingTools
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_amd64
+          - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+            - BuildingTools_arm64
+            - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+              - GetTridentBinaries_rpms_arm64
+          - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+            - ${{ parameters.baseImageArtifactStage }}
+          jobs:
+          - job: Image_trident_installer_arm64_azl4
+            timeoutInMinutes: 30
+            pool:
+              type: linux
+              name: azl3-hci-ARM64-1es-pool-westcentralus
+              hostArchitecture: arm64
+            variables:
+              ob_outputDirectory: /tmp/tailor-installer-output
+              ob_artifactBaseName: trident-installer-arm64-azl4
+            steps:
+            - template: stages/common_tasks/checkout_trident.yml
+            - template: stages/common_tasks/avoid-pypi-usage.yml
+            - template: stages/trident_images/tailor-image-template.yml
+              parameters:
+                tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+                outputDirectory: $(ob_outputDirectory)
+                imageName: trident-installer-arm64-azl4
+                tailorImage: trident-installer
+                architecture: arm64
+                stageTridentRpms: true
+                baseImageType: core_arm64
+                runtimeEnv: host
+                distro: azl4
+                scenario: base
+                micBuildType: ${{ parameters.micBuildType }}
+                micVersion: ${{ parameters.micVersion }}
+    - stage: BuildE2EImages
+      displayName: Build E2E images
+      dependsOn:
+      - BuildingTools
+      - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+        - GetTridentBinaries_rpms_amd64
+      - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+        - BuildingTools_arm64
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_arm64
+      - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+        - ${{ parameters.baseImageArtifactStage }}
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - ImageProducer_BuildE2EImages_01
+      - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+        - ImageProducer_BuildE2EImages_02
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - ImageProducer_BuildE2EImages_03
+      - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+        - ImageProducer_BuildE2EImages_04
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - ImageProducer_BuildE2EImages_05
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - ImageProducer_BuildE2EImages_06
+      - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+        - ImageProducer_BuildE2EImages_07
+      - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+        - ImageProducer_BuildE2EImages_08
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - ImageProducer_BuildE2EImages_09
+      - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+        - ImageProducer_BuildE2EImages_10
+      - ImageProducer_BuildE2EImages_11
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - ImageProducer_BuildE2EImages_12
+      - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+        - ImageProducer_BuildE2EImages_13
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - ImageProducer_BuildE2EImages_14
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - ImageProducer_BuildE2EImages_15
+      - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+        - ImageProducer_BuildE2EImages_16
+      - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+        - ImageProducer_BuildE2EImages_17
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - ImageProducer_BuildE2EImages_18
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - ImageProducer_BuildE2EImages_19
+      - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+        - ImageProducer_BuildE2EImages_20
+      - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+        - ImageProducer_BuildE2EImages_21
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - ImageProducer_BuildE2EImages_22
+      - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+        - ImageProducer_BuildE2EImages_23
+      - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+        - ${{ each layer6Inline6Distro in parameters.testDistros }}:
+          - ImageProducer_BuildE2EImages_25_${{ layer6Inline6Distro }}
+      - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+        - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+          - ImageProducer_BuildE2EImages_26
+      - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+        - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+          - ImageProducer_BuildE2EImages_27
+      jobs:
+      - job: ImageBuildsReady
+        displayName: Wait for individual image producer stages
+        pool:
+          type: linux
+        variables:
+          ob_outputDirectory: /tmp/image-producer-ready
+          ob_artifactBaseName: image-ready-BuildE2EImages
+        steps:
+        - bash: "mkdir -p \"$(ob_outputDirectory)\"\n"
+          displayName: Confirm all individual image stages completed
+  - ${{ if or(true,in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation')) }}:
+    - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+      - stage: ImageProducer_BuildServicingImages_01
+        displayName: 'Build VM servicing images'
+        dependsOn:
+        - PrepareSSHKeys
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: VM_azl3_base
+          displayName: Build azl3 GRUB base image
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-vm-output
+            ob_artifactBaseName: image-trident-vm-grub-testimage-qcow2
+            imageName: trident-vm-grub-testimage
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/common_tasks/find-base-image-version.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              architecture: amd64
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: $(imageName)
+              tailorImage: vm
+              variant: grub
+              stageTridentRpms: true
+              stageSshKeys: true
+              distro: azl3
+              scenario: base
+              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+              baseimgVersion: $(BASEIMG_VERSION)
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+        - job: VM_azl3_update
+          displayName: Build azl3 GRUB update image
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: /tmp/tailor-vm-output
+            ob_artifactBaseName: trident-vm-grub-testimage
+            imageName: trident-vm-grub-testimage
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - template: stages/common_tasks/find-base-image-version.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              architecture: amd64
+          - template: stages/trident_images/tailor-image-template.yml
+            parameters:
+              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+              outputDirectory: $(ob_outputDirectory)
+              imageName: $(imageName)
+              tailorImage: vm
+              variant: grub
+              stageTridentRpms: true
+              stageSshKeys: true
+              distro: azl3
+              scenario: update
+              clones: 2
+              baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+              baseimgVersion: $(BASEIMG_VERSION)
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+    - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+      - stage: ImageProducer_BuildServicingImages_02
+        displayName: 'Build image: image-jobs'
+        dependsOn:
+        - PrepareSSHKeys
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            label: qemu-base
+            distro: azl3
+            tailorImage: vm
+            tailorVariant: grub-verity
+            tailorScenario: base
+            tailorOutputName: trident-vm-grub-verity-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            label: qemu-update-a
+            distro: azl3
+            tailorImage: vm
+            tailorVariant: grub-verity
+            tailorScenario: update
+            tailorOutputName: trident-vm-grub-verity-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            label: qemu-update-b
+            distro: azl3
+            tailorImage: vm
+            tailorVariant: grub-verity
+            tailorScenario: update
+            tailorOutputName: trident-vm-grub-verity-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+        - ${{ if parameters.includeAzure }}:
+          - template: stages/trident_images/build-image.yml
+            parameters:
+              label: azure-base
+              distro: azl3
+              tailorImage: vm
+              tailorVariant: azure-grub-verity
+              tailorScenario: base
+              tailorOutputName: trident-vm-grub-verity-azure-testimage
+              baseimgType: core_selinux
+              baseimgAzlVersion: '3.0'
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+          - template: stages/trident_images/build-image.yml
+            parameters:
+              label: azure-update-a
+              distro: azl3
+              tailorImage: vm
+              tailorVariant: azure-grub-verity
+              tailorScenario: update
+              tailorOutputName: trident-vm-grub-verity-azure-testimage
+              baseimgType: core_selinux
+              baseimgAzlVersion: '3.0'
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+          - template: stages/trident_images/build-image.yml
+            parameters:
+              label: azure-update-b
+              distro: azl3
+              tailorImage: vm
+              tailorVariant: azure-grub-verity
+              tailorScenario: update
+              tailorOutputName: trident-vm-grub-verity-azure-testimage
+              baseimgType: core_selinux
+              baseimgAzlVersion: '3.0'
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            label: uki-base
+            distro: azl3
+            tailorImage: vm
+            tailorVariant: usr-verity
+            tailorScenario: base
+            tailorOutputName: trident-vm-usr-verity-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            label: uki-update-a
+            distro: azl3
+            tailorImage: vm
+            tailorVariant: usr-verity
+            tailorScenario: update
+            tailorOutputName: trident-vm-usr-verity-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            label: uki-update-b
+            distro: azl3
+            tailorImage: vm
+            tailorVariant: usr-verity
+            tailorScenario: update
+            tailorOutputName: trident-vm-usr-verity-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+    - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+      - stage: ImageProducer_BuildServicingImages_03
+        displayName: 'Build image: image-jobs'
+        dependsOn:
+        - PrepareSSHKeys
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            label: qemu-base-azl4
+            distro: azl4
+            tailorImage: vm
+            tailorVariant: grub-verity
+            tailorScenario: base
+            tailorOutputName: trident-vm-grub-verity-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            label: qemu-update-a-azl4
+            distro: azl4
+            tailorImage: vm
+            tailorVariant: grub-verity
+            tailorScenario: update
+            tailorOutputName: trident-vm-grub-verity-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            label: qemu-update-b-azl4
+            distro: azl4
+            tailorImage: vm
+            tailorVariant: grub-verity
+            tailorScenario: update
+            tailorOutputName: trident-vm-grub-verity-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+        - ${{ if parameters.includeAzure }}:
+          - template: stages/trident_images/build-image.yml
+            parameters:
+              label: azure-base-azl4
+              distro: azl4
+              tailorImage: vm
+              tailorVariant: azure-grub-verity
+              tailorScenario: base
+              tailorOutputName: trident-vm-grub-verity-azure-testimage
+              baseimgType: core_selinux
+              baseimgAzlVersion: '3.0'
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+          - template: stages/trident_images/build-image.yml
+            parameters:
+              label: azure-update-a-azl4
+              distro: azl4
+              tailorImage: vm
+              tailorVariant: azure-grub-verity
+              tailorScenario: update
+              tailorOutputName: trident-vm-grub-verity-azure-testimage
+              baseimgType: core_selinux
+              baseimgAzlVersion: '3.0'
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+          - template: stages/trident_images/build-image.yml
+            parameters:
+              label: azure-update-b-azl4
+              distro: azl4
+              tailorImage: vm
+              tailorVariant: azure-grub-verity
+              tailorScenario: update
+              tailorOutputName: trident-vm-grub-verity-azure-testimage
+              baseimgType: core_selinux
+              baseimgAzlVersion: '3.0'
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            label: uki-base-azl4
+            distro: azl4
+            tailorImage: vm
+            tailorVariant: usr-verity
+            tailorScenario: base
+            tailorOutputName: trident-vm-usr-verity-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            label: uki-update-a-azl4
+            distro: azl4
+            tailorImage: vm
+            tailorVariant: usr-verity
+            tailorScenario: update
+            tailorOutputName: trident-vm-usr-verity-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            label: uki-update-b-azl4
+            distro: azl4
+            tailorImage: vm
+            tailorVariant: usr-verity
+            tailorScenario: update
+            tailorOutputName: trident-vm-usr-verity-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+    - ${{ if or(in(parameters.stageType,'pr-e2e','ci','pre','full-validation'),parameters.forceFunctionalTestImageRebuild) }}:
+      - ? ${{ if or(containsValue(parameters.testDistros,'azl4'),eq(parameters.stageType,'ci'),parameters.forceFunctionalTestImageRebuild) }}
+        : - stage: ImageProducer_BuildServicingImages_04
+            displayName: 'Build functional images'
+            dependsOn:
+            - PrepareSSHKeys
+            - BuildingTools
+            - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+              - GetTridentBinaries_rpms_amd64
+            - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+              - BuildingTools_arm64
+              - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+                - GetTridentBinaries_rpms_arm64
+            - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+              - ${{ parameters.baseImageArtifactStage }}
+            jobs:
+            - ${{ each layer6Inline7Distro in parameters.testDistros }}:
+              - ${{ if or(eq(layer6Inline7Distro,'azl4'),eq(parameters.stageType,'ci'),parameters.forceFunctionalTestImageRebuild) }}:
+                - job: ${{ iif(eq(layer6Inline7Distro,'azl3'),'Image_trident_functest_azl3','Image_trident_functest_azl4') }}
+                  ${{ if ne(iif(eq(layer6Inline7Distro,'azl3'),'Build azl3 functional image','Build azl4 functional image'),'') }}:
+                    displayName: ${{ iif(eq(layer6Inline7Distro,'azl3'),'Build azl3 functional image','Build azl4 functional image') }}
+                  timeoutInMinutes: 30
+                  pool:
+                    type: linux
+                    name: trident-ubuntu-1es-pool-eastus2
+                    hostArchitecture: amd64
+                  variables:
+                    ob_outputDirectory: ${{ iif(eq(layer6Inline7Distro,'azl3'),'/tmp/tailor-functional-azl3','/tmp/tailor-functional-azl4') }}
+                    ob_artifactBaseName: ${{ iif(eq(layer6Inline7Distro,'azl3'),'trident-functest','trident-functest-azl4') }}
+                  steps:
+                  - template: stages/common_tasks/checkout_trident.yml
+                  - template: stages/common_tasks/avoid-pypi-usage.yml
+                  - template: stages/trident_images/tailor-image-template.yml
+                    parameters:
+                      tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+                      outputDirectory: $(ob_outputDirectory)
+                      imageName: ${{ iif(eq(layer6Inline7Distro,'azl3'),'trident-functest','trident-functest-azl4') }}
+                      tailorImage: trident-functest
+                      baseImageType: baremetal
+                      distro: ${{ layer6Inline7Distro }}
+                      micBuildType: ${{ parameters.micBuildType }}
+                      micVersion: ${{ parameters.micVersion }}
+    - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+      - stage: ImageProducer_BuildServicingImages_05
+        displayName: 'Build ARM64 VM images'
+        dependsOn:
+        - PrepareSSHKeys
+        - BuildingTools
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - BuildingTools_arm64
+          - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+            - GetTridentBinaries_rpms_arm64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - ${{ each layer6Inline8Distro in parameters.testDistros }}:
+          - job: ${{ iif(eq(layer6Inline8Distro,'azl3'),'PrepareImage_vm_grub_base_arm64','PrepareImage_vm_grub_base_arm64_azl4') }}
+            ? ${{ if ne(iif(eq(layer6Inline8Distro,'azl3'),'Prepare Image vm-grub-base-arm64','Prepare Image vm-grub-base-arm64-azl4'),'') }}
+            : displayName: ${{ iif(eq(layer6Inline8Distro,'azl3'),'Prepare Image vm-grub-base-arm64','Prepare Image vm-grub-base-arm64-azl4') }}
+            timeoutInMinutes: 20
+            pool:
+              type: linux
+              name: azl3-hci-ARM64-1es-pool-westcentralus
+              hostArchitecture: arm64
+            variables:
+              ob_outputDirectory: $(Build.SourcesDirectory)/out
+              ob_artifactBaseName: ${{ iif(eq(layer6Inline8Distro,'azl3'),'image-vm-grub-base-arm64','image-vm-grub-base-arm64-azl4') }}
+              tridentArtifactName: trident-binaries-arm64
+              goToolsArtifactName: go-tools-arm64
+            steps:
+            - template: stages/common_tasks/checkout_trident.yml
+            - template: stages/common_tasks/avoid-pypi-usage.yml
+            - task: DownloadPipelineArtifact@2
+              inputs:
+                buildType: current
+                artifactName: ssh-keys
+                targetPath: $(Build.ArtifactStagingDirectory)/ssh
+              displayName: Download SSH Keys
+            - template: stages/common_tasks/find-base-image-version.yml
+              parameters:
+                tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+                architecture: arm64
+            - ${{ if eq(layer6Inline8Distro,'azl3') }}:
+              - template: common/rpms-download-template.yaml@platform-pipelines
+                parameters:
+                  rpmsVersion: $(RPMS_VERSION)
+                  azureLinuxVersion: '3.0'
+                  runtimeBuildType: $(BASEIMG_BUILD_TYPE)
+            - bash: |
+                set -euo pipefail
+                mkdir -p artifacts/rpm-overrides
+                archive="$(Build.ArtifactStagingDirectory)/rpms/rpms.tar.gz"
+                mapfile -d "" -t stale < <(find artifacts/rpm-overrides -type f -name "*.rpm" -print0)
+                if [[ "${#stale[@]}" -gt 0 ]]; then rm -- "${stale[@]}"; fi
+                if [[ "$REQUESTED_DISTRO" != azl4 && "$REQUESTED_AZL_VERSION" != 4.* && -f "$archive" ]]; then
+                  tar -xf "$archive" --strip-components=2 -C artifacts/rpm-overrides
+                fi
+              env:
+                REQUESTED_DISTRO: ${{ layer6Inline8Distro }}
+                REQUESTED_AZL_VERSION: '3.0'
+              displayName: Stage existing VM platform RPM overrides
+              workingDirectory: $(TRIDENT_SOURCE_DIR)
+            - template: stages/trident_images/tailor-image-template.yml
+              parameters:
+                tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+                outputDirectory: $(ob_outputDirectory)
+                imageName: ${{ iif(eq(layer6Inline8Distro,'azl3'),'trident-vm-grub-testimage-arm64','trident-vm-grub-azl4-testimage-arm64') }}
+                tailorImage: vm
+                variant: grub
+                architecture: arm64
+                distro: ${{ layer6Inline8Distro }}
+                scenario: base
+                baseImageType: core_arm64
+                baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                baseimgVersion: $(BASEIMG_VERSION)
+                stageTridentRpms: true
+                stageSshKeys: true
+                micBuildType: ${{ parameters.micBuildType }}
+                micVersion: ${{ parameters.micVersion }}
+          - job: ${{ iif(eq(layer6Inline8Distro,'azl3'),'PrepareImage_vm_grub_update_arm64','PrepareImage_vm_grub_update_arm64_azl4') }}
+            ? ${{ if ne(iif(eq(layer6Inline8Distro,'azl3'),'Prepare Image vm-grub-update-arm64','Prepare Image vm-grub-update-arm64-azl4'),'') }}
+            : displayName: ${{ iif(eq(layer6Inline8Distro,'azl3'),'Prepare Image vm-grub-update-arm64','Prepare Image vm-grub-update-arm64-azl4') }}
+            timeoutInMinutes: 20
+            pool:
+              type: linux
+              name: azl3-hci-ARM64-1es-pool-westcentralus
+              hostArchitecture: arm64
+            variables:
+              ob_outputDirectory: $(Build.SourcesDirectory)/out
+              ob_artifactBaseName: ${{ iif(eq(layer6Inline8Distro,'azl3'),'image-vm-grub-update-arm64','image-vm-grub-update-arm64-azl4') }}
+              tridentArtifactName: trident-binaries-arm64
+              goToolsArtifactName: go-tools-arm64
+            steps:
+            - template: stages/common_tasks/checkout_trident.yml
+            - template: stages/common_tasks/avoid-pypi-usage.yml
+            - task: DownloadPipelineArtifact@2
+              inputs:
+                buildType: current
+                artifactName: ssh-keys
+                targetPath: $(Build.ArtifactStagingDirectory)/ssh
+              displayName: Download SSH Keys
+            - template: stages/common_tasks/find-base-image-version.yml
+              parameters:
+                tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+                architecture: arm64
+            - ${{ if eq(layer6Inline8Distro,'azl3') }}:
+              - template: common/rpms-download-template.yaml@platform-pipelines
+                parameters:
+                  rpmsVersion: $(RPMS_VERSION)
+                  azureLinuxVersion: '3.0'
+                  runtimeBuildType: $(BASEIMG_BUILD_TYPE)
+            - bash: |
+                set -euo pipefail
+                mkdir -p artifacts/rpm-overrides
+                archive="$(Build.ArtifactStagingDirectory)/rpms/rpms.tar.gz"
+                mapfile -d "" -t stale < <(find artifacts/rpm-overrides -type f -name "*.rpm" -print0)
+                if [[ "${#stale[@]}" -gt 0 ]]; then rm -- "${stale[@]}"; fi
+                if [[ "$REQUESTED_DISTRO" != azl4 && "$REQUESTED_AZL_VERSION" != 4.* && -f "$archive" ]]; then
+                  tar -xf "$archive" --strip-components=2 -C artifacts/rpm-overrides
+                fi
+              env:
+                REQUESTED_DISTRO: ${{ layer6Inline8Distro }}
+                REQUESTED_AZL_VERSION: '3.0'
+              displayName: Stage existing VM platform RPM overrides
+              workingDirectory: $(TRIDENT_SOURCE_DIR)
+            - template: stages/trident_images/tailor-image-template.yml
+              parameters:
+                tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+                outputDirectory: $(ob_outputDirectory)
+                imageName: ${{ iif(eq(layer6Inline8Distro,'azl3'),'trident-vm-grub-testimage-arm64','trident-vm-grub-azl4-testimage-arm64') }}
+                tailorImage: vm
+                variant: grub
+                architecture: arm64
+                distro: ${{ layer6Inline8Distro }}
+                scenario: update
+                clones: 2
+                baseImageType: core_arm64
+                baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                baseimgVersion: $(BASEIMG_VERSION)
+                stageTridentRpms: true
+                stageSshKeys: true
+                micBuildType: ${{ parameters.micBuildType }}
+                micVersion: ${{ parameters.micVersion }}
+          - job: ${{ iif(eq(layer6Inline8Distro,'azl3'),'PrepareImage_vm_grub_verity_update_arm64','PrepareImage_vm_grub_verity_update_arm64_azl4') }}
+            ? ${{ if ne(iif(eq(layer6Inline8Distro,'azl3'),'Prepare Image vm-grub-verity-update-arm64','Prepare Image vm-grub-verity-update-arm64-azl4'),'') }}
+            : displayName: ${{ iif(eq(layer6Inline8Distro,'azl3'),'Prepare Image vm-grub-verity-update-arm64','Prepare Image vm-grub-verity-update-arm64-azl4') }}
+            timeoutInMinutes: 20
+            pool:
+              type: linux
+              name: azl3-hci-ARM64-1es-pool-westcentralus
+              hostArchitecture: arm64
+            variables:
+              ob_outputDirectory: $(Build.SourcesDirectory)/out
+              ob_artifactBaseName: ${{ iif(eq(layer6Inline8Distro,'azl3'),'image-vm-grub-verity-update-arm64','image-vm-grub-verity-update-arm64-azl4') }}
+              tridentArtifactName: trident-binaries-arm64
+              goToolsArtifactName: go-tools-arm64
+            steps:
+            - template: stages/common_tasks/checkout_trident.yml
+            - template: stages/common_tasks/avoid-pypi-usage.yml
+            - task: DownloadPipelineArtifact@2
+              inputs:
+                buildType: current
+                artifactName: ssh-keys
+                targetPath: $(Build.ArtifactStagingDirectory)/ssh
+              displayName: Download SSH Keys
+            - template: stages/common_tasks/find-base-image-version.yml
+              parameters:
+                tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+                architecture: arm64
+            - ${{ if eq(layer6Inline8Distro,'azl3') }}:
+              - template: common/rpms-download-template.yaml@platform-pipelines
+                parameters:
+                  rpmsVersion: $(RPMS_VERSION)
+                  azureLinuxVersion: '3.0'
+                  runtimeBuildType: $(BASEIMG_BUILD_TYPE)
+            - bash: |
+                set -euo pipefail
+                mkdir -p artifacts/rpm-overrides
+                archive="$(Build.ArtifactStagingDirectory)/rpms/rpms.tar.gz"
+                mapfile -d "" -t stale < <(find artifacts/rpm-overrides -type f -name "*.rpm" -print0)
+                if [[ "${#stale[@]}" -gt 0 ]]; then rm -- "${stale[@]}"; fi
+                if [[ "$REQUESTED_DISTRO" != azl4 && "$REQUESTED_AZL_VERSION" != 4.* && -f "$archive" ]]; then
+                  tar -xf "$archive" --strip-components=2 -C artifacts/rpm-overrides
+                fi
+              env:
+                REQUESTED_DISTRO: ${{ layer6Inline8Distro }}
+                REQUESTED_AZL_VERSION: '3.0'
+              displayName: Stage existing VM platform RPM overrides
+              workingDirectory: $(TRIDENT_SOURCE_DIR)
+            - template: stages/trident_images/tailor-image-template.yml
+              parameters:
+                tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+                outputDirectory: $(ob_outputDirectory)
+                imageName: ${{ iif(eq(layer6Inline8Distro,'azl3'),'trident-vm-grub-verity-testimage-arm64','trident-vm-grub-verity-azl4-testimage-arm64') }}
+                tailorImage: vm
+                variant: grub-verity
+                architecture: arm64
+                distro: ${{ layer6Inline8Distro }}
+                scenario: update
+                clones: 2
+                baseImageType: core_arm64
+                baseimgBuildType: $(BASEIMG_BUILD_TYPE)
+                baseimgVersion: $(BASEIMG_VERSION)
+                stageTridentRpms: true
+                stageSshKeys: true
+                micBuildType: ${{ parameters.micBuildType }}
+                micVersion: ${{ parameters.micVersion }}
+    - stage: BuildServicingImages
+      displayName: Build servicing and rollback images
+      dependsOn:
+      - PrepareSSHKeys
+      - BuildingTools
+      - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+        - GetTridentBinaries_rpms_amd64
+      - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+        - BuildingTools_arm64
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_arm64
+      - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+        - ${{ parameters.baseImageArtifactStage }}
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - ImageProducer_BuildServicingImages_01
+      - ${{ if containsValue(parameters.testDistros,'azl3') }}:
+        - ImageProducer_BuildServicingImages_02
+      - ${{ if containsValue(parameters.testDistros,'azl4') }}:
+        - ImageProducer_BuildServicingImages_03
+      - ${{ if or(in(parameters.stageType,'pr-e2e','ci','pre','full-validation'),parameters.forceFunctionalTestImageRebuild) }}:
+        - ? ${{ if or(containsValue(parameters.testDistros,'azl4'),eq(parameters.stageType,'ci'),parameters.forceFunctionalTestImageRebuild) }}
+          : - ImageProducer_BuildServicingImages_04
+      - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+        - ImageProducer_BuildServicingImages_05
+      jobs:
+      - job: ImageBuildsReady
+        displayName: Wait for individual image producer stages
+        pool:
+          type: linux
+        variables:
+          ob_outputDirectory: /tmp/image-producer-ready
+          ob_artifactBaseName: image-ready-BuildServicingImages
+        steps:
+        - bash: "mkdir -p \"$(ob_outputDirectory)\"\n"
+          displayName: Confirm all individual image stages completed
+    - ${{ if and(containsValue(parameters.testDistros,'azl3'),in(parameters.stageType,'pr-e2e','ci','pre','full-validation')) }}:
+      - stage: ImageProducer_BuildACLImages_01
+        displayName: 'Build image: image-jobs'
+        dependsOn:
+        - BuildingTools
+        - PrepareSSHKeys
+        - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+          - GetTridentBinaries_rpms_amd64
+        - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+          - ${{ parameters.baseImageArtifactStage }}
+        jobs:
+        - job: ResolveAclTemplate
+          displayName: Select and download latest scheduled ACL-T
+          timeoutInMinutes: 30
+          pool:
+            type: linux
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
+          variables:
+            ob_outputDirectory: $(Pipeline.Workspace)/acl-template-source
+            ob_artifactBaseName: acl-template-source
+          steps:
+          - template: stages/common_tasks/checkout_trident.yml
+          - template: stages/common_tasks/avoid-pypi-usage.yml
+          - task: Bash@3
+            displayName: Download latest successful scheduled aclmain/main source
+            inputs:
+              targetType: inline
+              workingDirectory: $(TRIDENT_SOURCE_DIR)
+              script: |
+                set -euo pipefail
+                sudo apt-get update
+                sudo apt-get install -y python3-yaml python3-cryptography
+                az extension show --name azure-devops > /dev/null 2>&1 || az extension add --name azure-devops
+                python3 tests/images/tailor/download.py pipeline artifacts/acl_template_image.vhdx --pipeline-id 5304 --artifact-name drop_build_acl_template_amd64_customize_and_sign --filename acl_template_image.vhdx --repository-name acl-pipelines --repository-ref self=refs/heads/main --repository-ref azure_container_linux=refs/heads/aclmain
+                mkdir -p '$(ob_outputDirectory)'
+                cp --reflink=auto artifacts/acl_template_image.vhdx '$(ob_outputDirectory)/'
+            env:
+              AZURE_DEVOPS_EXT_PAT: $(System.AccessToken)
+          - template: stages/testing_common/fix-output-directory-for-one-branch-step.yml
+            parameters:
+              outputDir: $(ob_outputDirectory)
+              condition: always()
+        - template: stages/testing_acl/prepare-image.yml
+          parameters:
+            variant: standard
+        - template: stages/testing_acl/prepare-image.yml
+          parameters:
+            variant: mshv
+    - stage: ImageProducer_BuildACLImages_02
+      displayName: 'Build image: image-jobs'
+      dependsOn:
+      - BuildingTools
+      - PrepareSSHKeys
+      - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+        - GetTridentBinaries_rpms_amd64
+      - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+        - ${{ parameters.baseImageArtifactStage }}
+      jobs:
+      - ${{ each layer6Inline9Distro in parameters.testDistros }}:
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            ${{ if eq(layer6Inline9Distro,'azl3') }}:
+              label: acl-agent-base
+            ${{ else }}:
+              label: acl-agent-base-azl4
+            distro: ${{ layer6Inline9Distro }}
+            tailorImage: vm
+            tailorVariant: acl-agent
+            tailorScenario: base
+            tailorOutputName: trident-vm-acl-agent-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+
+        - template: stages/trident_images/build-image.yml
+          parameters:
+            ${{ if eq(layer6Inline9Distro,'azl3') }}:
+              label: acl-agent-update
+            ${{ else }}:
+              label: acl-agent-update-azl4
+            distro: ${{ layer6Inline9Distro }}
+            tailorImage: vm
+            tailorVariant: acl-agent
+            tailorScenario: update
+            tailorOutputName: trident-vm-acl-agent-update-testimage
+            baseimgType: qemu_guest
+            baseimgAzlVersion: '3.0'
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
+            useStagedSshKeys: true
+    - stage: BuildACLImages
+      displayName: Build ACL images
+      dependsOn:
+      - BuildingTools
+      - PrepareSSHKeys
+      - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+        - GetTridentBinaries_rpms_amd64
+      - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+        - ${{ parameters.baseImageArtifactStage }}
+      - ${{ if and(containsValue(parameters.testDistros,'azl3'),in(parameters.stageType,'pr-e2e','ci','pre','full-validation')) }}:
+        - ImageProducer_BuildACLImages_01
+      - ImageProducer_BuildACLImages_02
+      jobs:
+      - job: ImageBuildsReady
+        displayName: Wait for individual image producer stages
+        pool:
+          type: linux
+        variables:
+          ob_outputDirectory: /tmp/image-producer-ready
+          ob_artifactBaseName: image-ready-BuildACLImages
+        steps:
+        - bash: "mkdir -p \"$(ob_outputDirectory)\"\n"
+          displayName: Confirm all individual image stages completed
+  - ${{ if gt(length(parameters.testDistros),0) }}:
+    - ? ${{ if and(in(parameters.stageType,'pr-e2e','ci','pre','full-validation','azl-validation'),gt(length(split(format('{0}{1}','amd64',iif(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'),format(',{0}','arm64'),'')),',')),0)) }}
+      : - stage: ImageProducer_BuildStreamingImages_01_amd64
+          displayName: 'Build image: direct-streaming-image-jobs'
+          dependsOn:
+          - PrepareSSHKeys
+          - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+            - ${{ parameters.baseImageArtifactStage }}
+          - ? ${{ if containsValue(split(format('{0}{1}','amd64',iif(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'),format(',{0}','arm64'),'')),','),'amd64') }}
+            : - BuildingTools
+              - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+                - GetTridentBinaries_rpms_amd64
+          - ? ${{ if containsValue(split(format('{0}{1}','amd64',iif(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'),format(',{0}','arm64'),'')),','),'arm64') }}
+            : - BuildingTools_arm64
+              - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+                - GetTridentBinaries_rpms_arm64
+          jobs:
+          - ${{ each layer6Inline10Distro in parameters.testDistros }}:
+            - ${{ if or(or(true,containsValue(parameters.testDistros,'azl3')),and(false,eq('amd64','arm64'))) }}:
+              - template: stages/trident_images/build-image.yml
+                parameters:
+                  labelPrefix: ''
+                  pipelineArchitecture: amd64
+                  targetArchitecture: amd64
+                  tailorImage: trident-streaming-installer
+                  distro: ${{ layer6Inline10Distro }}
+                  micBuildType: ${{ parameters.micBuildType }}
+                  micVersion: ${{ parameters.micVersion }}
+                  ${{ if eq(layer6Inline10Distro,'azl3') }}:
+                    label: trident-direct-streaming-installer-amd64
+                  ${{ if eq(layer6Inline10Distro,'azl4') }}:
+                    label: trident-direct-streaming-installer-azl4-amd64
+                  baseimgType: baremetal
+                  downloadGoTools: true
+                  timeoutInMinutes: 30
+            - template: stages/trident_images/build-image.yml
+              parameters:
+                labelPrefix: ''
+                pipelineArchitecture: amd64
+                targetArchitecture: amd64
+                tailorImage: azurelinux-direct-streaming-testimage
+                distro: ${{ layer6Inline10Distro }}
+                micBuildType: ${{ parameters.micBuildType }}
+                micVersion: ${{ parameters.micVersion }}
+                downloadTrident: ${{ eq(layer6Inline10Distro,'azl4') }}
+                ${{ if eq(layer6Inline10Distro,'azl3') }}:
+                  label: azurelinux-direct-streaming-testimage-amd64
+                ${{ if eq(layer6Inline10Distro,'azl4') }}:
+                  label: azurelinux-direct-streaming-testimage-azl4-amd64
+                baseimgType: baremetal
+                timeoutInMinutes: 30
+          - ${{ if and(gt(length(parameters.testDistros),0),containsValue(parameters.testDistros,'azl3')) }}:
+            - template: stages/trident_images/build-image.yml
+              parameters:
+                labelPrefix: ''
+                pipelineArchitecture: amd64
+                targetArchitecture: amd64
+                micBuildType: ${{ parameters.micBuildType }}
+                micVersion: ${{ parameters.micVersion }}
+                label: ubuntu-direct-streaming-testimage-2204-amd64
+                imageFile: artifacts/ubuntu-direct-streaming-testimage-2204-amd64.cosi
+                tailorImage: external-streaming-conversion
+                tailorSelect: arch=amd64,variant=ubuntu2204
+                baseimgType: ubuntu_2204_amd64
+                downloadTrident: false
+                timeoutInMinutes: 30
+            - template: stages/trident_images/build-image.yml
+              parameters:
+                labelPrefix: ''
+                pipelineArchitecture: amd64
+                targetArchitecture: amd64
+                micBuildType: ${{ parameters.micBuildType }}
+                micVersion: ${{ parameters.micVersion }}
+                label: ubuntu-direct-streaming-testimage-2404-amd64
+                imageFile: artifacts/ubuntu-direct-streaming-testimage-2404-amd64.cosi
+                tailorImage: external-streaming-conversion
+                tailorSelect: arch=amd64,variant=ubuntu2404
+                baseimgType: ubuntu_2404_amd64
+                downloadTrident: false
+                timeoutInMinutes: 30
+          - ${{ if and(gt(length(parameters.testDistros),0),and(false,eq('amd64','arm64'))) }}:
+            - template: stages/trident_images/build-image.yml
+              parameters:
+                labelPrefix: ''
+                pipelineArchitecture: amd64
+                targetArchitecture: amd64
+                micBuildType: dev
+                micVersion: main
+                label: gb200-direct-streaming-testimage-2404-amd64
+                imageFile: artifacts/gb200-direct-streaming-testimage-2404-amd64.cosi
+                tailorImage: external-streaming-conversion
+                tailorSelect: arch=amd64,variant=gb2002404
+                baseimgType: gb200_2404_amd64
+                downloadTrident: false
+                timeoutInMinutes: 60
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+          - stage: ImageProducer_BuildStreamingImages_01_arm64
+            displayName: 'Build image: direct-streaming-image-jobs'
+            dependsOn:
+            - PrepareSSHKeys
+            - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+              - ${{ parameters.baseImageArtifactStage }}
+            - ? ${{ if containsValue(split(format('{0}{1}','amd64',iif(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'),format(',{0}','arm64'),'')),','),'amd64') }}
+              : - BuildingTools
+                - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+                  - GetTridentBinaries_rpms_amd64
+            - ? ${{ if containsValue(split(format('{0}{1}','amd64',iif(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'),format(',{0}','arm64'),'')),','),'arm64') }}
+              : - BuildingTools_arm64
+                - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+                  - GetTridentBinaries_rpms_arm64
+            jobs:
+            - ${{ each layer6Inline11Distro in parameters.testDistros }}:
+              - ${{ if or(or(true,containsValue(parameters.testDistros,'azl3')),and(false,eq('arm64','arm64'))) }}:
+                - template: stages/trident_images/build-image.yml
+                  parameters:
+                    labelPrefix: ''
+                    pipelineArchitecture: arm64
+                    targetArchitecture: arm64
+                    tailorImage: trident-streaming-installer
+                    distro: ${{ layer6Inline11Distro }}
+                    micBuildType: ${{ parameters.micBuildType }}
+                    micVersion: ${{ parameters.micVersion }}
+                    ${{ if eq(layer6Inline11Distro,'azl3') }}:
+                      label: trident-direct-streaming-installer-arm64
+                    ${{ if eq(layer6Inline11Distro,'azl4') }}:
+                      label: trident-direct-streaming-installer-azl4-arm64
+                    baseimgType: core_arm64
+                    downloadGoTools: true
+                    timeoutInMinutes: 30
+              - template: stages/trident_images/build-image.yml
+                parameters:
+                  labelPrefix: ''
+                  pipelineArchitecture: arm64
+                  targetArchitecture: arm64
+                  tailorImage: azurelinux-direct-streaming-testimage
+                  distro: ${{ layer6Inline11Distro }}
+                  micBuildType: ${{ parameters.micBuildType }}
+                  micVersion: ${{ parameters.micVersion }}
+                  downloadTrident: ${{ eq(layer6Inline11Distro,'azl4') }}
+                  ${{ if eq(layer6Inline11Distro,'azl3') }}:
+                    label: azurelinux-direct-streaming-testimage-arm64
+                  ${{ if eq(layer6Inline11Distro,'azl4') }}:
+                    label: azurelinux-direct-streaming-testimage-azl4-arm64
+                  baseimgType: core_arm64
+                  timeoutInMinutes: 30
+            - ${{ if and(gt(length(parameters.testDistros),0),containsValue(parameters.testDistros,'azl3')) }}:
+              - template: stages/trident_images/build-image.yml
+                parameters:
+                  labelPrefix: ''
+                  pipelineArchitecture: arm64
+                  targetArchitecture: arm64
+                  micBuildType: ${{ parameters.micBuildType }}
+                  micVersion: ${{ parameters.micVersion }}
+                  label: ubuntu-direct-streaming-testimage-2204-arm64
+                  imageFile: artifacts/ubuntu-direct-streaming-testimage-2204-arm64.cosi
+                  tailorImage: external-streaming-conversion
+                  tailorSelect: arch=arm64,variant=ubuntu2204
+                  baseimgType: ubuntu_2204_arm64
+                  downloadTrident: false
+                  timeoutInMinutes: 30
+              - template: stages/trident_images/build-image.yml
+                parameters:
+                  labelPrefix: ''
+                  pipelineArchitecture: arm64
+                  targetArchitecture: arm64
+                  micBuildType: ${{ parameters.micBuildType }}
+                  micVersion: ${{ parameters.micVersion }}
+                  label: ubuntu-direct-streaming-testimage-2404-arm64
+                  imageFile: artifacts/ubuntu-direct-streaming-testimage-2404-arm64.cosi
+                  tailorImage: external-streaming-conversion
+                  tailorSelect: arch=arm64,variant=ubuntu2404
+                  baseimgType: ubuntu_2404_arm64
+                  downloadTrident: false
+                  timeoutInMinutes: 30
+            - ${{ if and(gt(length(parameters.testDistros),0),and(false,eq('arm64','arm64'))) }}:
+              - template: stages/trident_images/build-image.yml
+                parameters:
+                  labelPrefix: ''
+                  pipelineArchitecture: arm64
+                  targetArchitecture: arm64
+                  micBuildType: dev
+                  micVersion: main
+                  label: gb200-direct-streaming-testimage-2404-arm64
+                  imageFile: artifacts/gb200-direct-streaming-testimage-2404-arm64.cosi
+                  tailorImage: external-streaming-conversion
+                  tailorSelect: arch=arm64,variant=gb2002404
+                  baseimgType: gb200_2404_arm64
+                  downloadTrident: false
+                  timeoutInMinutes: 60
+        - stage: BuildStreamingImages
+          displayName: Build streaming images
+          dependsOn:
+          - PrepareSSHKeys
+          - ${{ if ne(parameters.baseImageArtifactStage,'') }}:
+            - ${{ parameters.baseImageArtifactStage }}
+          - ? ${{ if containsValue(split(format('{0}{1}','amd64',iif(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'),format(',{0}','arm64'),'')),','),'amd64') }}
+            : - BuildingTools
+              - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+                - GetTridentBinaries_rpms_amd64
+          - ? ${{ if containsValue(split(format('{0}{1}','amd64',iif(in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation'),format(',{0}','arm64'),'')),','),'arm64') }}
+            : - BuildingTools_arm64
+              - ${{ if ne(parameters.tridentBuildOptions,'prebuilt') }}:
+                - GetTridentBinaries_rpms_arm64
+          - ImageProducer_BuildStreamingImages_01_amd64
+          - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+            - ImageProducer_BuildStreamingImages_01_arm64
+          jobs:
+          - job: ImageBuildsReady
+            displayName: Wait for individual image producer stages
+            pool:
+              type: linux
+            variables:
+              ob_outputDirectory: /tmp/image-producer-ready
+              ob_artifactBaseName: image-ready-BuildStreamingImages
+            steps:
+            - bash: "mkdir -p \"$(ob_outputDirectory)\"\n"
+              displayName: Confirm all individual image stages completed
+        - stage: StreamingTests
+          displayName: Streaming tests
+          dependsOn:
+          - BuildStreamingImages
+          - BuildingTools
+          jobs:
+          - ${{ each layer6Inline12Distro in parameters.testDistros }}:
+            - job: DirectStreamingTesting_${{ replace(iif(eq(layer6Inline12Distro,'azl3'),'azurelinux-direct-streaming-testimage-amd64','azurelinux-direct-streaming-testimage-azl4-amd64'),'-','_') }}
+              displayName: Direct Streaming Deployment Testing for ${{ iif(eq(layer6Inline12Distro,'azl3'),'azurelinux-direct-streaming-testimage-amd64','azurelinux-direct-streaming-testimage-azl4-amd64') }}
+              timeoutInMinutes: 50
+              pool:
+                type: linux
+                name: trident-ubuntu-1es-pool-eastus2
+                hostArchitecture: amd64
+              variables:
+              - name: installerISOName
+                ${{ if eq(layer6Inline12Distro,'azl3') }}:
+                  value: trident-direct-streaming-installer-amd64
+                ${{ else }}:
+                  value: trident-direct-streaming-installer-azl4-amd64
+              - name: ob_outputDirectory
+                value: /tmp/deployment_logs
+              - name: ob_artifactBaseName
+                value: ${{ replace(iif(eq(layer6Inline12Distro,'azl3'),'azurelinux-direct-streaming-testimage-amd64','azurelinux-direct-streaming-testimage-azl4-amd64'),'-','_') }}_log_$(System.JobAttempt)
+              - name: netlaunchPort
+                value: 4000
+
+              steps:
+              - template: stages/common_tasks/checkout_trident.yml
+
+      # Download all test images
+              - template: stages/testing_common/download-test-images.yml
+                parameters:
+                  installerISO: $(installerISOName)
+                  tridentTestImage: ${{ iif(eq(layer6Inline12Distro,'azl3'),'azurelinux-direct-streaming-testimage-amd64','azurelinux-direct-streaming-testimage-azl4-amd64') }}
+                  tridentTestImageVerity: skip
+                  tridentTestImageUsrVerity: skip
+                  downloadTridentContainer: false
+                  goToolsArtifactName: go-tools
+                  tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+
+              - bash: |
+                  set -ex
+                  sudo apt update -y
+                  sudo apt install -y python3 python3-pip seabios
+                  if [[ "amd64" != "amd64" ]]; then
+                    if [[ "amd64" == "arm64" ]]; then
+                        # If pipeline is not arm64, but are testing arm64, install emulator
+                        sudo apt install -y qemu-system-arm qemu-efi-aarch64
+                    fi
+                  fi
+                displayName: "Install pip and seabios"
+                retryCountOnTaskFailure: 3
+
+              - template: stages/testing_vm/netlaunch-prep.yml
+
+              - bash: |
+                  set -eux
+
+                  # Disable virtlogd rollover by setting max_size to 0
+                  cat /etc/libvirt/virtlogd.conf
+                  echo "max_size = 0" | sudo tee -a /etc/libvirt/virtlogd.conf
+                  cat /etc/libvirt/virtlogd.conf
+                  sudo systemctl restart virtlogd.socket
+
+                  MAX_DISK_SIZE=32
+                  MEMORY_SIZE=12
+                  if [[ "azurelinux" == "gb200" ]]; then
+                    MAX_DISK_SIZE=72
+                    MEMORY_SIZE=24
+                  fi
+
+                  ARM_OVERRIDE_ARG=""
+                  if [[ "amd64" == "arm64" ]]; then
+                      ARM_OVERRIDE_ARG="--arm"
+                  fi
+
+                  ./tools/virt-deploy create --mem $MEMORY_SIZE --disks $MAX_DISK_SIZE,32 $ARM_OVERRIDE_ARG
+                workingDirectory: $(TRIDENT_SOURCE_DIR)
+                displayName: "Creating virt-deploy VM"
+
+              - bash: |
+                  set -euxo pipefail
+                  mkdir -p $(ob_outputDirectory)
+                  ISO_FILE=./artifacts/iso/$(installerISOName).iso
+                  COSI_FILE=./artifacts/test-image/regular.cosi
+                  HASH=$(./scripts/cosi-sha384.py $COSI_FILE)
+
+                  SECURE_BOOT_ARG=""
+                  if [ "${{ parameters.testSecureBoot }}" == "True" ]; then
+                    SECURE_BOOT_ARG="--enable-secure-boot"
+                  fi
+
+                  sudo ./bin/storm-trident helper direct-streaming -a \
+                      --log-dir $(ob_outputDirectory) \
+                      --netlaunch-config-file ./tools/vm-netlaunch.yaml \
+                      --cosi-file $COSI_FILE \
+                      --cosi-metadata-sha384 $HASH \
+                      --iso-file $ISO_FILE \
+                      --port ${{ variables.netlaunchPort }} \
+                      $SECURE_BOOT_ARG \
+                      --timeout-in-seconds 2400
+
+                workingDirectory: $(TRIDENT_SOURCE_DIR)
+                displayName: "🚀 Deploy direct streaming ISO and validate stream-image for azurelinux amd64"
+                timeoutInMinutes: 40
+
+              - bash: |
+                  set -eux
+                  ./bin/storm-trident script capture-screenshot \
+                      --screenshot-filename "direct-streaming.png" \
+                      --artifacts-folder "$(ob_outputDirectory)"
+                displayName: "📷 Capture screenshot: direct streaming"
+                workingDirectory: $(TRIDENT_SOURCE_DIR)
+                condition: succeededOrFailed()
+
+              - template: stages/testing_common/fix-output-directory-for-one-branch-step.yml
+                parameters:
+                  outputDir: $(ob_outputDirectory)
+                  condition: always()
+          - ${{ if and(gt(length(parameters.testDistros),0),containsValue(parameters.testDistros,'azl3')) }}:
+            - job: DirectStreamingTesting_ubuntu_direct_streaming_testimage_2204_amd64
+              displayName: Direct Streaming Deployment Testing for ubuntu-direct-streaming-testimage-2204-amd64
+              timeoutInMinutes: 50
+              pool:
+                type: linux
+                name: trident-ubuntu-1es-pool-eastus2
+                hostArchitecture: amd64
+              variables:
+              - name: installerISOName
+                ${{ if eq(iif(containsValue(parameters.testDistros,'azl3'),'azl3','azl4'),'azl3') }}:
+                  value: trident-direct-streaming-installer-amd64
+                ${{ else }}:
+                  value: trident-direct-streaming-installer-azl4-amd64
+              - name: ob_outputDirectory
+                value: /tmp/deployment_logs
+              - name: ob_artifactBaseName
+                value: ubuntu_direct_streaming_testimage_2204_amd64_log_$(System.JobAttempt)
+              - name: netlaunchPort
+                value: 4000
+
+              steps:
+              - template: stages/common_tasks/checkout_trident.yml
+
+      # Download all test images
+              - template: stages/testing_common/download-test-images.yml
+                parameters:
+                  installerISO: $(installerISOName)
+                  tridentTestImage: ubuntu-direct-streaming-testimage-2204-amd64
+                  tridentTestImageVerity: skip
+                  tridentTestImageUsrVerity: skip
+                  downloadTridentContainer: false
+                  goToolsArtifactName: go-tools
+                  tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+
+              - bash: |
+                  set -ex
+                  sudo apt update -y
+                  sudo apt install -y python3 python3-pip seabios
+                  if [[ "amd64" != "amd64" ]]; then
+                    if [[ "amd64" == "arm64" ]]; then
+                        # If pipeline is not arm64, but are testing arm64, install emulator
+                        sudo apt install -y qemu-system-arm qemu-efi-aarch64
+                    fi
+                  fi
+                displayName: "Install pip and seabios"
+                retryCountOnTaskFailure: 3
+
+              - template: stages/testing_vm/netlaunch-prep.yml
+
+              - bash: |
+                  set -eux
+
+                  # Disable virtlogd rollover by setting max_size to 0
+                  cat /etc/libvirt/virtlogd.conf
+                  echo "max_size = 0" | sudo tee -a /etc/libvirt/virtlogd.conf
+                  cat /etc/libvirt/virtlogd.conf
+                  sudo systemctl restart virtlogd.socket
+
+                  MAX_DISK_SIZE=32
+                  MEMORY_SIZE=12
+                  if [[ "ubuntu" == "gb200" ]]; then
+                    MAX_DISK_SIZE=72
+                    MEMORY_SIZE=24
+                  fi
+
+                  ARM_OVERRIDE_ARG=""
+                  if [[ "amd64" == "arm64" ]]; then
+                      ARM_OVERRIDE_ARG="--arm"
+                  fi
+
+                  ./tools/virt-deploy create --mem $MEMORY_SIZE --disks $MAX_DISK_SIZE,32 $ARM_OVERRIDE_ARG
+                workingDirectory: $(TRIDENT_SOURCE_DIR)
+                displayName: "Creating virt-deploy VM"
+
+              - bash: |
+                  set -euxo pipefail
+                  mkdir -p $(ob_outputDirectory)
+                  ISO_FILE=./artifacts/iso/$(installerISOName).iso
+                  COSI_FILE=./artifacts/test-image/regular.cosi
+                  HASH=$(./scripts/cosi-sha384.py $COSI_FILE)
+
+                  SECURE_BOOT_ARG=""
+                  if [ "${{ parameters.testSecureBoot }}" == "True" ]; then
+                    SECURE_BOOT_ARG="--enable-secure-boot"
+                  fi
+
+                  sudo ./bin/storm-trident helper direct-streaming -a \
+                      --log-dir $(ob_outputDirectory) \
+                      --netlaunch-config-file ./tools/vm-netlaunch.yaml \
+                      --cosi-file $COSI_FILE \
+                      --cosi-metadata-sha384 $HASH \
+                      --iso-file $ISO_FILE \
+                      --port ${{ variables.netlaunchPort }} \
+                      $SECURE_BOOT_ARG \
+                      --timeout-in-seconds 2400
+
+                workingDirectory: $(TRIDENT_SOURCE_DIR)
+                displayName: "🚀 Deploy direct streaming ISO and validate stream-image for ubuntu amd64"
+                timeoutInMinutes: 40
+
+              - bash: |
+                  set -eux
+                  ./bin/storm-trident script capture-screenshot \
+                      --screenshot-filename "direct-streaming.png" \
+                      --artifacts-folder "$(ob_outputDirectory)"
+                displayName: "📷 Capture screenshot: direct streaming"
+                workingDirectory: $(TRIDENT_SOURCE_DIR)
+                condition: succeededOrFailed()
+
+              - template: stages/testing_common/fix-output-directory-for-one-branch-step.yml
+                parameters:
+                  outputDir: $(ob_outputDirectory)
+                  condition: always()
+            - job: DirectStreamingTesting_ubuntu_direct_streaming_testimage_2404_amd64
+              displayName: Direct Streaming Deployment Testing for ubuntu-direct-streaming-testimage-2404-amd64
+              timeoutInMinutes: 50
+              pool:
+                type: linux
+                name: trident-ubuntu-1es-pool-eastus2
+                hostArchitecture: amd64
+              variables:
+              - name: installerISOName
+                ${{ if eq(iif(containsValue(parameters.testDistros,'azl3'),'azl3','azl4'),'azl3') }}:
+                  value: trident-direct-streaming-installer-amd64
+                ${{ else }}:
+                  value: trident-direct-streaming-installer-azl4-amd64
+              - name: ob_outputDirectory
+                value: /tmp/deployment_logs
+              - name: ob_artifactBaseName
+                value: ubuntu_direct_streaming_testimage_2404_amd64_log_$(System.JobAttempt)
+              - name: netlaunchPort
+                value: 4000
+
+              steps:
+              - template: stages/common_tasks/checkout_trident.yml
+
+      # Download all test images
+              - template: stages/testing_common/download-test-images.yml
+                parameters:
+                  installerISO: $(installerISOName)
+                  tridentTestImage: ubuntu-direct-streaming-testimage-2404-amd64
+                  tridentTestImageVerity: skip
+                  tridentTestImageUsrVerity: skip
+                  downloadTridentContainer: false
+                  goToolsArtifactName: go-tools
+                  tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+
+              - bash: |
+                  set -ex
+                  sudo apt update -y
+                  sudo apt install -y python3 python3-pip seabios
+                  if [[ "amd64" != "amd64" ]]; then
+                    if [[ "amd64" == "arm64" ]]; then
+                        # If pipeline is not arm64, but are testing arm64, install emulator
+                        sudo apt install -y qemu-system-arm qemu-efi-aarch64
+                    fi
+                  fi
+                displayName: "Install pip and seabios"
+                retryCountOnTaskFailure: 3
+
+              - template: stages/testing_vm/netlaunch-prep.yml
+
+              - bash: |
+                  set -eux
+
+                  # Disable virtlogd rollover by setting max_size to 0
+                  cat /etc/libvirt/virtlogd.conf
+                  echo "max_size = 0" | sudo tee -a /etc/libvirt/virtlogd.conf
+                  cat /etc/libvirt/virtlogd.conf
+                  sudo systemctl restart virtlogd.socket
+
+                  MAX_DISK_SIZE=32
+                  MEMORY_SIZE=12
+                  if [[ "ubuntu" == "gb200" ]]; then
+                    MAX_DISK_SIZE=72
+                    MEMORY_SIZE=24
+                  fi
+
+                  ARM_OVERRIDE_ARG=""
+                  if [[ "amd64" == "arm64" ]]; then
+                      ARM_OVERRIDE_ARG="--arm"
+                  fi
+
+                  ./tools/virt-deploy create --mem $MEMORY_SIZE --disks $MAX_DISK_SIZE,32 $ARM_OVERRIDE_ARG
+                workingDirectory: $(TRIDENT_SOURCE_DIR)
+                displayName: "Creating virt-deploy VM"
+
+              - bash: |
+                  set -euxo pipefail
+                  mkdir -p $(ob_outputDirectory)
+                  ISO_FILE=./artifacts/iso/$(installerISOName).iso
+                  COSI_FILE=./artifacts/test-image/regular.cosi
+                  HASH=$(./scripts/cosi-sha384.py $COSI_FILE)
+
+                  SECURE_BOOT_ARG=""
+                  if [ "${{ parameters.testSecureBoot }}" == "True" ]; then
+                    SECURE_BOOT_ARG="--enable-secure-boot"
+                  fi
+
+                  sudo ./bin/storm-trident helper direct-streaming -a \
+                      --log-dir $(ob_outputDirectory) \
+                      --netlaunch-config-file ./tools/vm-netlaunch.yaml \
+                      --cosi-file $COSI_FILE \
+                      --cosi-metadata-sha384 $HASH \
+                      --iso-file $ISO_FILE \
+                      --port ${{ variables.netlaunchPort }} \
+                      $SECURE_BOOT_ARG \
+                      --timeout-in-seconds 2400
+
+                workingDirectory: $(TRIDENT_SOURCE_DIR)
+                displayName: "🚀 Deploy direct streaming ISO and validate stream-image for ubuntu amd64"
+                timeoutInMinutes: 40
+
+              - bash: |
+                  set -eux
+                  ./bin/storm-trident script capture-screenshot \
+                      --screenshot-filename "direct-streaming.png" \
+                      --artifacts-folder "$(ob_outputDirectory)"
+                displayName: "📷 Capture screenshot: direct streaming"
+                workingDirectory: $(TRIDENT_SOURCE_DIR)
+                condition: succeededOrFailed()
+
+              - template: stages/testing_common/fix-output-directory-for-one-branch-step.yml
+                parameters:
+                  outputDir: $(ob_outputDirectory)
+                  condition: always()
+          - ${{ if and(gt(length(parameters.testDistros),0),and(false,eq('amd64','arm64'))) }}:
+            - job: DirectStreamingTesting_gb200_direct_streaming_testimage_2404_amd64
+              displayName: Direct Streaming Deployment Testing for gb200-direct-streaming-testimage-2404-amd64
+              timeoutInMinutes: 50
+              pool:
+                type: linux
+                name: trident-ubuntu-1es-pool-eastus2
+                hostArchitecture: amd64
+              variables:
+              - name: installerISOName
+                ${{ if eq(iif(containsValue(parameters.testDistros,'azl3'),'azl3','azl4'),'azl3') }}:
+                  value: trident-direct-streaming-installer-amd64
+                ${{ else }}:
+                  value: trident-direct-streaming-installer-azl4-amd64
+              - name: ob_outputDirectory
+                value: /tmp/deployment_logs
+              - name: ob_artifactBaseName
+                value: gb200_direct_streaming_testimage_2404_amd64_log_$(System.JobAttempt)
+              - name: netlaunchPort
+                value: 4000
+
+              steps:
+              - template: stages/common_tasks/checkout_trident.yml
+
+      # Download all test images
+              - template: stages/testing_common/download-test-images.yml
+                parameters:
+                  installerISO: $(installerISOName)
+                  tridentTestImage: gb200-direct-streaming-testimage-2404-amd64
+                  tridentTestImageVerity: skip
+                  tridentTestImageUsrVerity: skip
+                  downloadTridentContainer: false
+                  goToolsArtifactName: go-tools
+                  tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+
+              - bash: |
+                  set -ex
+                  sudo apt update -y
+                  sudo apt install -y python3 python3-pip seabios
+                  if [[ "amd64" != "amd64" ]]; then
+                    if [[ "amd64" == "arm64" ]]; then
+                        # If pipeline is not arm64, but are testing arm64, install emulator
+                        sudo apt install -y qemu-system-arm qemu-efi-aarch64
+                    fi
+                  fi
+                displayName: "Install pip and seabios"
+                retryCountOnTaskFailure: 3
+
+              - template: stages/testing_vm/netlaunch-prep.yml
+
+              - bash: |
+                  set -eux
+
+                  # Disable virtlogd rollover by setting max_size to 0
+                  cat /etc/libvirt/virtlogd.conf
+                  echo "max_size = 0" | sudo tee -a /etc/libvirt/virtlogd.conf
+                  cat /etc/libvirt/virtlogd.conf
+                  sudo systemctl restart virtlogd.socket
+
+                  MAX_DISK_SIZE=32
+                  MEMORY_SIZE=12
+                  if [[ "gb200" == "gb200" ]]; then
+                    MAX_DISK_SIZE=72
+                    MEMORY_SIZE=24
+                  fi
+
+                  ARM_OVERRIDE_ARG=""
+                  if [[ "amd64" == "arm64" ]]; then
+                      ARM_OVERRIDE_ARG="--arm"
+                  fi
+
+                  ./tools/virt-deploy create --mem $MEMORY_SIZE --disks $MAX_DISK_SIZE,32 $ARM_OVERRIDE_ARG
+                workingDirectory: $(TRIDENT_SOURCE_DIR)
+                displayName: "Creating virt-deploy VM"
+
+              - bash: |
+                  set -euxo pipefail
+                  mkdir -p $(ob_outputDirectory)
+                  ISO_FILE=./artifacts/iso/$(installerISOName).iso
+                  COSI_FILE=./artifacts/test-image/regular.cosi
+                  HASH=$(./scripts/cosi-sha384.py $COSI_FILE)
+
+                  SECURE_BOOT_ARG=""
+                  if [ "${{ parameters.testSecureBoot }}" == "True" ]; then
+                    SECURE_BOOT_ARG="--enable-secure-boot"
+                  fi
+
+                  sudo ./bin/storm-trident helper direct-streaming -a \
+                      --log-dir $(ob_outputDirectory) \
+                      --netlaunch-config-file ./tools/vm-netlaunch.yaml \
+                      --cosi-file $COSI_FILE \
+                      --cosi-metadata-sha384 $HASH \
+                      --iso-file $ISO_FILE \
+                      --port ${{ variables.netlaunchPort }} \
+                      $SECURE_BOOT_ARG \
+                      --timeout-in-seconds 2400
+
+                workingDirectory: $(TRIDENT_SOURCE_DIR)
+                displayName: "🚀 Deploy direct streaming ISO and validate stream-image for gb200 amd64"
+                timeoutInMinutes: 40
+
+              - bash: |
+                  set -eux
+                  ./bin/storm-trident script capture-screenshot \
+                      --screenshot-filename "direct-streaming.png" \
+                      --artifacts-folder "$(ob_outputDirectory)"
+                displayName: "📷 Capture screenshot: direct streaming"
+                workingDirectory: $(TRIDENT_SOURCE_DIR)
+                condition: succeededOrFailed()
+
+              - template: stages/testing_common/fix-output-directory-for-one-branch-step.yml
+                parameters:
+                  outputDir: $(ob_outputDirectory)
+                  condition: always()
+          - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+            - ${{ each layer6Inline13Distro in parameters.testDistros }}:
+              - job: DirectStreamingTesting_${{ replace(iif(eq(layer6Inline13Distro,'azl3'),'azurelinux-direct-streaming-testimage-arm64','azurelinux-direct-streaming-testimage-azl4-arm64'),'-','_') }}
+                displayName: Direct Streaming Deployment Testing for ${{ iif(eq(layer6Inline13Distro,'azl3'),'azurelinux-direct-streaming-testimage-arm64','azurelinux-direct-streaming-testimage-azl4-arm64') }}
+                timeoutInMinutes: 50
+                pool:
+                  type: linux
+                  name: trident-ubuntu-1es-pool-eastus2
+                  hostArchitecture: amd64
+                variables:
+                - name: installerISOName
+                  ${{ if eq(layer6Inline13Distro,'azl3') }}:
+                    value: trident-direct-streaming-installer-arm64
+                  ${{ else }}:
+                    value: trident-direct-streaming-installer-azl4-arm64
+                - name: ob_outputDirectory
+                  value: /tmp/deployment_logs
+                - name: ob_artifactBaseName
+                  value: ${{ replace(iif(eq(layer6Inline13Distro,'azl3'),'azurelinux-direct-streaming-testimage-arm64','azurelinux-direct-streaming-testimage-azl4-arm64'),'-','_') }}_log_$(System.JobAttempt)
+                - name: netlaunchPort
+                  value: 4000
+
+                steps:
+                - template: stages/common_tasks/checkout_trident.yml
+
+      # Download all test images
+                - template: stages/testing_common/download-test-images.yml
+                  parameters:
+                    installerISO: $(installerISOName)
+                    tridentTestImage: ${{ iif(eq(layer6Inline13Distro,'azl3'),'azurelinux-direct-streaming-testimage-arm64','azurelinux-direct-streaming-testimage-azl4-arm64') }}
+                    tridentTestImageVerity: skip
+                    tridentTestImageUsrVerity: skip
+                    downloadTridentContainer: false
+                    goToolsArtifactName: go-tools
+                    tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+
+                - bash: |
+                    set -ex
+                    sudo apt update -y
+                    sudo apt install -y python3 python3-pip seabios
+                    if [[ "amd64" != "arm64" ]]; then
+                      if [[ "arm64" == "arm64" ]]; then
+                          # If pipeline is not arm64, but are testing arm64, install emulator
+                          sudo apt install -y qemu-system-arm qemu-efi-aarch64
+                      fi
+                    fi
+                  displayName: "Install pip and seabios"
+                  retryCountOnTaskFailure: 3
+
+                - template: stages/testing_vm/netlaunch-prep.yml
+
+                - bash: |
+                    set -eux
+
+                    # Disable virtlogd rollover by setting max_size to 0
+                    cat /etc/libvirt/virtlogd.conf
+                    echo "max_size = 0" | sudo tee -a /etc/libvirt/virtlogd.conf
+                    cat /etc/libvirt/virtlogd.conf
+                    sudo systemctl restart virtlogd.socket
+
+                    MAX_DISK_SIZE=32
+                    MEMORY_SIZE=12
+                    if [[ "azurelinux" == "gb200" ]]; then
+                      MAX_DISK_SIZE=72
+                      MEMORY_SIZE=24
+                    fi
+
+                    ARM_OVERRIDE_ARG=""
+                    if [[ "arm64" == "arm64" ]]; then
+                        ARM_OVERRIDE_ARG="--arm"
+                    fi
+
+                    ./tools/virt-deploy create --mem $MEMORY_SIZE --disks $MAX_DISK_SIZE,32 $ARM_OVERRIDE_ARG
+                  workingDirectory: $(TRIDENT_SOURCE_DIR)
+                  displayName: "Creating virt-deploy VM"
+
+                - bash: |
+                    set -euxo pipefail
+                    mkdir -p $(ob_outputDirectory)
+                    ISO_FILE=./artifacts/iso/$(installerISOName).iso
+                    COSI_FILE=./artifacts/test-image/regular.cosi
+                    HASH=$(./scripts/cosi-sha384.py $COSI_FILE)
+
+                    SECURE_BOOT_ARG=""
+                    if [ "True" == "True" ]; then
+                      SECURE_BOOT_ARG="--enable-secure-boot"
+                    fi
+
+                    sudo ./bin/storm-trident helper direct-streaming -a \
+                        --log-dir $(ob_outputDirectory) \
+                        --netlaunch-config-file ./tools/vm-netlaunch.yaml \
+                        --cosi-file $COSI_FILE \
+                        --cosi-metadata-sha384 $HASH \
+                        --iso-file $ISO_FILE \
+                        --port ${{ variables.netlaunchPort }} \
+                        $SECURE_BOOT_ARG \
+                        --timeout-in-seconds 2400
+
+                  workingDirectory: $(TRIDENT_SOURCE_DIR)
+                  displayName: "🚀 Deploy direct streaming ISO and validate stream-image for azurelinux arm64"
+                  timeoutInMinutes: 40
+
+                - bash: |
+                    set -eux
+                    ./bin/storm-trident script capture-screenshot \
+                        --screenshot-filename "direct-streaming.png" \
+                        --artifacts-folder "$(ob_outputDirectory)"
+                  displayName: "📷 Capture screenshot: direct streaming"
+                  workingDirectory: $(TRIDENT_SOURCE_DIR)
+                  condition: succeededOrFailed()
+
+                - template: stages/testing_common/fix-output-directory-for-one-branch-step.yml
+                  parameters:
+                    outputDir: $(ob_outputDirectory)
+                    condition: always()
+            - ${{ if and(gt(length(parameters.testDistros),0),containsValue(parameters.testDistros,'azl3')) }}:
+              - job: DirectStreamingTesting_ubuntu_direct_streaming_testimage_2204_arm64
+                displayName: Direct Streaming Deployment Testing for ubuntu-direct-streaming-testimage-2204-arm64
+                timeoutInMinutes: 50
+                pool:
+                  type: linux
+                  name: trident-ubuntu-1es-pool-eastus2
+                  hostArchitecture: amd64
+                variables:
+                - name: installerISOName
+                  ${{ if eq(iif(containsValue(parameters.testDistros,'azl3'),'azl3','azl4'),'azl3') }}:
+                    value: trident-direct-streaming-installer-arm64
+                  ${{ else }}:
+                    value: trident-direct-streaming-installer-azl4-arm64
+                - name: ob_outputDirectory
+                  value: /tmp/deployment_logs
+                - name: ob_artifactBaseName
+                  value: ubuntu_direct_streaming_testimage_2204_arm64_log_$(System.JobAttempt)
+                - name: netlaunchPort
+                  value: 4000
+
+                steps:
+                - template: stages/common_tasks/checkout_trident.yml
+
+      # Download all test images
+                - template: stages/testing_common/download-test-images.yml
+                  parameters:
+                    installerISO: $(installerISOName)
+                    tridentTestImage: ubuntu-direct-streaming-testimage-2204-arm64
+                    tridentTestImageVerity: skip
+                    tridentTestImageUsrVerity: skip
+                    downloadTridentContainer: false
+                    goToolsArtifactName: go-tools
+                    tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+
+                - bash: |
+                    set -ex
+                    sudo apt update -y
+                    sudo apt install -y python3 python3-pip seabios
+                    if [[ "amd64" != "arm64" ]]; then
+                      if [[ "arm64" == "arm64" ]]; then
+                          # If pipeline is not arm64, but are testing arm64, install emulator
+                          sudo apt install -y qemu-system-arm qemu-efi-aarch64
+                      fi
+                    fi
+                  displayName: "Install pip and seabios"
+                  retryCountOnTaskFailure: 3
+
+                - template: stages/testing_vm/netlaunch-prep.yml
+
+                - bash: |
+                    set -eux
+
+                    # Disable virtlogd rollover by setting max_size to 0
+                    cat /etc/libvirt/virtlogd.conf
+                    echo "max_size = 0" | sudo tee -a /etc/libvirt/virtlogd.conf
+                    cat /etc/libvirt/virtlogd.conf
+                    sudo systemctl restart virtlogd.socket
+
+                    MAX_DISK_SIZE=32
+                    MEMORY_SIZE=12
+                    if [[ "ubuntu" == "gb200" ]]; then
+                      MAX_DISK_SIZE=72
+                      MEMORY_SIZE=24
+                    fi
+
+                    ARM_OVERRIDE_ARG=""
+                    if [[ "arm64" == "arm64" ]]; then
+                        ARM_OVERRIDE_ARG="--arm"
+                    fi
+
+                    ./tools/virt-deploy create --mem $MEMORY_SIZE --disks $MAX_DISK_SIZE,32 $ARM_OVERRIDE_ARG
+                  workingDirectory: $(TRIDENT_SOURCE_DIR)
+                  displayName: "Creating virt-deploy VM"
+
+                - bash: |
+                    set -euxo pipefail
+                    mkdir -p $(ob_outputDirectory)
+                    ISO_FILE=./artifacts/iso/$(installerISOName).iso
+                    COSI_FILE=./artifacts/test-image/regular.cosi
+                    HASH=$(./scripts/cosi-sha384.py $COSI_FILE)
+
+                    SECURE_BOOT_ARG=""
+                    if [ "True" == "True" ]; then
+                      SECURE_BOOT_ARG="--enable-secure-boot"
+                    fi
+
+                    sudo ./bin/storm-trident helper direct-streaming -a \
+                        --log-dir $(ob_outputDirectory) \
+                        --netlaunch-config-file ./tools/vm-netlaunch.yaml \
+                        --cosi-file $COSI_FILE \
+                        --cosi-metadata-sha384 $HASH \
+                        --iso-file $ISO_FILE \
+                        --port ${{ variables.netlaunchPort }} \
+                        $SECURE_BOOT_ARG \
+                        --timeout-in-seconds 2400
+
+                  workingDirectory: $(TRIDENT_SOURCE_DIR)
+                  displayName: "🚀 Deploy direct streaming ISO and validate stream-image for ubuntu arm64"
+                  timeoutInMinutes: 40
+
+                - bash: |
+                    set -eux
+                    ./bin/storm-trident script capture-screenshot \
+                        --screenshot-filename "direct-streaming.png" \
+                        --artifacts-folder "$(ob_outputDirectory)"
+                  displayName: "📷 Capture screenshot: direct streaming"
+                  workingDirectory: $(TRIDENT_SOURCE_DIR)
+                  condition: succeededOrFailed()
+
+                - template: stages/testing_common/fix-output-directory-for-one-branch-step.yml
+                  parameters:
+                    outputDir: $(ob_outputDirectory)
+                    condition: always()
+              - job: DirectStreamingTesting_ubuntu_direct_streaming_testimage_2404_arm64
+                displayName: Direct Streaming Deployment Testing for ubuntu-direct-streaming-testimage-2404-arm64
+                timeoutInMinutes: 50
+                pool:
+                  type: linux
+                  name: trident-ubuntu-1es-pool-eastus2
+                  hostArchitecture: amd64
+                variables:
+                - name: installerISOName
+                  ${{ if eq(iif(containsValue(parameters.testDistros,'azl3'),'azl3','azl4'),'azl3') }}:
+                    value: trident-direct-streaming-installer-arm64
+                  ${{ else }}:
+                    value: trident-direct-streaming-installer-azl4-arm64
+                - name: ob_outputDirectory
+                  value: /tmp/deployment_logs
+                - name: ob_artifactBaseName
+                  value: ubuntu_direct_streaming_testimage_2404_arm64_log_$(System.JobAttempt)
+                - name: netlaunchPort
+                  value: 4000
+
+                steps:
+                - template: stages/common_tasks/checkout_trident.yml
+
+      # Download all test images
+                - template: stages/testing_common/download-test-images.yml
+                  parameters:
+                    installerISO: $(installerISOName)
+                    tridentTestImage: ubuntu-direct-streaming-testimage-2404-arm64
+                    tridentTestImageVerity: skip
+                    tridentTestImageUsrVerity: skip
+                    downloadTridentContainer: false
+                    goToolsArtifactName: go-tools
+                    tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+
+                - bash: |
+                    set -ex
+                    sudo apt update -y
+                    sudo apt install -y python3 python3-pip seabios
+                    if [[ "amd64" != "arm64" ]]; then
+                      if [[ "arm64" == "arm64" ]]; then
+                          # If pipeline is not arm64, but are testing arm64, install emulator
+                          sudo apt install -y qemu-system-arm qemu-efi-aarch64
+                      fi
+                    fi
+                  displayName: "Install pip and seabios"
+                  retryCountOnTaskFailure: 3
+
+                - template: stages/testing_vm/netlaunch-prep.yml
+
+                - bash: |
+                    set -eux
+
+                    # Disable virtlogd rollover by setting max_size to 0
+                    cat /etc/libvirt/virtlogd.conf
+                    echo "max_size = 0" | sudo tee -a /etc/libvirt/virtlogd.conf
+                    cat /etc/libvirt/virtlogd.conf
+                    sudo systemctl restart virtlogd.socket
+
+                    MAX_DISK_SIZE=32
+                    MEMORY_SIZE=12
+                    if [[ "ubuntu" == "gb200" ]]; then
+                      MAX_DISK_SIZE=72
+                      MEMORY_SIZE=24
+                    fi
+
+                    ARM_OVERRIDE_ARG=""
+                    if [[ "arm64" == "arm64" ]]; then
+                        ARM_OVERRIDE_ARG="--arm"
+                    fi
+
+                    ./tools/virt-deploy create --mem $MEMORY_SIZE --disks $MAX_DISK_SIZE,32 $ARM_OVERRIDE_ARG
+                  workingDirectory: $(TRIDENT_SOURCE_DIR)
+                  displayName: "Creating virt-deploy VM"
+
+                - bash: |
+                    set -euxo pipefail
+                    mkdir -p $(ob_outputDirectory)
+                    ISO_FILE=./artifacts/iso/$(installerISOName).iso
+                    COSI_FILE=./artifacts/test-image/regular.cosi
+                    HASH=$(./scripts/cosi-sha384.py $COSI_FILE)
+
+                    SECURE_BOOT_ARG=""
+                    if [ "True" == "True" ]; then
+                      SECURE_BOOT_ARG="--enable-secure-boot"
+                    fi
+
+                    sudo ./bin/storm-trident helper direct-streaming -a \
+                        --log-dir $(ob_outputDirectory) \
+                        --netlaunch-config-file ./tools/vm-netlaunch.yaml \
+                        --cosi-file $COSI_FILE \
+                        --cosi-metadata-sha384 $HASH \
+                        --iso-file $ISO_FILE \
+                        --port ${{ variables.netlaunchPort }} \
+                        $SECURE_BOOT_ARG \
+                        --timeout-in-seconds 2400
+
+                  workingDirectory: $(TRIDENT_SOURCE_DIR)
+                  displayName: "🚀 Deploy direct streaming ISO and validate stream-image for ubuntu arm64"
+                  timeoutInMinutes: 40
+
+                - bash: |
+                    set -eux
+                    ./bin/storm-trident script capture-screenshot \
+                        --screenshot-filename "direct-streaming.png" \
+                        --artifacts-folder "$(ob_outputDirectory)"
+                  displayName: "📷 Capture screenshot: direct streaming"
+                  workingDirectory: $(TRIDENT_SOURCE_DIR)
+                  condition: succeededOrFailed()
+
+                - template: stages/testing_common/fix-output-directory-for-one-branch-step.yml
+                  parameters:
+                    outputDir: $(ob_outputDirectory)
+                    condition: always()
+            - ${{ if and(gt(length(parameters.testDistros),0),and(false,eq('arm64','arm64'))) }}:
+              - job: DirectStreamingTesting_gb200_direct_streaming_testimage_2404_arm64
+                displayName: Direct Streaming Deployment Testing for gb200-direct-streaming-testimage-2404-arm64
+                timeoutInMinutes: 50
+                pool:
+                  type: linux
+                  name: trident-ubuntu-1es-pool-eastus2
+                  hostArchitecture: amd64
+                variables:
+                - name: installerISOName
+                  ${{ if eq(iif(containsValue(parameters.testDistros,'azl3'),'azl3','azl4'),'azl3') }}:
+                    value: trident-direct-streaming-installer-arm64
+                  ${{ else }}:
+                    value: trident-direct-streaming-installer-azl4-arm64
+                - name: ob_outputDirectory
+                  value: /tmp/deployment_logs
+                - name: ob_artifactBaseName
+                  value: gb200_direct_streaming_testimage_2404_arm64_log_$(System.JobAttempt)
+                - name: netlaunchPort
+                  value: 4000
+
+                steps:
+                - template: stages/common_tasks/checkout_trident.yml
+
+      # Download all test images
+                - template: stages/testing_common/download-test-images.yml
+                  parameters:
+                    installerISO: $(installerISOName)
+                    tridentTestImage: gb200-direct-streaming-testimage-2404-arm64
+                    tridentTestImageVerity: skip
+                    tridentTestImageUsrVerity: skip
+                    downloadTridentContainer: false
+                    goToolsArtifactName: go-tools
+                    tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+
+                - bash: |
+                    set -ex
+                    sudo apt update -y
+                    sudo apt install -y python3 python3-pip seabios
+                    if [[ "amd64" != "arm64" ]]; then
+                      if [[ "arm64" == "arm64" ]]; then
+                          # If pipeline is not arm64, but are testing arm64, install emulator
+                          sudo apt install -y qemu-system-arm qemu-efi-aarch64
+                      fi
+                    fi
+                  displayName: "Install pip and seabios"
+                  retryCountOnTaskFailure: 3
+
+                - template: stages/testing_vm/netlaunch-prep.yml
+
+                - bash: |
+                    set -eux
+
+                    # Disable virtlogd rollover by setting max_size to 0
+                    cat /etc/libvirt/virtlogd.conf
+                    echo "max_size = 0" | sudo tee -a /etc/libvirt/virtlogd.conf
+                    cat /etc/libvirt/virtlogd.conf
+                    sudo systemctl restart virtlogd.socket
+
+                    MAX_DISK_SIZE=32
+                    MEMORY_SIZE=12
+                    if [[ "gb200" == "gb200" ]]; then
+                      MAX_DISK_SIZE=72
+                      MEMORY_SIZE=24
+                    fi
+
+                    ARM_OVERRIDE_ARG=""
+                    if [[ "arm64" == "arm64" ]]; then
+                        ARM_OVERRIDE_ARG="--arm"
+                    fi
+
+                    ./tools/virt-deploy create --mem $MEMORY_SIZE --disks $MAX_DISK_SIZE,32 $ARM_OVERRIDE_ARG
+                  workingDirectory: $(TRIDENT_SOURCE_DIR)
+                  displayName: "Creating virt-deploy VM"
+
+                - bash: |
+                    set -euxo pipefail
+                    mkdir -p $(ob_outputDirectory)
+                    ISO_FILE=./artifacts/iso/$(installerISOName).iso
+                    COSI_FILE=./artifacts/test-image/regular.cosi
+                    HASH=$(./scripts/cosi-sha384.py $COSI_FILE)
+
+                    SECURE_BOOT_ARG=""
+                    if [ "True" == "True" ]; then
+                      SECURE_BOOT_ARG="--enable-secure-boot"
+                    fi
+
+                    sudo ./bin/storm-trident helper direct-streaming -a \
+                        --log-dir $(ob_outputDirectory) \
+                        --netlaunch-config-file ./tools/vm-netlaunch.yaml \
+                        --cosi-file $COSI_FILE \
+                        --cosi-metadata-sha384 $HASH \
+                        --iso-file $ISO_FILE \
+                        --port ${{ variables.netlaunchPort }} \
+                        $SECURE_BOOT_ARG \
+                        --timeout-in-seconds 2400
+
+                  workingDirectory: $(TRIDENT_SOURCE_DIR)
+                  displayName: "🚀 Deploy direct streaming ISO and validate stream-image for gb200 arm64"
+                  timeoutInMinutes: 40
+
+                - bash: |
+                    set -eux
+                    ./bin/storm-trident script capture-screenshot \
+                        --screenshot-filename "direct-streaming.png" \
+                        --artifacts-folder "$(ob_outputDirectory)"
+                  displayName: "📷 Capture screenshot: direct streaming"
+                  workingDirectory: $(TRIDENT_SOURCE_DIR)
+                  condition: succeededOrFailed()
+
+                - template: stages/testing_common/fix-output-directory-for-one-branch-step.yml
+                  parameters:
+                    outputDir: $(ob_outputDirectory)
+                    condition: always()
 - template: e2e-template.yml
   parameters:
     testDistros: ${{ parameters.testDistros }}
