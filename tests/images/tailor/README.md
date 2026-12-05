@@ -38,7 +38,8 @@ offline initialization snapshots the initial ESP, including rollback files.
 Native IC owns SELinux configuration/labeling and service enablement; there
 are no manual label or xattr-stripping hooks.
 
-Pipeline artifact filenames, distinct update outputs and distro selection are preserved. Native ARM jobs run on ARM
+Pipeline producers retain the four purpose groups, public artifact aliases,
+distinct update outputs and distro selection. Native ARM jobs run on ARM
 agents; they do not depend on host emulation.
 
 ## Building images directly
@@ -173,3 +174,8 @@ bin/tailor --manifest tests/images/tailor/tailor.yaml bases download azl4_minima
 
 Use `distro=azl4` in the same family selectors and stage AZL4 RPMs in
 `bin/RPMS/azl4/<arch>`. ACL remains AZL3-only and still uses genuine ACL-T inputs.
+
+## Pipeline grouping
+
+`purpose-image-stages.yml` groups the same jobs into purpose-named stages;
+image selections and the shared direct Tailor build steps are unchanged.
