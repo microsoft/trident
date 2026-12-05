@@ -39,9 +39,12 @@ stages:
         displayName: Functional Testing
         dependsOn:
           - BuildingTools
-          - ${{ each distro in parameters.distros }}:
-              - ${{ if or(not(parameters.downloadPrebuiltImage), eq(distro, 'azl4')) }}:
-                  - TridentTestImg_trident_functest${{ iif(eq(distro, 'azl3'), '', '_azl4') }}
+          - ${{ if ne(parameters.imageStage, '') }}:
+              - ${{ parameters.imageStage }}
+          - ${{ else }}:
+              - ${{ each distro in parameters.distros }}:
+                  - ${{ if or(not(parameters.downloadPrebuiltImage), eq(distro, 'azl4')) }}:
+                      - TridentTestImg_trident_functest${{ iif(eq(distro, 'azl3'), '', '_azl4') }}
         jobs:
           - ${{ each distro in parameters.distros }}:
               - job: ${{ format('FunctionalTests_{0}', distro) }}

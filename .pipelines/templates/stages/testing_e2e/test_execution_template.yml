@@ -50,6 +50,8 @@ stages:
       - BuildingTools
       - ${{ if parameters.testingRun }}:
           - DownloadTestingElements
+      - ${{ elseif ne(parameters.imageStage, '') }}:
+          - ${{ parameters.imageStage }}
       - ${{ else }}:
           - ${{ if eq(parameters.runtimeType, 'CONTAINER') }}:
               - BuildTridentContainerImage
