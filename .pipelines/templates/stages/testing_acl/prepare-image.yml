@@ -95,8 +95,6 @@ jobs:
             printf 'ACL input RPM packages (name-epoch:version-release.arch):\n'
             find bin/RPMS/azl3/amd64 artifacts/rpm-overrides/azl3/amd64 -maxdepth 1 -type f -name '*.rpm' \
               -exec rpm -qp --queryformat '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' '{}' +
-      # Resolve Tailor's native cell names while preserving the stable
-      # base.qcow2/update.cosi filenames consumed by ACL servicing tests.
       - task: Bash@3
         displayName: Build native images through Tailor and publish servicing artifacts
         inputs:
@@ -107,11 +105,16 @@ jobs:
             tailor="$PWD/artifacts/tailor-tool/tailor"
             chmod 755 "$tailor"
             manifest="$PWD/tests/images/tailor/tailor.yaml"
+            # Require the ACL-specific customizer built by the preceding task.
             docker image inspect '$(ACL_CUSTOMIZER)' >/dev/null
+            # Both images use this key; publish its private half below for VM access.
             cp '$(ACL_INPUT_DIR)/ssh/id_rsa.pub' tests/images/tailor/acl/files/id_rsa.pub
             mkdir -p '$(ob_outputDirectory)'
+            # Build the base disk and update COSI separately, with phase-specific logs.
             for phase in base update; do
               selection="arch=amd64,variant=${{ parameters.variant }},scenario=$phase,distro=azl3"
+              # Ask Tailor for exactly one safe cell slug rather than duplicating
+              # its matrix naming rules when locating the resulting image.
               mapfile -t slugs < <("$tailor" --manifest "$manifest" slugs acl -s "$selection")
               [[ "${#slugs[@]}" -eq 1 ]]
               slug="${slugs[0]}"
@@ -119,6 +122,7 @@ jobs:
               output='$(ACL_BUILD_DIR)'/"$phase"
               "$tailor" --manifest "$manifest" --log-dir "$output/logs" \
                 build acl --cell "$slug" --output-dir "$output"
+              # Preserve the fixed artifact filenames expected by ACL servicing tests.
               if [[ "$phase" == base ]]; then
                 cp --reflink=auto "$output/$slug.qcow2" '$(ob_outputDirectory)/base.qcow2'
               else
