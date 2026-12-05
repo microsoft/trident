@@ -93,6 +93,115 @@ class ControlTests(unittest.TestCase):
         self.assertTrue(all(0 < duration <= 60 for duration in self.clock.sleeps))
         self.assertEqual(len([name for name in self.files if "sample-" in name]), 67)
 
+    def test_single_step_is_one_55_minute_invocation_with_bounded_telemetry(self):
+        self.create().snapshot()
+        self.clock.now += 500
+        instance = self.create()
+        instance.single_step()
+        completed = copy.deepcopy(instance.state)
+        self.create().snapshot()
+        self.assertTrue(completed["control_complete"])
+        self.assertEqual(completed["mode"], "single-step")
+        self.assertEqual(completed["measured_idle_seconds"], 3300)
+        self.assertIsNone(completed["in_progress"])
+        self.assertEqual(len(completed["completed_segments"]), 1)
+        samples = [item for item in self.messages if item.get("action") == "single-step"]
+        self.assertEqual(len(samples), 56)
+        self.assertEqual({item["invocation"] for item in samples}, {instance.invocation})
+        self.assertEqual(
+            samples[-1]["monotonic_seconds"] - samples[0]["monotonic_seconds"], 3300
+        )
+        self.assertTrue(all(duration == 60 for duration in self.clock.sleeps))
+        self.assertEqual(self.messages[-2]["event"], "single_step_complete")
+        self.assertTrue(self.messages[-2]["control_complete"])
+
+    def test_single_step_sampling_includes_foreground_collector_time(self):
+        def collector(reports, unit):
+            sample = self.clock.sample(reports, unit)
+            self.clock.now += 5
+            return sample
+
+        self.create(collector).single_step()
+        samples = [item for item in self.messages if item.get("action") == "single-step"]
+        gaps = [
+            right["monotonic_seconds"] - left["monotonic_seconds"]
+            for left, right in zip(samples, samples[1:])
+        ]
+        self.assertTrue(all(0 < gap <= 60 for gap in gaps))
+        self.assertTrue(all(0 < duration <= 55 for duration in self.clock.sleeps))
+        self.assertGreaterEqual(self.create().state["measured_idle_seconds"], 3300)
+
+    def test_single_step_invalid_duration_duplicate_and_modes_do_not_sleep(self):
+        instance = self.create()
+        for seconds in (300, 3299, 3601, float("nan"), float("inf")):
+            with self.assertRaises(control.ControlError):
+                instance.single_step(seconds)
+        self.assertEqual(self.clock.sleeps, [])
+        instance.single_step()
+        count = len(self.clock.sleeps)
+        with self.assertRaisesRegex(control.ControlError, "once"):
+            self.create().single_step()
+        with self.assertRaisesRegex(control.ControlError, "mode changed"):
+            self.create().segment(1, 300)
+        self.assertEqual(len(self.clock.sleeps), count)
+
+    def test_segmented_checkpoint_cannot_become_single_step(self):
+        self.create().segment(0, 300)
+        count = len(self.clock.sleeps)
+        with self.assertRaisesRegex(control.ControlError, "mode changed"):
+            self.create().single_step()
+        self.assertEqual(len(self.clock.sleeps), count)
+
+    def test_single_step_interruption_never_marks_complete_or_resumes(self):
+        for kind in ("frozen", "reboot"):
+            with self.subTest(kind=kind):
+                self.files.clear()
+                count = 0
+
+                def collector(reports, unit):
+                    nonlocal count
+                    count += 1
+                    sample = self.clock.sample(reports, unit)
+                    if kind == "reboot" and count == 2:
+                        sample["boot_id"] = "boot-b"
+                    return sample
+
+                instance = self.create(
+                    collector, (lambda seconds: None) if kind == "frozen" else None
+                )
+                with self.assertRaises(control.ControlError):
+                    instance.single_step()
+                state = self.create().state
+                self.assertFalse(state.get("control_complete", False))
+                self.assertEqual(state["measured_idle_seconds"], 0)
+                self.assertEqual(state["completed_segments"], [])
+                self.assertIsNotNone(state["in_progress"])
+                with self.assertRaisesRegex(control.ControlError, "interrupted"):
+                    self.create().single_step()
+
+    def test_single_step_requires_its_own_span_and_has_finite_sample_bound(self):
+        def slow_sample_clock(reports, unit):
+            sample = self.clock.sample(reports, unit)
+            sample["monotonic_seconds"] = 1000 + (self.clock.now - 1000) / 2
+            return sample
+
+        self.create(slow_sample_clock).snapshot()
+        self.clock.now += 10000
+        with self.assertRaisesRegex(control.ControlError, "span below 3300"):
+            self.create(slow_sample_clock).single_step()
+        self.assertFalse(self.create().state.get("control_complete", False))
+        self.files.clear()
+        calls = []
+
+        def slow_sleep(seconds):
+            calls.append(seconds)
+            self.clock.now += 1
+
+        with self.assertRaisesRegex(control.ControlError, "bounded samples"):
+            self.create(sleep=slow_sleep).single_step()
+        self.assertEqual(len(calls), 57)
+        self.assertFalse(self.create().state.get("control_complete", False))
+
     def test_boot_change_persists_failure_without_overwriting_original(self):
         self.create().snapshot()
         original = self.create().state["original"]
@@ -253,6 +362,55 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.create().state["last_successful_renewal"], renewal)
 
 
+class CliTests(unittest.TestCase):
+    def test_cli_routes_single_step_and_preserves_segment_default(self):
+        for arguments, expected in (
+            (["--single-step"], ("single_step", 3300)),
+            (["--single-step", "--seconds", "3400"], ("single_step", 3400)),
+            (["--segment", "0"], ("segment", 300)),
+        ):
+            with (
+                self.subTest(arguments=arguments),
+                patch.object(
+                    control.sys,
+                    "argv",
+                    ["idle_control.py", "--reports", "mock"] + arguments,
+                ),
+                patch.object(control.sys, "platform", "linux"),
+                patch.object(control, "Control") as constructor,
+            ):
+                self.assertEqual(control.main(), 0)
+                instance = constructor.return_value
+                if expected[0] == "single_step":
+                    instance.single_step.assert_called_once_with(expected[1])
+                    instance.segment.assert_not_called()
+                else:
+                    instance.segment.assert_called_once_with(0, expected[1])
+                    instance.single_step.assert_not_called()
+
+    def test_cli_rejects_mixed_actions_and_actual_non_linux_runtime(self):
+        for platform, arguments in (
+            ("linux", ["--single-step", "--snapshot"]),
+            ("linux", ["--single-step", "--segment", "0"]),
+            ("win32", ["--single-step"]),
+        ):
+            with (
+                self.subTest(platform=platform, arguments=arguments),
+                patch.object(
+                    control.sys,
+                    "argv",
+                    ["idle_control.py", "--reports", "mock"] + arguments,
+                ),
+                patch.object(control.sys, "platform", platform),
+                patch.object(control.sys, "stderr"),
+                patch.object(control, "Control") as constructor,
+            ):
+                with self.assertRaises(SystemExit) as raised:
+                    control.main()
+                self.assertEqual(raised.exception.code, 2)
+                constructor.assert_not_called()
+
+
 class CommandTests(unittest.TestCase):
     def test_collection_keeps_only_process_names_and_allowed_service_properties(self):
         filesystem = SimpleNamespace(f_bfree=10, f_frsize=4096, f_bavail=8, f_ffree=20)
@@ -379,6 +537,89 @@ class CommandTests(unittest.TestCase):
 
 
 class AdditionalDiagnosticsTests(unittest.TestCase):
+    def test_version_fallback_uses_only_bounded_strict_runner_headers(self):
+        data = (
+            b"[2026-12-05T01:00:00Z INFO Runner] Version: 2.338.2\n"
+            b"[2026-12-05T01:00:01Z INFO Runner] Runner version: '2.338.2'\n"
+            b"[2026-12-05T01:00:02Z INFO Worker] Version: 9.9.9\n"
+            b"[2026-99-05T01:00:03Z INFO Runner] Version: 9.9.9\n"
+            b"[2026-12-05T01:00:04Z INFO Runner] Version: 9.9.9 secret-token\n"
+        )
+        source = control.error_counts(data)
+        self.assertEqual(source["runner_version_headers"], ["2.338.2"])
+        with patch.object(control, "read_text") as read:
+            observed = control.runner_version({"pid": 10}, {"sources": [source]})
+        read.assert_not_called()
+        self.assertEqual(observed["declared_version"], "2.338.2")
+        self.assertEqual(observed["metadata_source"], "bounded_listener_log_header")
+        self.assertFalse(observed["exact_deployed_version_confirmed"])
+        self.assertNotIn("secret", json.dumps(observed))
+        self.assertNotIn("9.9.9", json.dumps(observed))
+        observed = control.runner_version(
+            {"pid": 10},
+            {"sources": [source, {"runner_version_headers": ["2.300.1"]}]},
+        )
+        self.assertEqual(observed["status"], "ambiguous_log_headers")
+        self.assertNotIn("declared_version", observed)
+
+    def test_tagged_runner_default_datetimeoffset_renewal_format_is_sanitized(self):
+        for value, expected in (
+            ("12/05/2026 01:10:00 +00:00", "2026-12-05T01:10:00Z"),
+            ("12/5/2026 1:10:00 AM +00:00", "2026-12-05T01:10:00Z"),
+            ("12/5/2026 1:10:00 PM -08:00", "2026-12-05T13:10:00-08:00"),
+        ):
+            with self.subTest(value=value):
+                observed = control.error_counts(
+                    (
+                        "[2026-12-05T00:59:00Z INFO Runner] Culture: en-US\n"
+                        "[2026-12-05T01:00:00Z INFO JobDispatcher] "
+                        f"Successfully renew job secret-id, job is valid till {value}\n"
+                    ).encode()
+                )
+                self.assertEqual(
+                    observed["last_successful_renewal"],
+                    {"timestamp": "2026-12-05T01:00:00Z", "valid_till": expected},
+                )
+                self.assertEqual(observed["category_counts"]["renewal_success"], 1)
+                self.assertNotIn("secret", json.dumps(observed))
+                self.assertNotIn("JobDispatcher", json.dumps(observed))
+
+    def test_default_datetimeoffset_rejects_invalid_ambiguous_and_partial_forms(self):
+        for value in (
+            "31/12/2026 01:10:00 +00:00",
+            "12/05/2026 01:10:00",
+            "02/30/2026 01:10:00 +00:00",
+            "12/05/2026 01:10:00 +99:00",
+            "12/05/2026 25:10:00 +00:00",
+            "12/05/2026 13:10:00 PM +00:00",
+            "12/05/2026 01:10:00 +00:00secret",
+            "private-token",
+        ):
+            with self.subTest(value=value):
+                observed = control.error_counts(
+                    (
+                        "[2026-12-05T00:59:00Z INFO Runner] Culture: en-US\n"
+                        "[2026-12-05T01:00:00Z INFO JobDispatcher] "
+                        f"Successfully renew job secret-id, job is valid till {value}\n"
+                    ).encode()
+                )
+                self.assertIsNone(observed["last_successful_renewal"]["valid_till"])
+                self.assertEqual(observed["category_counts"]["renewal_success"], 1)
+                self.assertNotIn("secret", json.dumps(observed))
+
+    def test_numeric_expiry_without_confirmed_culture_remains_explicitly_missing(self):
+        for header in ("", "[2026-12-05T00:59:00Z INFO Runner] Culture: en-GB\n"):
+            observed = control.error_counts(
+                (
+                    header
+                    + "[2026-12-05T01:00:00Z INFO JobDispatcher] "
+                    "Successfully renew job secret-id, job is valid till "
+                    "12/05/2026 01:10:00 +00:00\n"
+                ).encode()
+            )
+            self.assertIsNone(observed["last_successful_renewal"]["valid_till"])
+            self.assertNotIn("secret", json.dumps(observed))
+
     def test_successful_renewal_preserves_only_strict_iso_valid_till(self):
         data = (
             b"[2026-12-05T01:00:00Z INFO Runner] Successfully renew job "

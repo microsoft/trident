@@ -7,11 +7,17 @@ Repeat segments 1..10, uploading reports after each invocation, then snapshot.
 Uploads do not count toward the 3300 seconds of measured segment residence.
 This observes host continuity, not workflow pool placement or runner-job identity.
 Listener continuity is enforced; worker identity changes are explicitly recorded.
-This does not disprove long-single-step inactivity. --runner-unit overrides cgroup
+For one foreground step, use a fresh reports directory and --single-step:
+  python idle_control.py --reports reports --single-step
+Snapshots/uploads may surround that invocation, never interrupt its residence.
+Telemetry still runs at most 60 seconds apart; this is not silent inactivity.
+--runner-unit overrides cgroup
 discovery when needed. Error counts describe bounded log tails, not complete logs
 or cumulative events; zero counts do not establish absence of runner errors.
 Each sample also makes one unauthenticated TCP connection to github.com:443.
 Version metadata is a candidate only; deployed version is not confirmed here.
+Renewal expiry accepts ISO, or numeric DateTimeOffset with an explicit offset
+when the same bounded log tail declares invariant/en-US culture. Otherwise null.
 """
 
 import argparse
@@ -31,6 +37,7 @@ import uuid
 SCHEMA = 1
 SEGMENT_COUNT = 11
 DEFAULT_SECONDS = 300
+SINGLE_STEP_SECONDS = SEGMENT_COUNT * DEFAULT_SECONDS
 MAX_SAMPLE_SLEEP = 60
 COMMAND_TIMEOUT = 5
 TEXT_LIMIT = 65536
@@ -45,9 +52,25 @@ ISO_TIMESTAMP = (
     r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}" r"(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})"
 )
 TIMESTAMP_PATTERN = re.compile(rf"^\[?({ISO_TIMESTAMP})(?=\s|\])")
+RUNNER_VERSION_HEADER = re.compile(
+    rf"^\[({ISO_TIMESTAMP}) INFO Runner\] "
+    r"(?:Version: (\d{1,3}\.\d{1,3}\.\d{1,3})|"
+    r"Runner version: '(\d{1,3}\.\d{1,3}\.\d{1,3})')\s*$"
+)
+RUNNER_CULTURE_HEADER = re.compile(
+    rf"^\[({ISO_TIMESTAMP}) INFO Runner\] Culture: (en-US)?\s*$"
+)
 VALID_TILL_PATTERN = re.compile(
     rf"\bvalid till\s*[:=]?\s*['\"]?({ISO_TIMESTAMP})(?=$|[\s'\",;\]])",
     re.IGNORECASE,
+)
+# Tagged v2.338.2 interpolates DateTimeOffset without an ISO format specifier.
+# Accept only numeric invariant/en-US forms with an explicit offset, not guesses
+# at arbitrary localized dates or timezone-free timestamps.
+RUNNER_VALID_TILL_PATTERN = re.compile(
+    r"\bvalid till\s+"
+    r"(\d{1,2}/\d{1,2}/\d{4} \d{1,2}:\d{2}:\d{2}"
+    r"(?: [AP]M)? [+-]\d{2}:\d{2})(?=$|[\s'\",;\]])"
 )
 ERROR_PATTERN = re.compile(
     r"\b(?:err|error|warn|warning|exception|failed|failure|[A-Za-z]+Exception)\b",
@@ -281,12 +304,41 @@ def later_renewal(previous, candidate):
     return previous
 
 
+def renewal_valid_till(line, numeric_culture_confirmed=False):
+    match = VALID_TILL_PATTERN.search(line)
+    if match:
+        return parsed_timestamp(match[1])
+    match = (
+        RUNNER_VALID_TILL_PATTERN.search(line) if numeric_culture_confirmed else None
+    )
+    if match:
+        value = match[1]
+        pattern = (
+            "%m/%d/%Y %I:%M:%S %p %z"
+            if "M " in value
+            else "%m/%d/%Y %H:%M:%S %z"
+        )
+        try:
+            return datetime.strptime(value, pattern).isoformat().replace("+00:00", "Z")
+        except ValueError:
+            pass
+    return None
+
+
 def error_counts(data):
     """Only enumerated categories, validated ISO timestamps and counts escape."""
     counts = {category: 0 for category in CATEGORY_PATTERNS | FIXED_EVENT_PATTERNS}
     timestamp_counts = {}
     last_success = None
+    version_headers = set()
+    numeric_culture_confirmed = False
     for line in data[:LOG_BYTE_LIMIT].decode("utf-8", errors="replace").splitlines():
+        culture = RUNNER_CULTURE_HEADER.fullmatch(line)
+        if culture and parsed_timestamp(culture[1]):
+            numeric_culture_confirmed = True
+        header = RUNNER_VERSION_HEADER.fullmatch(line)
+        if header and parsed_timestamp(header[1]):
+            version_headers.add(header[2] or header[3])
         categories = [
             category
             for category, pattern in FIXED_EVENT_PATTERNS.items()
@@ -305,14 +357,11 @@ def error_counts(data):
         if match:
             timestamp = parsed_timestamp(match[1])
         if "renewal_success" in categories and timestamp:
-            valid_till = VALID_TILL_PATTERN.search(line)
             last_success = later_renewal(
                 last_success,
                 {
                     "timestamp": timestamp,
-                    "valid_till": (
-                        parsed_timestamp(valid_till[1]) if valid_till else None
-                    ),
+                    "valid_till": renewal_valid_till(line, numeric_culture_confirmed),
                 },
             )
         for category in categories:
@@ -324,6 +373,7 @@ def error_counts(data):
         "category_counts": counts,
         "timestamp_counts": timestamp_counts,
         "last_successful_renewal": last_success,
+        "runner_version_headers": sorted(version_headers),
     }
 
 
@@ -395,13 +445,28 @@ def runner_error_counts(listener):
     return result
 
 
-def runner_version(listener):
+def runner_version(listener, log_capture=None):
     """Record declared application metadata, never infer deployment from a path."""
     result = {
         "status": "unconfirmed",
         "metadata_source": "listener_deps_json",
         "exact_deployed_version_confirmed": False,
     }
+    versions = {
+        version
+        for source in (log_capture or {}).get("sources", [])
+        for version in source.get("runner_version_headers", [])
+        if re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}", version)
+    }
+    if len(versions) == 1:
+        return {
+            **result,
+            "status": "metadata_candidate",
+            "metadata_source": "bounded_listener_log_header",
+            "declared_version": versions.pop(),
+        }
+    if len(versions) > 1:
+        return {**result, "status": "ambiguous_log_headers"}
     try:
         if not listener:
             raise ControlError("listener unavailable")
@@ -455,7 +520,7 @@ def collect(reports, unit):
         sample["runner_processes"].get("listener")
     )
     sample["runner_version"] = runner_version(
-        sample["runner_processes"].get("listener")
+        sample["runner_processes"].get("listener"), sample["error_event_capture"]
     )
     sample["connectivity"] = bounded_connectivity_probe()
     try:
@@ -644,20 +709,37 @@ class Control:
         return self.checkpoint("snapshot")
 
     def segment(self, index, seconds):
+        self._reside(index, seconds, single_step=False)
+
+    def single_step(self, seconds=SINGLE_STEP_SECONDS):
+        self._reside(0, seconds, single_step=True)
+
+    def _reside(self, index, seconds, *, single_step):
         if not 0 <= index < SEGMENT_COUNT:
             raise ControlError("segment must be 0..10")
-        if not math.isfinite(seconds) or not DEFAULT_SECONDS <= seconds <= 3600:
-            raise ControlError("seconds must be finite and between 300 and 3600")
+        minimum = SINGLE_STEP_SECONDS if single_step else DEFAULT_SECONDS
+        if not math.isfinite(seconds) or not minimum <= seconds <= 3600:
+            raise ControlError(f"seconds must be finite and between {minimum} and 3600")
+        mode = "single-step" if single_step else "segmented"
         if self.state:
             if self.state["in_progress"] is not None:
                 raise ControlError("previous segment interrupted; use fresh reports")
+            if self.state.get("mode", "segmented") != mode and (
+                self.state.get("mode") or self.state["completed_segments"]
+            ):
+                raise ControlError("control mode changed; use fresh reports")
+            if single_step and self.state.get("control_complete"):
+                raise ControlError("single step must run once; use fresh reports")
             if index != len(self.state["completed_segments"]):
                 raise ControlError("segments must run once in order")
         elif index != 0:
             raise ControlError("first segment must be 0")
 
-        self.checkpoint(f"segment-{index}", 0)
+        action = "single-step" if single_step else f"segment-{index}"
+        previous_sample_started = self.clock() if single_step else None
+        first_sample = self.checkpoint(action, 0)
         start = self.clock()
+        self.state["mode"] = mode
         self.state["in_progress"] = {
             "segment": index,
             "start_monotonic_seconds": start,
@@ -672,16 +754,33 @@ class Control:
             remaining = seconds - elapsed
             if remaining <= 0:
                 break
-            self.sleep(min(MAX_SAMPLE_SLEEP, remaining))
+            wait = min(MAX_SAMPLE_SLEEP, remaining)
+            if single_step:
+                # Include foreground collection time in the sampling interval.
+                wait = min(
+                    wait,
+                    max(
+                        0,
+                        previous_sample_started + MAX_SAMPLE_SLEEP - self.clock(),
+                    ),
+                )
+            self.sleep(wait)
             now = self.clock()
             if not math.isfinite(now) or now <= previous:
                 raise ControlError("monotonic clock failed to advance")
             previous = now
             elapsed = now - start
-            self.checkpoint(f"segment-{index}", elapsed)
+            previous_sample_started = now
+            self.checkpoint(action, elapsed)
         else:
             raise ControlError("segment deadline not reached within bounded samples")
-        if index == SEGMENT_COUNT - 1 and (
+        if single_step and (
+            self.state["last_sample"]["monotonic_seconds"]
+            - first_sample["monotonic_seconds"]
+            < SINGLE_STEP_SECONDS
+        ):
+            raise ControlError("single-step monotonic span below 3300 seconds")
+        if not single_step and index == SEGMENT_COUNT - 1 and (
             self.state["last_sample"]["monotonic_seconds"]
             - self.state["original"]["monotonic_seconds"]
             < SEGMENT_COUNT * DEFAULT_SECONDS
@@ -693,14 +792,14 @@ class Control:
         self.state["measured_idle_seconds"] += elapsed
         self.state["in_progress"] = None
         self.state["control_complete"] = (
-            len(self.state["completed_segments"]) == SEGMENT_COUNT
+            len(self.state["completed_segments"]) == (1 if single_step else SEGMENT_COUNT)
             and self.state["measured_idle_seconds"] >= SEGMENT_COUNT * DEFAULT_SECONDS
         )
         atomic_json(self.state_path, self.state)
         self.emit(
             json.dumps(
                 {
-                    "event": "segment_complete",
+                    "event": "single_step_complete" if single_step else "segment_complete",
                     "segment": index,
                     "measured_idle_seconds": self.state["measured_idle_seconds"],
                     "control_complete": self.state["control_complete"],
@@ -720,7 +819,8 @@ def main():
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--snapshot", action="store_true")
     actions.add_argument("--segment", type=int)
-    parser.add_argument("--seconds", type=float, default=DEFAULT_SECONDS)
+    actions.add_argument("--single-step", action="store_true")
+    parser.add_argument("--seconds", type=float)
     args = parser.parse_args()
     if not sys.platform.startswith("linux"):
         parser.error("runtime requires Linux; mocked tests are platform-independent")
@@ -730,8 +830,14 @@ def main():
         control = Control(args.reports, args.runner_unit)
         if args.snapshot:
             control.snapshot()
+        elif args.single_step:
+            control.single_step(
+                SINGLE_STEP_SECONDS if args.seconds is None else args.seconds
+            )
         else:
-            control.segment(args.segment, args.seconds)
+            control.segment(
+                args.segment, DEFAULT_SECONDS if args.seconds is None else args.seconds
+            )
     except (ControlError, OSError, ValueError, KeyError) as error:
         print(
             json.dumps(
