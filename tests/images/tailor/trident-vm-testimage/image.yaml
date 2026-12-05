@@ -994,24 +994,24 @@ variants:
         $select: platform::rpms
 
       grub-verity:
-        - ../../../../bin/RPMS/${distro}/${arch}
-        - ../../../../artifacts/rpm-overrides/${distro}/${arch}
+        - {$select: 'platform::native-rpm-inputs#/trident'}
+        - {$select: 'platform::native-rpm-inputs#/overrides'}
 
       root-verity:
-        - ../../../../bin/RPMS/${distro}/${arch}
-        - ../../../../artifacts/rpm-overrides/${distro}/${arch}
+        - {$select: 'platform::native-rpm-inputs#/trident'}
+        - {$select: 'platform::native-rpm-inputs#/overrides'}
 
       usr-verity:
-        - ../../../../bin/RPMS/${distro}/${arch}
-        - ../../../../artifacts/rpm-overrides/${distro}/${arch}
+        - {$select: 'platform::native-rpm-inputs#/trident'}
+        - {$select: 'platform::native-rpm-inputs#/overrides'}
 
       acl-agent:
-        - ../../../../bin/RPMS/${distro}/${arch}
-        - ../../../../artifacts/rpm-overrides/${distro}/${arch}
+        - {$select: 'platform::native-rpm-inputs#/trident'}
+        - {$select: 'platform::native-rpm-inputs#/overrides'}
 
       azure-grub-verity:
-        - ../../../../bin/RPMS/${distro}/${arch}
-        - ../../../../artifacts/rpm-overrides/${distro}/${arch}
+        - {$select: 'platform::native-rpm-inputs#/trident'}
+        - {$select: 'platform::native-rpm-inputs#/overrides'}
 
   variant-base:
     axes:

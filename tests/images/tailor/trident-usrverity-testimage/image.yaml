@@ -168,7 +168,7 @@ variants:
       host:
         hostname: trident-usrverity-testimg
 
-        rpm-sources: {$select: 'platform::rpms'}
+        rpm-sources: {$select: 'platform::rpms-amd64'}
 
         services:
           - sshd

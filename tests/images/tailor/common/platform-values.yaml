@@ -48,9 +48,34 @@ variants:
       - iproute
       - {$select: packages#/firewall}
 
+  rpm-inputs:
+    axes: [distro]
+    values:
+      azl3:
+        amd64:
+          trident: ../../../../bin/RPMS/azl3/amd64
+          overrides: ../../../../artifacts/rpm-overrides/azl3/amd64
+        arm64:
+          trident: ../../../../bin/RPMS/azl3/arm64
+          overrides: ../../../../artifacts/rpm-overrides/azl3/arm64
+
+  native-rpm-inputs:
+    axes: [arch]
+    values:
+      amd64:
+        trident: {$select: rpm-inputs#/amd64/trident}
+        overrides: {$select: rpm-inputs#/amd64/overrides}
+      arm64:
+        trident: {$select: rpm-inputs#/arm64/trident}
+        overrides: {$select: rpm-inputs#/arm64/overrides}
+
   rpms:
     value:
-      - ../../../../bin/RPMS/${distro}/${arch}
+      - {$select: native-rpm-inputs#/trident}
+
+  rpms-amd64:
+    value:
+      - {$select: rpm-inputs#/amd64/trident}
 
   networking:
     axes:

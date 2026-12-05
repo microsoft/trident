@@ -20,8 +20,8 @@ base:
   ref: acl_template_image
 
 rpmSources:
-  - ../../../../bin/RPMS/${distro}/${arch}
-  - ../../../../artifacts/rpm-overrides/${distro}/${arch}
+  - ../../../../bin/RPMS/azl3/amd64
+  - ../../../../artifacts/rpm-overrides/azl3/amd64
 
 outputs:
   $select: formats
