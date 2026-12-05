@@ -71,6 +71,8 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 # Post-build artifact compression. Bundles libzstd (vendored C), so the static musl build stays
 # self-contained — no runtime `zstd` binary or shared library required.
 zstd = "0.13"
+# Catalogue image decoding; bundle liblzma for portable static builds.
+xz2 = { version = "0.1.7", features = ["static"] }
 
 # --- versioning ---
 semver = { version = "1", features = ["serde"] }
