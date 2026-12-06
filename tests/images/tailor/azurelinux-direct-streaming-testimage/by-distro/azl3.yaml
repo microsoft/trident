@@ -1,0 +1,22 @@
+config:
+  os:
+    packages:
+      install:
+        - dnf
+        - efibootmgr
+        - iproute
+        - iptables
+        - lsof
+        - mdadm
+        - netplan
+        - openssh-server
+        - tpm2-tools
+        - vim
+        - audit
+        - device-mapper
+        - dosfstools
+        - lvm2
+        - veritysetup
+        - ntfs-3g
+        - ntfsprogs
+        - selinux-policy

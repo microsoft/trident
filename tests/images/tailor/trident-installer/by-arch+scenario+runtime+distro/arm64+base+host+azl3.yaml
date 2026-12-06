@@ -4,12 +4,26 @@ base:
 rpmSources:
   - ../../../../bin/RPMS/azl3/arm64
 config:
+  iso:
+    kernelCommandLine:
+      extraCommandLine:
+        - console=ttyS0
+        - rd.luks=0
   os:
-    additionalFiles:
-      - destination: /usr/lib/systemd/system/trident-install.service
-        source: ../common/files/installer-host-trident-install.service
     packages:
       install:
+        - dosfstools
+        - efibootmgr
+        - lsof
+        - netplan
+        - ntfs-3g
+        - ntfsprogs
+        - squashfs-tools
+        - tar
+        - tpm2-tools
+        - trident
+        - vim
+        - veritysetup
         - binutils
         - trident-static-pcrlock-files
         - selinux-policy
