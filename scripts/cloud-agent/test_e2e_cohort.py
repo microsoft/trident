@@ -739,7 +739,8 @@ child_start="$(process_start "$child")"
             ("no helper", 'observe_repart "$pid" "$start"', 1),
             (
                 "raced child",
-                child + """
+                child
+                + """
 process_start() {
     if [[ "$1" == "$child" ]]; then echo "$((child_start+1))"; else echo "$start"; fi
 }
@@ -785,7 +786,8 @@ observe_repart "$pid" "$start"
                     [
                         "bash",
                         "-c",
-                        self.diagnostic_functions() + """
+                        self.diagnostic_functions()
+                        + """
 timeout() { shift; "$@"; }
 ausearch() { printf '%s' "$AUDIT_INPUT"; return "$QUERY_STATUS"; }
 helper_audit systemd-repart
