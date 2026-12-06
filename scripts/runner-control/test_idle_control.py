@@ -13,7 +13,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, create_autospec, patch
 
 import idle_control as control
 import guest_allocations
@@ -1133,6 +1133,103 @@ class GuestStateTests(unittest.TestCase):
         self.assertEqual(observed, expected)
         self.assertNotIn("private", json.dumps(observed))
         self.assertNotIn("unrelated", json.dumps(observed))
+
+    def test_valid_owned_storage_directory_is_forwarded_without_unrelated_state(self):
+        namespace = "trident-b2-" + "a" * 32
+        storage = "/mnt/storage/trident-functional-123-2/guest-storage"
+        summary = {"namespace": namespace, "storageDirectory": storage, "token": "private"}
+        expected = {
+            "namespace": namespace, "status": "ok", "root_filesystem": {"status": "ok"},
+            "paths": {
+                "libvirt": {"status": "ok", "path": f"{storage}/{namespace}", "allocated_bytes": 512},
+                "nvram": {"status": "absent", "path": f"{storage}/{namespace}-nvram", "allocated_bytes": None},
+            },
+        }
+
+        def revised_helper(namespace, storage_directory=None):
+            pass
+
+        helper = create_autospec(revised_helper, return_value=expected)
+        with (
+            patch.object(control, "read_guest_state", return_value=json.dumps(summary).encode()),
+            patch.object(guest_allocations, "sample", helper),
+        ):
+            observed = control.sample_guest_state(Path("mock-summary.json"))
+        helper.assert_called_once_with(namespace, storage_directory=storage)
+        self.assertEqual(observed, expected)
+        self.assertNotIn("private", json.dumps(observed))
+
+    def test_missing_or_null_storage_directory_preserves_legacy_helper_call(self):
+        namespace = "trident-b2-" + "a" * 32
+        for summary in (
+            {"namespace": namespace},
+            {"namespace": namespace, "storageDirectory": None},
+        ):
+            with (
+                self.subTest(summary=summary),
+                patch.object(control, "read_guest_state", return_value=json.dumps(summary).encode()),
+                patch.object(
+                    guest_allocations, "sample",
+                    return_value={"namespace": namespace, "status": "ok"},
+                ) as helper,
+            ):
+                observed = control.sample_guest_state(Path("mock-summary.json"))
+            helper.assert_called_once_with(namespace)
+            self.assertEqual(observed["status"], "ok")
+
+    def test_invalid_storage_directory_never_samples_or_falls_back_to_root(self):
+        namespace = "trident-b2-" + "a" * 32
+        for storage in (
+            True, 0, [], {}, "",
+            "/var/lib/libvirt",
+            "/mnt/storage/trident-functional-1-2/guest-storage/",
+            "/mnt/storage/trident-functional-1-2/guest-storage/../private-token",
+            "/mnt/storage/trident-functional-1-2/guest-storage-private-token",
+            "/mnt/storage/trident-functional-١-2/guest-storage",
+        ):
+            with (
+                self.subTest(storage=storage),
+                patch.object(
+                    control, "read_guest_state",
+                    return_value=json.dumps({"namespace": namespace, "storageDirectory": storage}).encode(),
+                ),
+                patch.object(guest_allocations, "sample") as helper,
+                patch.object(guest_allocations.os, "statvfs", create=True) as filesystem,
+                patch.object(guest_allocations.os, "open") as opened,
+                patch.object(guest_allocations.os, "scandir") as scanned,
+            ):
+                observed = control.sample_guest_state(Path("mock-summary.json"))
+            self.assertEqual(
+                observed,
+                {"namespace": namespace, "status": "state_invalid_storage_directory"},
+            )
+            helper.assert_not_called()
+            filesystem.assert_not_called()
+            opened.assert_not_called()
+            scanned.assert_not_called()
+            self.assertNotIn("private", json.dumps(observed))
+
+    def test_selected_storage_with_legacy_dependency_fails_explicitly_without_fallback(self):
+        namespace = "trident-b2-" + "a" * 32
+
+        def legacy_helper(namespace):
+            raise AssertionError("must not fall back to the legacy allocation path")
+
+        with (
+            patch.object(
+                control, "read_guest_state",
+                return_value=json.dumps({
+                    "namespace": namespace,
+                    "storageDirectory": "/mnt/storage/trident-functional-1-2/guest-storage",
+                }).encode(),
+            ),
+            patch.object(guest_allocations, "sample", legacy_helper),
+        ):
+            observed = control.sample_guest_state(Path("mock-summary.json"))
+        self.assertEqual(
+            observed,
+            {"namespace": namespace, "status": "helper_error", "error_class": "TypeError"},
+        )
 
     def test_helper_errors_remain_explicit_without_raw_error_messages(self):
         namespace = "trident-b2-" + "a" * 32

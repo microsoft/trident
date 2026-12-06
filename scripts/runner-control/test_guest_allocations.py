@@ -12,6 +12,7 @@ import guest_allocations as observer
 NAMESPACE = "trident-b2-" + "0" * 32
 POOL = f"/var/lib/libvirt/{NAMESPACE}"
 NVRAM = f"/var/lib/{NAMESPACE}-nvram"
+STORAGE_DIRECTORY = "/mnt/storage/trident-functional-47474429961-1/guest-storage"
 
 
 def metadata(mode=stat.S_IFREG, inode=20, size=16 * 1024**3, blocks=8):
@@ -37,6 +38,8 @@ class GuestAllocationTests(unittest.TestCase):
             stack.enter_context(patch.object(observer.os, name, value, create=True))
         self.directory = metadata(stat.S_IFDIR, inode=10)
         self.file = metadata()
+        self.pool_path, self.nvram_path = POOL, NVRAM
+        self.pool_parent_fd, self.nvram_parent_fd = 4, 3
         self.parents = {
             ("var", 1): (2, metadata(stat.S_IFDIR, inode=2)),
             ("lib", 2): (3, metadata(stat.S_IFDIR, inode=3)),
@@ -74,9 +77,9 @@ class GuestAllocationTests(unittest.TestCase):
             return 1
         if (name, dir_fd) in self.parents:
             return self.parents[(name, dir_fd)][0]
-        if name == NAMESPACE and dir_fd == 4:
+        if name == NAMESPACE and dir_fd == self.pool_parent_fd:
             return 100
-        if name == NAMESPACE + "-nvram" and dir_fd == 3:
+        if name == NAMESPACE + "-nvram" and dir_fd == self.nvram_parent_fd:
             return 200
         return 101
 
@@ -94,10 +97,10 @@ class GuestAllocationTests(unittest.TestCase):
         self.assertFalse(follow_symlinks)
         if (name, dir_fd) in self.parents:
             return self.parents[(name, dir_fd)][1]
-        if name == NAMESPACE and dir_fd == 4:
-            return self.path_stat(POOL)
-        if name == NAMESPACE + "-nvram" and dir_fd == 3:
-            return self.path_stat(NVRAM)
+        if name == NAMESPACE and dir_fd == self.pool_parent_fd:
+            return self.path_stat(self.pool_path)
+        if name == NAMESPACE + "-nvram" and dir_fd == self.nvram_parent_fd:
+            return self.path_stat(self.nvram_path)
         return self.stat(name, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
 
     @staticmethod
@@ -345,6 +348,94 @@ class GuestAllocationTests(unittest.TestCase):
         pool = observer.sample(NAMESPACE)["paths"]["libvirt"]
         self.assertEqual(pool["status"], "error")
         self.assertEqual(pool["error"]["code"], "entry_changed")
+
+    def configure_data_tree(self):
+        self.parents = {
+            ("mnt", 1): (2, metadata(stat.S_IFDIR, inode=2)),
+            ("storage", 2): (3, metadata(stat.S_IFDIR, inode=3)),
+            ("trident-functional-47474429961-1", 3): (
+                4,
+                metadata(stat.S_IFDIR, inode=4),
+            ),
+            ("guest-storage", 4): (5, metadata(stat.S_IFDIR, inode=5)),
+        }
+        self.pool_parent_fd = self.nvram_parent_fd = 5
+        self.pool_path = f"{STORAGE_DIRECTORY}/{NAMESPACE}"
+        self.nvram_path = f"{STORAGE_DIRECTORY}/{NAMESPACE}-nvram"
+        self.path_stat.side_effect = lambda path: self.directory
+        self.scandir.side_effect = lambda fd: self.fresh_entries()
+
+    def test_selected_storage_paths_keep_actual_root_statvfs_and_file_device(self):
+        self.configure_data_tree()
+        self.file.st_dev = 99
+        result = observer.sample(NAMESPACE, storage_directory=STORAGE_DIRECTORY)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["paths"]["libvirt"]["path"], self.pool_path)
+        self.assertEqual(result["paths"]["nvram"]["path"], self.nvram_path)
+        self.assertEqual(
+            set(call.args[0] for call in self.path_stat.call_args_list),
+            {self.pool_path, self.nvram_path},
+        )
+        self.assertEqual(result["paths"]["libvirt"]["files"][0]["st_dev"], 99)
+        self.assertEqual(result["paths"]["nvram"]["files"][0]["st_dev"], 99)
+        self.assertEqual(result["paths"]["libvirt"]["allocated_bytes"], 4096)
+        self.statvfs.assert_called_once_with("/")
+        self.assertFalse(
+            any(call.args[0] == "var" for call in self.open.call_args_list)
+        )
+        json.dumps(result)
+
+    def test_invalid_storage_directory_is_rejected_before_io(self):
+        for base in (
+            "",
+            123,
+            "/var/lib/libvirt",
+            "/mnt/storage/other/guest-storage",
+            "/mnt/storage/trident-functional-1-x/guest-storage",
+            "/mnt/storage/trident-functional-1-2/other",
+            STORAGE_DIRECTORY + "/",
+            STORAGE_DIRECTORY + "\n",
+            STORAGE_DIRECTORY + "/../guest-storage",
+            STORAGE_DIRECTORY.replace("/storage/", "/storage/../storage/"),
+            STORAGE_DIRECTORY.replace("/storage/", "/storage//"),
+            STORAGE_DIRECTORY.replace("/mnt/", "mnt/"),
+        ):
+            with self.subTest(base=base), self.assertRaises(ValueError):
+                observer.sample(NAMESPACE, base)
+        self.open.assert_not_called()
+        self.path_stat.assert_not_called()
+        self.statvfs.assert_not_called()
+
+    def test_data_tree_ancestor_symlink_is_rejected(self):
+        self.configure_data_tree()
+        self.parents[("guest-storage", 4)] = (5, metadata(stat.S_IFLNK))
+        result = observer.sample(NAMESPACE, STORAGE_DIRECTORY)
+        self.assertEqual(result["status"], "error")
+        for item in result["paths"].values():
+            self.assertEqual(item["error"]["code"], "symlink_rejected")
+            self.assertIsNone(item["allocated_bytes"])
+        self.scandir.assert_not_called()
+        self.assertFalse(
+            any(
+                call.args[0] in (NAMESPACE, NAMESPACE + "-nvram")
+                for call in self.open.call_args_list
+            )
+        )
+
+    def test_data_tree_ancestor_replacement_during_scan_is_rejected(self):
+        self.configure_data_tree()
+        iterator = MagicMock()
+
+        def replace_ancestor():
+            self.parents[("guest-storage", 4)] = (5, metadata(stat.S_IFDIR, inode=55))
+            return iter([SimpleNamespace(name="disk.qcow2")])
+
+        iterator.__enter__.side_effect = replace_ancestor
+        self.scandir.side_effect = None
+        self.scandir.return_value = iterator
+        result = observer.sample(NAMESPACE, STORAGE_DIRECTORY)
+        self.assertEqual(result["paths"]["libvirt"]["error"]["code"], "entry_changed")
+        self.assertIsNone(result["paths"]["libvirt"]["allocated_bytes"])
 
 
 if __name__ == "__main__":

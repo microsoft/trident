@@ -1,4 +1,4 @@
-name: Observed B2 functional workload
+name: Observed B2 guest storage comparison
 on:
   push:
     branches: [user/britel/runner-lifetime-control]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   functional:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[runner-functional-control-1]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[runner-functional-placement-1]')
     concurrency:
       group: runner-lifetime-control
       cancel-in-progress: false
@@ -39,6 +39,8 @@ jobs:
           test ! -L "$FUNCTIONAL_DATA_DIR"
           sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$FUNCTIONAL_DATA_DIR"
           mkdir "$FUNCTIONAL_DATA_DIR/target" "$FUNCTIONAL_DATA_DIR/reports" "$FUNCTIONAL_DATA_DIR/observer"
+          mkdir -m 0755 "$FUNCTIONAL_DATA_DIR/guest-storage"
+          stat -c '%n %u:%g %a %d:%i' /mnt/storage "$FUNCTIONAL_DATA_DIR" "$FUNCTIONAL_DATA_DIR/guest-storage" > "$FUNCTIONAL_DATA_DIR/observer/guest-storage-directory.txt"
           echo "FUNCTIONAL_DATA_DIR=$FUNCTIONAL_DATA_DIR" >> "$GITHUB_ENV"
           echo "REPORTS=$FUNCTIONAL_DATA_DIR/reports" >> "$GITHUB_ENV"
           echo "DIAG_REPORTS=$FUNCTIONAL_DATA_DIR/observer" >> "$GITHUB_ENV"
@@ -57,14 +59,14 @@ jobs:
           retention-days: 14
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ca52d25f9f437be3386efe318c212e9ebde05d84
+          ref: eb7c08681552befffbd221d84e271ca03d2d970a
           path: source
           persist-credentials: false
       - name: Record exact clean functional source and isolate target
         id: storage
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = ca52d25f9f437be3386efe318c212e9ebde05d84
+          test "$(git rev-parse HEAD)" = eb7c08681552befffbd221d84e271ca03d2d970a
           test -z "$(git status --porcelain)"
           test ! -e ../.cargo/config
           test ! -e ../.cargo/config.toml
@@ -105,6 +107,7 @@ jobs:
               qemu-system-x86_64 --version
             } > "$REPORTS/toolchain.txt"
             python3 -m unittest discover -s scripts/cloud-agent -p test_functional.py -v
+            python3 -m pytest scripts/cloud-agent/test_fixture_storage.py -q
             bash scripts/cloud-agent/validate.sh
           '
       - name: Observe initial host and network preparation

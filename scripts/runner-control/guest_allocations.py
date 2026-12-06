@@ -12,6 +12,9 @@ import time
 MAX_ENTRIES = 64
 BLOCK_BYTES = 512  # POSIX st_blocks counts 512-byte blocks.
 NAMESPACE_PATTERN = re.compile(r"trident-b2-[0-9a-f]{32}", re.ASCII)
+STORAGE_DIRECTORY_PATTERN = re.compile(
+    r"/mnt/storage/trident-functional-[0-9]+-[0-9]+/guest-storage", re.ASCII
+)
 
 
 class _MeasurementError(Exception):
@@ -157,12 +160,30 @@ def _measure_path(path):
     return result
 
 
-def sample(namespace):
-    """Return a JSON-serializable record; reject invalid namespaces before any I/O."""
+def sample(namespace, storage_directory=None):
+    """Return metadata-only JSON; reject invalid inputs before any I/O.
+
+    None retains the legacy root paths. A selected functional storage base
+    changes only the guest paths; statvfs still measures actual root pressure.
+    """
     if not isinstance(namespace, str) or NAMESPACE_PATTERN.fullmatch(namespace) is None:
         raise ValueError(
             "Expected namespace trident-b2- followed by 32 lowercase hex digits"
         )
+    if storage_directory is None:
+        libvirt_path = f"/var/lib/libvirt/{namespace}"
+        nvram_path = f"/var/lib/{namespace}-nvram"
+    else:
+        if (
+            not isinstance(storage_directory, str)
+            or STORAGE_DIRECTORY_PATTERN.fullmatch(storage_directory) is None
+        ):
+            raise ValueError(
+                "Expected storage directory /mnt/storage/trident-functional-"
+                "<run digits>-<attempt digits>/guest-storage"
+            )
+        libvirt_path = f"{storage_directory}/{namespace}"
+        nvram_path = f"{storage_directory}/{namespace}-nvram"
     root = {"path": "/", "status": "error"}
     try:
         metadata = os.statvfs("/")
@@ -175,8 +196,8 @@ def sample(namespace):
     except (OSError, AttributeError) as error:
         root["error"] = _error_record(error)
     paths = {
-        "libvirt": _measure_path(f"/var/lib/libvirt/{namespace}"),
-        "nvram": _measure_path(f"/var/lib/{namespace}-nvram"),
+        "libvirt": _measure_path(libvirt_path),
+        "nvram": _measure_path(nvram_path),
     }
     return {
         "namespace": namespace,

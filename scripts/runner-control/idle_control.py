@@ -28,8 +28,8 @@ rebasing or stopping the command; subsequent snapshots/idle controls stay strict
 Command output inherits the caller's streams; argv/output are not stored here.
 The foreground child owns a session/group (Python 3.10-compatible). Cancellation
 keeps its leader unreaped until group escalation, preventing PID/group-ID reuse.
---guest-state optionally reads only namespace from a bounded run-owned summary
-and samples its reviewed guest allocation helper. Missing state remains pending;
+--guest-state reads namespace and optional owned storageDirectory from a bounded
+run-owned summary, then samples its reviewed helper. Missing state remains pending;
 input contents and raw helper error messages are never exported.
 filesystem describes report storage; root_filesystem always describes /.
 --scheduled-events opts into bounded scheduled-event metadata on every sample.
@@ -74,6 +74,9 @@ COMMAND_REAP_SECONDS = 5
 DEFAULT_COMMAND_CLEANUP_GRACE = 5
 MAX_COMMAND_CLEANUP_GRACE = 600
 GUEST_STATE_BYTE_LIMIT = 128 * 1024
+GUEST_STORAGE_DIRECTORY_PATTERN = re.compile(
+    r"/mnt/storage/trident-functional-[0-9]+-[0-9]+/guest-storage", re.ASCII
+)
 GUEST_ERROR_CODES = {
     "entry_changed", "symlink_rejected", "non_regular_entry",
     "not_directory", "entry_limit_exceeded", "FileNotFoundError",
@@ -278,9 +281,19 @@ def sample_guest_state(path):
         or guest_allocations.NAMESPACE_PATTERN.fullmatch(namespace) is None
     ):
         return {**result, "status": "state_invalid_namespace"}
+    storage_directory = summary.get("storageDirectory")
+    if storage_directory is not None and (
+        not isinstance(storage_directory, str)
+        or GUEST_STORAGE_DIRECTORY_PATTERN.fullmatch(storage_directory) is None
+    ):
+        return {"namespace": namespace, "status": "state_invalid_storage_directory"}
     try:
-        result = guest_allocations.sample(namespace)
-    except (OSError, ValueError, AttributeError) as error:
+        result = (
+            guest_allocations.sample(namespace)
+            if storage_directory is None
+            else guest_allocations.sample(namespace, storage_directory=storage_directory)
+        )
+    except (OSError, ValueError, AttributeError, TypeError) as error:
         return {
             "namespace": namespace, "status": "helper_error",
             "error_class": type(error).__name__,
