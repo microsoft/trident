@@ -37,17 +37,23 @@ parameters:
     type: string
     default: ""
 
+  - name: tailorImage
+    displayName: "Tailor image definition"
+    type: string
+
+  - name: tailorSelect
+    displayName: "Tailor matrix selection"
+    type: string
+
 stages:
   - stage: TridentTestImg_${{ replace(parameters.imageName, '-', '_') }}
     displayName: Build ${{ parameters.imageName }}
-    ${{ if and(eq(parameters.runtimeEnv, 'host'), parameters.dependsOnTrident) }}:
-      dependsOn:
-        - GetTridentBinaries_rpms_amd64
-        - ${{ if ne(parameters.dependsOnStage, '') }}:
+    dependsOn:
+      - BuildingTools
+      - ${{ if and(eq(parameters.runtimeEnv, 'host'), parameters.dependsOnTrident) }}:
+          - GetTridentBinaries_rpms_amd64
+      - ${{ if and(ne(parameters.dependsOnStage, ''), ne(parameters.dependsOnStage, 'BuildingTools')) }}:
           - ${{ parameters.dependsOnStage }}
-    ${{ elseif ne(parameters.dependsOnStage, '') }}:
-      dependsOn:
-        - ${{ parameters.dependsOnStage }}
 
     jobs:
       - job: BuildTridentTestImg
@@ -81,6 +87,8 @@ stages:
             parameters:
               tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
               imageName: ${{ parameters.imageName }}
+              tailorImage: ${{ parameters.tailorImage }}
+              tailorSelect: ${{ parameters.tailorSelect }}
               baseimgBuildType: $(BASEIMG_BUILD_TYPE)
               baseimgVersion: $(BASEIMG_VERSION)
               rpmsVersion: $(RPMS_VERSION)
