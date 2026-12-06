@@ -220,6 +220,13 @@ permission result. Raw ausearch no-match is genuinely empty output/exit 1;
 only that query status with the empty-input filter status is accepted.
 Timeouts, unexpected stderr, malformed records and empty successful queries
 remain failed quality. No helper execution or guest acceptance is inferred.
+The exact no-added-package base first runs external Bash query fixtures
+(empty exits 0/1/2, real ausearch with controlled `/dev/null` input, and
+multiwrite stderr/exit 7), recording Bash and tool
+versions before policy/RPM/image expense. The stderr descriptor holds its
+process substitution open; its PID is captured before invoking any external
+query. These controlled-input contracts are not guest audit absence or loaded-policy
+proof.
 Libmount/loop-device diagnostics and mount audit records remain observations of
 Trident's own mount invocation. No security policy is relaxed.
 Probe failures remain explicit and prevent diagnostic acceptance, but do not

@@ -610,13 +610,26 @@ def qualify_base_policy(output, record, save):
     build_directory.mkdir()
     script = policy_script(directory)
     script["arguments"] = ["base"]
+    query_source = (
+        ROOT / "tests/images/trident-installer/base/files/installer-loop-diagnostics.sh"
+    )
+    query_script = directory / query_source.name
+    shutil.copyfile(query_source, query_script)
+    query_step = {
+        "path": query_script.name,
+        "interpreter": "/bin/bash",
+        "arguments": ["query-contract"],
+    }
     config = directory / "base-policy.yaml"
-    config.write_text(yaml.safe_dump({"scripts": {"postCustomization": [script]}}))
+    config.write_text(
+        yaml.safe_dump({"scripts": {"postCustomization": [query_step, script]}})
+    )
     record["basePolicyAdmission"] = {
         "status": "building",
         "baseSha256": record["inputs"]["baseSha256"],
         "configSha256": functional.digest(config),
         "scriptSha256": functional.digest(directory / script["path"]),
+        "queryScriptSha256": functional.digest(query_script),
     }
     save()
     # This existing non-RPM definition provides a stock COSI probe, not a guest cohort.

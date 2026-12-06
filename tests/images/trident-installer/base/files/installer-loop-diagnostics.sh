@@ -114,12 +114,66 @@ helper_file() {
 }
 
 helper_query() {
-    local status=0 stderr_pid
+    local status=0 stderr_pid stderr_fd
     # Publish only the presence of stderr, never its potentially sensitive contents.
-    "$@" 2> >(wc -c | awk '$1 > 0 { print "unexpected-query-stderr" }') || status=$?
+    exec {stderr_fd}> >(wc -c | awk '$1 > 0 { print "unexpected-query-stderr" }') || return 125
     stderr_pid=$!
+    "$@" 2>&"$stderr_fd" || status=$?
+    exec {stderr_fd}>&- || return 125
     wait "$stderr_pid" || return 125
     return "$status"
+}
+
+query_contract() {
+    local output status code
+    printf 'query-contract-bash: %s\n' "$BASH_VERSION"
+    rpm -q bash coreutils audit libselinux-utils || return $?
+    for code in 0 1 2; do
+        if output="$(
+            status=0
+            helper_query timeout 2s /usr/bin/bash -c 'exit "$1"' fixture "$code" || status=$?
+            printf '.'
+            exit "$status"
+        )"; then
+            status=0
+        else
+            status=$?
+        fi
+        [[ "$status" == "$code" && "$output" == . ]] || {
+            printf 'query-contract: failed expected=%s actual=%s (external empty-output fixture)\n' "$code" "$status"
+            return 1
+        }
+    done
+    if output="$(
+        status=0
+        helper_query timeout 2s ausearch --input /dev/null --raw -c mkswap -m AVC,USER_AVC -ts recent || status=$?
+        printf '.'
+        exit "$status"
+    )"; then
+        status=0
+    else
+        status=$?
+    fi
+    [[ "$status" == 1 && "$output" == . ]] || {
+        printf 'query-contract: failed expected=1 actual=%s (ausearch controlled empty input)\n' "$status"
+        return 1
+    }
+    echo 'query-contract-audit: passed (ausearch --input /dev/null --raw -c mkswap -m AVC,USER_AVC -ts recent; empty/exit1)'
+    if output="$(helper_query timeout 2s /usr/bin/bash -c '
+        for ((i=0; i<10000; i++)); do
+            printf "contract-diagnostic\n" >&2 || exit 99
+        done
+        exit 7
+    ')"; then
+        status=0
+    else
+        status=$?
+    fi
+    [[ "$status" == 7 && "$output" == unexpected-query-stderr ]] || {
+        printf 'query-contract: failed expected=7 actual=%s (external multiwrite fixture)\n' "$status"
+        return 1
+    }
+    echo 'query-contract: passed (external 0/1/2/7 fixtures; not guest audit absence or policy proof)'
 }
 
 helper_access() {
@@ -358,6 +412,7 @@ postflight() {
 }
 
 case "${1:-}" in
+    query-contract) query_contract 2>&1 | sed 's/^/QUERY_DIAG /' ;;
     pre) preflight 2>&1 | sed 's/^/LOOP_DIAG /' | tee /dev/ttyS0 ;;
     post)
         postflight 2>&1 | sed -n '1,240p' | sed 's/^/LOOP_DIAG /' | tee /dev/ttyS0

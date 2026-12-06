@@ -115,7 +115,23 @@ class CloneContractTests(unittest.TestCase):
             )
             self.assertNotIn("os", config)
             self.assertEqual(
-                config["scripts"]["postCustomization"][0]["arguments"], ["base"]
+                [step["arguments"] for step in config["scripts"]["postCustomization"]],
+                [["query-contract"], ["base"]],
+            )
+            query_script = (
+                Path(args[args.index("--config-file") + 1]).parent
+                / config["scripts"]["postCustomization"][0]["path"]
+            )
+            self.assertEqual(
+                query_script.read_bytes(),
+                (
+                    cohort.ROOT
+                    / "tests/images/trident-installer/base/files/installer-loop-diagnostics.sh"
+                ).read_bytes(),
+            )
+            self.assertEqual(
+                record["basePolicyAdmission"]["queryScriptSha256"],
+                cohort.functional.digest(query_script),
             )
             raise subprocess.CalledProcessError(23, args)
 
@@ -875,6 +891,68 @@ helper_file mkswap "$HELPER_PATH"
                     if name not in ("absent", "noncanonical"):
                         self.assertIn(f"path={helper} identity=", result.stdout)
 
+    def test_native_query_contract_rejects_newline_only_executable_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            query = Path(directory) / "ausearch"
+            query.write_text('#!/usr/bin/bash\nprintf "%s" "$AUDIT_INPUT"\nexit 1\n')
+            query.chmod(0o755)
+            for output, expected in (("", 0), ("\n", 1), ("\n\n", 1), (" \n", 1)):
+                with self.subTest(output=output):
+                    result = subprocess.run(
+                        [
+                            "bash",
+                            "-c",
+                            self.diagnostic_functions()
+                            + "\nrpm() { echo 'fixture metadata only'; }\nquery_contract",
+                        ],
+                        env={
+                            **os.environ,
+                            "PATH": directory + ":/usr/bin:/bin",
+                            "AUDIT_INPUT": output,
+                        },
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    self.assertEqual(
+                        result.returncode, expected, result.stdout + result.stderr
+                    )
+                    self.assertEqual(
+                        "query-contract: passed" in result.stdout, expected == 0
+                    )
+
+    def test_native_query_with_actual_executable_preserves_empty_and_error_shapes(self):
+        for code, output, stderr, expected_output in (
+            (0, "", "", ""),
+            (1, "", "", ""),
+            (2, "", "", ""),
+            (7, "", "FAKE_SECRET_ERROR", "unexpected-query-stderr\n"),
+            (1, "<no matches>\n", "", "<no matches>\n"),
+        ):
+            with self.subTest(code=code, output=output):
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        self.diagnostic_functions()
+                        + """
+helper_query /usr/bin/bash -c 'printf "%s" "$QUERY_OUTPUT"; printf "%s" "$QUERY_STDERR" >&2; exit "$QUERY_STATUS"'
+""",
+                    ],
+                    env={
+                        **os.environ,
+                        "QUERY_OUTPUT": output,
+                        "QUERY_STDERR": stderr,
+                        "QUERY_STATUS": str(code),
+                    },
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, expected_output)
+                self.assertEqual(result.stderr, "")
+
     def test_native_query_drains_multiwrite_stderr_preserving_original_status(self):
         result = subprocess.run(
             [
@@ -882,13 +960,12 @@ helper_file mkswap "$HELPER_PATH"
                 "-c",
                 self.diagnostic_functions()
                 + """
-query_fixture() {
+helper_query /usr/bin/bash -c '
     for ((i=0; i<10000; i++)); do
-        printf 'FAKE_SECRET_MULTIPLE_WRITES\\n' >&2 || return 99
+        printf "FAKE_SECRET_MULTIPLE_WRITES\\n" >&2 || exit 99
     done
-    return 7
-}
-helper_query query_fixture
+    exit 7
+'
 """,
             ],
             capture_output=True,
