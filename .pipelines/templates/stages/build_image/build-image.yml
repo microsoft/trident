@@ -61,6 +61,10 @@ stages:
         timeoutInMinutes: 20
         pool:
           type: linux
+          # The Ubuntu dependency path supplies sbsign for local UKI signing.
+          ${{ if contains(parameters.tailorImage, 'usrverity') }}:
+            name: trident-ubuntu-1es-pool-eastus2
+            hostArchitecture: amd64
 
         variables:
           ob_outputDirectory: /tmp/output
