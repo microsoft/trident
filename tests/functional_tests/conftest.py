@@ -33,6 +33,7 @@ VM_SSH_NODE_CACHE_KEY = "vm_ssh_node"
 VM_NAMESPACE_CACHE_KEY = "vm_virtdeploy_namespace"
 VM_NETWORK_CACHE_KEY = "vm_virtdeploy_network"
 VM_BASE_IMAGE_CACHE_KEY = "vm_functional_base_image"
+VM_STORAGE_DIRECTORY_CACHE_KEY = "vm_virtdeploy_storage_directory"
 
 FT_BASE_IMAGE = TRIDENT_REPO_DIR_PATH / "artifacts" / "trident-functest.qcow2"
 FT_NETWORK = "192.168.242.0/24"
@@ -63,6 +64,12 @@ def pytest_addoption(parser):
         "--virtdeploy-network",
         action="store",
         help="Network used to create the functional-test VM.",
+    )
+    parser.addoption(
+        "--virtdeploy-storage-directory",
+        action="store",
+        default=None,
+        help="Existing canonical absolute storage directory passed to virtdeploy.",
     )
     parser.addoption(
         "--functional-base-image",
@@ -310,6 +317,18 @@ def virtdeploy_namespace(request, reuse_environment, functional_base_image) -> s
     if not reuse_environment:
         return namespace if namespace is not None else "virtdeploy"
 
+    storage_directory = (
+        request.config.getoption("--virtdeploy-storage-directory") or None
+    )
+    if (
+        request.config.cache.get(VM_STORAGE_DIRECTORY_CACHE_KEY, None)
+        != storage_directory
+    ):
+        pytest.fail(
+            "--virtdeploy-storage-directory does not match cached VM metadata "
+            "(or metadata is missing). Recreate the test environment."
+        )
+
     for option, cache_key, requested in (
         ("--virtdeploy-namespace", VM_NAMESPACE_CACHE_KEY, namespace),
         (
@@ -332,13 +351,16 @@ def virtdeploy_namespace(request, reuse_environment, functional_base_image) -> s
 
     cached_namespace = request.config.cache.get(VM_NAMESPACE_CACHE_KEY, None)
     if cached_namespace is None:
-        if any(
-            request.config.getoption(option) is not None
-            for option in (
-                "--virtdeploy-namespace",
-                "--virtdeploy-network",
-                "--functional-base-image",
+        if (
+            any(
+                request.config.getoption(option) is not None
+                for option in (
+                    "--virtdeploy-namespace",
+                    "--virtdeploy-network",
+                    "--functional-base-image",
+                )
             )
+            or storage_directory is not None
         ):
             pytest.fail(
                 "No cached VM namespace found for explicit VM selection. "
@@ -398,6 +420,10 @@ def vm(request, ssh_key_path, known_hosts_path, virtdeploy_namespace) -> SshNode
     build_output = request.config.getoption("--build-output")
     force_upload = request.config.getoption("--force-upload")
     keep_environment = request.config.getoption("--keep-environment")
+    storage_directory = request.config.cache.get(
+        VM_STORAGE_DIRECTORY_CACHE_KEY,
+        request.config.getoption("--virtdeploy-storage-directory") or None,
+    )
 
     ssh_node_address = request.config.cache.get(VM_SSH_NODE_CACHE_KEY, None)
     if ssh_node_address is None:
@@ -433,19 +459,21 @@ def vm(request, ssh_key_path, known_hosts_path, virtdeploy_namespace) -> SshNode
         return
 
     # Fixture cleanup.
-    trident_runcmd(
-        [
-            TRIDENT_REPO_DIR_PATH / "bin" / "virtdeploy",
-            "clean",
-            "--namespace",
-            virtdeploy_namespace,
-        ]
-    )
+    clean_params = [
+        TRIDENT_REPO_DIR_PATH / "bin" / "virtdeploy",
+        "clean",
+        "--namespace",
+        virtdeploy_namespace,
+    ]
+    if storage_directory:
+        clean_params.extend(["--storage-directory", storage_directory])
+    trident_runcmd(clean_params)
     for key in (
         VM_SSH_NODE_CACHE_KEY,
         VM_NAMESPACE_CACHE_KEY,
         VM_NETWORK_CACHE_KEY,
         VM_BASE_IMAGE_CACHE_KEY,
+        VM_STORAGE_DIRECTORY_CACHE_KEY,
     ):
         request.config.cache.set(key, None)
 

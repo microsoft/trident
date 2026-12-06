@@ -24,16 +24,21 @@ const (
 )
 
 type virtDeployResourceConfig struct {
-	namespace namespace
-	network   *virtDeployNetwork
-	pool      storagePool
-	nvramPool storagePool
-	vms       []VirtDeployVM
-	lv        *libvirt.Libvirt
-	startVms  bool
+	namespace       namespace
+	network         *virtDeployNetwork
+	pool            storagePool
+	nvramPool       storagePool
+	vms             []VirtDeployVM
+	lv              *libvirt.Libvirt
+	startVms        bool
+	customPoolPaths map[string]string
 }
 
 func newVirtDeployResourceConfig(config VirtDeployConfig) (*virtDeployResourceConfig, error) {
+	poolPath, nvramPath, err := config.storagePoolPaths(true)
+	if err != nil {
+		return nil, err
+	}
 	// Instantiate the namespace object, which will help with naming resources
 	ns := namespace(config.Namespace)
 
@@ -52,10 +57,16 @@ func newVirtDeployResourceConfig(config VirtDeployConfig) (*virtDeployResourceCo
 	if err != nil {
 		return nil, err
 	}
+	if config.StorageDirectory != "" {
+		if err := checkStorageNamespace(lvConn, ns, nil); err != nil {
+			(&virtDeployResourceConfig{lv: lvConn}).close()
+			return nil, err
+		}
+	}
 
 	// Create the storage pool configuration
-	storagePool := newPool(ns.storagePoolName(), fmt.Sprintf("/var/lib/libvirt/%s", ns))
-	nvramPool := newPool(ns.nvramPoolName(), fmt.Sprintf("/var/lib/%s-nvram", ns))
+	storagePool := newPool(ns.storagePoolName(), poolPath)
+	nvramPool := newPool(ns.nvramPoolName(), nvramPath)
 	nvramPool.mode = "0777"
 
 	// Create the resource config
@@ -126,8 +137,18 @@ func newVirtDeployResourceConfig(config VirtDeployConfig) (*virtDeployResourceCo
 	return r, nil
 }
 
-func cleanupNamespace(namespaceRaw string) error {
+func cleanupNamespace(namespaceRaw, storageDirectory string) error {
 	ns := namespace(namespaceRaw)
+	var targets map[string]string
+	if storageDirectory != "" {
+		poolPath, nvramPath, err := (VirtDeployConfig{
+			Namespace: namespaceRaw, StorageDirectory: storageDirectory,
+		}).storagePoolPaths(false)
+		if err != nil {
+			return err
+		}
+		targets = map[string]string{ns.storagePoolName(): poolPath, ns.nvramPoolName(): nvramPath}
+	}
 
 	// Connect to libvirt
 	lvConn, err := connect()
@@ -136,8 +157,15 @@ func cleanupNamespace(namespaceRaw string) error {
 	}
 
 	rc := &virtDeployResourceConfig{
-		namespace: ns,
-		lv:        lvConn,
+		namespace:       ns,
+		lv:              lvConn,
+		customPoolPaths: targets,
+	}
+	if targets != nil {
+		defer rc.close()
+		if err := checkStorageNamespace(lvConn, ns, targets); err != nil {
+			return err
+		}
 	}
 
 	// Delete all VMs in the namespace
@@ -425,17 +453,45 @@ func (rc *virtDeployResourceConfig) teardownStoragePoolByName(name string) error
 }
 
 func (rc *virtDeployResourceConfig) teardownStoragePool(lvPool libvirt.StoragePool) error {
-
-	vols, _, err := rc.lv.StoragePoolListAllVolumes(lvPool, 1, 0)
-	if err != nil {
-		return fmt.Errorf("list volumes in storage pool %s: %w", lvPool.Name, err)
+	target, custom := rc.customPoolPaths[lvPool.Name]
+	missing := false
+	if custom {
+		if err := checkPoolTarget(rc.lv, lvPool, target); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(target); err != nil {
+			if !os.IsNotExist(err) {
+				return fmt.Errorf("inspect custom storage directory %s: %w", target, err)
+			}
+			missing = true
+		}
 	}
-
-	for _, vol := range vols {
-		log.Debugf("Tearing down volume %s in storage pool %s", vol.Name, lvPool.Name)
-		err = rc.teardownVolume(lvPool, vol.Name)
+	if custom && !missing {
+		active, err := rc.lv.StoragePoolIsActive(lvPool)
 		if err != nil {
-			return fmt.Errorf("teardown volume %s in pool %s: %w", vol.Name, lvPool.Name, err)
+			return fmt.Errorf("check custom storage pool %s: %w", lvPool.Name, err)
+		}
+		if active == 0 {
+			if err := rc.lv.StoragePoolCreate(lvPool, 0); err != nil {
+				return fmt.Errorf("start custom storage pool %s: %w", lvPool.Name, err)
+			}
+		}
+		if err := rc.lv.StoragePoolRefresh(lvPool, 0); err != nil {
+			return fmt.Errorf("refresh custom storage pool %s: %w", lvPool.Name, err)
+		}
+	}
+	if !missing {
+		vols, _, err := rc.lv.StoragePoolListAllVolumes(lvPool, 1, 0)
+		if err != nil {
+			return fmt.Errorf("list volumes in storage pool %s: %w", lvPool.Name, err)
+		}
+
+		for _, vol := range vols {
+			log.Debugf("Tearing down volume %s in storage pool %s", vol.Name, lvPool.Name)
+			err = rc.teardownVolume(lvPool, vol.Name)
+			if err != nil {
+				return fmt.Errorf("teardown volume %s in pool %s: %w", vol.Name, lvPool.Name, err)
+			}
 		}
 	}
 
@@ -452,6 +508,15 @@ func (rc *virtDeployResourceConfig) teardownStoragePool(lvPool libvirt.StoragePo
 		}
 	}
 
+	if custom {
+		if _, err := os.Lstat(target); err == nil {
+			if err := deleteStorageDirectory(rc.lv, lvPool, target); err != nil {
+				return err
+			}
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("inspect custom storage directory %s: %w", target, err)
+		}
+	}
 	err = rc.lv.StoragePoolUndefine(lvPool)
 	if err != nil {
 		return fmt.Errorf("undefine storage pool %s: %w", lvPool.Name, err)

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/digitalocean/go-libvirt"
 	"libvirt.org/go/libvirtxml"
@@ -12,6 +14,10 @@ import (
 type VirtDeployConfig struct {
 	// Namespace to create resources in
 	Namespace string
+
+	// Optional existing directory for both namespace storage pools.
+	// Empty preserves the default /var/lib pool locations.
+	StorageDirectory string
 
 	// Virtual network configuration
 	IPNet net.IPNet
@@ -32,6 +38,9 @@ func (c VirtDeployConfig) validate() error {
 	if c.Namespace == "" {
 		return fmt.Errorf("namespace must be specified")
 	}
+	if _, _, err := c.storagePoolPaths(true); err != nil {
+		return err
+	}
 
 	if c.IPNet.IP == nil || c.IPNet.IP.Equal(net.IPv4zero) {
 		return fmt.Errorf("a valid network IP must be specified")
@@ -44,6 +53,48 @@ func (c VirtDeployConfig) validate() error {
 	}
 
 	return nil
+}
+
+func (c VirtDeployConfig) storagePoolPaths(requireAbsent bool) (string, string, error) {
+	if c.StorageDirectory == "" {
+		return fmt.Sprintf("/var/lib/libvirt/%s", c.Namespace), fmt.Sprintf("/var/lib/%s-nvram", c.Namespace), nil
+	}
+	if c.Namespace == "" || c.Namespace == "." || c.Namespace == ".." || strings.ContainsAny(c.Namespace, "/\\") {
+		return "", "", fmt.Errorf("namespace must be a single directory name for custom storage")
+	}
+	root := c.StorageDirectory
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root || root == string(filepath.Separator) {
+		return "", "", fmt.Errorf("storage directory must be a canonical absolute non-root path")
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve storage directory: %w", err)
+	}
+	if resolved != root {
+		return "", "", fmt.Errorf("storage directory must not contain symlinks")
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return "", "", fmt.Errorf("inspect storage directory: %w", err)
+	}
+	if !info.IsDir() {
+		return "", "", fmt.Errorf("storage directory must be an existing directory")
+	}
+	poolPath := filepath.Join(root, c.Namespace)
+	nvramPath := filepath.Join(root, c.Namespace+"-nvram")
+	for _, target := range []string{poolPath, nvramPath} {
+		if info, err := os.Lstat(target); err == nil {
+			if requireAbsent {
+				return "", "", fmt.Errorf("custom namespace storage path already exists: %s", target)
+			}
+			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				return "", "", fmt.Errorf("custom namespace storage path is not a directory: %s", target)
+			}
+		} else if !os.IsNotExist(err) {
+			return "", "", fmt.Errorf("inspect custom namespace storage path: %w", err)
+		}
+	}
+	return poolPath, nvramPath, nil
 }
 
 type VirtDeployVM struct {

@@ -1,6 +1,7 @@
 import importlib.util
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 import tempfile
 import unittest
 import subprocess
@@ -14,6 +15,282 @@ SPEC.loader.exec_module(functional)
 
 
 class FunctionalTests(unittest.TestCase):
+    def test_storage_switch_requires_actual_guard_without_resource_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            run = functional.FunctionalRun(
+                base,
+                "owned",
+                before={"domain": [], "network": [], "pool": []},
+                storage_directory=base / "guest-storage",
+            )
+            run.vm_identity = Mock(return_value={"uuid": "same"})
+
+            def command(*args, **kwargs):
+                if "create-one" in args:
+                    raise subprocess.CalledProcessError(
+                        1,
+                        args,
+                        output="custom storage namespace is not unused or owned: owned-vm-0",
+                    )
+                if "pool-dumpxml" in args:
+                    name = args[-1]
+                    target = functional.pool_targets(
+                        run.namespace, run.storage_directory
+                    )[name]
+                    return (
+                        f"<pool type='dir'><name>{name}</name><uuid>same</uuid>"
+                        f"<target><path>{target}</path></target></pool>"
+                    )
+                return "unchanged"
+
+            with patch.object(
+                functional, "inventory", return_value={"domain": ["owned-vm-0"]}
+            ), patch.object(functional, "command", side_effect=command) as called:
+                evidence = functional.reject_storage_switch(
+                    run, {"network": "192.168.0.0/24"}
+                )
+            self.assertEqual(evidence["status"], "passed")
+            self.assertEqual(evidence["before"], evidence["after"])
+            create = next(
+                call for call in called.call_args_list if "create-one" in call.args
+            )
+            self.assertEqual(
+                create.args[create.args.index("--storage-directory") + 1],
+                base / "rejected-storage-switch",
+            )
+            self.assertTrue(create.kwargs["capture_errors"])
+            self.assertFalse((base / "rejected-storage-switch").exists())
+
+            def other_failure(*args, **kwargs):
+                if "create-one" in args:
+                    raise subprocess.CalledProcessError(1, args, output="other failure")
+                return command(*args, **kwargs)
+
+            with patch.object(functional, "inventory", return_value={}), patch.object(
+                functional,
+                "command",
+                side_effect=other_failure,
+            ), self.assertRaises(subprocess.CalledProcessError):
+                functional.reject_storage_switch(run, {"network": "192.168.0.0/24"})
+
+    def test_custom_cleanup_and_recreation_probes_keep_storage_and_namespace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reports = Path(directory)
+            (reports / "summary.json").write_text(
+                json.dumps({"cleanup": {"status": "passed"}})
+            )
+            with patch.object(functional.subprocess, "Popen") as start:
+                start.return_value.wait.return_value = 42
+                start.return_value.poll.return_value = 42
+                functional.execute_probe(reports, "failure", Path("/data"), "owned")
+                args = start.call_args.args[0]
+                self.assertEqual(
+                    args[-4:],
+                    ["--storage-directory", str(Path("/data")), "--namespace", "owned"],
+                )
+            before = {"domain": [], "network": [], "pool": []}
+            run = functional.FunctionalRun(
+                reports, "owned", before, True, Path("/data")
+            )
+            with patch.object(
+                functional, "inventory", return_value=before
+            ), patch.object(functional, "command") as command, patch.object(
+                Path, "exists", return_value=False
+            ), patch.object(
+                Path, "is_symlink", return_value=False
+            ):
+                run.cleanup()
+            self.assertEqual(
+                command.call_args.args[-2:], ("--storage-directory", Path("/data"))
+            )
+
+    def test_storage_requires_owned_canonical_data_directory(self):
+        data = PurePosixPath("/mnt/storage/trident-functional-123-1")
+        storage = data / "guest-storage"
+
+        def directory_stat(path):
+            return SimpleNamespace(st_uid=1000, st_dev=1 if str(path) == "/" else 2)
+
+        with patch.dict(functional.os.environ, {"FUNCTIONAL_DATA_DIR": str(data)}):
+            with patch.object(functional, "Path", PurePosixPath), patch.object(
+                PurePosixPath, "resolve", lambda path, **_: path, create=True
+            ), patch.object(
+                PurePosixPath, "is_dir", return_value=True, create=True
+            ), patch.object(
+                PurePosixPath, "stat", directory_stat, create=True
+            ), patch.object(
+                functional.os, "geteuid", return_value=1000, create=True
+            ):
+                self.assertEqual(
+                    functional.validate_storage_directory(storage, data / "reports"),
+                    storage,
+                )
+                for change in ("file", "symlink", "root-device", "foreign-owner"):
+                    with self.subTest(change=change):
+                        metadata = SimpleNamespace(
+                            st_uid=0 if change == "foreign-owner" else 1000,
+                            st_dev=1,
+                        )
+                        with patch.object(
+                            PurePosixPath, "is_dir", return_value=change != "file"
+                        ), patch.object(
+                            PurePosixPath,
+                            "resolve",
+                            return_value=(
+                                storage / "foreign" if change == "symlink" else storage
+                            ),
+                        ), patch.object(
+                            PurePosixPath, "stat", return_value=metadata
+                        ), self.assertRaises(
+                            RuntimeError
+                        ):
+                            functional.validate_storage_directory(
+                                storage, data / "reports"
+                            )
+            with patch.object(functional, "Path", PurePosixPath), patch.object(
+                PurePosixPath, "resolve", create=True
+            ) as resolve, self.assertRaises(RuntimeError):
+                functional.validate_storage_directory(
+                    data / ".." / "foreign", data / "reports"
+                )
+            resolve.assert_not_called()
+
+    def test_storage_change_rejects_reuse_before_resources_or_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reports = Path(directory)
+            state_path = reports / "summary.json"
+            state = {"candidate": "candidate", "storageDirectory": "/old"}
+            original = json.dumps(state)
+            state_path.write_text(original)
+            with patch.object(functional.os, "chdir"), patch.object(
+                functional, "validate_storage_directory", return_value=Path("/new")
+            ), patch.object(
+                functional, "command", return_value="candidate\n"
+            ), patch.object(
+                functional, "inventory"
+            ) as inventory, patch.object(
+                functional.FunctionalRun, "cleanup"
+            ) as cleanup, patch.object(
+                functional.sys,
+                "argv",
+                [
+                    "functional",
+                    "--reports",
+                    str(reports),
+                    "--phase",
+                    "rerun",
+                    "--storage-directory",
+                    "/new",
+                ],
+            ), self.assertRaisesRegex(
+                RuntimeError, "selection changed"
+            ):
+                functional.main()
+            inventory.assert_not_called()
+            cleanup.assert_not_called()
+            self.assertEqual(state_path.read_text(), original)
+
+    def test_custom_storage_pool_target_mismatch_prevents_deletion(self):
+        before = {"domain": [], "network": [], "pool": []}
+        run = functional.FunctionalRun(
+            Path("/reports"),
+            "owned",
+            before=before,
+            armed=True,
+            storage_directory="/data",
+        )
+        with patch.object(
+            functional, "inventory", return_value={**before, "pool": ["owned-pool"]}
+        ), patch.object(
+            functional,
+            "command",
+            return_value="<pool type='dir'><name>owned-pool</name><target>"
+            "<path>/var/lib/libvirt/owned</path></target></pool>",
+        ) as command, patch.object(
+            Path, "write_text"
+        ), self.assertRaises(
+            RuntimeError
+        ):
+            run.cleanup()
+        self.assertEqual(command.call_count, 1)
+
+    def test_cleanup_defers_missing_custom_pool_activation_to_native_cleanup(self):
+        before = {"domain": [], "network": [], "pool": []}
+        current = {**before, "pool": ["owned-pool"]}
+        for custom in (False, True):
+            with self.subTest(
+                custom=custom
+            ), tempfile.TemporaryDirectory() as directory:
+                reports = Path(directory)
+                storage = reports / "guest-storage" if custom else None
+                run = functional.FunctionalRun(reports, "owned", before, True, storage)
+                target = functional.pool_targets(run.namespace, storage)["owned-pool"]
+
+                def command(*args, **kwargs):
+                    if "pool-dumpxml" in args:
+                        return (
+                            "<pool type='dir'><name>owned-pool</name>"
+                            f"<target><path>{target}</path></target></pool>"
+                        )
+                    if custom and "pool-start" in args:
+                        raise subprocess.CalledProcessError(1, args)
+                    return ""
+
+                with patch.object(
+                    functional, "inventory", side_effect=[current, before]
+                ), patch.object(
+                    functional, "command", side_effect=command
+                ) as called, patch.object(
+                    Path, "exists", return_value=False
+                ), patch.object(
+                    Path, "is_symlink", return_value=False
+                ):
+                    self.assertEqual(run.cleanup()["status"], "passed")
+                starts = [
+                    call for call in called.call_args_list if "pool-start" in call.args
+                ]
+                self.assertEqual(len(starts), 0 if custom else 1)
+                clean = next(
+                    call for call in called.call_args_list if "clean" in call.args
+                )
+                if custom:
+                    self.assertEqual(clean.args[-2:], ("--storage-directory", storage))
+                else:
+                    self.assertNotIn("--storage-directory", clean.args)
+
+    def test_custom_cleanup_does_not_mask_native_directory_deletion_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reports = Path(directory)
+            storage = reports / "guest-storage"
+            (storage / "owned").mkdir(parents=True)
+            before = {"domain": [], "network": [], "pool": []}
+            run = functional.FunctionalRun(reports, "owned", before, True, storage)
+            with patch.object(
+                functional, "inventory", return_value=before
+            ), patch.object(functional, "command") as command, self.assertRaisesRegex(
+                RuntimeError, "Native custom cleanup left storage directory"
+            ):
+                run.cleanup()
+            self.assertEqual(command.call_count, 1)
+            self.assertIn("clean", command.call_args.args)
+            self.assertNotIn("sudo", command.call_args.args)
+
+    def test_probe_inherits_selected_storage_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reports = Path(directory)
+            (reports / "summary.json").write_text(
+                json.dumps({"cleanup": {"status": "passed"}})
+            )
+            with patch.object(functional.subprocess, "Popen") as start:
+                start.return_value.wait.return_value = 42
+                start.return_value.poll.return_value = 42
+                functional.execute_probe(reports, "failure", Path("/data"))
+                self.assertEqual(
+                    start.call_args.args[0][-2:],
+                    ["--storage-directory", str(Path("/data"))],
+                )
+
     def test_namespace_rejects_prefix_siblings_before_creation(self):
         for kind in ("domain", "network", "pool"):
             inventory = {"domain": [], "network": [], "pool": []}

@@ -30,5 +30,6 @@ if [[ "$phase" != cleanup ]]; then
 fi
 
 sg libvirt -c "exec 9</var/lib/trident-cloud-agent/functional.lock; flock -n 9 || exit 1; \
-    exec python3 scripts/cloud-agent/run-functional.py --reports '$REPORTS' --phase '$phase'" \
+    exec python3 scripts/cloud-agent/run-functional.py --reports '$REPORTS' \
+    --storage-directory '$FUNCTIONAL_DATA_DIR/guest-storage' --phase '$phase'" \
     2>&1 | tee "$REPORTS/$phase.log"

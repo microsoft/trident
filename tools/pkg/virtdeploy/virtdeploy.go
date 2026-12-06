@@ -33,7 +33,11 @@ func CreateResources(config VirtDeployConfig) (*VirtDeployStatus, error) {
 }
 
 func DeleteResources(namespace string) error {
-	err := cleanupNamespace(namespace)
+	return DeleteResourcesWithStorageDirectory(namespace, "")
+}
+
+func DeleteResourcesWithStorageDirectory(namespace, storageDirectory string) error {
+	err := cleanupNamespace(namespace, storageDirectory)
 	if err != nil {
 		return fmt.Errorf("failed to clean up namespace: %w", err)
 	}

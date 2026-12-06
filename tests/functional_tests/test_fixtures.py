@@ -1,3 +1,5 @@
+"""Mocked fixture tests: no virtdeploy, libvirt, or SSH operations are performed."""
+
 import argparse
 import json
 import subprocess
@@ -33,6 +35,7 @@ def environment():
         conftest.VM_NAMESPACE_CACHE_KEY: "functional-run",
         conftest.VM_NETWORK_CACHE_KEY: "192.0.2.0/24",
         conftest.VM_BASE_IMAGE_CACHE_KEY: str(Path("image.qcow2").resolve()),
+        conftest.VM_STORAGE_DIRECTORY_CACHE_KEY: None,
     }
 
 
@@ -121,6 +124,7 @@ def test_creation_options_cache_and_temporary_netlaunch(
             "192.0.2.0/24" if selected else conftest.FT_NETWORK
         ),
         conftest.VM_BASE_IMAGE_CACHE_KEY: str(image),
+        conftest.VM_STORAGE_DIRECTORY_CACHE_KEY: None,
     }
     assert namespace(request) == ns
     assert default_netlaunch.read_text() == "developer netlaunch"

@@ -16,6 +16,7 @@ from .conftest import (
     VM_NAMESPACE_CACHE_KEY,
     VM_NETWORK_CACHE_KEY,
     VM_BASE_IMAGE_CACHE_KEY,
+    VM_STORAGE_DIRECTORY_CACHE_KEY,
     FT_NETWORK,
     TEST_USER,
 )
@@ -87,10 +88,16 @@ def test_create_vm(
     request.config.cache.set(VM_NAMESPACE_CACHE_KEY, None)
     request.config.cache.set(VM_NETWORK_CACHE_KEY, None)
     request.config.cache.set(VM_BASE_IMAGE_CACHE_KEY, None)
+    request.config.cache.set(VM_STORAGE_DIRECTORY_CACHE_KEY, None)
     create_params = ["--namespace", virtdeploy_namespace]
     network = request.config.getoption("--virtdeploy-network")
     if network is not None:
         create_params.extend(["--network", network])
+    storage_directory = (
+        request.config.getoption("--virtdeploy-storage-directory") or None
+    )
+    if storage_directory is not None:
+        create_params.extend(["--storage-directory", storage_directory])
 
     with tempfile.TemporaryDirectory() as temp_dir:
         work_dir = Path(temp_dir)
@@ -143,6 +150,7 @@ def test_create_vm(
         VM_NETWORK_CACHE_KEY, network if network is not None else FT_NETWORK
     )
     request.config.cache.set(VM_BASE_IMAGE_CACHE_KEY, str(functional_base_image))
+    request.config.cache.set(VM_STORAGE_DIRECTORY_CACHE_KEY, storage_directory)
     request.config.cache.set(VM_SSH_NODE_CACHE_KEY, vm_ip)
 
 

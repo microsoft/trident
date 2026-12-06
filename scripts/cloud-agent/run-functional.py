@@ -9,6 +9,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import signal
 import shutil
 import subprocess
@@ -27,7 +28,7 @@ ACTIVE_PROBE = None
 PROBE_STOP_REQUESTED = False
 
 
-def command(*args, capture=False):
+def command(*args, capture=False, capture_errors=False):
     global ACTIVE_COMMAND
     print("+", *map(str, args), flush=True)
     process = subprocess.Popen(
@@ -35,12 +36,13 @@ def command(*args, capture=False):
         text=True,
         start_new_session=True,
         stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.STDOUT if capture_errors else None,
     )
     ACTIVE_COMMAND = process
     try:
         output, _ = process.communicate()
         if process.returncode:
-            raise subprocess.CalledProcessError(process.returncode, args)
+            raise subprocess.CalledProcessError(process.returncode, args, output=output)
         return output
     finally:
         ACTIVE_COMMAND = None
@@ -97,11 +99,38 @@ def inventory():
     }
 
 
-def pool_targets(namespace):
+def pool_targets(namespace, storage_directory=None):
+    if storage_directory is not None:
+        root = Path(storage_directory)
+        return {
+            f"{namespace}-pool": str(root / namespace),
+            f"{namespace}-nvram-pool": str(root / f"{namespace}-nvram"),
+        }
     return {
         f"{namespace}-pool": f"/var/lib/libvirt/{namespace}",
         f"{namespace}-nvram-pool": f"/var/lib/{namespace}-nvram",
     }
+
+
+def validate_storage_directory(path, reports, probe_mode=None):
+    data = Path(os.environ["FUNCTIONAL_DATA_DIR"])
+    if not re.fullmatch(r"/mnt/storage/trident-functional-[0-9]+-[0-9]+", str(data)):
+        raise RuntimeError("Guest storage requires the run-owned data directory")
+    expected_reports = data / "reports"
+    if probe_mode:
+        expected_reports /= probe_mode
+    if path != data / "guest-storage" or reports != expected_reports:
+        raise RuntimeError("Guest storage and reports must belong to this run")
+    if path.resolve(strict=True) != path:
+        raise RuntimeError("Guest storage must not contain symlinks")
+    if not path.is_dir() or path.stat().st_uid != os.geteuid():
+        raise RuntimeError("Guest storage must be an owned existing directory")
+    if (
+        path.stat().st_dev != data.stat().st_dev
+        or path.stat().st_dev == Path("/").stat().st_dev
+    ):
+        raise RuntimeError("Guest storage must be on the runner data disk")
+    return path
 
 
 def check_resources(namespace, resources, initial=False):
@@ -204,11 +233,14 @@ def junit(path, manifest=None, collected=None):
 
 
 class FunctionalRun:
-    def __init__(self, reports, namespace, before=None, armed=False):
+    def __init__(
+        self, reports, namespace, before=None, armed=False, storage_directory=None
+    ):
         self.reports = reports
         self.namespace = namespace
         self.before = inventory() if before is None else before
         self.armed = armed
+        self.storage_directory = storage_directory
 
     def prepare(self):
         if inventory() != self.before:
@@ -217,7 +249,7 @@ class FunctionalRun:
         # A fresh host must have no guests or user storage pools to protect.
         if self.before["domain"] or set(self.before["pool"]) - {"default"}:
             raise RuntimeError(f"Runner is not fresh: {self.before}")
-        for target in pool_targets(self.namespace).values():
+        for target in pool_targets(self.namespace, self.storage_directory).values():
             path = Path(target)
             if path.exists() or path.is_symlink():
                 raise RuntimeError(f"Existing namespace storage path: {path}")
@@ -233,7 +265,9 @@ class FunctionalRun:
             for kind in current
         ):
             raise RuntimeError(f"Unowned inventory changed: {current}")
-        for name, target in pool_targets(self.namespace).items():
+        for name, target in pool_targets(
+            self.namespace, self.storage_directory
+        ).items():
             if name in current["pool"]:
                 xml = command("virsh", "pool-dumpxml", name, capture=True)
                 (self.reports / f"{name}.xml").write_text(xml)
@@ -244,26 +278,44 @@ class FunctionalRun:
                     or pool.findtext("target/path") != target
                 ):
                     raise RuntimeError(f"Unowned pool definition: {name}")
-        # Upstream cleanup lists volumes only on active pools.
-        for name in pool_targets(self.namespace):
-            if name in current["pool"]:
-                (
-                    command("virsh", "pool-start", name)
-                    if name
-                    not in command("virsh", "pool-list", "--name", capture=True).split()
-                    else None
-                )
-        command(ROOT / "bin/virtdeploy", "clean", "--namespace", self.namespace)
+        # Legacy cleanup requires active pools; custom cleanup handles partial pools.
+        if self.storage_directory is None:
+            for name in pool_targets(self.namespace):
+                if name in current["pool"]:
+                    (
+                        command("virsh", "pool-start", name)
+                        if name
+                        not in command(
+                            "virsh", "pool-list", "--name", capture=True
+                        ).split()
+                        else None
+                    )
+        storage_args = (
+            ["--storage-directory", self.storage_directory]
+            if self.storage_directory is not None
+            else []
+        )
+        command(
+            ROOT / "bin/virtdeploy",
+            "clean",
+            "--namespace",
+            self.namespace,
+            *storage_args,
+        )
         after = inventory()
         if after != self.before:
             raise RuntimeError(
                 f"Resource inventory changed after cleanup: {after}, expected {self.before}"
             )
-        for target in pool_targets(self.namespace).values():
+        for target in pool_targets(self.namespace, self.storage_directory).values():
             path = Path(target)
             if path.is_symlink():
                 raise RuntimeError(f"Unexpected storage symlink after cleanup: {path}")
             if path.exists():
+                if self.storage_directory is not None:
+                    raise RuntimeError(
+                        f"Native custom cleanup left storage directory: {path}"
+                    )
                 command("sudo", "rmdir", "--", path)
         return {
             "status": "passed",
@@ -330,6 +382,8 @@ def profile_args(run, result):
     key = reports.parent / "functional-key"
     cache = reports.parent / "functional-cache"
     extra = f"--virtdeploy-namespace {run.namespace} --virtdeploy-network {result['network']} --ssh-key {key}.pub -o cache_dir={cache}"
+    if run.storage_directory is not None:
+        extra += f" --virtdeploy-storage-directory {run.storage_directory}"
     return [
         f"FUNCTIONAL_TEST_EXTRA_PARAMS={extra}",
         f"FUNCTIONAL_TEST_DIR={reports.parent / 'guest'}",
@@ -390,6 +444,88 @@ def first_pass(run, result):
     result["candidateBinariesFirst"] = binary_identities(reports / "build-output.jsonl")
     archive_profiles(reports, "functional")
     result["firstVM"] = run.vm_identity("first")
+    if run.storage_directory is not None:
+        result["storageSwitchRejection"] = reject_storage_switch(run, result)
+
+
+def reject_storage_switch(run, result):
+    alternate = run.storage_directory.with_name("rejected-storage-switch")
+    alternate.mkdir()
+
+    def pool_identity(name, target):
+        pool = ET.fromstring(command("virsh", "pool-dumpxml", name, capture=True))
+        volumes = command("virsh", "vol-list", name, "--name", capture=True).split()
+        if (
+            pool.get("type") != "dir"
+            or pool.findtext("name") != name
+            or pool.findtext("target/path") != target
+            or not pool.findtext("uuid")
+            or not volumes
+        ):
+            raise RuntimeError(f"Missing or unexpected storage pool identity: {name}")
+        return {
+            "uuid": pool.findtext("uuid"),
+            "target": target,
+            "volumes": sorted(volumes),
+        }
+
+    def identities(label):
+        return {
+            "inventory": inventory(),
+            "vm": run.vm_identity(label),
+            "network": command(
+                "virsh", "net-uuid", run.namespace + "-network", capture=True
+            ).strip(),
+            "pools": {
+                name: pool_identity(name, target)
+                for name, target in pool_targets(
+                    run.namespace, run.storage_directory
+                ).items()
+            },
+        }
+
+    before = identities("before-storage-switch")
+    try:
+        command(
+            ROOT / "bin/virtdeploy",
+            "create-one",
+            "--namespace",
+            run.namespace,
+            "--storage-directory",
+            alternate,
+            "--network",
+            result["network"],
+            "--os-disk",
+            "artifacts/trident-functest.qcow2",
+            "--netlaunch",
+            run.reports / "rejected-netlaunch.yaml",
+            capture=True,
+            capture_errors=True,
+        )
+    except subprocess.CalledProcessError as error:
+        if (
+            error.returncode != 1
+            or not isinstance(error.output, str)
+            or "custom storage namespace is not unused or owned:" not in error.output
+        ):
+            raise
+        rejection = error.output
+    else:
+        raise RuntimeError("Storage switch replaced an existing namespace")
+    after = identities("after-storage-switch")
+    if before != after or list(alternate.iterdir()):
+        raise RuntimeError("Rejected storage switch changed existing resources")
+    alternate.rmdir()
+    evidence = {
+        "status": "passed",
+        "before": before,
+        "after": after,
+        "error": rejection,
+    }
+    (run.reports / "storage-switch-rejection.json").write_text(
+        json.dumps(evidence, indent=2)
+    )
+    return evidence
 
 
 def combined_coverage(run, result):
@@ -476,11 +612,17 @@ def probe(run, mode):
             for name in run.before["network"]
         ],
     )
+    storage_args = (
+        ["--storage-directory", run.storage_directory]
+        if run.storage_directory is not None
+        else []
+    )
     command(
         ROOT / "bin/virtdeploy",
         "create-one",
         "--namespace",
         run.namespace,
+        *storage_args,
         "--network",
         network,
         "-d",
@@ -506,11 +648,14 @@ def request_probe_stop(process):
         process.terminate()
 
 
-def execute_probe(reports, mode):
+def execute_probe(reports, mode, storage_directory=None, namespace=None):
     global ACTIVE_PROBE, PROBE_STOP_REQUESTED
-    process = subprocess.Popen(
-        [sys.executable, __file__, "--reports", str(reports), "--probe", mode]
-    )
+    args = [sys.executable, __file__, "--reports", str(reports), "--probe", mode]
+    if storage_directory is not None:
+        args.extend(["--storage-directory", str(storage_directory)])
+    if namespace is not None:
+        args.extend(["--namespace", namespace])
+    process = subprocess.Popen(args)
     ACTIVE_PROBE = process
     PROBE_STOP_REQUESTED = False
     try:
@@ -603,14 +748,23 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--probe", choices=("failure", "cancellation"))
+    parser.add_argument("--storage-directory", type=Path)
+    parser.add_argument("--namespace")
     parser.add_argument(
         "--phase",
         choices=("prepare", "image", "first", "coverage", "rerun", "cleanup", "probes"),
     )
     options = parser.parse_args()
+    if options.namespace is not None and not options.probe:
+        raise RuntimeError("Explicit namespaces are only allowed for cleanup probes")
     os.chdir(ROOT)
     os.environ["LIBVIRT_DEFAULT_URI"] = "qemu:///system"
     reports = options.reports.resolve()
+    storage_directory = (
+        validate_storage_directory(options.storage_directory, reports, options.probe)
+        if options.storage_directory is not None
+        else None
+    )
     reports.mkdir(parents=True, exist_ok=True)
     state_path = reports / "summary.json"
     candidate = command("git", "rev-parse", "HEAD", capture=True).strip()
@@ -619,7 +773,8 @@ def main():
         if state_path.exists()
         else {
             "candidate": candidate,
-            "namespace": "trident-b2-" + uuid.uuid4().hex,
+            "storageDirectory": str(storage_directory) if storage_directory else None,
+            "namespace": options.namespace or "trident-b2-" + uuid.uuid4().hex,
             "status": "pending",
             "completed": [],
             "sshHelpers": {
@@ -634,11 +789,22 @@ def main():
     )
     if result["candidate"] != candidate:
         raise RuntimeError("Functional state belongs to another candidate")
+    if options.namespace is not None and result["namespace"] != options.namespace:
+        raise RuntimeError("Cleanup probe namespace changed")
+    if result.get("storageDirectory") != (
+        str(storage_directory) if storage_directory else None
+    ):
+        raise RuntimeError("Guest storage selection changed between phases")
+    if storage_directory is not None and not re.fullmatch(
+        r"trident-b2-[0-9a-f]{32}", result["namespace"]
+    ):
+        raise RuntimeError("Invalid namespace for run-owned guest storage")
     run = FunctionalRun(
         reports,
         result["namespace"],
         result.get("before"),
         result.get("armed", False),
+        storage_directory,
     )
     code = 0
     cleaning = False
@@ -707,7 +873,16 @@ def main():
                 elif options.phase == "probes":
                     result["probes"] = {}
                     for mode in ("failure", "cancellation"):
-                        result["probes"][mode] = execute_probe(reports / mode, mode)
+                        result["probes"][mode] = execute_probe(
+                            reports / mode,
+                            mode,
+                            run.storage_directory,
+                            (
+                                run.namespace
+                                if run.storage_directory is not None
+                                else None
+                            ),
+                        )
                 if options.phase != "cleanup":
                     telemetry(reports, options.phase, "after")
         finally:

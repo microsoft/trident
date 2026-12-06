@@ -44,11 +44,12 @@ func main() {
 }
 
 type CleanCmd struct {
-	Namespace string `short:"n" long:"namespace" help:"Namespace to clean up" default:"${DEFAULT_NAMESPACE}"`
+	Namespace        string `short:"n" long:"namespace" help:"Namespace to clean up" default:"${DEFAULT_NAMESPACE}"`
+	StorageDirectory string `long:"storage-directory" type:"existingdir" help:"Same custom directory selected at creation; remove its owned pool directories"`
 }
 
 func (c *CleanCmd) Run() error {
-	err := virtdeploy.DeleteResources(c.Namespace)
+	err := virtdeploy.DeleteResourcesWithStorageDirectory(c.Namespace, c.StorageDirectory)
 	if err != nil {
 		return fmt.Errorf("clean failed: %w", err)
 	}
@@ -60,6 +61,7 @@ func (c *CleanCmd) Run() error {
 type CreateOneCmd struct {
 	Namespace          string `group:"Resource" short:"n" long:"namespace" help:"Namespace to create resources in" default:"${DEFAULT_NAMESPACE}"`
 	Network            string `group:"Resource" short:"N" long:"network" help:"Network to create resources in" default:"${DEFAULT_NETWORK}"`
+	StorageDirectory   string `group:"Resource" long:"storage-directory" type:"existingdir" help:"Existing directory for namespace disk and NVRAM pools; defaults to /var/lib locations"`
 	CPUs               uint   `group:"VM" short:"c" long:"cpus" help:"Number of CPUs for the VM" default:"4"`
 	Mem                uint   `group:"VM" short:"m" long:"mem" help:"Memory in GB for the VM" default:"6"`
 	Disks              []uint `group:"VM" short:"d" long:"disk" help:"Disk sizes in GB for the VM" default:"32"`
@@ -100,10 +102,11 @@ func (c *CreateOneCmd) Run() error {
 	}
 
 	status, err := virtdeploy.CreateResources(virtdeploy.VirtDeployConfig{
-		Namespace:    c.Namespace,
-		IPNet:        *network,
-		NatInterface: virtdeploy.AutoDetectNatInterface,
-		StartVMs:     c.Start,
+		Namespace:        c.Namespace,
+		StorageDirectory: c.StorageDirectory,
+		IPNet:            *network,
+		NatInterface:     virtdeploy.AutoDetectNatInterface,
+		StartVMs:         c.Start,
 		VMs: []virtdeploy.VirtDeployVM{
 			{
 				Cpus:               c.CPUs,

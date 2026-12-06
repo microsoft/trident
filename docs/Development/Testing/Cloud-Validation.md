@@ -24,8 +24,20 @@ host; each phase takes a host lock and checks its run-owned state.
 Actions checkpoints preserve image, first-pass, coverage and rerun evidence
 before the next phase. Bounded host/resource and route/link snapshots identify
 the last completed phase if a runner disconnects.
-Build output and reports use run-owned directories on `/mnt/storage`;
+Build output, reports and guest storage use run-owned directories on `/mnt/storage`;
 `target` is bind-mounted before source validation.
+The profile explicitly passes `virtdeploy create-one --storage-directory`
+through `--virtdeploy-storage-directory` to the functional fixture. Its two
+namespace pools live under the run's `guest-storage` directory, directly on
+the data disk. Without this option, virtdeploy retains its `/var/lib` defaults.
+Custom storage requires an existing canonical directory and absent namespace
+targets; reuse rejects a changed selection before touching the VM. Cleanup
+checks the exact recorded pool targets, not just their names.
+Custom creation rejects an existing namespace before teardown. Native
+`virtdeploy clean` must receive the same `--storage-directory`; libvirt removes
+the owned pool directories. The profile verifies raw CLI storage-switch
+rejection on the retained VM and reuses its namespace for both cleanup probes,
+exercising create, clean and create again without changing the functional cases.
 
 The checked-in SSH helpers supply the functional calls. Compared with
 `platform-tests` main `63dc0a49612e4526e1d16ee787ac9f161dc56a05`, the upstream
