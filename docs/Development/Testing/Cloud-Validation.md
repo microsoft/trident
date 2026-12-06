@@ -115,8 +115,16 @@ streams, JUnit, coverage and diagnostic results. The run used Rust 1.93.1,
 Tailor Rust 1.98.1 and Go 1.25.5. Official builds use the internal
 `ms-prod-1.93` toolchain and in-distro packaging.
 
-B.2 functional acceptance is pending. Later milestones cover container preparation
-and E2E execution. Full parity also requires ARM64, official release builds,
+[Run 47592455676](https://github.com/microsoft/trident/actions/runs/47592455676)
+passed B.2 at `161fd34969636d624e74c8b50b1148a6b8bf42d8`: all 204 cases
+passed in both first execution and the same-VM rerun, with **84.45% combined
+line coverage** against the unchanged 78% gate. Raw CLI storage-switch rejection,
+native normal/failure/SIGTERM cleanup and final unmount passed. Guest files
+remained on data; root free space never fell below 6,120,517,632 bytes through
+coverage and rerun. The historical 37m03s runner-loss cause remains unproven.
+
+Later milestones cover container preparation and E2E execution.
+Full parity also requires ARM64, official release builds,
 applicable CodeQL/schema/website/template checks, Azure integration and lab
 profiles. PR jobs are selected by `trident-pr.yml`; CI batches `main` pushes,
 and `trident-full-validation.yml` runs weekly.
