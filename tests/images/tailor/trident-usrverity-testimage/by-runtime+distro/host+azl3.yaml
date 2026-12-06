@@ -1,0 +1,11 @@
+config:
+  os:
+    packages:
+      install:
+        - policycoreutils
+    additionalFiles:
+      - source: ../common/files/netplan-runtime-labels.cil
+        destination: /usr/share/selinux/packages/netplan-runtime-labels.cil
+  scripts:
+    postCustomization:
+      - content: semodule -n -i /usr/share/selinux/packages/netplan-runtime-labels.cil

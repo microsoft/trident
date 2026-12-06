@@ -1,2 +1,0 @@
-|-
-  semodule -n -i /usr/share/selinux/packages/netplan-runtime-labels.cil

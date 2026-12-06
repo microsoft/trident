@@ -1,4 +1,6 @@
+# Installed-OS COSI payloads for direct-streaming tests; live installers are defined separately.
 name: azurelinux-direct-streaming-testimage
+
 matrix:
   arch:
     - amd64
@@ -6,71 +8,141 @@ matrix:
   distro:
     - azl3
     - azl4
-selectors:
-  include:
-    - arch: amd64
-      distro: azl3
-    - arch: amd64
-      distro: azl4
-    - arch: arm64
-      distro: azl3
-    - arch: arm64
-      distro: azl4
-base:
-  ref: baremetal
+
+imports:
+  platform: ../common/platform-values.yaml
+
+base: {$select: 'platform::native-base'}
+
+rpmSources: {$select: extras#/rpm-sources}
+
 outputs:
   - format: cosi
+
 params:
+  # Leave shell ${...} substitutions for the generated script, not Tailor.
   shellDollar: $
-extraDependencies:
-  - image.yaml
-  - ../common/files
-  - ../common/scripts
+
 config:
+  storage:
+    bootType: efi
+
+    disks:
+      - partitionTableType: gpt
+        maxSize: 15G
+        partitions:
+          - id: esp
+            type: esp
+            size: 50M
+            label: esp
+
+          - id: root-a
+            size: 4G
+            type: root
+            label: root-a
+
+          - id: root-b
+            size: 4G
+            type: root
+            label: root-b
+
+          - id: swap
+            size: 2G
+            type: swap
+            label: swap
+
+    filesystems:
+      - deviceId: esp
+        type: fat32
+        mountPoint:
+          path: /boot/efi
+          options: umask=0077
+
+      - deviceId: root-a
+        type: ext4
+        mountPoint:
+          path: /
+
   os:
     bootloader:
       resetType: hard-reset
+
     hostname: trident-rawcosi-testimage
+
+    selinux:
+      mode: permissive
+
     kernelCommandLine:
       extraCommandLine:
         - console=tty0
+        - {$select: 'platform::native-serial-console'}
+        - rd.info
+        - log_buf_len=1M
+
     packages:
       install:
         - curl
-    selinux:
-      mode: permissive
+        - {$select: 'platform::packages#/manager'}
+        - efibootmgr
+        - {$select: 'platform::network-tools'}
+        - lsof
+        - mdadm
+        - netplan
+        - {$select: extras#/packages}
+        - openssh-server
+        - tpm2-tools
+        - vim
+        - audit
+        - device-mapper
+        - dosfstools
+        - lvm2
+        - veritysetup
+        - ntfs-3g
+        - ntfsprogs
+        - selinux-policy
+
     services:
       enable:
         - sshd
-  storage:
-    bootType: efi
-    disks:
-      - maxSize: 15G
-        partitionTableType: gpt
-        partitions:
-          - id: esp
-            label: esp
-            size: 50M
-            type: esp
-          - id: root-a
-            label: root-a
-            size: 4G
-            type: root
-          - id: root-b
-            label: root-b
-            size: 4G
-            type: root
-          - id: swap
-            label: swap
-            size: 2G
-            type: swap
-    filesystems:
-      - deviceId: esp
-        mountPoint:
-          options: umask=0077
-          path: /boot/efi
-        type: fat32
-      - deviceId: root-a
-        mountPoint:
-          path: /
-        type: ext4
+        - {$select: 'platform::networking#/services'}
+
+    additionalFiles: {$select: extras#/files}
+
+  previewFeatures: {$select: extras#/preview-features}
+
+  scripts: {$select: extras#/scripts}
+
+variants:
+  extras:
+    axes:
+      - distro
+    values:
+      azl3:
+        rpm-sources: []
+        preview-features: $unset
+        scripts: $unset
+        files: $unset
+        packages: []
+
+      azl4:
+        rpm-sources: {$select: 'platform::rpms'}
+        preview-features:
+          - preview-distro-version
+        scripts:
+          postCustomization:
+            - content: {$include: ../common/scripts.yaml#/azl4-rebuild-initrd}
+              arguments: {$select: 'platform::native-initrd-driver-arguments'}
+              interpreter: /bin/bash
+        files: {$select: 'platform::networking#/files'}
+        packages:
+          - netplan-default-backend-networkd
+          - policycoreutils
+          - trident-selinux
+          - systemd-networkd
+          - systemd-resolved
+
+extraDependencies:
+  - image.yaml
+  - ../common/platform-values.yaml
+  - ../common/scripts.yaml
+  - ../common/files

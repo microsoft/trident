@@ -1,4 +1,6 @@
+# Live installer ISOs for host/container runs and the host-only split scenario.
 name: trident-installer
+
 matrix:
   arch:
     - amd64
@@ -12,78 +14,334 @@ matrix:
   distro:
     - azl3
     - azl4
-selectors:
-  include:
-    - arch: amd64
-      scenario: base
-      runtime: container
-      distro: azl3
-    - arch: amd64
-      scenario: base
-      runtime: container
-      distro: azl4
-    - arch: amd64
-      scenario: base
-      runtime: host
-      distro: azl3
-    - arch: amd64
-      scenario: base
-      runtime: host
-      distro: azl4
-    - arch: amd64
-      scenario: split
-      runtime: host
-      distro: azl3
-    - arch: amd64
-      scenario: split
-      runtime: host
-      distro: azl4
-    - arch: arm64
-      scenario: base
-      runtime: host
-      distro: azl3
-    - arch: arm64
-      scenario: base
-      runtime: host
-      distro: azl4
-base:
-  ref: baremetal
+
 outputs:
   - format: iso
+
 params:
+  # Leave shell ${...} substitutions for the generated script, not Tailor.
   shellDollar: $
-extraDependencies:
-  - image.yaml
-  - ../common/files
-  - ../common/scripts
+
+# Split is AMD64 host-only; ARM64 covers the standard host installer.
+selectors:
+  exclude:
+    - scenario: split
+      runtime: container
+    - arch: arm64
+      scenario: split
+    - arch: arm64
+      runtime: container
+
+imports:
+  platform: ../common/platform-values.yaml
+
+base: {$select: 'platform::native-base'}
+
+rpmSources: {$select: role#/rpm-sources}
+
 config:
-  iso:
-    additionalFiles:
-      - destination: /trident-config.yaml
-        source: ../common/files/live-config-placeholder.yaml
-      - destination: /trident-override.conf
-        source: ../common/files/live-override-placeholder.conf
+  storage:
+    bootType: efi
+
+    disks:
+      - partitionTableType: gpt
+        maxSize: 4G
+        partitions:
+          - id: esp
+            type: esp
+            size: {$select: geometry#/esp-size}
+
+          - id: rootfs
+            size: grow
+
+    filesystems:
+      - deviceId: esp
+        type: fat32
+        mountPoint:
+          path: /boot/efi
+          options: umask=0077
+
+      - deviceId: rootfs
+        type: ext4
+        mountPoint:
+          path: /
+
   os:
-    additionalFiles:
-      - destination: /usr/lib/systemd/system/getty@.service
-        source: ../common/files/live-getty@.service
-      - destination: /usr/lib/systemd/system/serial-getty@.service
-        source: ../common/files/live-serial-getty@.service
     bootloader:
       resetType: hard-reset
+
+    hostname: {$select: role#/hostname}
+
     packages:
       install:
         - curl
         - device-mapper
-  storage:
-    bootType: efi
-    filesystems:
-      - deviceId: esp
-        mountPoint:
-          options: umask=0077
-          path: /boot/efi
-        type: fat32
-      - deviceId: rootfs
-        mountPoint:
-          path: /
-        type: ext4
+        - {$select: 'platform::packages#/manager'}
+        - {$select: 'platform::network-tools'}
+        - mdadm
+        - openssh-server
+        - {$select: role#/packages}
+        - {$select: distro-packages}
+
+    additionalFiles:
+      - {$select: console-files}
+      - {$select: role#/console-profile}
+      - {$select: service-file}
+      - {$select: 'platform::networking#/files'}
+      - {$select: extra-files}
+      - {$select: platform::live-networking-files}
+
+    services:
+      enable:
+        - {$select: role#/services}
+        - {$select: 'platform::networking#/services'}
+
+    selinux: {$select: role#/selinux}
+
+  scripts:
+    postCustomization: {$select: customization}
+
+  iso:
+    additionalFiles:
+      - source: ../common/files/live-config-placeholder.yaml
+        destination: /trident-config.yaml
+      - source: ../common/files/live-override-placeholder.conf
+        destination: /trident-override.conf
+    kernelCommandLine:
+      extraCommandLine:
+        - {$select: role#/iso-prefix}
+        - console=tty0
+        - {$select: 'platform::native-serial-console'}
+        - rd.luks=0
+
+  previewFeatures: {$select: preview-features}
+
+variants:
+  geometry:
+    axes:
+      - distro
+    values:
+      azl3:
+        esp-size: 8M
+
+      azl4:
+        esp-size: 32M
+
+  role:
+    axes:
+      - runtime
+    values:
+      host:
+        hostname: trident-mos-testimage
+
+        console-profile:
+          source: ../common/files/installer-host-root.profile
+          destination: /root/.profile
+
+        rpm-sources: {$select: 'platform::rpms'}
+
+        services:
+          - sshd
+          - trident-install
+          - tridentd.socket
+
+        selinux:
+          mode: enforcing
+
+        iso-prefix: []
+
+        packages:
+          - dosfstools
+          - efibootmgr
+          - lsof
+          - netplan
+          - ntfs-3g
+          - ntfsprogs
+          - {$select: host-tooling}
+          - {$select: host-package-extras}
+          - {$select: platform::host-encryption-packages}
+
+      container:
+        hostname: trident-container-mos-testimg
+
+        console-profile:
+          source: ../common/files/installer-container-root.profile
+          destination: /root/.profile
+
+        rpm-sources: []
+
+        services:
+          - trident-container
+          - sshd
+
+        selinux: $unset
+
+        iso-prefix:
+          - enforcing=0
+
+        packages:
+          - docker-cli
+          - moby-engine
+          - selinux-policy
+          - squashfs-tools
+          - tar
+          - vim
+          - {$select: container-package-extras}
+
+  host-package-extras-base:
+    axes:
+      - distro
+    values:
+      azl3:
+        - binutils
+        - trident-static-pcrlock-files
+        - selinux-policy
+        - selinux-policy-devel
+        - audit
+
+      azl4:
+        - binutils
+        - efivar
+        - trident-static-pcrlock-files
+        - selinux-policy
+        - selinux-policy-devel
+        - container-selinux
+        - audit
+        - policycoreutils
+
+  host-package-extras-split:
+    axes:
+      - distro
+    values:
+      azl3: []
+
+      azl4:
+        - efivar
+        - selinux-policy
+        - selinux-policy-devel
+        - container-selinux
+        - audit
+
+  host-package-extras:
+    axes:
+      - scenario
+    values:
+      base:
+        - {$select: host-package-extras-base}
+      split:
+        - {$select: host-package-extras-split}
+
+  container-package-extras:
+    axes:
+      - distro
+    values:
+      azl3: []
+
+      azl4:
+        - netplan
+        - policycoreutils
+
+  distro-packages:
+    axes:
+      - distro
+    values:
+      azl3: []
+
+      azl4:
+        - dracut-live
+        - netplan-default-backend-networkd
+        - systemd-networkd
+        - systemd-resolved
+
+  console-files:
+    value:
+      - source: ../common/files/live-getty@.service
+        destination: /usr/lib/systemd/system/getty@.service
+      - source: ../common/files/live-serial-getty@.service
+        destination: /usr/lib/systemd/system/serial-getty@.service
+
+  service-file:
+    axes:
+      - scenario
+      - runtime
+    values:
+      base:
+        host:
+          source: ../common/files/installer-host-trident-install.service
+          destination: /usr/lib/systemd/system/trident-install.service
+
+        container:
+          source: ../common/files/installer-container-trident-container.service
+          destination: /usr/lib/systemd/system/trident-container.service
+      split:
+        host:
+          source: ../common/files/installer-host-split-install.service
+          destination: /usr/lib/systemd/system/trident-install.service
+
+  extra-files:
+    axes:
+      - runtime
+      - distro
+    values:
+      host:
+        azl3: []
+
+        azl4: []
+
+      container:
+        azl3:
+          - source: ../common/files/installer-container-containerd-mmap-fix.cil
+            destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
+
+        azl4:
+          - source: ../common/files/live-docker-daemon.json
+            destination: /etc/docker/daemon.json
+
+  customization:
+    axes:
+      - runtime
+    values:
+      host:
+        - content:
+            $include: ../common/scripts.yaml#/installer-host-post-install
+          interpreter: /bin/bash
+
+      container:
+        - content:
+            $include: ../common/scripts.yaml#/installer-container-post-install
+          interpreter: /bin/bash
+        - {$select: container-policy}
+
+  preview-features:
+    axes:
+      - distro
+    values:
+      azl3: $unset
+      azl4:
+        - preview-distro-version
+
+  container-policy:
+    axes:
+      - distro
+    values:
+      azl3:
+        - content:
+            $include: ../common/scripts.yaml#/azl3-load-containerd-selinux-fix
+          interpreter: /bin/bash
+
+      azl4: []
+
+  host-tooling:
+    value:
+      - squashfs-tools
+      - tar
+      - tpm2-tools
+      - trident
+      - vim
+      - veritysetup
+
+extraDependencies:
+  - image.yaml
+  - ../common/scripts.yaml
+  - ../common/files
+  - ../common/platform-values.yaml
