@@ -620,24 +620,29 @@ def qualify_base_policy(output, record, save):
     }
     save()
     # This existing non-RPM definition provides a stock COSI probe, not a guest cohort.
-    functional.command(
-        "sudo",
-        "env",
-        f"TRIDENT_IMAGE_BUILD_DIRECTORY={build_directory}",
-        f"TMPDIR={directory}",
-        "python3",
-        "tests/images/testimages.py",
-        "build",
-        "trident-container-testimage",
-        "--config-file",
-        config,
-        "--no-download",
-        "--force",
-        "--container",
-        record["inputs"]["customizer"],
-        "--output-dir",
-        directory,
-    )
+    try:
+        functional.command(
+            "sudo",
+            "env",
+            f"TRIDENT_IMAGE_BUILD_DIRECTORY={build_directory}",
+            f"TMPDIR={directory}",
+            "python3",
+            "tests/images/testimages.py",
+            "build",
+            "trident-container-testimage",
+            "--config-file",
+            config,
+            "--no-download",
+            "--force",
+            "--container",
+            record["inputs"]["customizer"],
+            "--output-dir",
+            directory,
+        )
+    except subprocess.CalledProcessError:
+        record["basePolicyAdmission"]["status"] = "failed"
+        save()
+        raise
     image = directory / "trident-container-testimage.cosi"
     metadata = parse_cosi_metadata(image)
     record["basePolicyAdmission"].update(

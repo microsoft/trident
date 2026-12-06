@@ -117,17 +117,18 @@ class CloneContractTests(unittest.TestCase):
             self.assertEqual(
                 config["scripts"]["postCustomization"][0]["arguments"], ["base"]
             )
-            raise RuntimeError("native policy rebuild failed")
+            raise subprocess.CalledProcessError(23, args)
 
         with mock.patch.object(cohort.functional, "command", side_effect=fail):
-            with self.assertRaisesRegex(RuntimeError, "native policy rebuild failed"):
+            with self.assertRaises(subprocess.CalledProcessError) as failure:
                 cohort.qualify_base_policy(
                     self.root / "cohort",
                     record,
                     lambda: cohort.save_record(self.root, record),
                 )
         saved = json.loads((self.root / "cohort.json").read_text())
-        self.assertEqual(saved["basePolicyAdmission"]["status"], "building")
+        self.assertEqual(failure.exception.returncode, 23)
+        self.assertEqual(saved["basePolicyAdmission"]["status"], "failed")
         self.assertEqual(saved["basePolicyAdmission"]["baseSha256"], "base-sha")
         self.assertNotIn("version", saved["basePolicyAdmission"])
 
@@ -938,15 +939,23 @@ observe_trident "$pid" "$start"
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             helper = directory / "mkswap"
+            alias = directory / "usr/sbin/mkswap"
+            alias.parent.mkdir(parents=True)
+            alias.symlink_to(helper)
             script = directory / "admission.sh"
-            # A private helper fixture replaces only the system path allowlist entry.
+            # Fixed alias observations stay inside the private fixture.
             script.write_text(
                 source.replace(
-                    "/sbin/mkswap|", f"{json.dumps(str(helper))}|/sbin/mkswap|", 1
+                    "/sbin/mkswap|",
+                    f"{json.dumps(str(helper))}|{json.dumps(str(alias))}|/sbin/mkswap|",
+                    1,
+                ).replace(
+                    "for path in /sbin/mkswap /usr/sbin/mkswap /bin/mkswap /usr/bin/mkswap;",
+                    f"for path in {json.dumps(str(helper))} {json.dumps(str(alias))};",
                 )
             )
             commands = {
-                "rpm": 'if [[ "$1" == -qf ]]; then echo "${HELPER_OWNER:-util-linux}"; else case "${*: -1}" in selinux-policy) echo "${POLICY_VERSION:-base}" ;; util-linux) if [[ "${MISSING_HELPER:-0}" != 1 ]]; then echo "$HELPER_PATH 100755"; fi ;; *) echo candidate ;; esac; fi',
+                "rpm": 'if [[ "$1" == -qf ]]; then exit_code="${OWNER_QUERY_EXIT:-0}"; [[ "$exit_code" == 0 ]] || exit "$exit_code"; echo "${HELPER_OWNER:-util-linux}"; else case "${*: -1}" in selinux-policy) echo "${POLICY_VERSION:-base}" ;; util-linux) if [[ "$3" == *FILENAMES* ]]; then if [[ "${MISSING_HELPER:-0}" != 1 ]]; then echo "$HELPER_PATH 100755"; fi; if [[ "${ALIAS_RECORD:-0}" == 1 ]]; then echo "$HELPER_ALIAS 100755"; fi; if [[ "${UNSAFE_RECORD:-0}" == 1 ]]; then echo "/private/secret-marker/mkswap 100755"; fi; if [[ "${MANY_RECORDS:-0}" == 1 ]]; then for index in {1..6}; do echo "$HELPER_PATH 100755"; done; fi; else echo "2.40.2-7.azl3.x86_64"; fi ;; *) echo candidate ;; esac; fi',
                 "semodule": 'if [[ "$1" == -B ]]; then exit "${REBUILD_EXIT:-0}"; fi; if [[ "$1" == -i ]]; then exit "${INSTALL_EXIT:-0}"; fi; echo "${MODULE_NAME:-trident} 1.0.0"',
                 "matchpathcon": 'if [[ "$1" == -V ]]; then if [[ "${*: -1}" == */mkswap ]]; then exit "${HELPER_LABEL_EXIT:-0}"; fi; exit "${LABEL_EXIT:-0}"; fi; echo system_u:object_r:trident_exec_t:s0',
                 "ls": "echo executable-label",
@@ -962,6 +971,10 @@ observe_trident "$pid" "$start"
                 ("base", {}, 0),
                 ("base", {"REBUILD_EXIT": "23"}, 23),
                 ("base", {"MISSING_HELPER": "1"}, 1),
+                ("base", {"ALIAS_RECORD": "1"}, 1),
+                ("base", {"UNSAFE_RECORD": "1"}, 1),
+                ("base", {"MANY_RECORDS": "1"}, 1),
+                ("base", {"ALIAS_RECORD": "1", "OWNER_QUERY_EXIT": "19"}, 1),
                 ("base", {"MISSING_HELPER_FILE": "1"}, 1),
                 ("base", {"HELPER_OWNER": "other"}, 1),
                 ("base", {"HELPER_EXIT": "13"}, 13),
@@ -983,6 +996,7 @@ observe_trident "$pid" "$start"
                         **os.environ,
                         "PATH": f"{directory}{os.pathsep}/usr/bin:/bin",
                         "HELPER_PATH": str(helper),
+                        "HELPER_ALIAS": str(alias),
                         **overrides,
                     }
                     result = subprocess.run(
@@ -996,6 +1010,39 @@ observe_trident "$pid" "$start"
                     )
                     if expected:
                         self.assertNotIn("policy-admission: passed", result.stdout)
+                    if overrides.get("MISSING_HELPER") == "1":
+                        self.assertIn("mkswap-rpm-helper-count: 0", result.stdout)
+                    if overrides.get("ALIAS_RECORD") == "1":
+                        self.assertIn("mkswap-rpm-helper-count: 2", result.stdout)
+                        if overrides.get("OWNER_QUERY_EXIT"):
+                            self.assertIn("owner-query-failed exit=19", result.stdout)
+                            self.assertIn(
+                                "mkswap-record-observation: failed", result.stdout
+                            )
+                        else:
+                            self.assertIn(
+                                "mkswap-present-file-owner-identities: 1", result.stdout
+                            )
+                            self.assertIn(f"canonical={helper}", result.stdout)
+                    if overrides.get("UNSAFE_RECORD") == "1":
+                        self.assertIn("redacted=unsupported-record", result.stdout)
+                        self.assertNotIn("secret-marker", result.stdout + result.stderr)
+                    if overrides.get("MANY_RECORDS") == "1":
+                        self.assertIn("mkswap-rpm-helper-count: 7", result.stdout)
+                        self.assertEqual(result.stdout.count("mkswap-rpm-match:"), 4)
+                    if any(
+                        overrides.get(key)
+                        for key in (
+                            "MISSING_HELPER",
+                            "ALIAS_RECORD",
+                            "UNSAFE_RECORD",
+                            "MANY_RECORDS",
+                        )
+                    ):
+                        self.assertIn(
+                            "mkswap-admission: failed (expected one RPM-owned helper)",
+                            result.stdout,
+                        )
 
 
 if __name__ == "__main__":

@@ -195,7 +195,12 @@ actual `trident_t` context, not an inference from a mount child or shell context
 Stock image admission checks the RPM-owned `mkswap` path, mode and build-context
 availability before RPM compilation. Final MIC admission checks the helper's
 expected and actual label after normal relabeling. Neither is proof of runtime
-lookup or execution permission. The bounded observer separately records the
+lookup or execution permission. Rejected RPM match counts retain up to four
+sanitized records plus fixed-alias canonical file/owner identities, so zero
+matches and merged-/usr aliases remain distinguishable without relaxing the
+exact-one admission check. A failed stock image command is recorded before
+propagating its original exit status.
+The bounded observer separately records the
 actual Trident/repart PID, start identity and parent linkage, and streams only
 PATH values restricted to standard system binary directories. Other environment
 entries are never published. Targeted repart/mkswap audit queries retain only
