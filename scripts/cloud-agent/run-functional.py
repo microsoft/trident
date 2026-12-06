@@ -454,19 +454,24 @@ def reject_storage_switch(run, result):
 
     def pool_identity(name, target):
         pool = ET.fromstring(command("virsh", "pool-dumpxml", name, capture=True))
-        volumes = command("virsh", "vol-list", name, "--name", capture=True).split()
+        directory = Path(target)
         if (
             pool.get("type") != "dir"
             or pool.findtext("name") != name
             or pool.findtext("target/path") != target
             or not pool.findtext("uuid")
-            or not volumes
+            or directory.is_symlink()
+            or directory.resolve(strict=True) != directory
+            or not directory.is_dir()
         ):
             raise RuntimeError(f"Missing or unexpected storage pool identity: {name}")
+        entries = sorted(entry.name for entry in directory.iterdir())
+        if not entries:
+            raise RuntimeError(f"Missing storage entries in pool: {name}")
         return {
             "uuid": pool.findtext("uuid"),
             "target": target,
-            "volumes": sorted(volumes),
+            "entries": entries,
         }
 
     def identities(label):

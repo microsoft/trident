@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import tempfile
 import unittest
 import subprocess
+import sys
 from unittest.mock import Mock, patch
 
 SPEC = importlib.util.spec_from_file_location(
@@ -15,6 +16,24 @@ SPEC.loader.exec_module(functional)
 
 
 class FunctionalTests(unittest.TestCase):
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "installed Linux virsh contract"
+    )
+    def test_installed_virsh_snapshot_command_contract(self):
+        for name, flags in (
+            ("pool-dumpxml", ()),
+            ("net-uuid", ()),
+            ("dumpxml", ()),
+            ("list", ("--all", "--name")),
+            ("net-list", ("--all", "--name")),
+            ("pool-list", ("--all", "--name")),
+        ):
+            with self.subTest(command=name):
+                help_text = functional.command("virsh", "help", name, capture=True)
+                self.assertIn(name, help_text)
+                for flag in flags:
+                    self.assertRegex(help_text, rf"{flag}\b")
+
     def test_storage_switch_requires_actual_guard_without_resource_changes(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -25,8 +44,20 @@ class FunctionalTests(unittest.TestCase):
                 storage_directory=base / "guest-storage",
             )
             run.vm_identity = Mock(return_value={"uuid": "same"})
+            for target in functional.pool_targets(
+                run.namespace, run.storage_directory
+            ).values():
+                directory = Path(target)
+                directory.mkdir(parents=True)
+                (directory / "storage-entry").touch()
 
             def command(*args, **kwargs):
+                if "vol-list" in args:
+                    raise subprocess.CalledProcessError(
+                        1,
+                        args,
+                        output="command 'vol-list' doesn't support option --name",
+                    )
                 if "create-one" in args:
                     raise subprocess.CalledProcessError(
                         1,
@@ -52,6 +83,12 @@ class FunctionalTests(unittest.TestCase):
                 )
             self.assertEqual(evidence["status"], "passed")
             self.assertEqual(evidence["before"], evidence["after"])
+            self.assertTrue(
+                all(
+                    pool["entries"] == ["storage-entry"]
+                    for pool in evidence["before"]["pools"].values()
+                )
+            )
             create = next(
                 call for call in called.call_args_list if "create-one" in call.args
             )
@@ -73,6 +110,66 @@ class FunctionalTests(unittest.TestCase):
                 side_effect=other_failure,
             ), self.assertRaises(subprocess.CalledProcessError):
                 functional.reject_storage_switch(run, {"network": "192.168.0.0/24"})
+
+    def test_storage_switch_rejects_changed_or_unreadable_storage_entries(self):
+        for failure in ("changed", "unreadable"):
+            with self.subTest(
+                failure=failure
+            ), tempfile.TemporaryDirectory() as directory:
+                reports = Path(directory)
+                storage = reports / "guest-storage"
+                run = functional.FunctionalRun(
+                    reports,
+                    "owned",
+                    {"domain": [], "network": [], "pool": []},
+                    storage_directory=storage,
+                )
+                run.vm_identity = Mock(return_value={"uuid": "same"})
+                for target in functional.pool_targets("owned", storage).values():
+                    path = Path(target)
+                    path.mkdir(parents=True)
+                    (path / "original").touch()
+
+                def command(*args, **kwargs):
+                    if "pool-dumpxml" in args:
+                        name = args[-1]
+                        target = functional.pool_targets("owned", storage)[name]
+                        return (
+                            f"<pool type='dir'><name>{name}</name><uuid>same</uuid>"
+                            f"<target><path>{target}</path></target></pool>"
+                        )
+                    if "create-one" in args:
+                        (storage / "owned" / "unexpected").touch()
+                        raise subprocess.CalledProcessError(
+                            1,
+                            args,
+                            output="custom storage namespace is not unused or owned: owned-vm-0",
+                        )
+                    return "same"
+
+                with patch.object(
+                    functional, "inventory", return_value={}
+                ), patch.object(functional, "command", side_effect=command) as called:
+                    if failure == "unreadable":
+                        with patch.object(
+                            Path, "iterdir", side_effect=PermissionError("denied")
+                        ), self.assertRaises(PermissionError):
+                            functional.reject_storage_switch(
+                                run, {"network": "192.168.0.0/24"}
+                            )
+                        self.assertFalse(
+                            any(
+                                "create-one" in call.args
+                                for call in called.call_args_list
+                            )
+                        )
+                    else:
+                        with self.assertRaisesRegex(
+                            RuntimeError, "changed existing resources"
+                        ):
+                            functional.reject_storage_switch(
+                                run, {"network": "192.168.0.0/24"}
+                            )
 
     def test_custom_cleanup_and_recreation_probes_keep_storage_and_namespace(self):
         with tempfile.TemporaryDirectory() as directory:
