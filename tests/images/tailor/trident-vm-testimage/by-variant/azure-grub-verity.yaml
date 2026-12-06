@@ -1,0 +1,33 @@
+config:
+  os:
+    packages:
+      install:
+        - device-mapper
+        - efibootmgr
+        - iproute
+        - jq
+        - kexec-tools
+        - lvm2
+        - openssh-server
+        - selinux-policy
+        - systemd-udev
+        - veritysetup
+        - vim
+        - WALinuxAgent
+    selinux:
+      mode: permissive
+    services:
+      enable:
+        - etc-mount
+        - kdump
+    users:
+      - name: testuser
+        secondaryGroups:
+          - wheel
+  storage:
+    filesystems:
+      - deviceId: esp
+        mountPoint:
+          options: umask=0077
+          path: /boot/efi
+        type: fat32

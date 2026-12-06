@@ -1,0 +1,73 @@
+outputs:
+  $replace:
+    - format: cosi
+rpmSources:
+  - ../../../../bin/RPMS/azl3/amd64
+config:
+  os:
+    additionalFiles:
+      - destination: /etc/sudoers.d/wheel
+        source: ../common/files/sudoers-wheel
+      - destination: /etc/systemd/network/99-dhcp-eth0.network
+        source: ../common/files/99-dhcp-eth0.network
+      - destination: /etc/systemd/system/trident.service.d/override.conf
+        source: ../common/files/use-grpc-client-commit.conf
+    hostname: trident-vm-testimg
+    packages:
+      install:
+        - dnf
+        - efibootmgr
+        - iproute
+        - iptables
+        - jq
+        - openssh-server
+        - trident-service
+        - vim
+        - netplan
+        - curl
+        - grub2-efi-binary-noprefix
+        - lsof
+      remove:
+        - grub2-efi-binary
+    selinux:
+      mode: disabled
+    services:
+      enable:
+        - trident
+        - tridentd.socket
+    users:
+      - name: testuser
+        secondaryGroups:
+          - wheel
+        sshPublicKeyPaths:
+          - files/id_rsa.pub
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/ssh-configure-host-keys.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/network-duid-link-layer.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/test-update-os-release-date.yaml
+        interpreter: /bin/bash
+  storage:
+    disks:
+      - maxSize: 5G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            size: 8M
+            type: esp
+          - id: root
+            size: 4G
+    filesystems:
+      - deviceId: esp
+        mountPoint:
+          options: umask=0077
+          path: /boot/efi
+        type: fat32
+      - deviceId: root
+        mountPoint: /
+        type: ext4

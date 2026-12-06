@@ -1,0 +1,17 @@
+config:
+  os:
+    selinux:
+      mode: disabled
+    users:
+      - name: testuser
+        secondaryGroups:
+          - wheel
+        sshPublicKeyPaths:
+          - files/id_rsa.pub
+  storage:
+    filesystems:
+      - deviceId: esp
+        mountPoint:
+          options: umask=0077
+          path: /boot/efi
+        type: fat32

@@ -1,0 +1,63 @@
+config:
+  iso:
+    additionalFiles:
+      - destination: /rcp-agent.yaml
+        source: ../common/files/live-rcp-agent.yaml
+    kernelCommandLine:
+      extraCommandLine:
+        - selinux=1
+        - enforcing=0
+  os:
+    additionalDirs:
+      - destination: /var/lib/pcrlock.d/
+        source: ../common/files/mos/static-pcrlock-files/
+    additionalFiles:
+      - destination: /usr/lib/systemd/system/trident-install.service
+        source: ../common/files/mos/systemd/trident-install.service
+      - destination: /usr/share/selinux/packages/trident/trident.if
+        source: ../common/files/mos/selinux-policy/trident.if
+      - destination: /usr/share/selinux/packages/trident/trident.fc
+        source: ../common/files/mos/selinux-policy/trident.fc
+      - destination: /usr/share/selinux/packages/trident/trident.te
+        source: ../common/files/mos/selinux-policy/trident.te
+      - destination: /usr/lib/systemd/system/tridentd.socket
+        source: ../common/files/mos/systemd/tridentd.socket
+      - destination: /usr/lib/systemd/system/tridentd.service
+        source: ../common/files/mos/systemd/tridentd.service
+      - destination: /usr/bin/rcp-agent
+        source: files/rcp-agent
+      - destination: /usr/lib/systemd/system/rcp-agent.service
+        source: ../common/files/mos/systemd/rcp-agent.service
+    hostname: trident-mos-testimage
+    packages:
+      install:
+        - binutils
+        - dosfstools
+        - efibootmgr
+        - iproute
+        - iptables
+        - lsof
+        - mdadm
+        - netplan
+        - ntfs-3g
+        - ntfsprogs
+        - tpm2-tools
+        - veritysetup
+        - selinux-policy-devel
+        - setools-console
+        - dnf
+      update:
+        - systemd
+    services:
+      disable:
+        - trident-install
+      enable:
+        - rcp-agent
+        - tridentd.socket
+  scripts:
+    postCustomization:
+      - arguments:
+          - '3'
+        content:
+          $include: ../common/scripts/mos-post-install.yaml
+        interpreter: /bin/bash

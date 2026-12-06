@@ -1,0 +1,29 @@
+rpmSources:
+  - ../../../../bin/RPMS/azl3/amd64
+config:
+  os:
+    additionalFiles:
+      - destination: /etc/systemd/system/trident.service.d/override.conf
+        source: ../common/files/use-grpc-client-commit.conf
+      - source: ../common/files/netplan-runtime-labels.cil
+        destination: /usr/share/selinux/packages/netplan-runtime-labels.cil
+    hostname: trident-testimg
+    packages:
+      install:
+        - trident-service
+        - audit
+        - ntfs-3g
+        - ntfsprogs
+        - grub2-efi-binary-noprefix
+        - dnf
+        - iptables
+        - policycoreutils
+    services:
+      enable:
+        - sshd
+        - trident
+        - tridentd.socket
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/customize-image-c3269a28da.yaml
