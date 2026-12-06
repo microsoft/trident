@@ -1,121 +1,75 @@
-//! `$include` resolution — splicing shared library files into a config tree before merge.
-//!
-//! `meta/docs/2026-06-22-image-definitions.md` §7: `$include` resolves to the parsed content of a repo-root-relative
-//! file and substitutes it **as the value at its position**. As a mapping value the key becomes the
-//! file's content (a bare subtree, not a re-stated key); as a list element a list file is spliced
-//! (flattened) in place. `$include` must be the sole key of its mapping and may itself contain
-//! `$include` (resolved recursively; cycles are an error).
-
-use std::{
-    fs, mem,
-    path::{Path, PathBuf},
-};
+//! Image-relative includes retain their existing path and one-level splice behavior.
 
 use serde_yaml_ng::Value;
 
 use crate::error::ConfigError;
 
-const INCLUDE: &str = "$include";
+#[cfg(test)]
+use std::{fs, path::Path};
 
-/// Resolve every `$include` in `value`, reading library files relative to `root`.
-pub(crate) fn resolve_includes(value: &mut Value, root: &Path) -> Result<(), ConfigError> {
-    let mut stack = Vec::new();
-    let mut path = Vec::new();
-    resolve(value, root, &mut path, &mut stack)
+#[cfg(test)]
+fn resolve_includes(value: &mut Value, root: &std::path::Path) -> Result<(), ConfigError> {
+    let axes = std::collections::BTreeMap::new();
+    crate::values::Resolver::new(
+        root,
+        &axes,
+        None,
+        "include",
+        &indexmap::IndexMap::new(),
+        &indexmap::IndexMap::new(),
+    )?
+    .resolve(value, "$")
 }
 
-fn resolve(
-    value: &mut Value,
-    root: &Path,
-    path: &mut Vec<String>,
-    stack: &mut Vec<PathBuf>,
-) -> Result<(), ConfigError> {
-    if let Some(target) = include_target(value, path)? {
-        // A node that is itself an `$include` (a mapping value or a whole library file). `load`
-        // fully resolves the loaded content, including any chained or cyclic includes.
-        *value = load(root, &target, path, stack)?;
-        return Ok(());
+pub(crate) fn select_node(
+    mut value: Value,
+    pointer: &str,
+    target: &str,
+) -> Result<Value, ConfigError> {
+    if pointer.is_empty() {
+        return Ok(value);
     }
-    match value {
-        Value::Mapping(map) => {
-            for (key, child) in map.iter_mut() {
-                path.push(key.as_str().unwrap_or_default().to_owned());
-                resolve(child, root, path, stack)?;
-                path.pop();
+    for encoded in pointer.strip_prefix('/').unwrap_or_default().split('/') {
+        let mut key = String::new();
+        let mut chars = encoded.chars();
+        while let Some(character) = chars.next() {
+            if character == '~' {
+                key.push(match chars.next() {
+                    Some('0') => '~',
+                    Some('1') => '/',
+                    _ => return Err(selector_error(target, "invalid JSON pointer escape")),
+                });
+            } else {
+                key.push(character);
             }
         }
-        Value::Sequence(items) => {
-            let mut out = Vec::with_capacity(items.len());
-            for mut item in mem::take(items) {
-                if let Some(target) = include_target(&item, path)? {
-                    match load(root, &target, path, stack)? {
-                        Value::Sequence(spliced) => out.extend(spliced),
-                        other => out.push(other),
-                    }
+        let selected = match &value {
+            Value::Mapping(map) => map.get(Value::String(key.clone())),
+            Value::Sequence(items) => {
+                if key.is_empty()
+                    || (key.len() > 1 && key.starts_with('0'))
+                    || !key.bytes().all(|b| b.is_ascii_digit())
+                {
+                    None
                 } else {
-                    resolve(&mut item, root, path, stack)?;
-                    out.push(item);
+                    key.parse::<usize>().ok().and_then(|index| items.get(index))
                 }
             }
-            *items = out;
-        }
-        _ => {}
+            _ => None,
+        };
+        value = selected
+            .cloned()
+            .ok_or_else(|| selector_error(target, "node does not exist"))?;
     }
-    Ok(())
+    Ok(value)
 }
 
-/// If `value` is a `{ $include: <path> }` mapping, return the (string) target; otherwise `None`.
-/// Rejects a non-string target and an `$include` mixed with sibling keys.
-fn include_target(value: &Value, path: &[String]) -> Result<Option<String>, ConfigError> {
-    let Value::Mapping(map) = value else {
-        return Ok(None);
-    };
-    if !map.contains_key(INCLUDE) {
-        return Ok(None);
+fn selector_error(target: &str, detail: &str) -> ConfigError {
+    ConfigError::InvalidField {
+        slug: target.to_owned(),
+        field: "$include",
+        detail: detail.to_owned(),
     }
-    if map.len() > 1 {
-        return Err(ConfigError::DirectiveNotSole {
-            directive: INCLUDE.to_owned(),
-            path: path.join("."),
-        });
-    }
-    match map.get(INCLUDE).and_then(Value::as_str) {
-        Some(target) => Ok(Some(target.to_owned())),
-        None => Err(ConfigError::IncludePathInvalid {
-            path: path.join("."),
-        }),
-    }
-}
-
-fn load(
-    root: &Path,
-    target: &str,
-    path: &mut Vec<String>,
-    stack: &mut Vec<PathBuf>,
-) -> Result<Value, ConfigError> {
-    let file = root.join(target);
-    if stack.contains(&file) {
-        let chain = stack
-            .iter()
-            .map(|p| p.display().to_string())
-            .chain(std::iter::once(file.display().to_string()))
-            .collect::<Vec<_>>()
-            .join(" → ");
-        return Err(ConfigError::IncludeCycle { chain });
-    }
-    let text = fs::read_to_string(&file).map_err(|source| ConfigError::Read {
-        path: file.clone(),
-        source,
-    })?;
-    let mut included: Value =
-        serde_yaml_ng::from_str(&text).map_err(|source| ConfigError::Parse {
-            path: file.clone(),
-            source,
-        })?;
-    stack.push(file);
-    resolve(&mut included, root, path, stack)?;
-    stack.pop();
-    Ok(included)
 }
 
 #[cfg(test)]
@@ -129,6 +83,66 @@ mod tests {
         let path = dir.join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, body).unwrap();
+    }
+
+    #[test]
+    fn node_selection_supports_escaped_keys_and_sequences() {
+        let root = TempDir::new().unwrap();
+        write(
+            root.path(),
+            "library.yaml",
+            "'a/b':\n  '~key': [first, second]\n",
+        );
+        let mut value: Value =
+            serde_yaml_ng::from_str("$include: library.yaml#/a~1b/~0key/1\n").unwrap();
+        resolve_includes(&mut value, root.path()).unwrap();
+        assert_eq!(value.as_str(), Some("second"));
+        for pointer in ["/missing", "/a~2b", "/a~1b/~0key/01"] {
+            let mut value: Value =
+                serde_yaml_ng::from_str(&format!("$include: library.yaml#{pointer}\n")).unwrap();
+            assert!(matches!(
+                resolve_includes(&mut value, root.path()),
+                Err(ConfigError::ValueReference { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn different_nodes_in_one_library_can_include_each_other() {
+        let root = TempDir::new().unwrap();
+        write(
+            root.path(),
+            "library.yaml",
+            "base: |\n  echo base\nselected:\n  $include: library.yaml#/base\nunused:\n  $include: missing.yaml\n",
+        );
+        let mut value: Value =
+            serde_yaml_ng::from_str("$include: library.yaml#/selected\n").unwrap();
+        resolve_includes(&mut value, root.path()).unwrap();
+        assert_eq!(value.as_str(), Some("echo base\n"));
+    }
+
+    #[test]
+    fn selected_node_cycles_are_detected_with_path_aliases() {
+        let root = TempDir::new().unwrap();
+        write(
+            root.path(),
+            "library.yaml",
+            "a:\n  $include: ./library.yaml#/b\nb:\n  $include: library.yaml#/a\n",
+        );
+        let mut value: Value = serde_yaml_ng::from_str("$include: library.yaml#/a\n").unwrap();
+        assert!(matches!(
+            resolve_includes(&mut value, root.path()),
+            Err(ConfigError::IncludeCycle { .. })
+        ));
+    }
+
+    #[test]
+    fn hash_characters_in_existing_filenames_remain_supported() {
+        let root = TempDir::new().unwrap();
+        write(root.path(), "library#v1.yaml", "value: old\n");
+        let mut value: Value = serde_yaml_ng::from_str("$include: library#v1.yaml\n").unwrap();
+        resolve_includes(&mut value, root.path()).unwrap();
+        assert_eq!(value["value"].as_str(), Some("old"));
     }
 
     #[test]

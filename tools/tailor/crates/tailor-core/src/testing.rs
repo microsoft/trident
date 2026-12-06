@@ -112,12 +112,17 @@ impl BaseResolver for FakeResolver {
 #[derive(Debug, Default, Clone)]
 pub struct FakeExecutor {
     calls: Arc<Mutex<Vec<String>>>,
+    image_refs: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeExecutor {
     /// A handle to the recorded invocations (cell slugs, in call order).
     pub fn recorder(&self) -> Arc<Mutex<Vec<String>>> {
         Arc::clone(&self.calls)
+    }
+
+    pub fn image_ref_recorder(&self) -> Arc<Mutex<Vec<String>>> {
+        Arc::clone(&self.image_refs)
     }
 }
 
@@ -132,6 +137,9 @@ impl Executor for FakeExecutor {
         let artifact_path = context.output_dir.join(&slug);
         if let Ok(mut calls) = self.calls.lock() {
             calls.push(slug);
+        }
+        if let Ok(mut image_refs) = self.image_refs.lock() {
+            image_refs.push(context.ic_image_ref.clone());
         }
         Ok(ExecutionResult {
             artifact_path,
