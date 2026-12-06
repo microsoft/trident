@@ -181,6 +181,10 @@ establish access in Trident's SELinux domain. No security policy is relaxed.
 Probe failures remain explicit and prevent diagnostic acceptance, but do not
 stop Trident's own invocation. Debug output is enabled only for Trident,
 not the separate pre/post shell probes.
+The cloud COSI producer opts into sequential clone builds. Default builder
+parallelism is unchanged. Raw clone metadata is saved before strict UUID,
+package and OS-cohort validation, so rejected input identities remain
+available without publishing image bytes or relaxing acceptance.
 This preparation is not an enabled-profile acceptance result. New-source
 Linux validation, installed CLI contracts, image builds and B.3 VM matrices
 remain pending.

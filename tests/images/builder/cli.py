@@ -12,7 +12,6 @@ from builder import (
     run,
 )
 
-
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("trident-testimages")
 
@@ -149,6 +148,11 @@ def setup_parser_build(
         "intensive.",
     )
     parser_build.add_argument(
+        "--serial-clones",
+        action="store_true",
+        help="Build clones sequentially instead of the default parallel execution.",
+    )
+    parser_build.add_argument(
         "-f",
         "--force",
         action="store_true",
@@ -266,6 +270,7 @@ def run_cmd(
             container_name=args.container,
             output_dir=args.output_dir,
             clones=args.clones,
+            serial_clones=args.serial_clones,
             image_architecture=args.image_architecture,
             dry_run=args.dry_run,
             force=args.force,

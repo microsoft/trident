@@ -4,8 +4,10 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -23,7 +25,10 @@ class CloneContractTests(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.metadata = {
             "osRelease": {"ID": "azurelinux", "VERSION_ID": "3.0"},
-            "images": [{"fsUuid": "first-root"}, {"fsUuid": "first-esp"}],
+            "images": [
+                {"fsUuid": "first-root", "fsType": "ext4", "mountPoint": "/"},
+                {"fsUuid": "first-esp", "fsType": "vfat", "mountPoint": "/boot/efi"},
+            ],
             "osPackages": [
                 {"name": "trident-service", "version": "1.2.3", "release": "dev.42"}
             ],
@@ -61,6 +66,151 @@ class CloneContractTests(unittest.TestCase):
     def test_rejects_cloned_filesystem_identity(self):
         with self.assertRaisesRegex(RuntimeError, "share filesystem UUIDs"):
             cohort.verify_clones(self.pair(self.metadata), "1.2.3", "dev.42")
+
+    def image_build_command(self, first, second):
+        def build(*args, **kwargs):
+            name = args[args.index("build") + 1]
+            destination = Path(args[args.index("--output-dir") + 1])
+            destination.mkdir(parents=True)
+            if name == "trident-installer":
+                (destination / f"{name}.iso").write_bytes(b"installer")
+            else:
+                self.assertIn("--serial-clones", args)
+                for index, metadata in enumerate((first, second)):
+                    self.write_clone(f"clone{index}", metadata).rename(
+                        destination / f"{name}_{index}.cosi"
+                    )
+
+        return build
+
+    def test_failed_clone_validation_retains_raw_metadata_and_exact_duplicates(self):
+        second = copy.deepcopy(self.metadata)
+        second["images"][0]["fsUuid"] = "second-root"
+        record = {
+            "inputs": {"customizer": "pinned-mic", "baseSha256": "pinned-base"},
+            "rpmVersion": "1.2.3",
+            "rpmRelease": "dev.42",
+            "rpmSha256": {"candidate.rpm": "candidate-hash"},
+            "images": {},
+        }
+        with mock.patch.object(
+            cohort.functional,
+            "command",
+            side_effect=self.image_build_command(self.metadata, second),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "first-esp"):
+                cohort.build_images(
+                    self.root / "cohort",
+                    record,
+                    lambda: cohort.save_record(self.root, record),
+                )
+        saved = json.loads((self.root / "cohort.json").read_text())
+        self.assertEqual(saved["cloneMetadata"], [self.metadata, second])
+        self.assertEqual(saved["inputs"], record["inputs"])
+        self.assertEqual(saved["rpmSha256"], record["rpmSha256"])
+        self.assertEqual(
+            saved["duplicateFilesystemIdentities"],
+            [
+                {
+                    "cloneIndex": index,
+                    "mountPoint": "/boot/efi",
+                    "fsType": "vfat",
+                    "fsUuid": "first-esp",
+                }
+                for index in (0, 1)
+            ],
+        )
+        self.assertEqual(len(saved["images"]["trident-testimage"]), 2)
+
+    def test_missing_or_empty_uuid_retains_both_parsed_clone_records(self):
+        for index, (clone_index, value) in enumerate(
+            ((0, None), (1, None), (0, ""), (1, ""))
+        ):
+            with self.subTest(clone=clone_index, value=value):
+                reports = self.root / str(index)
+                reports.mkdir()
+                first = copy.deepcopy(self.metadata)
+                second = copy.deepcopy(self.metadata)
+                clone = (first, second)[clone_index]
+                if value is None:
+                    clone["images"][0].pop("fsUuid")
+                else:
+                    clone["images"][0]["fsUuid"] = value
+                record = {
+                    "inputs": {"customizer": "pinned"},
+                    "rpmVersion": "1.2.3",
+                    "rpmRelease": "dev.42",
+                    "images": {},
+                }
+                with mock.patch.object(
+                    cohort.functional,
+                    "command",
+                    side_effect=self.image_build_command(first, second),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "filesystem identities"):
+                        cohort.build_images(
+                            reports / "cohort",
+                            record,
+                            lambda: cohort.save_record(reports, record),
+                        )
+                saved = json.loads((reports / "cohort.json").read_text())
+                self.assertEqual(saved["cloneMetadata"], [first, second])
+                self.assertEqual(saved["status"], "images-building")
+
+    def test_atomic_record_failure_preserves_previous_manifest(self):
+        cohort.save_record(self.root, {"status": "previous"})
+        with mock.patch.object(Path, "replace", side_effect=OSError("replace failed")):
+            with self.assertRaisesRegex(OSError, "replace failed"):
+                cohort.save_record(self.root, {"status": "new"})
+        self.assertEqual(
+            json.loads((self.root / "cohort.json").read_text()), {"status": "previous"}
+        )
+        self.assertEqual(list(self.root.glob(".cohort-*")), [])
+
+    def test_serial_clone_calls_are_ordered_and_share_ca_without_changing_default(self):
+        with mock.patch.object(
+            sys, "path", [str(cohort.ROOT / "tests/images"), *sys.path]
+        ):
+            builder = importlib.import_module("builder.builder")
+
+        class Image:
+            name = "fixture"
+
+            def set_suffix(self, suffix):
+                self.suffix = suffix
+
+        ca = self.root / "shared-ca"
+        for serial in (False, True):
+            with self.subTest(serial=serial):
+                state = {"active": 0, "peak": 0, "calls": []}
+                lock = threading.Lock()
+                barrier = threading.Barrier(2)
+
+                def build(*args):
+                    with lock:
+                        state["active"] += 1
+                        state["peak"] = max(state["peak"], state["active"])
+                        state["calls"].append(args[1].suffix)
+                    self.assertEqual(args[-1], ca)
+                    if not serial:
+                        barrier.wait(timeout=5)
+                    with lock:
+                        state["active"] -= 1
+                    return args[1].suffix
+
+                with mock.patch.object(builder, "build_one", side_effect=build):
+                    result = builder.build_clones(
+                        "pinned-mic",
+                        Image(),
+                        self.root,
+                        2,
+                        ca_nss_key_db=ca,
+                        **({"serial_clones": True} if serial else {}),
+                    )
+                self.assertEqual(result, ["0", "1"])
+                self.assertEqual(state["peak"], 1 if serial else 2)
+                if serial:
+                    self.assertEqual(state["calls"], ["0", "1"])
 
     def test_rejects_wrong_candidate_even_when_clones_agree(self):
         with self.assertRaisesRegex(RuntimeError, "exact candidate"):

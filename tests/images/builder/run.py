@@ -89,6 +89,7 @@ def build(
     force: bool,
     image_architecture: Optional[str] = None,
     download: bool = True,
+    serial_clones: bool = False,
 ) -> None:
     image = find_image(configs, name)
     log.info(f"Building image '{image.name}'")
@@ -139,6 +140,7 @@ def build(
             output_dir=output_dir,
             artifacts=artifacts,
             clones=clones,
+            serial_clones=serial_clones,
             rpm_sources=rpm_sources,
             image_architecture=image_architecture,
             dry_run=dry_run,

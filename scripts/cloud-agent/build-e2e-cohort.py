@@ -10,6 +10,7 @@ import re
 import signal
 import subprocess
 import tarfile
+import tempfile
 import traceback
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,27 +24,40 @@ functional = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(functional)
 
 
-def read_cosi_metadata(path):
+def parse_cosi_metadata(path):
     with tarfile.open(path, "r:*") as archive:
         members = [member for member in archive if member.name == "metadata.json"]
         if len(members) != 1 or not members[0].isfile():
             raise RuntimeError(f"Expected one regular COSI metadata entry: {path}")
         if members[0].size > 4 * 1024 * 1024:
             raise RuntimeError(f"COSI metadata exceeds the bounded reader: {path}")
-        metadata = json.load(archive.extractfile(members[0]))
+        return json.load(archive.extractfile(members[0]))
+
+
+def read_cosi_metadata(path):
+    metadata = parse_cosi_metadata(path)
+    verify_cosi_identities(metadata, path)
+    return metadata
+
+
+def verify_cosi_identities(metadata, subject):
     images = metadata["images"]
     if not images or not all(image.get("fsUuid") for image in images):
-        raise RuntimeError(f"Missing COSI filesystem identities: {path}")
-    return metadata
+        raise RuntimeError(f"Missing COSI filesystem identities: {subject}")
 
 
 def verify_clones(paths, version, release):
     metadata = [read_cosi_metadata(path) for path in paths]
-    if len(metadata) != 2:
-        raise RuntimeError("Host installation requires two real COSI clones")
-    uuids = [{image["fsUuid"] for image in clone["images"]} for clone in metadata]
-    if uuids[0] & uuids[1]:
-        raise RuntimeError("COSI clones share filesystem UUIDs")
+    verify_clone_metadata(metadata, version, release)
+    return metadata
+
+
+def verify_clone_metadata(metadata, version, release):
+    duplicates = clone_duplicate_identities(metadata)
+    if duplicates:
+        raise RuntimeError(
+            f"COSI clones share filesystem UUIDs: {json.dumps(duplicates, sort_keys=True)}"
+        )
     if metadata[0]["osRelease"] != metadata[1]["osRelease"]:
         raise RuntimeError("COSI clones have different OS release or variant")
     if metadata[0]["osPackages"] != metadata[1]["osPackages"]:
@@ -62,7 +76,43 @@ def verify_clones(paths, version, release):
             raise RuntimeError(
                 "Host COSI clone lacks the exact candidate Trident service"
             )
-    return metadata
+
+
+def clone_duplicate_identities(metadata):
+    if len(metadata) != 2:
+        raise RuntimeError("Host installation requires two real COSI clones")
+    for index, clone in enumerate(metadata):
+        verify_cosi_identities(clone, f"clone {index}")
+    common = {image["fsUuid"] for image in metadata[0]["images"]} & {
+        image["fsUuid"] for image in metadata[1]["images"]
+    }
+    return [
+        {
+            "cloneIndex": index,
+            "mountPoint": image.get("mountPoint"),
+            "fsType": image.get("fsType"),
+            "fsUuid": image["fsUuid"],
+        }
+        for index, clone in enumerate(metadata)
+        for image in clone["images"]
+        if image["fsUuid"] in common
+    ]
+
+
+def save_record(reports, record):
+    stream = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=reports, prefix=".cohort-", delete=False
+    )
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            json.dump(record, stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(reports / "cohort.json")
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def validate_owned_paths(reports, output):
@@ -312,7 +362,7 @@ def build(reports, output, record, phase="all"):
     reports.mkdir(exist_ok=True)
 
     def save():
-        (reports / "cohort.json").write_text(json.dumps(record, indent=2) + "\n")
+        save_record(reports, record)
 
     if phase == "images":
         previous = json.loads((reports / "cohort.json").read_text())
@@ -566,6 +616,7 @@ def build_images(output, record, save):
             "--force",
             "--clones",
             clones,
+            *(("--serial-clones",) if clones > 1 else ()),
             "--container",
             record["inputs"]["customizer"],
             "--output-dir",
@@ -578,8 +629,14 @@ def build_images(output, record, save):
         )
         record["images"][name] = {str(path): functional.digest(path) for path in paths}
         if clones == 2:
-            record["cloneMetadata"] = verify_clones(
-                paths, record["rpmVersion"], record["rpmRelease"]
+            record["cloneMetadata"] = [parse_cosi_metadata(path) for path in paths]
+            save()
+            record["duplicateFilesystemIdentities"] = clone_duplicate_identities(
+                record["cloneMetadata"]
+            )
+            save()
+            verify_clone_metadata(
+                record["cloneMetadata"], record["rpmVersion"], record["rpmRelease"]
             )
         save()
     record["status"] = "built"
@@ -641,9 +698,7 @@ def main():
                 if record["status"] in ("built", "rpms-built")
                 else (exit_code or 1)
             )
-            (args.reports / "cohort.json").write_text(
-                json.dumps(record, indent=2) + "\n"
-            )
+            save_record(args.reports, record)
     raise SystemExit(exit_code)
 
 

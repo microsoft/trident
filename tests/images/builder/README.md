@@ -77,6 +77,10 @@ The builder supports creating multiple clones of the same image with different U
 
 The system uses Python's `multiprocessing` package to build image clones in parallel, significantly reducing build times. Each clone is built in its own process with a deep copy of the `ImageConfig` object to avoid race conditions.
 
+Add `--serial-clones` to build the requested clone cohort sequentially. Clone
+suffixes, package inputs and the shared signing CA remain unchanged; parallel
+execution is still the default.
+
 ### Resource Management
 
 The builder uses `ExitStack()` context managers to ensure proper cleanup of temporary resources.

@@ -46,6 +46,7 @@ def build_image(
     image_architecture: Optional[str] = None,
     dry_run: bool = False,
     force: bool = False,
+    serial_clones: bool = False,
 ):
     """Build the image using the specified Image Customizer container."""
 
@@ -79,7 +80,6 @@ def build_image(
                 ca_nss_key_db=ca_nss_key_db,
             )
         else:
-            # Parallel execution
             build_with_clones(
                 container_image,
                 image,
@@ -90,6 +90,7 @@ def build_image(
                 dry_run,
                 force,
                 ca_nss_key_db=ca_nss_key_db,
+                serial_clones=serial_clones,
             )
 
         # Publish the CA certificate to the output dir
@@ -209,8 +210,8 @@ def build_with_clones(
     dry_run: bool = False,
     force: bool = False,
     ca_nss_key_db: Optional[Path] = None,
+    serial_clones: bool = False,
 ):
-    # Build all the clones in parallel
     build_clones(
         container_image,
         image,
@@ -221,6 +222,7 @@ def build_with_clones(
         dry_run,
         force,
         ca_nss_key_db=ca_nss_key_db,
+        serial_clones=serial_clones,
     )
 
     # In the future, when enabled by Prism, we want to build an intermediate
@@ -299,13 +301,14 @@ def build_clones(
     dry_run: bool = False,
     force: bool = False,
     ca_nss_key_db: Optional[Path] = None,
+    serial_clones: bool = False,
 ):
     def clone_image(image: ImageConfig, clone_index: int) -> ImageConfig:
         img = copy.deepcopy(image)
         img.set_suffix(str(clone_index))
         return img
 
-    pool = multiprocessing.dummy.Pool(clones)
+    pool = multiprocessing.dummy.Pool(1 if serial_clones else clones)
     try:
         log.info(f"Building {clones} clones of {image.name}")
         results = pool.starmap(
