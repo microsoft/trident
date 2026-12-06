@@ -143,6 +143,10 @@ jobs:
             cd tools
             go test -mod=readonly ./storm/e2e/scenario ./storm/e2e/validate ./pkg/virtdeploy
             sg libvirt -c "exec env TRIDENT_TEST_FAILURE_VM=1 go test -mod=readonly -count=1 -run ^TestFailureArtifactsSurviveVMCleanup$ -v ./storm/e2e/scenario"
+            cd ../../b2-source/tools
+            go generate pkg/rcp/tlscerts/certs.go
+            go generate pkg/tridentgrpc/grpc.go
+            go test -mod=readonly ./pkg/virtdeploy
           '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && steps.validation.outcome != 'skipped'
