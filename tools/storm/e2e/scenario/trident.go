@@ -72,6 +72,10 @@ type TridentE2EScenario struct {
 		LogstreamFile         string             `name:"logstream-file" help:"File to write logstream to." default:"logstream-full.log"`
 		TracestreamFile       string             `name:"tracestream-file" help:"File to write tracestream to."`
 		CertFile              string             `name:"signing-cert" help:"Path to certificate file to inject into VM EFI variables."`
+		Namespace             string             `name:"namespace" help:"Explicit namespace for this scenario's owned VM resources; defaults to trident-e2e-<scenario>."`
+		StorageDirectory      string             `name:"storage-directory" help:"Existing canonical directory for this scenario's namespace pools; empty preserves the legacy storage locations."`
+		Network               string             `name:"network" help:"IPv4 network selected for this scenario's VM." default:"192.168.242.0/24"`
+		VerifySecureBoot      bool               `name:"verify-secure-boot" help:"Require installed guest Secure Boot enforcement, enrolled firmware mode and a TPM 2 resource-manager device."`
 		DumpSshKeyFile        string             `name:"dump-ssh-key" help:"If set, the SSH private key used for VM access will be dumped to the specified file."`
 		VmWaitForLoginTimeout int                `name:"vm-wait-for-login-timeout" help:"Time in seconds to wait for the VM to reach login prompt." default:"600"`
 		TestRing              testrings.TestRing `name:"test-ring" help:"The test ring in which this scenario is being executed. Defaults to lowest ring for this scenario." env:"TEST_RING"`

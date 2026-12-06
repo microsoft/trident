@@ -331,7 +331,7 @@ class FunctionalRun:
         return {"name": name, "uuid": ET.fromstring(xml).findtext("uuid")}
 
 
-def build_image(reports):
+def prepare_image_inputs(reports):
     base_digest = command("oras", "resolve", BASE + ":latest", capture=True).strip()
     if not base_digest.startswith("sha256:"):
         raise RuntimeError(f"Invalid MCR digest: {base_digest}")
@@ -367,8 +367,15 @@ def build_image(reports):
         "base": BASE + "@" + base_digest,
         "baseSha256": digest("artifacts/baremetal.vhdx"),
         "customizer": customizer,
-        "recipe": digest("tests/images/trident-functest/base/baseimg.yaml"),
     }
+    (reports / "image-inputs.json").write_text(json.dumps(record, indent=2))
+    return record
+
+
+def build_image(reports):
+    record = prepare_image_inputs(reports)
+    record["recipe"] = digest("tests/images/trident-functest/base/baseimg.yaml")
+    customizer = record["customizer"]
     (reports / "image-inputs.json").write_text(json.dumps(record, indent=2))
     command(
         "make", "artifacts/trident-functest.qcow2", f"MIC_CONTAINER_IMAGE={customizer}"

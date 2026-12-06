@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""Build the initial host-installation cohort without producer artifact downloads."""
+
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import signal
+import subprocess
+import tarfile
+import traceback
+
+ROOT = Path(__file__).resolve().parents[2]
+CORE = "mcr.microsoft.com/azurelinux/base/core"
+spec = importlib.util.spec_from_file_location(
+    "functional", Path(__file__).with_name("run-functional.py")
+)
+functional = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(functional)
+
+
+def read_cosi_metadata(path):
+    with tarfile.open(path, "r:*") as archive:
+        members = [member for member in archive if member.name == "metadata.json"]
+        if len(members) != 1 or not members[0].isfile():
+            raise RuntimeError(f"Expected one regular COSI metadata entry: {path}")
+        if members[0].size > 4 * 1024 * 1024:
+            raise RuntimeError(f"COSI metadata exceeds the bounded reader: {path}")
+        metadata = json.load(archive.extractfile(members[0]))
+    images = metadata["images"]
+    if not images or not all(image.get("fsUuid") for image in images):
+        raise RuntimeError(f"Missing COSI filesystem identities: {path}")
+    return metadata
+
+
+def verify_clones(paths, version, release):
+    metadata = [read_cosi_metadata(path) for path in paths]
+    if len(metadata) != 2:
+        raise RuntimeError("Host installation requires two real COSI clones")
+    uuids = [{image["fsUuid"] for image in clone["images"]} for clone in metadata]
+    if uuids[0] & uuids[1]:
+        raise RuntimeError("COSI clones share filesystem UUIDs")
+    if metadata[0]["osRelease"] != metadata[1]["osRelease"]:
+        raise RuntimeError("COSI clones have different OS release or variant")
+    if metadata[0]["osPackages"] != metadata[1]["osPackages"]:
+        raise RuntimeError("COSI clones have different package cohorts")
+    for clone in metadata:
+        service = [
+            package
+            for package in clone["osPackages"]
+            if package["name"] == "trident-service"
+        ]
+        if (
+            len(service) != 1
+            or service[0]["version"] != version
+            or service[0]["release"] != release
+        ):
+            raise RuntimeError(
+                "Host COSI clone lacks the exact candidate Trident service"
+            )
+    return metadata
+
+
+def validate_owned_paths(reports, output):
+    run = os.environ["GITHUB_RUN_ID"]
+    attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+    if not re.fullmatch(r"[0-9]+", run) or not re.fullmatch(r"[0-9]+", attempt):
+        raise RuntimeError("Invalid run identity")
+    data = Path(f"/mnt/storage/trident-e2e-{run}-{attempt}")
+    if reports != data / "reports" or output != data / "cohort":
+        raise RuntimeError("Cohort and reports must belong to this exact run")
+    if data.resolve(strict=True) != data or not data.is_dir():
+        raise RuntimeError("Run data must be an existing canonical directory")
+    if (
+        data.stat().st_uid != os.geteuid()
+        or data.stat().st_dev == Path("/").stat().st_dev
+    ):
+        raise RuntimeError("Run data must be owned and reside on the data disk")
+    for path in (reports, output):
+        if path.is_symlink():
+            raise RuntimeError(f"Unexpected run output symlink: {path}")
+    return data
+
+
+def container_ids():
+    ids = functional.command(
+        "docker", "ps", "--all", "--quiet", "--no-trunc", capture=True
+    ).split()
+    if any(not re.fullmatch(r"[0-9a-f]{64}", identity) for identity in ids):
+        raise RuntimeError("Invalid Docker inventory")
+    return ids
+
+
+def require_fresh_rpm_repository():
+    repository = Path("bin/RPMS")
+    if repository.exists() or repository.is_symlink():
+        raise RuntimeError("Refusing a pre-existing candidate RPM repository")
+
+
+def owned_container(container, record, output):
+    image = container["Config"]["Image"]
+    if image == record.get("builderImage"):
+        return container["Name"] == "/" + record["builderContainerName"]
+    if image == record.get("packagerImage"):
+        return container["Id"] == record.get("packagingContainer")
+    if image == record.get("inputs", {}).get("customizer"):
+        args = container["Config"]["Cmd"]
+        if args.count("--output-image-file") != 1:
+            return False
+        index = args.index("--output-image-file")
+        if index + 1 >= len(args):
+            return False
+        expected = {
+            str(
+                PurePosixPath("/host") / PurePosixPath(path.as_posix()).relative_to("/")
+            )
+            for path in (
+                output / "trident-installer/trident-installer.iso",
+                output / "trident-testimage/trident-testimage_0.cosi",
+                output / "trident-testimage/trident-testimage_1.cosi",
+            )
+        }
+        return args[index + 1] in expected
+    return False
+
+
+def cleanup_containers(record, output):
+    ids = container_ids()
+    definitions = (
+        json.loads(functional.command("docker", "inspect", *ids, capture=True))
+        if ids
+        else []
+    )
+    if {item["Id"] for item in definitions} != set(ids):
+        raise RuntimeError("Docker inspection did not match inventory")
+    if any(not owned_container(item, record, output) for item in definitions):
+        raise RuntimeError("Unexpected container preserved; refusing cohort teardown")
+    record["cleanupContainerIds"] = ids
+    for item in definitions:
+        if item["State"]["Running"]:
+            functional.command("docker", "stop", "--time", "600", item["Id"])
+        if item["Id"] in container_ids():
+            functional.command("docker", "rm", "--", item["Id"])
+    if container_ids():
+        raise RuntimeError("Cohort container inventory was not restored")
+    record["containerCleanup"] = "passed"
+
+
+def build(reports, output, record, phase="all"):
+    command = functional.command
+    candidate = command("git", "rev-parse", "HEAD", capture=True).strip()
+    if command("git", "status", "--porcelain", capture=True).strip():
+        raise RuntimeError("Cohort requires a clean exact-candidate checkout")
+    reports.mkdir(exist_ok=True)
+
+    def save():
+        (reports / "cohort.json").write_text(json.dumps(record, indent=2) + "\n")
+
+    if phase == "images":
+        previous = json.loads((reports / "cohort.json").read_text())
+        if (
+            previous["candidate"] != candidate
+            or previous["runId"] != os.environ["GITHUB_RUN_ID"]
+            or previous["runAttempt"] != os.environ["GITHUB_RUN_ATTEMPT"]
+            or previous["status"] != "rpms-built"
+            or previous["exitCode"] != 0
+            or previous["containerCleanup"] != "passed"
+            or previous["images"]
+            or not output.is_dir()
+            or any(output.iterdir())
+        ):
+            raise RuntimeError(
+                "Image phase requires this run's successful fresh RPM phase"
+            )
+        expected_rpms = previous["rpmSha256"]
+        if not expected_rpms or {
+            str(path) for path in Path("bin/RPMS").rglob("*.rpm")
+        } != set(expected_rpms):
+            raise RuntimeError("Candidate RPM inventory changed between phases")
+        for path, sha in {**previous["recipes"], **expected_rpms}.items():
+            if functional.digest(path) != sha:
+                raise RuntimeError(
+                    f"Candidate build input changed between phases: {path}"
+                )
+        for name, sha in previous["binaries"].items():
+            if functional.digest(Path("bin") / name) != sha:
+                raise RuntimeError(f"Candidate binary changed between phases: {name}")
+        if (
+            functional.digest("artifacts/baremetal.vhdx")
+            != previous["inputs"]["baseSha256"]
+        ):
+            raise RuntimeError("Pinned baremetal base changed between phases")
+        record.update(previous)
+        build_images(output, record, save)
+        return
+    require_fresh_rpm_repository()
+    output.mkdir()
+    record.update(
+        candidate=candidate,
+        status="building",
+        images={},
+        runId=os.environ["GITHUB_RUN_ID"],
+        runAttempt=os.environ["GITHUB_RUN_ATTEMPT"],
+    )
+    record["recipes"] = {
+        path: functional.digest(path)
+        for path in (
+            "tests/images/trident-installer/base/baseimg.yaml",
+            "tests/images/trident-testimage/base/baseimg.yaml",
+            "packaging/docker/Dockerfile.azl-builder",
+            "packaging/docker/Dockerfile.azl",
+            "packaging/rpm/trident.spec",
+        )
+    }
+    save()
+    record["inputs"] = functional.prepare_image_inputs(reports)
+    command("docker", "pull", CORE + ":3.0")
+    core = json.loads(
+        command(
+            "docker",
+            "image",
+            "inspect",
+            CORE + ":3.0",
+            "--format",
+            "{{json .RepoDigests}}",
+            capture=True,
+        )
+    )[0]
+    if not re.fullmatch(re.escape(CORE) + r"@sha256:[0-9a-f]{64}", core):
+        raise RuntimeError("Invalid Azure Linux builder digest")
+    record["builderBase"] = core
+    version = command("python3", "scripts/get-version.py", capture=True).strip()
+    release = f"dev.{os.environ['GITHUB_RUN_ID']}.v{candidate[:12]}.azl3"
+    record["rpmVersion"] = version
+    record["rpmRelease"] = release
+    builder = f"trident-b3-builder:{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+    packager = f"trident-b3-packager:{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+    container_name = f"trident-b3-build-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+    record.update(
+        builderImage=builder,
+        packagerImage=packager,
+        builderContainerName=container_name,
+    )
+    save()
+    command(
+        "make",
+        "DISTRO=azl3",
+        f"AZL_IMAGE={core}",
+        f"BUILDER_IMAGE={builder}",
+        f"TRIDENT_PREVIEW_VERSION={release}",
+        f"LOCAL_BUILD_TRIDENT_VERSION={version}-{release}",
+        "builder-image",
+        "go-tools",
+    )
+    command(
+        "docker",
+        "run",
+        "--rm",
+        "--name",
+        container_name,
+        "-e",
+        f"TRIDENT_VERSION={version}-{release}",
+        "-v",
+        f"{ROOT}:/work",
+        "-w",
+        "/work",
+        builder,
+        "cargo",
+        "build",
+        "--locked",
+        "--target-dir",
+        "target/azl3",
+        "--release",
+        "--features",
+        "dangerous-options,grpc-preview",
+        "-p",
+        "trident",
+        "-p",
+        "trident-acl-agent",
+        "-p",
+        "installer",
+    )
+    for name in ("trident", "trident-acl-agent", "trident-installer"):
+        source = Path("target/azl3/release") / name
+        command("cp", "--", source, Path("bin") / name)
+        record.setdefault("binaries", {})[name] = functional.digest(source)
+    command(
+        "docker",
+        "build",
+        "--tag",
+        packager,
+        "--build-arg",
+        f"AZL_IMAGE={core}",
+        "--build-arg",
+        f"TRIDENT_VERSION={version}-{release}",
+        "--build-arg",
+        f"RPM_VER={version}",
+        "--build-arg",
+        f"RPM_REL={release}",
+        "-f",
+        "packaging/docker/Dockerfile.azl",
+        ".",
+    )
+    container = command("docker", "create", packager, capture=True).strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", container):
+        raise RuntimeError("Invalid owned packaging container identity")
+    record["packagingContainer"] = container
+    save()
+    command(
+        "docker",
+        "cp",
+        f"{container}:/work/trident-rpms.tar.gz",
+        "bin/trident-rpms.tar.gz",
+    )
+    require_fresh_rpm_repository()
+    command("tar", "-xf", "bin/trident-rpms.tar.gz", "-C", "bin")
+    rpms = sorted(Path("bin/RPMS").rglob("*.rpm"))
+    if not rpms:
+        raise RuntimeError("Candidate packaging produced no RPMs")
+    record["rpmSha256"] = {str(path): functional.digest(path) for path in rpms}
+    record["rpmArchiveSha256"] = functional.digest("bin/trident-rpms.tar.gz")
+    record["status"] = "rpms-built"
+    save()
+    if phase != "rpms":
+        build_images(output, record, save)
+
+
+def build_images(output, record, save):
+    command = functional.command
+    record["status"] = "images-building"
+    save()
+    image_build = output.parent / "image-build"
+    python_tmp = output.parent / "python-tmp"
+    image_build.mkdir()
+    python_tmp.mkdir()
+    record["imageBuildDirectory"] = {
+        "path": str(image_build),
+        "stDev": image_build.stat().st_dev,
+        "rootDev": Path("/").stat().st_dev,
+    }
+    save()
+    for name, clones in (("trident-installer", 1), ("trident-testimage", 2)):
+        destination = output / name
+        command(
+            "sudo",
+            "env",
+            f"TRIDENT_IMAGE_BUILD_DIRECTORY={image_build}",
+            f"TMPDIR={python_tmp}",
+            "python3",
+            "tests/images/testimages.py",
+            "build",
+            name,
+            "--no-download",
+            "--force",
+            "--clones",
+            clones,
+            "--container",
+            record["inputs"]["customizer"],
+            "--output-dir",
+            destination,
+        )
+        paths = (
+            [destination / f"{name}.iso"]
+            if clones == 1
+            else [destination / f"{name}_{index}.cosi" for index in range(clones)]
+        )
+        record["images"][name] = {str(path): functional.digest(path) for path in paths}
+        if clones == 2:
+            record["cloneMetadata"] = verify_clones(
+                paths, record["rpmVersion"], record["rpmRelease"]
+            )
+        save()
+    record["status"] = "built"
+    save()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--reports", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--phase", choices=("all", "rpms", "images"), default="all")
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    validate_owned_paths(args.reports, args.output)
+    if container_ids():
+        raise RuntimeError("Cohort admission requires a fresh container inventory")
+
+    def interrupted(signum, _frame):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        process = functional.ACTIVE_COMMAND
+        if process is not None and process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.communicate(timeout=600)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
+    record = {"status": "admitted"}
+    exit_code = 0
+    try:
+        build(args.reports, args.output, record, phase=args.phase)
+    except subprocess.CalledProcessError as error:
+        traceback.print_exc()
+        exit_code = (
+            error.returncode if error.returncode >= 0 else 128 - error.returncode
+        )
+    except SystemExit as error:
+        exit_code = error.code
+    finally:
+        try:
+            cleanup_containers(record, args.output)
+        except (
+            RuntimeError,
+            OSError,
+            subprocess.CalledProcessError,
+            json.JSONDecodeError,
+        ):
+            traceback.print_exc()
+            record["containerCleanup"] = "failed"
+            exit_code = exit_code or 1
+        if args.reports.is_dir():
+            record["exitCode"] = (
+                exit_code
+                if record["status"] in ("built", "rpms-built")
+                else (exit_code or 1)
+            )
+            (args.reports / "cohort.json").write_text(
+                json.dumps(record, indent=2) + "\n"
+            )
+    raise SystemExit(exit_code)
+
+
+if __name__ == "__main__":
+    main()

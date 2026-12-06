@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"strings"
 
 	"tridenttools/pkg/netlaunch"
 	"tridenttools/pkg/ref"
@@ -21,6 +22,8 @@ import (
 // defaultDataDiskSizeGB is the size (GB) virtdeploy creates the VM data disks
 // at (see setupTestHostVm Disks); used when replacing a failed RAID member disk.
 const defaultDataDiskSizeGB uint = 32
+
+const defaultTestNetworkCIDR = "192.168.242.0/24"
 
 type testHostInfo interface {
 	// Retrieve the IP address of the test host.
@@ -79,6 +82,10 @@ func (s *TridentE2EScenario) setupTestHost(tc storm.TestCase) error {
 }
 
 func (s *TridentE2EScenario) setupTestHostVm(tc storm.TestCase) error {
+	config, err := s.vmResourceConfig()
+	if err != nil {
+		return err
+	}
 	parsedURL, err := url.Parse("qemu:///system")
 	if err != nil {
 		return fmt.Errorf("failed to parse libvirt URI: %w", err)
@@ -91,32 +98,16 @@ func (s *TridentE2EScenario) setupTestHostVm(tc storm.TestCase) error {
 		return fmt.Errorf("failed to connect to libvirt: %w", err)
 	}
 
-	_, ipNet, err := net.ParseCIDR("192.168.242.0/24")
-	if err != nil {
-		return fmt.Errorf("failed to parse CIDR: %w", err)
-	}
-
-	status, err := virtdeploy.CreateResources(virtdeploy.VirtDeployConfig{
-		Namespace: "trident-e2e-" + s.name,
-		IPNet:     *ipNet,
-		VMs: []virtdeploy.VirtDeployVM{
-			{
-				Cpus:        4,
-				Mem:         12,
-				Disks:       []uint{32, 32},
-				EmulatedTPM: true,
-				SecureBoot:  true,
-			},
-		},
-	})
+	status, err := virtdeploy.CreateResources(config)
 	if err != nil {
 		lvConn.Disconnect()
 		return fmt.Errorf("failed to create VM resources: %w", err)
 	}
 
 	s.testHost = &testHostVirtDeploy{
-		vm:        status.VMs[0],
-		namespace: status.Namespace,
+		vm:               status.VMs[0],
+		namespace:        status.Namespace,
+		storageDirectory: config.StorageDirectory,
 		connectionConfig: netlaunch.HostConnectionConfiguration{
 			LocalVmUuid:  ref.Of(status.VMs[0].Uuid.String()),
 			LocalVmNvRam: &status.VMs[0].NvramPath,
@@ -127,8 +118,47 @@ func (s *TridentE2EScenario) setupTestHostVm(tc storm.TestCase) error {
 	return nil
 }
 
+func (s *TridentE2EScenario) vmResourceConfig() (virtdeploy.VirtDeployConfig, error) {
+	network := s.args.Network
+	if network == "" {
+		network = defaultTestNetworkCIDR
+	}
+	ip, ipNet, err := net.ParseCIDR(network)
+	if err != nil {
+		return virtdeploy.VirtDeployConfig{}, fmt.Errorf("failed to parse VM network %q: %w", network, err)
+	}
+	if ip.To4() == nil || !ip.Equal(ipNet.IP) {
+		return virtdeploy.VirtDeployConfig{}, fmt.Errorf("VM network must be an IPv4 network address: %q", network)
+	}
+	prefix, _ := ipNet.Mask.Size()
+	if prefix > 30 {
+		return virtdeploy.VirtDeployConfig{}, fmt.Errorf("VM network needs at least four addresses: %q", network)
+	}
+	namespace := s.args.Namespace
+	if namespace == "" {
+		namespace = "trident-e2e-" + s.name
+	} else if namespace == "." || namespace == ".." || strings.ContainsAny(namespace, "/\\") {
+		return virtdeploy.VirtDeployConfig{}, fmt.Errorf("VM namespace must be a single directory name: %q", namespace)
+	}
+	return virtdeploy.VirtDeployConfig{
+		Namespace:        namespace,
+		StorageDirectory: s.args.StorageDirectory,
+		IPNet:            *ipNet,
+		VMs: []virtdeploy.VirtDeployVM{
+			{
+				Cpus:        4,
+				Mem:         12,
+				Disks:       []uint{defaultDataDiskSizeGB, defaultDataDiskSizeGB},
+				EmulatedTPM: true,
+				SecureBoot:  true,
+			},
+		},
+	}, nil
+}
+
 type testHostVirtDeploy struct {
 	namespace        string
+	storageDirectory string
 	vm               virtdeploy.VirtDeployVMStatus
 	connectionConfig netlaunch.HostConnectionConfiguration
 
@@ -154,7 +184,7 @@ func (t *testHostVirtDeploy) Cleanup() error {
 		}
 	}
 
-	return virtdeploy.DeleteResources(t.namespace)
+	return virtdeploy.DeleteResourcesWithStorageDirectory(t.namespace, t.storageDirectory)
 }
 
 func (t *testHostVirtDeploy) VmInfo() testVmHostInfo {

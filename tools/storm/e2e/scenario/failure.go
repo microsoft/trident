@@ -22,7 +22,6 @@ const (
 	diskShutdownTimeout  = 30 * time.Second
 	diskShutdownPoll     = time.Second
 	failureDiskArtifact  = "failure/os-disk.qcow2.zst"
-	failureKeyArtifact   = "failure/ssh-key"
 	failureErrorArtifact = "failure/disk-capture-error.txt"
 )
 
@@ -47,9 +46,6 @@ func (s *TridentE2EScenario) OnFailure(fc storm.FailureContext) error {
 		if err := captureOSDisk(broker, vm); err != nil {
 			broker.PublishArtifactData(failureErrorArtifact, []byte(err.Error()))
 			captureErrors = append(captureErrors, err)
-		}
-		if len(s.sshPrivateKey) != 0 {
-			broker.PublishArtifactData(failureKeyArtifact, s.sshPrivateKey)
 		}
 	}
 	return errors.Join(captureErrors...)

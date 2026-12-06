@@ -123,6 +123,44 @@ native normal/failure/SIGTERM cleanup and final unmount passed. Guest files
 remained on data; root free space never fell below 6,120,517,632 bytes through
 coverage and rerun. The historical 37m03s runner-loss cause remains unproven.
 
+B.3 preparation adds optional Storm scenario arguments `--namespace`,
+`--network` and `--storage-directory`. Omitted arguments retain the existing
+namespace, IPv4 subnet and storage behavior. Cloud callers must select a
+unique run-and-scenario namespace, a route-checked IPv4 subnet and an owned
+directory on the data disk; cleanup carries the same storage selection.
+
+`scripts/cloud-agent/build-e2e-cohort.py` prepares the initial installer ISO
+and two distinct regular COSI clones from the current clean candidate.
+It pins public base/customizer/builder image digests, builds Azure Linux 3
+binaries and RPMs, disables producer downloads, and records output hashes,
+package identity and clone filesystem UUIDs. Its output directory is
+`/mnt/storage/trident-e2e-RUN-ATTEMPT/cohort`; only the sibling `reports`
+directory is intended for report publication. Image-builder outputs may
+contain private test keys and must not be uploaded wholesale.
+The cohort selects `TRIDENT_IMAGE_BUILD_DIRECTORY` and `TMPDIR` beneath that
+run directory. Image Customizer receives distinct data-backed build directories
+for each output; when the optional setting is absent its `/tmp` default is
+unchanged. This does not move global Docker storage.
+The optional `--phase rpms` and `--phase images` boundary allows a small RPM
+checkpoint before image generation. Continuation verifies this exact run and
+attempt, clean candidate source, recipe/RPM/binary/base hashes and an empty
+cohort output directory; it cannot consume a prior run's cached cohort.
+Storm no longer publishes its private VM access key on failure; the explicit
+`--dump-ssh-key` local debugging option is unchanged and must point outside
+published reports. Failure disk images are also local debugging outputs, not
+allowlisted cloud reports.
+`scripts/cloud-agent/run-e2e.py` runs `base_vm-host` with the CI ring,
+`--pipeline-run`, no case filter and explicit owned resources. Acceptance
+requires all 32 source-selected nonoptional cases to pass and all four
+conditional diagnostics to be accounted for; pending/not-run cases fail.
+Its `--verify-secure-boot` scenario argument additionally checks the installed
+guest's `SecureBoot=1`, `SetupMode=0` EFI variables and TPM resource-manager
+device without changing default scenario behavior. Only bounded JUnit and
+console files enter published reports; broker disk/key outputs remain local.
+This preparation is not an enabled-profile acceptance result. New-source
+Linux validation, installed CLI contracts, image builds and B.3 VM matrices
+remain pending.
+
 Later milestones cover container preparation and E2E execution.
 Full parity also requires ARM64, official release builds,
 applicable CodeQL/schema/website/template checks, Azure integration and lab

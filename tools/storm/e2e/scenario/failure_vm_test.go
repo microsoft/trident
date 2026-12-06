@@ -21,7 +21,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/klauspost/compress/zstd"
 	"github.com/microsoft/storm"
-	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -105,17 +104,13 @@ func TestFailureArtifactsSurviveVMCleanup(t *testing.T) {
 	if hex.EncodeToString(hash.Sum(nil)) != string(expected) {
 		t.Fatal("recovered disk differs from the volume deleted during cleanup")
 	}
-	key, err := os.ReadFile(filepath.Join(dir, failureKeyArtifact))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ssh.ParsePrivateKey(key); err != nil {
-		t.Fatalf("invalid recovery key: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "failure/ssh-key")); !os.IsNotExist(err) {
+		t.Fatalf("private SSH key entered the artifact broker: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(volumeDir, namespace+"-vm-0-volume-0.qcow2")); !os.IsNotExist(err) {
 		t.Fatalf("source volume survived cleanup: %v", err)
 	}
-	t.Log("intentional product failure preserved; disk and SSH key survived VM cleanup; disk checksum matches")
+	t.Log("intentional product failure preserved; disk survived VM cleanup; disk checksum matches; no private key published")
 }
 
 type failureVMScenario struct {

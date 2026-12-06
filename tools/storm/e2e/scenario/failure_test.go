@@ -82,7 +82,7 @@ func (w failureTestWriter) Close() error {
 	return errors.Join(w.File.Close(), w.closeErr)
 }
 
-func TestOnFailureCapturesDiskAndKey(t *testing.T) {
+func TestOnFailureCapturesDiskWithoutPublishingPrivateKey(t *testing.T) {
 	disk := bytes.Repeat([]byte("qcow2 fixture"), 1000)
 	broker := failureTestBroker{t: t, dir: t.TempDir()}
 	s := &TridentE2EScenario{
@@ -112,12 +112,8 @@ func TestOnFailureCapturesDiskAndKey(t *testing.T) {
 	if !bytes.Equal(got, disk) {
 		t.Fatal("decompressed disk does not match the source")
 	}
-	key, err := os.ReadFile(filepath.Join(broker.dir, failureKeyArtifact))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(key, s.sshPrivateKey) {
-		t.Fatal("SSH key was not preserved")
+	if _, err := os.Stat(filepath.Join(broker.dir, "failure/ssh-key")); !os.IsNotExist(err) {
+		t.Fatalf("private SSH key entered the artifact broker: %v", err)
 	}
 }
 

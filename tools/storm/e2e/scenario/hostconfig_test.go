@@ -3,6 +3,9 @@ package scenario
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -20,6 +23,37 @@ type configTestCase struct {
 }
 
 func (tc configTestCase) ArtifactBroker() artifacts.ArtifactBroker { return tc.broker }
+
+func TestPrepareHostConfigKeepsPrivateKeyOutOfArtifacts(t *testing.T) {
+	for _, dump := range []bool{false, true} {
+		t.Run(fmt.Sprint(dump), func(t *testing.T) {
+			s := newScenarioForTest(t, "image:\n  url: http://test/regular.cosi\nos:\n  users: []\n")
+			broker := failureTestBroker{t: t, dir: t.TempDir()}
+			if dump {
+				s.args.DumpSshKeyFile = filepath.Join(t.TempDir(), "local-debug-key")
+			}
+			if err := s.prepareHostConfig(configTestCase{broker: broker}); err != nil {
+				t.Fatal(err)
+			}
+			config, err := os.ReadFile(filepath.Join(broker.dir, EffectiveHostConfigArtifact))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(s.sshPrivateKey) == 0 || bytes.Contains(config, s.sshPrivateKey) {
+				t.Fatal("private key was missing or entered the effective configuration artifact")
+			}
+			if dump {
+				key, err := os.ReadFile(s.args.DumpSshKeyFile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(key, s.sshPrivateKey) {
+					t.Fatal("explicit local debug key differs from the VM access key")
+				}
+			}
+		})
+	}
+}
 
 func TestValidationConfigSurvivesServicingChanges(t *testing.T) {
 	s := newScenarioForTest(t, `

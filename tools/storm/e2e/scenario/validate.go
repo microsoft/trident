@@ -121,6 +121,9 @@ func (s *TridentE2EScenario) validateHostDiagnostics(tc storm.TestCase) error {
 	validate.ValidateSelinuxDenialsForRuntime(&sa, s.sshClient, s.runtime)
 	validate.ValidateJournaldTracing(&sa, s.sshClient)
 	validate.ValidateTraceFileMetric(&sa, s.cleanInstallTraceFile())
+	if s.args.VerifySecureBoot {
+		validate.ValidateSecureBoot(&sa, s.sshClient)
+	}
 
 	logrus.Infof("Host diagnostics validation summary:\n%s", sa.Summary())
 
