@@ -1,6 +1,9 @@
 config:
   os:
     hostname: trident-vm-verity-testimg
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty1
     packages:
       install:
         - device-mapper

@@ -9,17 +9,32 @@ config:
       - destination: /etc/systemd/system/trident.service.d/override.conf
         source: ../common/files/use-grpc-client-commit.conf
     hostname: trident-testimg
+    kernelCommandLine:
+      extraCommandLine:
+        - console=ttyS0
+        - rd.info
+        - log_buf_len=1M
     packages:
       install:
-        - trident-service
-        - audit
-        - ntfs-3g
-        - ntfsprogs
         - grub2-efi-binary-noprefix
         - dnf
         - iptables
     services:
       enable:
-        - sshd
         - trident
         - tridentd.socket
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/audit-directory.yaml
+        interpreter: /bin/sh
+  storage:
+    disks:
+      - maxSize: 4G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            size: 8M
+            type: esp
+          - id: rootfs
+            size: grow

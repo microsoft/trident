@@ -2,6 +2,17 @@ rpmSources:
   - ../../../../bin/RPMS/azl3/amd64
 config:
   os:
-    additionalFiles:
-      - destination: /usr/lib/systemd/system/trident-install.service
-        source: ../common/files/installer-host-split-install.service
+    packages:
+      install:
+        - dosfstools
+        - efibootmgr
+        - lsof
+        - netplan
+        - ntfs-3g
+        - ntfsprogs
+        - squashfs-tools
+        - tar
+        - tpm2-tools
+        - trident
+        - vim
+        - veritysetup

@@ -1,5 +1,9 @@
 config:
   os:
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty1
+        - console=ttyS0
     packages:
       install:
         - device-mapper

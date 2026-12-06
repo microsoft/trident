@@ -28,7 +28,25 @@ config:
   scripts:
     postCustomization:
       - content:
+          $include: ../common/scripts/audit-directory.yaml
+        interpreter: /bin/sh
+      - content:
           $include: ../common/scripts/azl3-load-containerd-selinux-fix.yaml
         interpreter: /bin/bash
       - content:
           $include: ../common/scripts/customize-image-c3269a28da.yaml
+  storage:
+    disks:
+      - maxSize: 4G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            size: 8M
+            type: esp
+          - id: rootfs
+            size: grow
+    filesystems:
+      - deviceId: rootfs
+        mountPoint:
+          path: /
+        type: ext4

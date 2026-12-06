@@ -1,7 +1,7 @@
 # Tailor test images
 
 This workspace owns all test-image customization, conversion and signing.
-Ten family manifests define 42 supported AZL3 cells.
+Ten family manifests define 75 supported cells across Azure Linux 3 and 4.
 Shared assets live in `common/files`; ordinary config includes and `by-*`
 fragments share layouts and hook scalars under `common/scripts/`.
 
@@ -159,3 +159,9 @@ downstream consumers are unchanged.
 
 Functional suites must run inside a VM, never on the build host. A rendered
 plan or successful image build does not establish a VM test pass.
+
+### Azure Linux 4
+
+AZL4 definitions use source-less `azl4_minimal_os` and
+`azl4_minimal_os_arm64` catalogue slots. Stage the genuine matching disks
+at their declared paths; the following pipeline layer adds public acquisition.

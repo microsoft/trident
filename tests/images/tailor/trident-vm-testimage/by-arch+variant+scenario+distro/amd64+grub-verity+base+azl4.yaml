@@ -1,0 +1,162 @@
+base:
+  $set:
+    ref: azl4_minimal_os
+rpmSources:
+  - ../../../../bin/RPMS/azl4/amd64
+  - ../../../../artifacts/rpm-overrides/azl4/amd64
+config:
+  os:
+    additionalFiles:
+      - destination: /etc/systemd/system/etc-mount.service
+        source: files/etc-mount-mic.service
+      - destination: /usr/local/bin/etc-mount.sh
+        source: files/etc-mount.sh
+      - destination: /usr/lib/systemd/system/sshd-keygen.service
+        source: ../common/files/sshd-keygen.service
+      - destination: /etc/systemd/network/99-dhcp-eth0.network
+        source: ../common/files/99-dhcp-eth0.network
+      - destination: /etc/sudoers.d/wheel
+        source: ../common/files/sudoers-wheel
+      - destination: /usr/local/bin/hostname
+        permissions: '755'
+        source: ../common/files/hostname-shim.sh
+      - destination: /etc/systemd/system/regen-sshd-keys.service
+        source: ../common/files/regen-sshd-keys.service
+    kernelCommandLine:
+      extraCommandLine:
+        - console=ttyS0
+        - net.ifnames=0
+        - rd.debug
+        - loglevel=6
+        - log_buf_len=1M
+        - systemd.journald.forward_to_console=1
+    packages:
+      install:
+        - trident-service
+        - dnf5
+        - grub2-efi-x64
+        - grub2-efi-x64-modules
+        - grub2-tools
+        - grub2-tools-efi
+        - shim
+        - iptables-nft
+        - attr
+        - selinux-policy
+        - policycoreutils
+        - netplan-default-backend-networkd
+        - systemd-networkd
+        - systemd-resolved
+        - systemd-sysext
+        - systemd-confext
+        - systemd-dissect
+        - sudo
+        - openssh-clients
+    selinux:
+      mode: disabled
+    services:
+      enable:
+        - tridentd.socket
+        - sshd
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-configure.service
+        - trident
+        - regen-sshd-keys.service
+    users:
+      - name: testuser
+        secondaryGroups:
+          - wheel
+        sshPublicKeyPaths:
+          - files/id_rsa.pub
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/vm-create-rw-overlay-directories.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/offline-initialize.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/vm-prepare-verity-update-config.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/azl4-move-host-keys.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/azl4-trident-etc-overlay.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/azl4-rebuild-initrd.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/azl4-separate-boot-bls.yaml
+        interpreter: /bin/bash
+  storage:
+    disks:
+      - partitionTableType: gpt
+        partitions:
+          - id: esp
+            size: 512M
+            type: esp
+          - id: boot-a
+            size: 256M
+          - id: boot-b
+            size: 256M
+          - id: root-a
+            size: 4G
+          - id: root-b
+            size: 4G
+          - id: root-hash-a
+            size: 128M
+          - id: root-hash-b
+            size: 128M
+          - id: var-a
+            size: 1G
+          - id: var-b
+            size: 1G
+          - id: trident-overlay-a
+            size: 32M
+          - id: trident-overlay-b
+            size: 32M
+          - id: trident
+            size: 512M
+          - id: home
+            size: 1G
+          - id: srv
+            size: 128M
+    filesystems:
+      - deviceId: esp
+        mountPoint:
+          options: umask=0077
+          path: /boot/efi
+        type: fat32
+      - deviceId: boot-a
+        mountPoint: /boot
+        type: ext4
+      - deviceId: rootverity
+        mountPoint:
+          options: defaults,ro
+          path: /
+        type: ext4
+      - deviceId: var-a
+        mountPoint: /var
+        type: ext4
+      - deviceId: trident-overlay-a
+        mountPoint: /var/lib/trident-overlay
+        type: ext4
+      - deviceId: trident
+        mountPoint: /var/lib/trident
+        type: ext4
+      - deviceId: home
+        mountPoint: /home
+        type: ext4
+      - deviceId: srv
+        mountPoint: /srv
+        type: ext4
+    verity:
+      - dataDeviceId: root-a
+        dataDeviceMountIdType: uuid
+        hashDeviceId: root-hash-a
+        hashDeviceMountIdType: uuid
+        id: rootverity
+        name: root
