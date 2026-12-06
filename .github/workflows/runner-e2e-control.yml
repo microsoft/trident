@@ -1,0 +1,282 @@
+name: Observed B3 representative installation
+on:
+  push:
+    branches: [user/britel/runner-lifetime-control]
+    paths: [.github/workflows/runner-e2e-control.yml, scripts/runner-control/**]
+permissions:
+  contents: read
+jobs:
+  installation:
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[runner-e2e-base-ci-1]')
+    concurrency:
+      group: runner-lifetime-control
+      cancel-in-progress: false
+    runs-on: trident-github-runner-ubuntu2204-amd64
+    timeout-minutes: 150
+    env:
+      SOURCE_CANDIDATE: 8ba180bab41aae45511abc3ff9a9dbd1d7ce27dd
+      TRIDENT_CARGO_FEED_MODE: public
+      LIBVIRT_DEFAULT_URI: qemu:///system
+      PYTHONDONTWRITEBYTECODE: "1"
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostics
+          persist-credentials: false
+      - name: Validate observer and immutable candidate before host setup
+        working-directory: diagnostics
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+          python3 -m unittest discover -s scripts/runner-control -p 'test_*.py' -v
+      - name: Prepare exact run-owned data and entry reports
+        id: reports
+        working-directory: diagnostics
+        run: |
+          set -euo pipefail
+          mountpoint -q /mnt/storage
+          B3_DATA="/mnt/storage/trident-e2e-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          B2_DATA="/mnt/storage/trident-functional-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          for directory in "$B3_DATA" "$B2_DATA"; do
+            test ! -e "$directory"
+            test ! -L "$directory"
+            sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$directory"
+            test "$(stat -c %d "$directory")" != "$(stat -c %d /)"
+            mkdir "$directory/target" "$directory/reports" "$directory/observer" "$directory/guest-storage"
+          done
+          mkdir "$B3_DATA/tmp" "$B3_DATA/go-cache" "$B3_DATA/go-tmp" "$B3_DATA/artifacts"
+          {
+            echo "B3_DATA=$B3_DATA"
+            echo "B3_REPORTS=$B3_DATA/reports"
+            echo "B3_OBSERVER=$B3_DATA/observer"
+            echo "FUNCTIONAL_DATA_DIR=$B2_DATA"
+            echo "REPORTS=$B2_DATA/reports"
+            echo "B2_OBSERVER=$B2_DATA/observer"
+            echo "TMPDIR=$B3_DATA/tmp"
+            echo "GOCACHE=$B3_DATA/go-cache"
+            echo "GOTMPDIR=$B3_DATA/go-tmp"
+          } >> "$GITHUB_ENV"
+          git rev-parse HEAD > "$B3_DATA/observer/diagnostic-source.txt"
+          printf '%s\n' "$SOURCE_CANDIDATE" > "$B3_DATA/reports/candidate.txt"
+          stat -c '%n %u:%g %a %d:%i' /mnt/storage "$B3_DATA" "$B2_DATA" "$B3_DATA/guest-storage" "$B2_DATA/guest-storage" > "$B3_DATA/observer/data-directories.txt"
+          python3 scripts/runner-control/idle_control.py --reports "$B3_DATA/observer" --guest-state "$B3_DATA/reports/base_vm-host/summary.json" --scheduled-events --snapshot
+          python3 scripts/runner-control/host_metadata.py --output "$B3_DATA/observer/host-metadata.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trident-observed-b3-${{ github.run_id }}-entry
+          path: |
+            ${{ env.B3_REPORTS }}/
+            ${{ env.B3_OBSERVER }}/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_CANDIDATE }}
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_CANDIDATE }}
+          path: b2-source
+          persist-credentials: false
+      - name: Verify candidate checkouts and isolate build targets
+        id: storage
+        working-directory: diagnostics
+        run: |
+          set -euo pipefail
+          test ! -e ../.cargo/config
+          test ! -e ../.cargo/config.toml
+          for checkout in source b2-source; do
+            test "$(git -C "../$checkout" rev-parse HEAD)" = "$SOURCE_CANDIDATE"
+            test -z "$(git -C "../$checkout" status --porcelain)"
+            test ! -e "../$checkout/target"
+            test ! -L "../$checkout/target"
+            mkdir "../$checkout/target"
+          done
+          test ! -e ../source/artifacts
+          test ! -L ../source/artifacts
+          mkdir ../source/artifacts
+          printf '%s\t%s\n' "../source/target" "$B3_DATA/target" "../b2-source/target" "$FUNCTIONAL_DATA_DIR/target" "../source/artifacts" "$B3_DATA/artifacts" > "$B3_REPORTS/mount-plan.tsv"
+          sudo mount --bind "$B3_DATA/target" ../source/target
+          sudo mount --bind "$FUNCTIONAL_DATA_DIR/target" ../b2-source/target
+          sudo mount --bind "$B3_DATA/artifacts" ../source/artifacts
+          printf '%s\n' "$SOURCE_CANDIDATE" > "$REPORTS/candidate.txt"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: "1.25.x"
+          cache: false
+      - name: Observe required source and VM dependencies
+        id: dependencies
+        run: |
+          python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$B3_OBSERVER" --guest-state "$B3_REPORTS/base_vm-host/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash -c '
+            set -euo pipefail
+            FUNCTIONAL_DATA_DIR="$B3_DATA" bash scripts/cloud-agent/setup.sh
+            bash scripts/cloud-agent/setup-functional.sh
+            cd ../b2-source
+            bash scripts/cloud-agent/setup.sh
+            bash scripts/cloud-agent/setup-functional.sh
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.dependencies.outcome != 'skipped'
+        with:
+          name: trident-observed-b3-${{ github.run_id }}-dependencies
+          path: |
+            ${{ env.B3_REPORTS }}/
+            ${{ env.B3_OBSERVER }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe current-source validation and native failure-artifact fixture
+        id: validation
+        run: |
+          python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$B3_OBSERVER" --guest-state "$B3_REPORTS/base_vm-host/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash -c '
+            set -euo pipefail
+            { rustc -vV; cargo --version; go version; virsh --version; qemu-system-x86_64 --version; } > "$B3_REPORTS/toolchain.txt"
+            python3 -m unittest discover -s scripts/cloud-agent -p "test_e2e*.py" -v
+            python3 -m unittest discover -s scripts/cloud-agent -p test_image_build_storage.py -v
+            python3 -m unittest discover -s scripts/cloud-agent -p test_functional.py -v
+            python3 -m pytest scripts/cloud-agent/test_fixture_storage.py -q
+            bash scripts/cloud-agent/validate.sh
+            cd tools
+            go test -mod=readonly ./storm/e2e/scenario ./storm/e2e/validate ./pkg/virtdeploy
+            sg libvirt -c "exec env TRIDENT_TEST_FAILURE_VM=1 go test -mod=readonly -count=1 -run ^TestFailureArtifactsSurviveVMCleanup$ -v ./storm/e2e/scenario"
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.validation.outcome != 'skipped'
+        with:
+          name: trident-observed-b3-${{ github.run_id }}-source
+          path: |
+            ${{ env.B3_REPORTS }}/
+            ${{ env.B3_OBSERVER }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe current-source B2 prepare and image
+        id: b2prepare
+        working-directory: b2-source
+        run: |
+          python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$B2_OBSERVER" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh prepare
+          python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$B2_OBSERVER" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh image
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.b2prepare.outcome != 'skipped'
+        with:
+          name: trident-observed-b3-${{ github.run_id }}-b2-image
+          path: |
+            ${{ env.REPORTS }}/
+            ${{ env.B2_OBSERVER }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe complete current-source B2 first pass
+        id: b2first
+        working-directory: b2-source
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$B2_OBSERVER" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh first
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.b2first.outcome != 'skipped'
+        with:
+          name: trident-observed-b3-${{ github.run_id }}-b2-first
+          path: |
+            ${{ env.REPORTS }}/
+            ${{ env.B2_OBSERVER }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe unchanged combined B2 coverage gate
+        id: b2coverage
+        working-directory: b2-source
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$B2_OBSERVER" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh coverage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.b2coverage.outcome != 'skipped'
+        with:
+          name: trident-observed-b3-${{ github.run_id }}-b2-coverage
+          path: |
+            ${{ env.REPORTS }}/
+            ${{ env.B2_OBSERVER }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe complete same-VM B2 rerun
+        id: b2rerun
+        working-directory: b2-source
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$B2_OBSERVER" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh rerun
+      - name: Observe current-source B2 cleanup
+        id: b2cleanup
+        if: always() && steps.b2prepare.outcome != 'skipped'
+        working-directory: b2-source
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$B2_OBSERVER" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh cleanup
+      - name: Observe current-source B2 failure and SIGTERM probes
+        id: b2probes
+        working-directory: b2-source
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$B2_OBSERVER" --guest-state "$REPORTS/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash scripts/cloud-agent/run-functional-phase.sh probes
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.b2prepare.outcome != 'skipped'
+        with:
+          name: trident-observed-b3-${{ github.run_id }}-b2-final
+          path: |
+            ${{ env.REPORTS }}/
+            ${{ env.B2_OBSERVER }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Verify installed B3 command contract before image build
+        run: |
+          python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$B3_OBSERVER" --guest-state "$B3_REPORTS/base_vm-host/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command bash -c '
+            set -euo pipefail
+            make go-tools
+            python3 scripts/cloud-agent/run-e2e.py --reports "$B3_REPORTS/cli" --check-cli
+          '
+      - name: Observe fresh pinned candidate RPM cohort
+        id: rpms
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$B3_OBSERVER" --guest-state "$B3_REPORTS/base_vm-host/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command python3 scripts/cloud-agent/build-e2e-cohort.py --reports "$B3_REPORTS" --output "$B3_DATA/cohort" --phase rpms
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.rpms.outcome != 'skipped'
+        with:
+          name: trident-observed-b3-${{ github.run_id }}-rpms
+          path: |
+            ${{ env.B3_REPORTS }}/
+            ${{ env.B3_OBSERVER }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe candidate installer ISO and distinct real COSI clones
+        id: images
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$B3_OBSERVER" --guest-state "$B3_REPORTS/base_vm-host/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command python3 scripts/cloud-agent/build-e2e-cohort.py --reports "$B3_REPORTS" --output "$B3_DATA/cohort" --phase images
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.images.outcome != 'skipped'
+        with:
+          name: trident-observed-b3-${{ github.run_id }}-images
+          path: |
+            ${{ env.B3_REPORTS }}/
+            ${{ env.B3_OBSERVER }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Observe all representative CI installation and servicing cases
+        id: representative
+        run: python3 ../diagnostics/scripts/runner-control/idle_control.py --reports "$B3_OBSERVER" --guest-state "$B3_REPORTS/base_vm-host/summary.json" --scheduled-events --command-cleanup-grace 600 --seconds 3600 --observe-command sg libvirt -c 'exec python3 scripts/cloud-agent/run-e2e.py --reports "$B3_REPORTS/base_vm-host"'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.reports.outcome == 'success'
+        with:
+          name: trident-observed-b3-${{ github.run_id }}-final
+          path: |
+            ${{ env.B3_REPORTS }}/
+            ${{ env.B3_OBSERVER }}/
+            ${{ env.REPORTS }}/
+            ${{ env.B2_OBSERVER }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Verify and unmount only this run's build targets
+        if: always() && steps.reports.outcome == 'success' && steps.storage.outcome != 'skipped'
+        working-directory: diagnostics
+        run: |
+          set -euo pipefail
+          if [[ ! -f "$B3_REPORTS/mount-plan.tsv" ]]; then
+            echo "Mount admission failed before creating the mount plan"
+            exit 0
+          fi
+          cmp -s "$B3_REPORTS/mount-plan.tsv" <(printf '%s\t%s\n' "../source/target" "$B3_DATA/target" "../b2-source/target" "$FUNCTIONAL_DATA_DIR/target" "../source/artifacts" "$B3_DATA/artifacts")
+          while IFS=$'\t' read -r target backing; do
+            test ! -L "$target"
+            if ! mountpoint -q "$target"; then continue; fi
+            test "$(stat -c '%d:%i' "$target")" = "$(stat -c '%d:%i' "$backing")"
+          done < "$B3_REPORTS/mount-plan.tsv"
+          while IFS=$'\t' read -r target backing; do
+            if ! mountpoint -q "$target"; then continue; fi
+            sudo umount -- "$target"
+          done < "$B3_REPORTS/mount-plan.tsv"

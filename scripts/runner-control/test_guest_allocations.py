@@ -353,7 +353,7 @@ class GuestAllocationTests(unittest.TestCase):
         self.parents = {
             ("mnt", 1): (2, metadata(stat.S_IFDIR, inode=2)),
             ("storage", 2): (3, metadata(stat.S_IFDIR, inode=3)),
-            ("trident-functional-47474429961-1", 3): (
+            (STORAGE_DIRECTORY.split("/")[3], 3): (
                 4,
                 metadata(stat.S_IFDIR, inode=4),
             ),
@@ -384,6 +384,34 @@ class GuestAllocationTests(unittest.TestCase):
             any(call.args[0] == "var" for call in self.open.call_args_list)
         )
         json.dumps(result)
+
+    def test_b3_storage_matches_run_attempt_and_preserves_physical_measurement(self):
+        namespace = "trident-b3-47592455676-1-ci-base-vm-host"
+        storage = "/mnt/storage/trident-e2e-47592455676-1/guest-storage"
+        with (
+            patch(__name__ + ".NAMESPACE", namespace),
+            patch(__name__ + ".STORAGE_DIRECTORY", storage),
+        ):
+            self.configure_data_tree()
+            self.file.st_dev = 99
+            result = observer.sample(namespace, storage)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["paths"]["libvirt"]["path"], self.pool_path)
+        self.assertEqual(result["paths"]["libvirt"]["files"][0]["st_dev"], 99)
+        self.statvfs.assert_called_once_with("/")
+
+    def test_b3_wrong_run_attempt_or_legacy_root_is_rejected_before_io(self):
+        namespace = "trident-b3-47592455676-1-ci-base-vm-host"
+        for storage in (
+            None,
+            "/mnt/storage/trident-e2e-47592455676-2/guest-storage",
+            "/mnt/storage/trident-e2e-47592455677-1/guest-storage",
+            "/mnt/storage/trident-functional-47592455676-1/guest-storage",
+        ):
+            with self.subTest(storage=storage), self.assertRaises(ValueError):
+                observer.sample(namespace, storage)
+        self.open.assert_not_called()
+        self.statvfs.assert_not_called()
 
     def test_invalid_storage_directory_is_rejected_before_io(self):
         for base in (

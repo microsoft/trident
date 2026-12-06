@@ -75,7 +75,8 @@ DEFAULT_COMMAND_CLEANUP_GRACE = 5
 MAX_COMMAND_CLEANUP_GRACE = 600
 GUEST_STATE_BYTE_LIMIT = 128 * 1024
 GUEST_STORAGE_DIRECTORY_PATTERN = re.compile(
-    r"/mnt/storage/trident-functional-[0-9]+-[0-9]+/guest-storage", re.ASCII
+    r"/mnt/storage/trident-(?:functional|e2e)-[0-9]+-[0-9]+/guest-storage",
+    re.ASCII,
 )
 GUEST_ERROR_CODES = {
     "entry_changed", "symlink_rejected", "non_regular_entry",

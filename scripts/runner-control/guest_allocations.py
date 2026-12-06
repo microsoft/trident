@@ -11,9 +11,13 @@ import time
 
 MAX_ENTRIES = 64
 BLOCK_BYTES = 512  # POSIX st_blocks counts 512-byte blocks.
-NAMESPACE_PATTERN = re.compile(r"trident-b2-[0-9a-f]{32}", re.ASCII)
+NAMESPACE_PATTERN = re.compile(
+    r"trident-(?:b2-[0-9a-f]{32}|b3-[0-9]+-[0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*)",
+    re.ASCII,
+)
 STORAGE_DIRECTORY_PATTERN = re.compile(
-    r"/mnt/storage/trident-functional-[0-9]+-[0-9]+/guest-storage", re.ASCII
+    r"/mnt/storage/trident-(?:functional|e2e)-[0-9]+-[0-9]+/guest-storage",
+    re.ASCII,
 )
 
 
@@ -168,8 +172,18 @@ def sample(namespace, storage_directory=None):
     """
     if not isinstance(namespace, str) or NAMESPACE_PATTERN.fullmatch(namespace) is None:
         raise ValueError(
-            "Expected namespace trident-b2- followed by 32 lowercase hex digits"
+            "Expected an exact B2 namespace or run-and-profile-owned B3 namespace"
         )
+    if namespace.startswith("trident-b3-"):
+        parts = namespace.split("-", 5)
+        expected = f"/mnt/storage/trident-e2e-{parts[2]}-{parts[3]}/guest-storage"
+        if storage_directory != expected:
+            raise ValueError("B3 storage must match the namespace run and attempt")
+    elif storage_directory is not None and (
+        not isinstance(storage_directory, str)
+        or not storage_directory.startswith("/mnt/storage/trident-functional-")
+    ):
+        raise ValueError("B2 storage must retain its functional run directory")
     if storage_directory is None:
         libvirt_path = f"/var/lib/libvirt/{namespace}"
         nvram_path = f"/var/lib/{namespace}-nvram"
