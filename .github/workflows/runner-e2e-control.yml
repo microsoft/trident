@@ -14,7 +14,7 @@ jobs:
     runs-on: trident-github-runner-ubuntu2204-amd64
     timeout-minutes: 150
     env:
-      SOURCE_CANDIDATE: b7e166832799800f939f1ef6b0dd36d668bde691
+      SOURCE_CANDIDATE: 1d0f243ae207b0c743f850be33f47454585891ea
       TRIDENT_CARGO_FEED_MODE: public
       LIBVIRT_DEFAULT_URI: qemu:///system
       PYTHONDONTWRITEBYTECODE: "1"
