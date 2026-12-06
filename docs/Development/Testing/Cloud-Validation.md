@@ -145,6 +145,11 @@ The root Docker context excludes generated `target` and `artifacts` directories;
 otherwise Docker copies their data-disk contents into its root-disk cache.
 A native Docker bind-context probe verifies those exclusions and required Cargo
 inputs before the RPM builder; packaged binaries/RPMs under `bin` remain inputs.
+Packaging derives from the freshly built current-run compiler image rather than
+installing a duplicate toolchain on root. Admission rejects existing run tags and
+checks source/context/toolchain provenance labels, image IDs and shared layers.
+Native missing/mismatched-label controls precede binary compilation; normal RPM
+dependency checks remain enabled.
 The optional `--phase rpms` and `--phase images` boundary allows a small RPM
 checkpoint before image generation. Continuation verifies this exact run and
 attempt, clean candidate source, recipe/RPM/binary/base hashes and an empty

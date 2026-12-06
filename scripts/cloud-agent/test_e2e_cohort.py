@@ -164,6 +164,43 @@ class CloneContractTests(unittest.TestCase):
                 (repository / "stale-higher-version.rpm").read_bytes(), b"stale"
             )
 
+    def test_image_identity_rejects_invalid_ids_and_layers(self):
+        identity = "sha256:" + "a" * 64
+        for image_id, layers in (
+            ("foreign", [identity]),
+            (identity, []),
+            (identity, {"layers": [identity]}),
+            (identity, ["foreign"]),
+        ):
+            with (
+                self.subTest(image_id=image_id, layers=layers),
+                mock.patch.object(
+                    cohort.functional,
+                    "command",
+                    side_effect=[image_id, json.dumps(layers)],
+                ),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "Invalid Docker image"):
+                    cohort.image_identity("candidate")
+
+    def test_builder_identity_rejects_missing_and_mismatched_labels(self):
+        expected = {"io.trident.source-revision": "a" * 40}
+        for labels in (None, {}, {"io.trident.source-revision": "b" * 40}):
+            with (
+                self.subTest(labels=labels),
+                mock.patch.object(
+                    cohort,
+                    "image_identity",
+                    return_value={
+                        "id": "sha256:" + "c" * 64,
+                        "layers": ["sha256:" + "d" * 64],
+                        "labels": labels,
+                    },
+                ),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "provenance labels"):
+                    cohort.builder_identity("candidate", expected)
+
     def test_primary_failure_and_cancellation_survive_cleanup_failure(self):
         for failure, expected in (
             (cohort.subprocess.CalledProcessError(42, ["build"]), 42),
@@ -213,6 +250,27 @@ class CloneContractTests(unittest.TestCase):
                 if args[:2] == ("git", "status"):
                     return ""
                 if args[:3] == ("docker", "image", "inspect"):
+                    if args[-1] == "{{.Id}}":
+                        return "sha256:" + "d" * 64
+                    if args[-1] == "{{json .RootFS.Layers}}":
+                        layers = ["sha256:" + "e" * 64]
+                        if args[3].startswith("trident-b3-"):
+                            layers.append("sha256:" + "f" * 64)
+                        if args[3].startswith("trident-b3-packager:"):
+                            layers.append("sha256:" + "a" * 64)
+                        return json.dumps(layers)
+                    if args[-1] == "{{json .Config.Labels}}":
+                        labels = {}
+                        if args[3].startswith("trident-b3-"):
+                            labels = {
+                                "io.trident.source-revision": "a" * 40,
+                                "io.trident.context-ignore-sha256": "sha256",
+                                "io.trident.toolchain-recipe-sha256": "sha256",
+                                "io.trident.toolchain-base": (
+                                    cohort.CORE + "@sha256:" + "b" * 64
+                                ),
+                            }
+                        return json.dumps(labels)
                     return json.dumps([cohort.CORE + "@sha256:" + "b" * 64])
                 if args[:2] == ("python3", "scripts/get-version.py"):
                     return "1.2.3"
@@ -261,7 +319,9 @@ class CloneContractTests(unittest.TestCase):
                     cohort, "container_ids", side_effect=[[], [identity], [identity]]
                 ),
                 mock.patch.object(cohort.signal, "signal"),
-                mock.patch.object(cohort.functional, "command", side_effect=command),
+                mock.patch.object(
+                    cohort.functional, "command", side_effect=command
+                ) as commands,
                 mock.patch.object(cohort.functional, "digest", return_value="sha256"),
                 mock.patch.object(
                     cohort.functional,
@@ -276,6 +336,17 @@ class CloneContractTests(unittest.TestCase):
                 record = json.loads((self.root / "cohort.json").read_text())
                 self.assertEqual(record["exitCode"], expected)
                 self.assertEqual(record["containerCleanup"], "failed")
+                packaging = next(
+                    call.args
+                    for call in commands.call_args_list
+                    if call.args[:2] == ("docker", "build")
+                )
+                self.assertIn("AZL_IMAGE=trident-b3-builder:42-1", packaging)
+                self.assertEqual(record["packagingBase"], record["builderImage"])
+                layers = record["builderImageIdentity"]["layers"]
+                self.assertEqual(
+                    record["packagerImageIdentity"]["layers"][: len(layers)], layers
+                )
 
     def test_image_phase_revalidates_same_run_source_and_rpm_inventory(self):
         rpms = self.root / "RPMS"

@@ -251,6 +251,59 @@ def verify_build_context(reports, core, record):
     }
 
 
+def image_identity(image):
+    command = functional.command
+    identity = command(
+        "docker", "image", "inspect", image, "--format", "{{.Id}}", capture=True
+    ).strip()
+    layers = json.loads(
+        command(
+            "docker",
+            "image",
+            "inspect",
+            image,
+            "--format",
+            "{{json .RootFS.Layers}}",
+            capture=True,
+        )
+    )
+    if (
+        not re.fullmatch(r"sha256:[0-9a-f]{64}", identity)
+        or not isinstance(layers, list)
+        or not layers
+        or any(
+            not isinstance(layer, str)
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", layer)
+            for layer in layers
+        )
+    ):
+        raise RuntimeError(f"Invalid Docker image identity or layers: {image}")
+    labels = json.loads(
+        command(
+            "docker",
+            "image",
+            "inspect",
+            image,
+            "--format",
+            "{{json .Config.Labels}}",
+            capture=True,
+        )
+    )
+    if labels is not None and not isinstance(labels, dict):
+        raise RuntimeError(f"Invalid Docker image labels: {image}")
+    return {"id": identity, "layers": layers, "labels": labels}
+
+
+def builder_identity(image, expected_labels):
+    identity = image_identity(image)
+    labels = identity["labels"]
+    if not isinstance(labels, dict) or any(
+        labels.get(name) != value for name, value in expected_labels.items()
+    ):
+        raise RuntimeError("Candidate builder provenance labels do not match")
+    return identity
+
+
 def build(reports, output, record, phase="all"):
     command = functional.command
     candidate = command("git", "rev-parse", "HEAD", capture=True).strip()
@@ -350,16 +403,56 @@ def build(reports, output, record, phase="all"):
         builderContainerName=container_name,
     )
     save()
+    for image in (builder, packager):
+        if command("docker", "image", "ls", "--quiet", image, capture=True).strip():
+            raise RuntimeError(f"Candidate image tag already exists: {image}")
+    expected_labels = {
+        "io.trident.source-revision": candidate,
+        "io.trident.context-ignore-sha256": record["recipes"][".dockerignore"],
+        "io.trident.toolchain-recipe-sha256": record["recipes"][
+            "packaging/docker/Dockerfile.azl-builder"
+        ],
+        "io.trident.toolchain-base": core,
+    }
+    label_args = " ".join(
+        f"--label {name}={value}" for name, value in expected_labels.items()
+    )
     command(
         "make",
         "DISTRO=azl3",
         f"AZL_IMAGE={core}",
         f"BUILDER_IMAGE={builder}",
+        f"BUILDER_IMAGE_LABEL_ARGS={label_args}",
         f"TRIDENT_PREVIEW_VERSION={release}",
         f"LOCAL_BUILD_TRIDENT_VERSION={version}-{release}",
         "builder-image",
         "go-tools",
     )
+    base_identity = image_identity(core)
+    built_identity = builder_identity(builder, expected_labels)
+    if built_identity["layers"][: len(base_identity["layers"])] != (
+        base_identity["layers"]
+    ):
+        raise RuntimeError("Candidate builder does not derive from the pinned core")
+    for image, labels in (
+        (core, expected_labels),
+        (builder, {**expected_labels, "io.trident.source-revision": "0" * 40}),
+    ):
+        try:
+            builder_identity(image, labels)
+        except RuntimeError as error:
+            if str(error) != "Candidate builder provenance labels do not match":
+                raise
+        else:
+            raise RuntimeError("Native builder provenance negative control accepted")
+    record["builderAdmission"] = {
+        "freshImageTags": True,
+        "missingLabelsRejected": True,
+        "mismatchedSourceRejected": True,
+    }
+    record["builderImageIdentity"] = built_identity
+    record["packagingBase"] = builder
+    save()
     command(
         "docker",
         "run",
@@ -392,13 +485,15 @@ def build(reports, output, record, phase="all"):
         source = Path("target/azl3/release") / name
         command("cp", "--", source, Path("bin") / name)
         record.setdefault("binaries", {})[name] = functional.digest(source)
+    if builder_identity(builder, expected_labels) != built_identity:
+        raise RuntimeError("Candidate builder identity changed before packaging")
     command(
         "docker",
         "build",
         "--tag",
         packager,
         "--build-arg",
-        f"AZL_IMAGE={core}",
+        f"AZL_IMAGE={builder}",
         "--build-arg",
         f"TRIDENT_VERSION={version}-{release}",
         "--build-arg",
@@ -409,6 +504,15 @@ def build(reports, output, record, phase="all"):
         "packaging/docker/Dockerfile.azl",
         ".",
     )
+    if builder_identity(builder, expected_labels) != built_identity:
+        raise RuntimeError("Candidate builder identity changed during packaging")
+    packaging_identity = image_identity(packager)
+    if packaging_identity["layers"][: len(built_identity["layers"])] != (
+        built_identity["layers"]
+    ):
+        raise RuntimeError("Packager does not share the exact candidate builder layers")
+    record["packagerImageIdentity"] = packaging_identity
+    save()
     container = command("docker", "create", packager, capture=True).strip()
     if not re.fullmatch(r"[0-9a-f]{64}", container):
         raise RuntimeError("Invalid owned packaging container identity")

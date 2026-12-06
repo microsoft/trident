@@ -205,7 +205,7 @@ builder-image: azl-version-vars
 		   . \
 		   --build-arg AZL_IMAGE="$(AZL_IMAGE)" \
 		   --build-arg DISTRO_PACKAGES="$(DISTRO_PACKAGES)" \
-		   --build-arg RPM_PACKAGES="$(RPM_PACKAGES)" ; \
+		   --build-arg RPM_PACKAGES="$(RPM_PACKAGES)" $(BUILDER_IMAGE_LABEL_ARGS) ; \
 	fi
 
 clean-builder-image: azl-version-vars
