@@ -374,3 +374,7 @@ vendor/
 /logstream*.log
 /*-metrics*.jsonl
 /metrics-*.jsonl
+
+# Staged Go helper inputs for Tailor.
+/tests/images/tailor/common/files/rcp-agent
+/tests/images/tailor/common/files/rcp-agent.service

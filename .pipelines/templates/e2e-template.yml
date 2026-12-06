@@ -140,6 +140,8 @@ stages:
       - template: stages/build_image/build-image.yml
         parameters:
           imageName: trident-functest
+          tailorImage: trident-functest
+          tailorSelect: arch=amd64,distro=azl3
           dependsOnTrident: false
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}
@@ -155,6 +157,8 @@ stages:
   - template: stages/build_image/build-image.yml
     parameters:
       imageName: trident-installer
+      tailorImage: trident-installer
+      tailorSelect: arch=amd64,distro=azl3,runtime=host,scenario=base
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
       clones: 1
@@ -164,6 +168,8 @@ stages:
   - template: stages/build_image/build-image.yml
     parameters:
       imageName: trident-split-installer
+      tailorImage: trident-installer
+      tailorSelect: arch=amd64,distro=azl3,runtime=host,scenario=split
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
       clones: 1
@@ -173,6 +179,8 @@ stages:
   - template: stages/build_image/build-image.yml
     parameters:
       imageName: trident-container-installer
+      tailorImage: trident-installer
+      tailorSelect: arch=amd64,distro=azl3,runtime=container,scenario=base
       runtimeEnv: "container"
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
@@ -183,6 +191,8 @@ stages:
   - template: stages/build_image/build-image.yml
     parameters:
       imageName: trident-testimage
+      tailorImage: trident-testimage
+      tailorSelect: arch=amd64,distro=azl3,runtime=host,scenario=base,variant=plain
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
       dependsOnStage: ${{ parameters.baseImageArtifactStage }}
@@ -191,6 +201,8 @@ stages:
   - template: stages/build_image/build-image.yml
     parameters:
       imageName: trident-container-testimage
+      tailorImage: trident-testimage
+      tailorSelect: arch=amd64,distro=azl3,runtime=container,scenario=base,variant=plain
       runtimeEnv: "container"
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
@@ -200,6 +212,8 @@ stages:
   - template: stages/build_image/build-image.yml
     parameters:
       imageName: trident-verity-testimage
+      tailorImage: trident-testimage
+      tailorSelect: arch=amd64,distro=azl3,runtime=host,scenario=base,variant=root-verity
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
       dependsOnStage: ${{ parameters.baseImageArtifactStage }}
@@ -208,6 +222,8 @@ stages:
   - template: stages/build_image/build-image.yml
     parameters:
       imageName: trident-container-verity-testimage
+      tailorImage: trident-testimage
+      tailorSelect: arch=amd64,distro=azl3,runtime=container,scenario=base,variant=root-verity
       runtimeEnv: "container"
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
@@ -217,6 +233,8 @@ stages:
   - template: stages/build_image/build-image.yml
     parameters:
       imageName: trident-usrverity-testimage
+      tailorImage: usrverity
+      tailorSelect: arch=amd64,distro=azl3,runtime=host,scenario=base
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
       dependsOnStage: ${{ parameters.baseImageArtifactStage }}
@@ -225,6 +243,8 @@ stages:
   - template: stages/build_image/build-image.yml
     parameters:
       imageName: trident-container-usrverity-testimage
+      tailorImage: usrverity
+      tailorSelect: arch=amd64,distro=azl3,runtime=container,scenario=base
       runtimeEnv: "container"
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}

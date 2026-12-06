@@ -83,7 +83,9 @@ stages:
             pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
             targetArchitecture: ${{ parameters.targetArchitecture }}
             label: "trident-direct-streaming-installer-${{ parameters.targetArchitecture }}"
-            makeTarget: "artifacts/trident-direct-streaming-installer-${{ parameters.targetArchitecture }}.iso"
+            imageFile: "artifacts/trident-direct-streaming-installer-${{ parameters.targetArchitecture }}.iso"
+            tailorImage: trident-streaming-installer
+            tailorSelect: arch=${{ parameters.targetArchitecture }},distro=azl3
             ${{ if eq(parameters.targetArchitecture, 'arm64') }}:
               baseimgType: core_arm64
             ${{ if eq(parameters.targetArchitecture, 'amd64') }}:
@@ -117,7 +119,9 @@ stages:
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
             label: "azurelinux-direct-streaming-testimage-${{ parameters.targetArchitecture }}"
-            makeTarget: "artifacts/azurelinux-direct-streaming-testimage-${{ parameters.targetArchitecture }}.cosi"
+            imageFile: "artifacts/azurelinux-direct-streaming-testimage-${{ parameters.targetArchitecture }}.cosi"
+            tailorImage: azurelinux-direct-streaming-testimage
+            tailorSelect: arch=${{ parameters.targetArchitecture }},distro=azl3
             ${{ if eq(parameters.targetArchitecture, 'arm64') }}:
               baseimgType: core_arm64
             ${{ if eq(parameters.targetArchitecture, 'amd64') }}:
@@ -155,7 +159,9 @@ stages:
               micBuildType: ${{ parameters.micBuildType }}
               micVersion: ${{ parameters.micVersion }}
               label: "ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.targetArchitecture }}"
-              makeTarget: "artifacts/ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.targetArchitecture }}.cosi"
+              imageFile: "artifacts/ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.targetArchitecture }}.cosi"
+              tailorImage: external-streaming-conversion
+              tailorSelect: arch=${{ parameters.targetArchitecture }},variant=ubuntu${{ubuntuVersion}}
               baseimgType: ubuntu_${{ubuntuVersion}}_${{ parameters.targetArchitecture }}
               downloadTrident: false
               timeoutInMinutes: 30
@@ -193,7 +199,9 @@ stages:
             micBuildType: dev
             micVersion: main
             label: "gb200-direct-streaming-testimage-2404-${{ parameters.targetArchitecture }}"
-            makeTarget: "artifacts/gb200-direct-streaming-testimage-2404-${{ parameters.targetArchitecture }}.cosi"
+            imageFile: "artifacts/gb200-direct-streaming-testimage-2404-${{ parameters.targetArchitecture }}.cosi"
+            tailorImage: external-streaming-conversion
+            tailorSelect: arch=${{ parameters.targetArchitecture }},variant=gb2002404
             baseimgType: "gb200_2404_${{ parameters.targetArchitecture }}"
             downloadTrident: false
             timeoutInMinutes: 60

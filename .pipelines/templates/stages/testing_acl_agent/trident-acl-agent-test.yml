@@ -65,7 +65,9 @@ stages:
       - template: ../trident_images/build-image.yml
         parameters:
           label: "acl-agent-base"
-          makeTarget: "artifacts/trident-vm-acl-agent-testimage.qcow2"
+          imageFile: "artifacts/trident-vm-acl-agent-testimage.qcow2"
+          tailorImage: vm
+          tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=acl-agent
           baseimgType: qemu_guest
           baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
           micBuildType: ${{ parameters.micBuildType }}
@@ -75,7 +77,9 @@ stages:
       - template: ../trident_images/build-image.yml
         parameters:
           label: "acl-agent-update"
-          makeTarget: "artifacts/trident-vm-acl-agent-update-testimage.cosi"
+          imageFile: "artifacts/trident-vm-acl-agent-update-testimage.cosi"
+          tailorImage: vm
+          tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=acl-agent
           baseimgType: qemu_guest
           baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
           micBuildType: ${{ parameters.micBuildType }}
