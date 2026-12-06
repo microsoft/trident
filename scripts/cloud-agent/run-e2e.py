@@ -8,7 +8,9 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
+import stat
 import subprocess
 import traceback
 import xml.etree.ElementTree as ET
@@ -355,6 +357,38 @@ def scenario_command(raw, images, iso, namespace, storage, network):
     )
 
 
+def stage_test_images(data, images, identities):
+    staged = {}
+
+    def identity(info):
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_mode,
+        )
+
+    for index, name in enumerate(("regular.cosi", "regular_v2.cosi")):
+        source = data / f"cohort/trident-testimage/trident-testimage_{index}.cosi"
+        destination = images / name
+        before = source.lstat()
+        if not stat.S_ISREG(before.st_mode) or before.st_dev != data.stat().st_dev:
+            raise RuntimeError(f"Invalid candidate COSI source: {source}")
+        # MIC outputs need not belong to this user; protected hardlinks reject them.
+        with source.open("rb") as stream:
+            if identity(os.fstat(stream.fileno())) != identity(before):
+                raise RuntimeError(f"Candidate COSI changed while opening: {source}")
+            with destination.open("xb") as output:
+                shutil.copyfileobj(stream, output)
+        if identity(source.lstat()) != identity(before):
+            raise RuntimeError(f"Candidate COSI changed while staging: {source}")
+        if functional.digest(destination) != identities[str(source)]:
+            raise RuntimeError(f"Staged COSI differs from candidate cohort: {source}")
+        staged[str(destination)] = identities[str(source)]
+    return staged
+
+
 def execute(data, reports):
     run_id = os.environ["GITHUB_RUN_ID"]
     attempt = os.environ["GITHUB_RUN_ATTEMPT"]
@@ -402,11 +436,7 @@ def execute(data, reports):
     for path, sha in identities.items():
         if functional.digest(path) != sha:
             raise RuntimeError(f"Candidate cohort output changed: {path}")
-    for index, name in enumerate(("regular.cosi", "regular_v2.cosi")):
-        os.link(
-            data / f"cohort/trident-testimage/trident-testimage_{index}.cosi",
-            images / name,
-        )
+    staged = stage_test_images(data, images, identities)
     iso = data / "cohort/trident-installer/trident-installer.iso"
     check_cli(reports)
     owned = functional.FunctionalRun(reports, namespace, storage_directory=storage)
@@ -421,6 +451,19 @@ def execute(data, reports):
         "expectedRequired": REQUIRED_CASES,
         "expectedConditional": CONDITIONAL_CASES,
         "cohortSha256": functional.digest(data / "reports/cohort.json"),
+        "stagedImages": {
+            path: {
+                "sha256": sha,
+                "uid": Path(path).stat().st_uid,
+                "device": Path(path).stat().st_dev,
+            }
+            for path, sha in staged.items()
+        },
+        "sourceImageUids": {
+            path: Path(path).stat().st_uid
+            for path in identities
+            if path.endswith(".cosi")
+        },
     }
 
     def save():
@@ -458,7 +501,7 @@ def execute(data, reports):
         )
         (raw / "console.log").write_text(output)
         result["execution"] = verify_junit(raw / "junit.xml")
-        for path, sha in identities.items():
+        for path, sha in {**identities, **staged}.items():
             if functional.digest(path) != sha:
                 raise RuntimeError(f"Scenario mutated immutable cohort output: {path}")
         result["phase"] = "executed"

@@ -3,6 +3,7 @@ import copy
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 spec = importlib.util.spec_from_file_location(
@@ -236,6 +237,84 @@ class InstalledCatalogContractTests(unittest.TestCase):
                     ring = "unknown"
                 with self.assertRaises(RuntimeError):
                     e2e.verify_catalog(catalog, ring)
+
+
+class StagedImageContractTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.data = Path(self.directory.name)
+        self.images = self.data / "private/images"
+        self.images.mkdir(parents=True)
+        source = self.data / "cohort/trident-testimage"
+        source.mkdir(parents=True)
+        self.sources = [
+            source / f"trident-testimage_{index}.cosi" for index in range(2)
+        ]
+        for index, path in enumerate(self.sources):
+            path.write_bytes(f"candidate clone {index}".encode())
+        self.identities = {
+            str(path): e2e.functional.digest(path) for path in self.sources
+        }
+
+    def test_readable_inputs_are_independent_verified_copies_without_hardlinks(self):
+        with mock.patch.object(e2e.os, "link", side_effect=PermissionError):
+            staged = e2e.stage_test_images(self.data, self.images, self.identities)
+        for source, name in zip(self.sources, ("regular.cosi", "regular_v2.cosi")):
+            destination = self.images / name
+            self.assertEqual(staged[str(destination)], self.identities[str(source)])
+            self.assertEqual(destination.read_bytes(), source.read_bytes())
+            destination.write_bytes(b"scenario mutation")
+            self.assertEqual(
+                e2e.functional.digest(source), self.identities[str(source)]
+            )
+
+    def test_existing_alias_is_not_overwritten(self):
+        destination = self.images / "regular.cosi"
+        destination.write_bytes(b"existing input")
+        with self.assertRaises(FileExistsError):
+            e2e.stage_test_images(self.data, self.images, self.identities)
+        self.assertEqual(destination.read_bytes(), b"existing input")
+
+    def test_changed_candidate_bytes_fail_before_use(self):
+        self.sources[0].write_bytes(b"changed candidate")
+        with self.assertRaisesRegex(RuntimeError, "differs from candidate cohort"):
+            e2e.stage_test_images(self.data, self.images, self.identities)
+
+    def test_destination_symlinks_are_not_followed_or_replaced(self):
+        destination = self.images / "regular.cosi"
+        for target in (self.sources[1], self.data / "missing"):
+            with self.subTest(target=target):
+                destination.symlink_to(target)
+                with self.assertRaises(FileExistsError):
+                    e2e.stage_test_images(self.data, self.images, self.identities)
+                self.assertTrue(destination.is_symlink())
+                destination.unlink()
+        self.assertEqual(
+            e2e.functional.digest(self.sources[1]),
+            self.identities[str(self.sources[1])],
+        )
+
+    def test_source_symlink_is_rejected(self):
+        self.sources[0].unlink()
+        self.sources[0].symlink_to(self.sources[1])
+        with self.assertRaisesRegex(RuntimeError, "Invalid candidate COSI source"):
+            e2e.stage_test_images(self.data, self.images, self.identities)
+        self.assertFalse((self.images / "regular.cosi").exists())
+
+    def test_source_replacement_during_open_is_rejected(self):
+        original_open = Path.open
+
+        def replace_source(path, *args, **kwargs):
+            if path == self.sources[0] and args == ("rb",):
+                path.unlink()
+                path.symlink_to(self.sources[1])
+            return original_open(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", replace_source):
+            with self.assertRaisesRegex(RuntimeError, "changed while opening"):
+                e2e.stage_test_images(self.data, self.images, self.identities)
+        self.assertFalse((self.images / "regular.cosi").exists())
 
 
 if __name__ == "__main__":

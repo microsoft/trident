@@ -159,8 +159,10 @@ Storm no longer publishes its private VM access key on failure; the explicit
 published reports. Failure disk images are also local debugging outputs, not
 allowlisted cloud reports.
 `scripts/cloud-agent/run-e2e.py` runs `base_vm-host` with the CI ring,
-`--pipeline-run`, no case filter and explicit owned resources. Acceptance
-requires all 32 source-selected nonoptional cases to pass and all four
+`--pipeline-run`, no case filter and explicit owned resources.
+It stages exclusive, byte-verified COSI copies in the owned data directory;
+root-owned MIC outputs stay immutable without protected-hardlink exceptions.
+Acceptance requires all 32 source-selected nonoptional cases to pass and all four
 conditional diagnostics to be accounted for; pending/not-run cases fail.
 Its `--verify-secure-boot` scenario argument additionally checks the installed
 guest's `SecureBoot=1`, `SetupMode=0` EFI variables and TPM resource-manager
