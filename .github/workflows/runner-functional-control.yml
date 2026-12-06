@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   functional:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[runner-functional-placement-1]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[runner-functional-placement-2]')
     concurrency:
       group: runner-lifetime-control
       cancel-in-progress: false
@@ -59,14 +59,14 @@ jobs:
           retention-days: 14
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: eb7c08681552befffbd221d84e271ca03d2d970a
+          ref: 161fd34969636d624e74c8b50b1148a6b8bf42d8
           path: source
           persist-credentials: false
       - name: Record exact clean functional source and isolate target
         id: storage
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = eb7c08681552befffbd221d84e271ca03d2d970a
+          test "$(git rev-parse HEAD)" = 161fd34969636d624e74c8b50b1148a6b8bf42d8
           test -z "$(git status --porcelain)"
           test ! -e ../.cargo/config
           test ! -e ../.cargo/config.toml
