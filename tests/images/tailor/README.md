@@ -175,3 +175,8 @@ python3 tests/images/tailor/acquire_azl4.py artifacts/azl4_minimal_os_arm64.vhdx
 
 Use `distro=azl4` in the same family selectors and stage AZL4 RPMs in
 `bin/RPMS/azl4/<arch>`. ACL remains AZL3-only and still uses genuine ACL-T inputs.
+
+## Pipeline grouping
+
+`purpose-image-stages.yml` groups the same jobs into purpose-named stages;
+image selections and the shared direct Tailor build steps are unchanged.

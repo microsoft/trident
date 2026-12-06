@@ -33,8 +33,7 @@ stages:
               - E2ETesting_VM_HOST_AZL4
               - E2ETesting_VM_CONTAINER_AZL4
               - ServicingTesting_azl4
-          - ${{ if gt(length(parameters.testDistros), 0) }}:
-              - FunctionalTesting
+          - FunctionalTesting
     condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main') )
 
     jobs:

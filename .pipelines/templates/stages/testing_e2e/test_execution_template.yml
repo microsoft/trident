@@ -46,25 +46,57 @@ stages:
   - stage: E2ETesting_${{ parameters.hardwareType }}_${{ parameters.runtimeType }}${{ parameters.stageSuffix }}
     displayName: E2E ${{ parameters.hardwareType }} ${{ parameters.runtimeType }} Testing (${{ parameters.distro }})
     dependsOn:
-      - DefineTests_E2E
+    - ${{ if and(ne(parameters.imageStage, ''), not(parameters.testingRun)) }}:
+      - ${{ parameters.imageStage }}
+    - DefineTests_E2E
+    - ${{ if eq(parameters.testingRun, true) }}:
+      - DownloadTestingElements
       - BuildingTools
-      - ${{ if parameters.testingRun }}:
-          - DownloadTestingElements
-      - ${{ elseif ne(parameters.imageStage, '') }}:
-          - ${{ parameters.imageStage }}
+    - ${{ else }}:
+      - BuildingTools
+      - ${{ if eq(parameters.distro, 'azl4') }}:
+        - ${{ if eq(parameters.runtimeType, 'CONTAINER') }}:
+          - ${{ if eq(parameters.imageStage, '') }}:
+            - BuildTridentContainerImage
+          - ${{ if eq(parameters.imageStage, '') }}:
+            - TridentTestImg_trident_container_azl4_installer
+          - ${{ if eq(parameters.imageStage, '') }}:
+            - TridentTestImg_trident_container_verity_testimage_azl4
+          - ${{ if eq(parameters.imageStage, '') }}:
+            - TridentTestImg_trident_container_usrverity_testimage_azl4
+        - ${{ else }}:
+          - ${{ if eq(parameters.imageStage, '') }}:
+            - TridentTestImg_trident_azl4_installer
+          - ${{ if eq(parameters.imageStage, '') }}:
+            - TridentTestImg_trident_split_installer_azl4
+          - ${{ if eq(parameters.imageStage, '') }}:
+            - TridentTestImg_trident_azl4_testimage
+          - ${{ if eq(parameters.imageStage, '') }}:
+            - TridentTestImg_trident_verity_testimage_azl4
+          - ${{ if eq(parameters.imageStage, '') }}:
+            - TridentTestImg_trident_usrverity_testimage_azl4
+      - ${{ elseif eq(parameters.runtimeType, 'CONTAINER') }}:
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - BuildTridentContainerImage
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - TridentTestImg_trident_container_installer
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - TridentTestImg_trident_container_testimage
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - TridentTestImg_trident_container_verity_testimage
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - TridentTestImg_trident_container_usrverity_testimage
       - ${{ else }}:
-          - ${{ if eq(parameters.runtimeType, 'CONTAINER') }}:
-              - BuildTridentContainerImage
-              - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_container_installer', 'TridentTestImg_trident_container_azl4_installer') }}
-              - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_container_testimage', 'TridentTestImg_trident_container_testimage_azl4') }}
-              - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_container_verity_testimage', 'TridentTestImg_trident_container_verity_testimage_azl4') }}
-              - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_container_usrverity_testimage', 'TridentTestImg_trident_container_usrverity_testimage_azl4') }}
-          - ${{ else }}:
-              - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_installer', 'TridentTestImg_trident_azl4_installer') }}
-              - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_split_installer', 'TridentTestImg_trident_split_installer_azl4') }}
-              - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_testimage', 'TridentTestImg_trident_azl4_testimage') }}
-              - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_verity_testimage', 'TridentTestImg_trident_verity_testimage_azl4') }}
-              - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_usrverity_testimage', 'TridentTestImg_trident_usrverity_testimage_azl4') }}
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - TridentTestImg_trident_split_installer
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - TridentTestImg_trident_installer
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - TridentTestImg_trident_testimage
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - TridentTestImg_trident_verity_testimage
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - TridentTestImg_trident_usrverity_testimage
     variables:
       - name: matrixJson
         ${{ if eq(parameters.distro, 'azl4') }}:
