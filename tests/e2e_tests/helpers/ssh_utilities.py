@@ -11,6 +11,7 @@ DOCKER_IMAGE_PATH = "/var/lib/trident/trident-container.tar.gz"
 EXECUTE_TRIDENT_CONTAINER = (
     "docker run --pull=never --rm --privileged "
     "-v /etc/trident:/etc/trident -v /var/lib/trident:/var/lib/trident "
+    "-v /etc/machine-id:/etc/machine-id:ro -v /etc/hostname:/etc/hostname:ro "
     "-v /:/host -v /dev:/dev -v /run:/run -v /sys:/sys -v /var/log:/var/log "
     "--pid host --ipc host trident/trident:latest"
 )

@@ -1,4 +1,15 @@
 parameters:
+  - name: distros
+    displayName: "Azure Linux distributions"
+    type: object
+    default:
+      - azl3
+
+  - name: imageStage
+    displayName: "Stage providing test images"
+    type: string
+    default: ''
+
   - name: downloadPrebuiltImage
     displayName: "Download prebuilt base image"
     type: boolean
@@ -23,125 +34,140 @@ parameters:
     default: ""
 
 stages:
-  - stage: FunctionalTesting
-    displayName: Functional Testing
-    dependsOn:
-      - BuildingTools
-      - ${{ if eq(parameters.downloadPrebuiltImage, false) }}:
-          - TridentTestImg_trident_functest
-
-    jobs:
-      - job: FunctionalTests
-        displayName: Functional Tests
-        timeoutInMinutes: 50
-        pool:
-          type: linux
-          name: trident-ubuntu-1es-pool-eastus2
-          hostArchitecture: amd64
-
-        variables:
-          ob_outputDirectory: /tmp/build
-
-        steps:
-          - template: ../common_tasks/checkout_trident.yml
-          - checkout: platform-tests
-            fetchDepth: 1
-            path: s/platform-tests
-
-          - template: ../common_tasks/cargo-auth.yml
-            parameters:
-              cargoConfigPath: $(TRIDENT_SOURCE_DIR)/.cargo/config.toml
-
-          - template: ../testing_vm/netlaunch-prep.yml
-
-          - task: DownloadPipelineArtifact@2
-            displayName: "Download go-tools"
-            inputs:
-              buildType: current
-              artifactName: "go-tools"
-              patterns: |
-                virtdeploy
-              targetPath: "$(TRIDENT_SOURCE_DIR)/bin"
-
-          - ${{ if eq(parameters.downloadPrebuiltImage, false) }}:
-              - task: DownloadPipelineArtifact@2
-                displayName: "Download FT Image from current build"
-                inputs:
-                  buildType: current
-                  artifactName: "${{ parameters.functestImageArtifact }}"
-                  targetPath: "$(TRIDENT_SOURCE_DIR)/artifacts"
+  - ${{ if gt(length(parameters.distros), 0) }}:
+      - stage: FunctionalTesting
+        displayName: Functional Testing
+        dependsOn:
+          - BuildingTools
+          - ${{ if ne(parameters.imageStage, '') }}:
+              - ${{ parameters.imageStage }}
           - ${{ else }}:
-              - task: DownloadPipelineArtifact@2
-                displayName: "Download FT Image from latest build of ${{ parameters.functestImageArtifactPipeline}}"
-                inputs:
-                  buildType: specific
-                  project: "ECF"
-                  definition: ${{ parameters.functestImageArtifactPipeline}}
-                  buildVersionToDownload: latestFromBranch
-                  branchName: "refs/heads/main"
-                  artifactName: "${{ parameters.functestImageArtifact }}"
-                  targetPath: "$(TRIDENT_SOURCE_DIR)/artifacts"
+              - ${{ each distro in parameters.distros }}:
+                  - ${{ if or(not(parameters.downloadPrebuiltImage), eq(distro, 'azl4')) }}:
+                      - TridentTestImg_trident_functest${{ iif(eq(distro, 'azl3'), '', '_azl4') }}
+        jobs:
+          - ${{ each distro in parameters.distros }}:
+              - job: ${{ format('FunctionalTests_{0}', distro) }}
+                displayName: Functional Tests ${{ distro }}
+                timeoutInMinutes: 50
+                pool:
+                  type: linux
+                  name: trident-ubuntu-1es-pool-eastus2
+                  hostArchitecture: amd64
 
-          - bash: |
-              set -eux
+                variables:
+                  ob_outputDirectory: /tmp/build
+                  ${{ if eq(distro, 'azl3') }}:
+                    functionalImageArtifact: ${{ parameters.functestImageArtifact }}
+                    functionalJunitArtifact: junit_for_trident_functionaltests
+                  ${{ else }}:
+                    functionalImageArtifact: ${{ format('{0}-azl4', parameters.functestImageArtifact) }}
+                    functionalJunitArtifact: junit_for_trident_functionaltests_azl4
 
-              # Proactively try to fix any possible issue from previous task failure
-              sudo dpkg --configure -a
+                steps:
+                  - template: ../common_tasks/checkout_trident.yml
+                  - checkout: platform-tests
+                    fetchDepth: 1
+                    path: s/platform-tests
 
-              sudo apt install -y clang bc unzip
-              sudo apt remove python3-openssl
-              pip install pytest assertpy paramiko pyopenssl
-            displayName: Install dependencies
-            retryCountOnTaskFailure: 3
+                  - template: ../common_tasks/cargo-auth.yml
+                    parameters:
+                      cargoConfigPath: $(TRIDENT_SOURCE_DIR)/.cargo/config.toml
 
-          - template: ../common_tasks/update-protoc.yml
+                  - template: ../testing_vm/netlaunch-prep.yml
 
-          - bash: |
-              set -eux
+                  - task: DownloadPipelineArtifact@2
+                    displayName: "Download go-tools"
+                    inputs:
+                      buildType: current
+                      artifactName: "go-tools"
+                      patterns: |
+                        virtdeploy
+                      targetPath: "$(TRIDENT_SOURCE_DIR)/bin"
 
-              ssh-keygen -t rsa -b 2048 -f ~/.ssh/id_rsa -q -N ""
-            displayName: Set up SSH Keys
-            retryCountOnTaskFailure: 3
+                  - ${{ if or(eq(parameters.downloadPrebuiltImage, false), eq(distro, 'azl4')) }}:
+                      - task: DownloadPipelineArtifact@2
+                        displayName: "Download FT Image from current build"
+                        inputs:
+                          buildType: current
+                          artifactName: "$(functionalImageArtifact)"
+                          targetPath: "$(TRIDENT_SOURCE_DIR)/artifacts"
+                  - ${{ else }}:
+                      - task: DownloadPipelineArtifact@2
+                        displayName: "Download FT Image from latest build of ${{ parameters.functestImageArtifactPipeline}}"
+                        inputs:
+                          buildType: specific
+                          project: "ECF"
+                          definition: ${{ parameters.functestImageArtifactPipeline}}
+                          buildVersionToDownload: latestFromBranch
+                          branchName: "refs/heads/main"
+                          artifactName: "$(functionalImageArtifact)"
+                          targetPath: "$(TRIDENT_SOURCE_DIR)/artifacts"
 
-          - template: ../common_tasks/rustup.yml
+                  - bash: |
+                      set -eux
 
-          - bash: |
-              set -eux
+                      # Proactively try to fix any possible issue from previous task failure
+                      sudo dpkg --configure -a
 
-              # Make virt-deploy executable
-              chmod +x ./bin/virtdeploy
+                      sudo apt install -y clang bc unzip
+                      sudo apt remove python3-openssl
+                      pip install pytest assertpy paramiko pyopenssl
+                    displayName: Install dependencies
+                    retryCountOnTaskFailure: 3
 
-              # Copy files from platform-tests to functional_tests
-              cp $(Pipeline.Workspace)/s/platform-tests/tools/marinerhci_test_tools/node_interface.py tests/functional_tests/
-              cp $(Pipeline.Workspace)/s/platform-tests/tools/marinerhci_test_tools/ssh_node.py tests/functional_tests/
+                  - template: ../common_tasks/update-protoc.yml
 
-              # Run the core of the functional tests, which means only
-              # rebuilding the test binaries and invoking pytest. The regular
-              # target is meant for local use and does extra setup not required
-              # here.
-              sg libvirt "make functional-test-core FUNCTIONAL_TEST_IMAGE=artifacts/trident-functest.qcow2"
-            displayName: Execute Functional Tests
-            workingDirectory: $(TRIDENT_SOURCE_DIR)
+                  - bash: |
+                      set -eux
 
-          - template: ../common_tasks/coverage.yml
-            parameters:
-              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
-              codeCoverageBaseline: 78 # Unit + functional tests
-              executeUnitTests: true
-              installNativeDependencies: false
-              rustup: false
+                      ssh-keygen -t rsa -b 2048 -f ~/.ssh/id_rsa -q -N ""
+                    displayName: Set up SSH Keys
+                    retryCountOnTaskFailure: 3
 
-          - template: ../junit/handle-junit-test-results.yml
-            parameters:
-              testRunName: "FunctionalTests_$(System.JobAttempt)"
-              junitTestFile: "$(TRIDENT_SOURCE_DIR)/target/trident_functional_tests.xml"
-              displayNameSpecifier: "functional tests"
-              artifactName: "junit_for_trident_functionaltests"
+                  - template: ../common_tasks/rustup.yml
 
-          - bash: |
-              set -eux
+                  - bash: |
+                      set -eux
 
-              sg libvirt "make patch-functional-test FUNCTIONAL_TEST_IMAGE=artifacts/trident-functest.qcow2"
-            condition: and(succeeded(), eq('${{ parameters.rerunTests }}', 'true'))
-            workingDirectory: $(TRIDENT_SOURCE_DIR)
-            displayName: Rerun Functional Tests
+                      # Make virt-deploy executable
+                      chmod +x ./bin/virtdeploy
+
+                      # Copy files from platform-tests to functional_tests
+                      cp $(Pipeline.Workspace)/s/platform-tests/tools/marinerhci_test_tools/node_interface.py tests/functional_tests/
+                      cp $(Pipeline.Workspace)/s/platform-tests/tools/marinerhci_test_tools/ssh_node.py tests/functional_tests/
+
+                      # Run the core of the functional tests, which means only
+                      # rebuilding the test binaries and invoking pytest. The regular
+                      # target is meant for local use and does extra setup not required
+                      # here.
+                      image=artifacts/trident-functest.qcow2
+                      if [[ "${{ distro }}" == azl4 ]]; then image=artifacts/trident-functest-azl4.qcow2; fi
+                      sg libvirt "make functional-test-core DISTRO=${{ distro }} FUNCTIONAL_TEST_IMAGE=$image"
+                    displayName: Execute Functional Tests
+                    workingDirectory: $(TRIDENT_SOURCE_DIR)
+
+                  - template: ../common_tasks/coverage.yml
+                    parameters:
+                      tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
+                      codeCoverageBaseline: 78 # Unit + functional tests
+                      executeUnitTests: true
+                      installNativeDependencies: false
+                      rustup: false
+
+                  - template: ../junit/handle-junit-test-results.yml
+                    parameters:
+                      testRunName: "FunctionalTests_${{ distro }}_$(System.JobAttempt)"
+                      junitTestFile: "$(TRIDENT_SOURCE_DIR)/target/trident_functional_tests.xml"
+                      displayNameSpecifier: "functional tests"
+                      artifactName: "$(functionalJunitArtifact)"
+
+                  - bash: |
+                      set -eux
+
+                      image=artifacts/trident-functest.qcow2
+                      if [[ "${{ distro }}" == azl4 ]]; then image=artifacts/trident-functest-azl4.qcow2; fi
+                      sg libvirt "make patch-functional-test DISTRO=${{ distro }} FUNCTIONAL_TEST_IMAGE=$image"
+                    condition: and(succeeded(), eq('${{ parameters.rerunTests }}', 'true'))
+                    workingDirectory: $(TRIDENT_SOURCE_DIR)
+                    displayName: Rerun Functional Tests

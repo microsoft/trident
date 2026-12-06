@@ -1,4 +1,12 @@
 parameters:
+  - name: distro
+    displayName: Azure Linux distribution
+    type: string
+    default: azl3
+    values:
+      - azl3
+      - azl4
+
   - name: imageName
     type: string
 
@@ -50,7 +58,7 @@ stages:
     displayName: Build ${{ parameters.imageName }}
     dependsOn:
       - BuildingTools
-      - ${{ if and(eq(parameters.runtimeEnv, 'host'), parameters.dependsOnTrident) }}:
+      - ${{ if parameters.dependsOnTrident }}:
           - GetTridentBinaries_rpms_amd64
       - ${{ if and(ne(parameters.dependsOnStage, ''), ne(parameters.dependsOnStage, 'BuildingTools')) }}:
           - ${{ parameters.dependsOnStage }}
@@ -65,20 +73,19 @@ stages:
         variables:
           ob_outputDirectory: /tmp/output
           ob_artifactBaseName: ${{ parameters.imageName }}
-          BASEIMG_AZURE_LINUX_VERSION: "3.0"
+          BASEIMG_AZURE_LINUX_VERSION: "${{ iif(eq(parameters.distro, 'azl3'), '3.0', '4.0') }}"
 
         steps:
           - template: ../common_tasks/checkout_trident.yml
           - template: ../common_tasks/avoid-pypi-usage.yml
 
-          - task: DownloadPipelineArtifact@2
-            inputs:
-              buildType: current
-              artifactName: trident-binaries
-              targetPath: "$(Build.ArtifactStagingDirectory)/trident"
-            displayName: Download Trident RPMs
-            condition: and(eq('${{ parameters.runtimeEnv }}', 'host'), eq('${{ parameters.dependsOnTrident }}', true))
-
+          - ${{ if parameters.dependsOnTrident }}:
+              - task: DownloadPipelineArtifact@2
+                inputs:
+                  buildType: current
+                  artifactName: trident-binaries
+                  targetPath: "$(Build.ArtifactStagingDirectory)/trident"
+                displayName: Download Trident RPMs
           - template: ../common_tasks/find-base-image-version.yml
             parameters:
               tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
