@@ -76,9 +76,18 @@ observe_mkswap_records() {
 }
 
 admit_mkswap() {
-    local phase="$1" files helper mode actual owner expected_context actual_context
+    local phase="$1" files completion helper mode actual owner expected_context actual_context
     files="$(rpm -q --qf '[%{FILENAMES} %{FILEMODES:octal}\n]' util-linux)" || return $?
     files="$(printf '%s\n' "$files" | awk '$1 ~ /\/mkswap$/')" || return $?
+    completion="$(printf '%s\n' "$files" | awk '$1 == "/usr/share/bash-completion/completions/mkswap"')" || return $?
+    if [[ -n "$completion" ]]; then
+        [[ "$completion" == '/usr/share/bash-completion/completions/mkswap 100644' ]] || {
+            echo 'mkswap-admission: failed (unexpected completion file mode or query shape)'
+            return 1
+        }
+        echo 'mkswap-rpm-data: bash-completion regular-mode=100644 excluded-from-helper-count'
+        files="$(printf '%s\n' "$files" | awk '$1 != "/usr/share/bash-completion/completions/mkswap"')" || return $?
+    fi
     [[ -n "$files" && "$files" != *$'\n'* ]] || {
         if observe_mkswap_records "$files"; then
             echo 'mkswap-record-observation: complete'

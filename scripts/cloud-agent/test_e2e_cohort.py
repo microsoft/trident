@@ -955,7 +955,36 @@ observe_trident "$pid" "$start"
                 )
             )
             commands = {
-                "rpm": 'if [[ "$1" == -qf ]]; then exit_code="${OWNER_QUERY_EXIT:-0}"; [[ "$exit_code" == 0 ]] || exit "$exit_code"; echo "${HELPER_OWNER:-util-linux}"; else case "${*: -1}" in selinux-policy) echo "${POLICY_VERSION:-base}" ;; util-linux) if [[ "$3" == *FILENAMES* ]]; then if [[ "${MISSING_HELPER:-0}" != 1 ]]; then echo "$HELPER_PATH 100755"; fi; if [[ "${ALIAS_RECORD:-0}" == 1 ]]; then echo "$HELPER_ALIAS 100755"; fi; if [[ "${UNSAFE_RECORD:-0}" == 1 ]]; then echo "/private/secret-marker/mkswap 100755"; fi; if [[ "${MANY_RECORDS:-0}" == 1 ]]; then for index in {1..6}; do echo "$HELPER_PATH 100755"; done; fi; else echo "2.40.2-7.azl3.x86_64"; fi ;; *) echo candidate ;; esac; fi',
+                "rpm": r"""
+if [[ "$1" == -qf ]]; then
+    exit_code="${OWNER_QUERY_EXIT:-0}"
+    [[ "$exit_code" == 0 ]] || exit "$exit_code"
+    echo "${HELPER_OWNER:-util-linux}"
+else
+    case "${*: -1}" in
+        selinux-policy) echo "${POLICY_VERSION:-base}" ;;
+        util-linux)
+            if [[ "$3" == *FILENAMES* ]]; then
+                [[ "$3" == '[%{FILENAMES} %{FILEMODES:octal}\n]' ]] || exit 21
+                if [[ "${MISSING_HELPER:-0}" != 1 ]]; then echo "$HELPER_PATH 100755"; fi
+                if [[ "${NO_COMPLETION:-0}" != 1 ]]; then
+                    echo "/usr/share/bash-completion/completions/mkswap ${COMPLETION_MODE:-100644}"
+                fi
+                if [[ "${DUPLICATE_COMPLETION:-0}" == 1 ]]; then
+                    echo "/usr/share/bash-completion/completions/mkswap 100644"
+                fi
+                if [[ "${ALIAS_RECORD:-0}" == 1 ]]; then echo "$HELPER_ALIAS 100755"; fi
+                if [[ "${UNSAFE_RECORD:-0}" == 1 ]]; then echo "/private/secret-marker/mkswap 100755"; fi
+                if [[ "${MANY_RECORDS:-0}" == 1 ]]; then
+                    for index in {1..6}; do echo "$HELPER_PATH 100755"; done
+                fi
+            else
+                echo "2.40.2-7.azl3.x86_64"
+            fi ;;
+        *) echo candidate ;;
+    esac
+fi
+""",
                 "semodule": 'if [[ "$1" == -B ]]; then exit "${REBUILD_EXIT:-0}"; fi; if [[ "$1" == -i ]]; then exit "${INSTALL_EXIT:-0}"; fi; echo "${MODULE_NAME:-trident} 1.0.0"',
                 "matchpathcon": 'if [[ "$1" == -V ]]; then if [[ "${*: -1}" == */mkswap ]]; then exit "${HELPER_LABEL_EXIT:-0}"; fi; exit "${LABEL_EXIT:-0}"; fi; echo system_u:object_r:trident_exec_t:s0',
                 "ls": "echo executable-label",
@@ -969,6 +998,10 @@ observe_trident "$pid" "$start"
                 ("candidate", {}, 0),
                 ("final", {}, 0),
                 ("base", {}, 0),
+                ("base", {"NO_COMPLETION": "1"}, 0),
+                ("base", {"COMPLETION_MODE": "100755"}, 1),
+                ("base", {"COMPLETION_MODE": "120777"}, 1),
+                ("base", {"DUPLICATE_COMPLETION": "1"}, 1),
                 ("base", {"REBUILD_EXIT": "23"}, 23),
                 ("base", {"MISSING_HELPER": "1"}, 1),
                 ("base", {"ALIAS_RECORD": "1"}, 1),
@@ -1010,6 +1043,20 @@ observe_trident "$pid" "$start"
                     )
                     if expected:
                         self.assertNotIn("policy-admission: passed", result.stdout)
+                    elif phase in ("base", "final") and not overrides.get(
+                        "NO_COMPLETION"
+                    ):
+                        self.assertIn(
+                            "mkswap-rpm-data: bash-completion regular-mode=100644 excluded-from-helper-count",
+                            result.stdout,
+                        )
+                    if overrides.get("COMPLETION_MODE") or overrides.get(
+                        "DUPLICATE_COMPLETION"
+                    ):
+                        self.assertIn(
+                            "unexpected completion file mode or query shape",
+                            result.stdout,
+                        )
                     if overrides.get("MISSING_HELPER") == "1":
                         self.assertIn("mkswap-rpm-helper-count: 0", result.stdout)
                     if overrides.get("ALIAS_RECORD") == "1":

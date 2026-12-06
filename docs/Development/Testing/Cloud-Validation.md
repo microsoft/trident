@@ -198,7 +198,10 @@ expected and actual label after normal relabeling. Neither is proof of runtime
 lookup or execution permission. Rejected RPM match counts retain up to four
 sanitized records plus fixed-alias canonical file/owner identities, so zero
 matches and merged-/usr aliases remain distinguishable without relaxing the
-exact-one admission check. A failed stock image command is recorded before
+exact-one admission check. The matched util-linux RPM's regular `100644`
+`/usr/share/bash-completion/completions/mkswap` record is classified as data,
+not a helper; changed modes/layouts, unsupported records and multiple helper
+records still reject without deduplication. A failed stock image command is recorded before
 propagating its original exit status.
 The bounded observer separately records the
 actual Trident/repart PID, start identity and parent linkage, and streams only
