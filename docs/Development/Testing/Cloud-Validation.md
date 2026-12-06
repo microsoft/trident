@@ -178,6 +178,9 @@ installer service unit, records its actual security context, and enables
 libmount/loop-device diagnostics for Trident's own mount invocation. Mount
 audit records remain separate from the shell probe, whose success cannot
 establish access in Trident's SELinux domain. No security policy is relaxed.
+Probe failures remain explicit and prevent diagnostic acceptance, but do not
+stop Trident's own invocation. Debug output is enabled only for Trident,
+not the separate pre/post shell probes.
 This preparation is not an enabled-profile acceptance result. New-source
 Linux validation, installed CLI contracts, image builds and B.3 VM matrices
 remain pending.

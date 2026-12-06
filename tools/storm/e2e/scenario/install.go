@@ -67,10 +67,11 @@ func (s *TridentE2EScenario) installOs(tc storm.TestCase) error {
 		EnableSecureBoot:    true,
 	}
 	if s.args.LoopDiagnostics {
+		// A different-domain probe must not prevent observing Trident's own mount.
 		override := "[Service]\n" +
 			"Environment=LIBMOUNT_DEBUG=all LOOPDEV_DEBUG=all\n" +
-			"ExecStartPre=/bin/bash /usr/libexec/trident-installer-loop-diagnostics.sh pre\n" +
-			"ExecStopPost=/bin/bash /usr/libexec/trident-installer-loop-diagnostics.sh post\n"
+			"ExecStartPre=-/usr/bin/env -u LIBMOUNT_DEBUG -u LOOPDEV_DEBUG /bin/bash /usr/libexec/trident-installer-loop-diagnostics.sh pre\n" +
+			"ExecStopPost=/usr/bin/env -u LIBMOUNT_DEBUG -u LOOPDEV_DEBUG /bin/bash /usr/libexec/trident-installer-loop-diagnostics.sh post\n"
 		config.Iso.ServiceOverride = &override
 	}
 

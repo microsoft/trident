@@ -74,6 +74,8 @@ postflight() {
     echo 'post-output-limit: first 150 lines'
     inspect_installer post
     report_command ausearch -c mount -m AVC,USER_AVC -ts recent
+    report_command ausearch -c mkfs.vfat -m AVC,USER_AVC -ts recent
+    report_command ausearch -c mkfs.fat -m AVC,USER_AVC -ts recent
 }
 
 case "${1:-}" in
