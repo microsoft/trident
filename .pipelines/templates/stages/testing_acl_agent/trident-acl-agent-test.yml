@@ -1,4 +1,27 @@
 parameters:
+  - name: distro
+    displayName: "Azure Linux distribution"
+    type: string
+    default: azl3
+    values:
+      - azl3
+      - azl4
+
+  - name: stageSuffix
+    displayName: "Suffix for stage names"
+    type: string
+    default: ''
+
+  - name: imageStage
+    displayName: "Stage providing test images"
+    type: string
+    default: ''
+
+  - name: buildImages
+    displayName: "Build test images in this template"
+    type: boolean
+    default: true
+
   - name: dependsOnStage
     type: string
     default: ""
@@ -32,9 +55,6 @@ parameters:
     type: number
     default: 1
 
-  # Define which service connection to use for accessing ACR.
-  #   `maritimus-dev-acr-write-umi` is the service connection for the Polar SC
-  #   `trident-dev-acr-write-umi-ECF` is the service connection for the ECF SC
   - name: acrServiceConnectionName
     type: string
     default: trident-dev-acr-write-umi-ECF
@@ -42,56 +62,57 @@ parameters:
       - maritimus-dev-acr-write-umi
       - trident-dev-acr-write-umi-ECF
 
-  # Container image for the ephemeral Postgres instance backing the fake
-  # Nebraska endpoint (see tools/storm/aclagent/utils/config.TestConfig's
-  # --postgres-image flag). Trident's own pipelines default to the
-  # martimusexternal ACR mirror, since the pool this stage runs on restricts
-  # egress to an allow-list that does not include Docker Hub; a local/fork
-  # run without ACR access should pass "postgres:16-alpine" instead.
   - name: postgresImage
     type: string
     default: martimusexternal.azurecr.io/postgres:16-alpine
 
 stages:
-  - stage: BuildImagesAclAgent
-    displayName: Build Base and Update Images for trident-acl-agent
+  - ${{ if parameters.buildImages }}:
+      - stage: BuildImagesAclAgent${{ parameters.stageSuffix }}
+        displayName: Build Base and Update Images for trident-acl-agent (${{ parameters.distro }})
+        dependsOn:
+          - BuildingTools
+          - PrepareSSHKeys
+          - GetTridentBinaries_rpms_amd64
+          - ${{ if ne(parameters.dependsOnStage, '') }}:
+              - ${{ parameters.dependsOnStage }}
+        jobs:
+          - template: ../trident_images/build-image.yml
+            parameters:
+              ${{ if eq(parameters.distro,'azl3') }}:
+                label: acl-agent-base
+              ${{ else }}:
+                label: acl-agent-base-azl4
+              tailorImage: vm
+              baseimgType: qemu_guest
+              baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+              useStagedSshKeys: true
+              imageFile: artifacts/trident-vm-acl-agent-testimage.qcow2
+              tailorSelect: arch=amd64,distro=${{ parameters.distro }},variant=acl-agent,scenario=base
+          - template: ../trident_images/build-image.yml
+            parameters:
+              ${{ if eq(parameters.distro,'azl3') }}:
+                label: acl-agent-update
+              ${{ else }}:
+                label: acl-agent-update-azl4
+              tailorImage: vm
+              baseimgType: qemu_guest
+              baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+              micBuildType: ${{ parameters.micBuildType }}
+              micVersion: ${{ parameters.micVersion }}
+              useStagedSshKeys: true
+              imageFile: artifacts/trident-vm-acl-agent-update-testimage.cosi
+              tailorSelect: arch=amd64,distro=${{ parameters.distro }},variant=acl-agent,scenario=update
+  - stage: TridentAclAgentTest${{ parameters.stageSuffix }}
+    displayName: Validate trident-acl-agent (${{ parameters.distro }})
     dependsOn:
-      - PrepareSSHKeys
-      - GetTridentBinaries_rpms_amd64
-      - ${{ if ne(parameters.dependsOnStage, '') }}:
-          - ${{ parameters.dependsOnStage }}
-
-    jobs:
-      - template: ../trident_images/build-image.yml
-        parameters:
-          label: "acl-agent-base"
-          imageFile: "artifacts/trident-vm-acl-agent-testimage.qcow2"
-          tailorImage: vm
-          tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=acl-agent
-          baseimgType: qemu_guest
-          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
-          micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
-          useStagedSshKeys: true
-
-      - template: ../trident_images/build-image.yml
-        parameters:
-          label: "acl-agent-update"
-          imageFile: "artifacts/trident-vm-acl-agent-update-testimage.cosi"
-          tailorImage: vm
-          tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=acl-agent
-          baseimgType: qemu_guest
-          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
-          micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
-          useStagedSshKeys: true
-
-  - stage: TridentAclAgentTest
-    displayName: Validate trident-acl-agent
-    dependsOn:
+      - ${{ if ne(parameters.imageStage, '') }}:
+          - ${{ parameters.imageStage }}
       - BuildingTools
-      - BuildImagesAclAgent
-
+      - ${{ if eq(parameters.imageStage, '') }}:
+          - BuildImagesAclAgent${{ parameters.stageSuffix }}
     jobs:
       - job: AclAgentStormTest
         displayName: Run storm aclagent scenario
@@ -100,38 +121,38 @@ stages:
           type: linux
           name: trident-ubuntu-1es-pool-eastus2
           hostArchitecture: amd64
-
         strategy:
           parallel: ${{ parameters.aclAgentTestParallelJobs }}
         variables:
           ob_outputDirectory: /tmp/output
-          ob_artifactBaseName: "aclagent-storm-test-$(System.JobPositionInPhase)"
-
+          ob_artifactBaseName: "aclagent-storm-test${{ parameters.stageSuffix }}-$(System.JobPositionInPhase)"
         steps:
           - template: ../common_tasks/checkout_trident.yml
           - template: ../common_tasks/avoid-pypi-usage.yml
-
           - task: DownloadPipelineArtifact@2
             inputs:
               buildType: current
-              artifactName: image-acl-agent-base
+              ${{ if eq(parameters.distro, 'azl3') }}:
+                artifactName: image-acl-agent-base
+              ${{ else }}:
+                artifactName: image-acl-agent-base-azl4
               targetPath: "$(Build.ArtifactStagingDirectory)"
             displayName: Download Base Image (qcow2)
-
           - task: DownloadPipelineArtifact@2
             inputs:
               buildType: current
-              artifactName: image-acl-agent-update
+              ${{ if eq(parameters.distro, 'azl3') }}:
+                artifactName: image-acl-agent-update
+              ${{ else }}:
+                artifactName: image-acl-agent-update-azl4
               targetPath: "$(Build.ArtifactStagingDirectory)"
             displayName: Download Update Image (cosi)
-
           - task: DownloadPipelineArtifact@2
             inputs:
               buildType: current
               artifactName: ssh-keys
               targetPath: "$(Build.ArtifactStagingDirectory)/ssh"
             displayName: Download SSH Keys
-
           - task: DownloadPipelineArtifact@2
             displayName: "Download go-tools"
             inputs:
@@ -140,7 +161,6 @@ stages:
               patterns: |
                 storm-trident
               targetPath: "$(TRIDENT_SOURCE_DIR)/bin"
-
           - bash: |
               set -eux
               chmod +x $(TRIDENT_SOURCE_DIR)/bin/storm-trident
@@ -149,12 +169,10 @@ stages:
               mkdir -p $(ob_outputDirectory)
             displayName: Set up SSH keys and output directory
             workingDirectory: $(TRIDENT_SOURCE_DIR)
-
           - bash: |
               set -eux
               ls -la $(Build.ArtifactStagingDirectory)/
             displayName: List downloaded image artifacts
-
           - ${{ if startsWith(parameters.postgresImage, 'martimusexternal.azurecr.io/') }}:
               - task: AzureCLI@2
                 inputs:
@@ -180,7 +198,6 @@ stages:
                     docker pull "${{ parameters.postgresImage }}"
                 displayName: "Pull Postgres image"
                 retryCountOnTaskFailure: 3
-
           - bash: |
               set -eux
 
@@ -199,7 +216,6 @@ stages:
                 --cosi-pattern "^trident-vm-acl-agent-update-testimage\.cosi$"
             displayName: "🧪 Run trident-acl-agent A/B update + rollback scenario"
             workingDirectory: $(TRIDENT_SOURCE_DIR)
-
           - bash: |
               set -eux
 
@@ -213,7 +229,6 @@ stages:
             condition: failed()
             displayName: "Publish logs and OS disk on failure"
             timeoutInMinutes: 5
-
           - template: ../testing_common/fix-output-directory-for-one-branch-step.yml
             parameters:
               outputDir: $(ob_outputDirectory)
