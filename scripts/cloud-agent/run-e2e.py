@@ -356,6 +356,82 @@ def observed_trident_domain(data):
     )
 
 
+def observed_helper_runtime(data):
+    lines = data.splitlines()
+    paths = {}
+    allowed = {
+        b"/bin",
+        b"/sbin",
+        b"/usr/bin",
+        b"/usr/sbin",
+        b"/usr/local/bin",
+        b"/usr/local/sbin",
+    }
+    for name in (b"trident", b"repart"):
+        selected = [
+            line
+            for line in lines
+            if line.startswith(b"LOOP_DIAG helper-" + name + b"-path:")
+        ]
+        for line in selected:
+            match = re.fullmatch(
+                rb"LOOP_DIAG helper-"
+                + name
+                + rb"-path: pid: ([1-9][0-9]*) start-time: ([0-9]+) value: ([^\r\n]*)",
+                line,
+            )
+            if match is None or (
+                match[3] not in (b"unset", b"empty")
+                and (
+                    len(match[3]) > 1024
+                    or any(part not in allowed for part in match[3].split(b":"))
+                )
+            ):
+                raise RuntimeError("Unsafe or malformed runtime PATH diagnostic")
+            paths[name] = match
+        if len(selected) != 1:
+            paths[name] = None
+    actual = [line for line in lines if line.startswith(b"LOOP_DIAG helper-repart:")]
+    status = [
+        line for line in lines if line.startswith(b"LOOP_DIAG helper-observation:")
+    ]
+    audits = [line for line in lines if line.startswith(b"LOOP_DIAG helper-audit:")]
+    if (
+        not observed_trident_domain(data)
+        or len(actual) != 1
+        or status != [b"LOOP_DIAG helper-observation: passed"]
+        or len(audits) != 2
+        or any(paths[name] is None for name in paths)
+    ):
+        return False
+    actual = re.fullmatch(
+        rb"LOOP_DIAG helper-repart: pid: ([1-9][0-9]*) start-time: ([0-9]+) parent-pid: ([1-9][0-9]*) parent-start: ([0-9]+) context: [a-zA-Z0-9_:,.-]+",
+        actual[0],
+    )
+    service = re.search(
+        rb"^LOOP_DIAG service-pid: ([1-9][0-9]*) start-time: ([0-9]+)$",
+        data,
+        re.M,
+    )
+    return (
+        actual is not None
+        and service is not None
+        and actual[1] != actual[3]
+        and actual.groups()[:2] == paths[b"repart"].groups()[:2]
+        and actual.groups()[2:4] == paths[b"trident"].groups()[:2]
+        and actual.groups()[2:4] == service.groups()
+        and all(
+            re.fullmatch(
+                rb"LOOP_DIAG helper-audit: passed comm="
+                + comm
+                + rb" query-status=(?:0 filter-status=0|1 filter-status=3) \(observation only\)",
+                line,
+            )
+            for comm, line in zip((b"systemd-repart", b"mkswap"), audits)
+        )
+    )
+
+
 def publish_loop_diagnostics(raw, reports):
     source = raw / "artifacts/install/serial.log"
     if (
@@ -378,6 +454,7 @@ def publish_loop_diagnostics(raw, reports):
         or PRIVATE_KEY.search(data)
     ):
         raise RuntimeError("Missing, excessive or secret-bearing installer diagnostics")
+    helper_observed = observed_helper_runtime(data)
     output = reports / "installer-loop-diagnostics.log"
     output.write_bytes(data)
     return {
@@ -388,6 +465,7 @@ def publish_loop_diagnostics(raw, reports):
             and b"LOOP_DIAG preflight-exit: 0\n" in data
             and observed_trident_domain(data)
         ),
+        "helperObservationPassed": helper_observed,
         "postflightRecorded": b"LOOP_DIAG phase: post\n" in data,
     }
 
@@ -601,6 +679,13 @@ def execute(data, reports):
             if exit_code == 0 and not result["loopDiagnostics"]["preflightPassed"]:
                 raise RuntimeError(
                     "Installer policy or actual Trident domain did not qualify"
+                )
+            if (
+                exit_code == 0
+                and not result["loopDiagnostics"]["helperObservationPassed"]
+            ):
+                raise RuntimeError(
+                    "Actual partition helper observation did not qualify"
                 )
         except (RuntimeError, OSError):
             traceback.print_exc()

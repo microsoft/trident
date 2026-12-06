@@ -14,6 +14,8 @@ inspect_installer() {
     printf 'phase: %s\n' "$1"
     report_command uname -r
     report_command rpm -q kernel util-linux systemd selinux-policy trident-selinux
+    report_command ls -lZ /sbin/mkswap /usr/sbin/mkswap /bin/mkswap /usr/bin/mkswap
+    report_command rpm -qf /sbin/mkswap /usr/sbin/mkswap /bin/mkswap /usr/bin/mkswap
     report_command cat /proc/self/attr/current
     report_command getenforce
     report_command ls -ldZ /dev /dev/loop-control /var/tmp
@@ -47,6 +49,131 @@ process_start() {
     read -r -a fields <<< "${stat##*) }"
     [[ "${fields[19]:-}" =~ ^[0-9]+$ ]] || return 1
     printf '%s\n' "${fields[19]}"
+}
+
+process_path() {
+    # Stream only the allowlisted PATH value; never print other environment entries.
+    awk -v RS='\0' '
+        {
+            bytes += length($0) + 1
+            if (bytes > 65536) { failed=1; exit 1 }
+            if (index($0, "PATH=") != 1) next
+            value=substr($0, 6)
+            if (length(value) > 1024) { failed=1; exit 1 }
+            count=split(value, dirs, ":")
+            for (i=1; i<=count; i++)
+                if (dirs[i] !~ /^\/(usr\/local\/|usr\/)?s?bin$/) {
+                    failed=1; exit 1
+                }
+            found=1
+            print value == "" ? "empty" : value
+            exit
+        }
+        END { if (!failed && !found) print "unset" }
+    ' "/proc/$1/environ"
+}
+
+observe_repart() {
+    local pid="$1" start="$2" attempt children child executable current context path
+    local stat parent child_start parent_path parent_context main_pid
+    local -r observation_seconds=60
+    local deadline=$((SECONDS+observation_seconds))
+    local -a fields
+    for ((attempt=0; attempt<3000; attempt++)); do
+        ((SECONDS < deadline)) || return 1
+        current="$(process_start "$pid")" || return 1
+        [[ "$current" == "$start" ]] || return 1
+        for children in /proc/"$pid"/task/[0-9]*/children; do
+            # A non-target thread may finish while the owned task list is scanned.
+            children="$(cat "$children" 2>/dev/null)" || continue
+            for child in $children; do
+                executable="$(readlink "/proc/$child/exe" 2>/dev/null)" || continue
+                [[ "$executable" == /usr/bin/systemd-repart ]] || continue
+                IFS= read -r stat < "/proc/$child/stat" || return 1
+                read -r -a fields <<< "${stat##*) }"
+                parent="${fields[1]:-}"
+                child_start="${fields[19]:-}"
+                [[ "$parent" == "$pid" && "$child_start" =~ ^[0-9]+$ ]] || return 1
+                context="$(tr -d '\000' < "/proc/$child/attr/current")" || return 1
+                [[ "$context" =~ ^[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:s[0-9]+([:-][a-zA-Z0-9_,.-]+)*$ ]] || return 1
+                path="$(process_path "$child")" || return 1
+                parent_path="$(process_path "$pid")" || return 1
+                parent_context="$(tr -d '\000' < "/proc/$pid/attr/current")" || return 1
+                [[ "$parent_context" == system_u:system_r:trident_t:s0 ]] || return 1
+                main_pid="$(timeout 1s systemctl show trident-install.service -p ExecMainPID --value)" || return 1
+                executable="$(readlink "/proc/$child/exe" 2>/dev/null)" || return 1
+                current="$(process_start "$child")" || return 1
+                [[ "$current" == "$child_start" && "$executable" == /usr/bin/systemd-repart ]] || return 1
+                IFS= read -r stat < "/proc/$child/stat" || return 1
+                read -r -a fields <<< "${stat##*) }"
+                [[ "${fields[1]:-}" == "$pid" && "${fields[19]:-}" == "$child_start" ]] || return 1
+                current="$(process_start "$pid")" || return 1
+                executable="$(readlink "/proc/$pid/exe" 2>/dev/null)" || return 1
+                [[ "$current" == "$start" && "$main_pid" == "$pid" && "$executable" == /usr/bin/trident ]] || return 1
+                printf 'LOOP_DIAG helper-trident-path: pid: %s start-time: %s value: %s\n' "$pid" "$start" "$parent_path"
+                printf 'LOOP_DIAG helper-repart: pid: %s start-time: %s parent-pid: %s parent-start: %s context: %s\n' \
+                    "$child" "$child_start" "$pid" "$start" "$context"
+                printf 'LOOP_DIAG helper-repart-path: pid: %s start-time: %s value: %s\n' "$child" "$child_start" "$path"
+                return
+            done
+        done
+        sleep 0.02
+    done
+    return 1
+}
+
+helper_audit() {
+    local comm="$1"
+    local -a statuses
+    if LC_ALL=C timeout 2s ausearch --raw -c "$comm" -m AVC,USER_AVC -ts recent 2>&1 |
+        awk '
+            /^<no matches>$/ { empty=1; next }
+            /^----$/ { next }
+            /^type=/ {
+                if ($1 !~ /^type=(AVC|USER_AVC|SYSCALL|PATH)$/) next
+                if (++records > 64) { failed=1; exit 2 }
+                line=$1
+                permissions=0
+                for (i=2; i<=NF; i++) {
+                    if ($i == "{") { permissions=1; continue }
+                    if ($i == "}") { permissions=0; continue }
+                    if (permissions && $i ~ /^[a-z_]+$/) line=line " permission=" $i
+                    else if ($i ~ /^msg=audit\([0-9.:]+\):$/ ||
+                             $i ~ /^(pid|ppid|syscall|inode|ino)=[0-9]+$/ ||
+                             $i ~ /^exit=-?[0-9]+$/ ||
+                             $i ~ /^arch=[a-f0-9]+$/ ||
+                             $i ~ /^dev=[a-f0-9]+:[a-f0-9]+$/ ||
+                             $i ~ /^success=(yes|no)$/ ||
+                             $i ~ /^permissive=[01]$/ ||
+                             $i ~ /^(scontext|tcontext|tclass)=[a-zA-Z0-9_:,.-]+$/ ||
+                             $i ~ /^comm="(systemd-repart|mkswap)"$/ ||
+                             $i ~ /^name="(usr|sbin|bin|mkswap|systemd-repart)"$/ ||
+                             $i ~ /^exe="\/(usr\/)?s?bin\/(systemd-repart|mkswap)"$/)
+                        line=line " " $i
+                }
+                bytes+=length(line)+1
+                if (bytes > 8192) { failed=1; exit 2 }
+                print line
+                next
+            }
+            NF { failed=1 }
+            END {
+                if (failed || (!empty && !records)) exit 2
+                if (empty) { print "no-matches"; exit 3 }
+            }
+        '; then
+        statuses=("${PIPESTATUS[@]}")
+    else
+        statuses=("${PIPESTATUS[@]}")
+    fi
+    if [[ "${statuses[0]}" == 0 && "${statuses[1]}" == 0 ||
+          "${statuses[0]}" == 1 && "${statuses[1]}" == 3 ]]; then
+        printf 'helper-audit: passed comm=%s query-status=%s filter-status=%s (observation only)\n' \
+            "$comm" "${statuses[0]}" "${statuses[1]}"
+    else
+        printf 'helper-audit: failed comm=%s query-status=%s filter-status=%s\n' \
+            "$comm" "${statuses[0]}" "${statuses[1]}"
+    fi
 }
 
 observe_trident() {
@@ -96,17 +223,19 @@ observe_trident() {
 }
 
 postflight() {
-    echo 'post-output-limit: first 150 lines'
+    echo 'post-output-limit: first 240 lines'
     inspect_installer post
     report_command ausearch -c mount -m AVC,USER_AVC -ts recent
     report_command ausearch -c mkfs.vfat -m AVC,USER_AVC -ts recent
     report_command ausearch -c mkfs.fat -m AVC,USER_AVC -ts recent
+    helper_audit systemd-repart
+    helper_audit mkswap
 }
 
 case "${1:-}" in
     pre) preflight 2>&1 | sed 's/^/LOOP_DIAG /' | tee /dev/ttyS0 ;;
     post)
-        postflight 2>&1 | sed -n '1,150p' | sed 's/^/LOOP_DIAG /' | tee /dev/ttyS0
+        postflight 2>&1 | sed -n '1,240p' | sed 's/^/LOOP_DIAG /' | tee /dev/ttyS0
         ;;
     run)
         shift
@@ -115,7 +244,15 @@ case "${1:-}" in
         if start="$(process_start "$$")"; then
             printf 'LOOP_DIAG service-pid: %s start-time: %s\n' "$$" "$start" > /dev/ttyS0 ||
                 echo 'LOOP_DIAG domain-observation: service identity publication failed' >&2
-            observe_trident "$$" "$start" > /dev/ttyS0 2>&1 &
+            (
+                if observe_trident "$$" "$start"; then
+                    if observe_repart "$$" "$start"; then
+                        echo 'LOOP_DIAG helper-observation: passed'
+                    else
+                        echo 'LOOP_DIAG helper-observation: failed (missing, raced or redacted process evidence)'
+                    fi
+                fi
+            ) > /dev/ttyS0 2>&1 &
         else
             echo 'LOOP_DIAG domain-observation: service start identity unavailable' > /dev/ttyS0 ||
                 echo 'LOOP_DIAG domain-observation: service start identity unavailable' >&2

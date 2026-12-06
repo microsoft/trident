@@ -208,6 +208,43 @@ class RepresentativeContractTests(unittest.TestCase):
             with self.subTest(content=content):
                 self.assertFalse(e2e.observed_trident_domain(content))
 
+    def test_helper_runtime_observation_requires_linked_identity_paths_and_audit_queries(
+        self,
+    ):
+        proof = (
+            b"LOOP_DIAG service-pid: 42 start-time: 17\n"
+            b"LOOP_DIAG actual-trident-pid: 42 start-time: 17 main-pid: 42 context: system_u:system_r:trident_t:s0\n"
+            b"LOOP_DIAG domain-observation: passed\n"
+            b"LOOP_DIAG helper-trident-path: pid: 42 start-time: 17 value: /usr/bin:/usr/sbin\n"
+            b"LOOP_DIAG helper-repart: pid: 43 start-time: 18 parent-pid: 42 parent-start: 17 context: system_u:system_r:trident_t:s0\n"
+            b"LOOP_DIAG helper-repart-path: pid: 43 start-time: 18 value: /usr/bin:/usr/sbin\n"
+            b"LOOP_DIAG helper-observation: passed\n"
+            b"LOOP_DIAG helper-audit: passed comm=systemd-repart query-status=0 filter-status=0 (observation only)\n"
+            b"LOOP_DIAG helper-audit: passed comm=mkswap query-status=1 filter-status=3 (observation only)\n"
+        )
+        self.assertTrue(e2e.observed_helper_runtime(proof))
+        for content in (
+            proof.replace(b"parent-start: 17", b"parent-start: 99"),
+            proof.replace(
+                b"pid: 43 start-time: 18 value:", b"pid: 43 start-time: 99 value:"
+            ),
+            proof.replace(b"parent-pid: 42", b"parent-pid: 44"),
+            proof.replace(b"helper-observation: passed", b"helper-observation: failed"),
+            proof.replace(
+                b"query-status=1 filter-status=3", b"query-status=124 filter-status=3"
+            ),
+            proof + b"LOOP_DIAG helper-observation: passed\n",
+            proof.replace(b"LOOP_DIAG helper-repart: ", b"missing: "),
+        ):
+            with self.subTest(content=content):
+                self.assertFalse(e2e.observed_helper_runtime(content))
+        for unsafe in (b"/FAKE_SECRET_DIRECTORY", b"/usr/bin::/bin", b"x" * 1025):
+            with self.subTest(unsafe=unsafe[:30]):
+                with self.assertRaisesRegex(RuntimeError, "Unsafe or malformed"):
+                    e2e.observed_helper_runtime(
+                        proof.replace(b"/usr/bin:/usr/sbin", unsafe)
+                    )
+
     def test_loop_publication_rejects_missing_oversized_and_secret_diagnostics(self):
         raw = self.root / "raw"
         source = raw / "artifacts/install/serial.log"

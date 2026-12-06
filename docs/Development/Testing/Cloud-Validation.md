@@ -192,6 +192,16 @@ start ticks before exec; sampling verifies that identity and systemd's
 Missing, changed or contradictory observations fail diagnostic quality.
 Diagnostic acceptance requires the
 actual `trident_t` context, not an inference from a mount child or shell context.
+Stock image admission checks the RPM-owned `mkswap` path, mode and build-context
+availability before RPM compilation. Final MIC admission checks the helper's
+expected and actual label after normal relabeling. Neither is proof of runtime
+lookup or execution permission. The bounded observer separately records the
+actual Trident/repart PID, start identity and parent linkage, and streams only
+PATH values restricted to standard system binary directories. Other environment
+entries are never published. Targeted repart/mkswap audit queries retain only
+allowlisted access fields, with record/byte/time bounds and explicit query/filter
+status. Missing/raced identities, redacted PATH values and failed audit queries
+fail observation quality without changing the primary Trident invocation.
 Libmount/loop-device diagnostics and mount audit records remain observations of
 Trident's own mount invocation. No security policy is relaxed.
 Probe failures remain explicit and prevent diagnostic acceptance, but do not

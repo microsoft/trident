@@ -676,6 +676,136 @@ class CloneContractTests(unittest.TestCase):
 
 
 class PolicyAdmissionTests(unittest.TestCase):
+    def diagnostic_functions(self):
+        return (
+            (
+                cohort.ROOT
+                / "tests/images/trident-installer/base/files/installer-loop-diagnostics.sh"
+            )
+            .read_text()
+            .split('case "${1:-}" in')[0]
+        )
+
+    def test_native_path_observation_redacts_other_environment_and_unsafe_path(self):
+        for path, expected, output in (
+            ("/usr/bin:/bin", 0, "/usr/bin:/bin"),
+            ("", 0, "empty"),
+            ("/usr/bin:/FAKE_SECRET_DIRECTORY", 1, ""),
+            ("/usr/bin:/" + "x" * 1024, 1, ""),
+        ):
+            with self.subTest(path=path[:40]):
+                result = subprocess.run(
+                    [
+                        "/usr/bin/bash",
+                        "-c",
+                        self.diagnostic_functions()
+                        + '\nawk() { /usr/bin/awk "$@"; }\nprocess_path "$$"',
+                    ],
+                    capture_output=True,
+                    text=True,
+                    env={
+                        **os.environ,
+                        "PATH": path,
+                        "OTHER_ENV": "FAKE_SECRET_OTHER_ENV",
+                    },
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(result.stdout.strip(), output)
+                self.assertNotIn("FAKE_SECRET", result.stdout + result.stderr)
+
+    def test_native_repart_observation_requires_stable_owned_process_identity(self):
+        functions = (
+            self.diagnostic_functions()
+            .replace("/usr/bin/trident", "/usr/bin/bash")
+            .replace("/usr/bin/systemd-repart", "/usr/bin/sleep")
+            .replace("attempt<3000", "attempt<3")
+        )
+        setup = """
+pid=$$
+start="$(process_start "$pid")"
+tr() { printf 'system_u:system_r:trident_t:s0'; }
+timeout() { shift; "$@"; }
+systemctl() { echo "$pid"; }
+"""
+        child = """
+/usr/bin/sleep 5 &
+child=$!
+trap 'kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true' EXIT
+child_start="$(process_start "$child")"
+"""
+        for name, scenario, expected in (
+            ("stable", child + 'observe_repart "$pid" "$start"', 0),
+            ("missing", 'observe_repart 999999999 "$start"', 1),
+            ("no helper", 'observe_repart "$pid" "$start"', 1),
+            (
+                "raced child",
+                child + """
+process_start() {
+    if [[ "$1" == "$child" ]]; then echo "$((child_start+1))"; else echo "$start"; fi
+}
+observe_repart "$pid" "$start"
+""",
+                1,
+            ),
+        ):
+            with self.subTest(name=name):
+                result = subprocess.run(
+                    ["bash", "-c", functions + setup + scenario],
+                    env={**os.environ, "PATH": "/usr/bin:/bin"},
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(
+                    result.returncode, expected, result.stdout + result.stderr
+                )
+                self.assertEqual(
+                    "LOOP_DIAG helper-repart:" in result.stdout, expected == 0
+                )
+
+    def test_native_helper_audit_preserves_query_status_and_bounds_redacted_records(
+        self,
+    ):
+        record = (
+            "type=AVC msg=audit(1.2:3): avc: denied { execute } for pid=42 "
+            'comm="systemd-repart" name="mkswap" '
+            "scontext=system_u:system_r:trident_t:s0 "
+            "tcontext=system_u:object_r:fsadm_exec_t:s0 tclass=file permissive=0"
+        )
+        for query_status, content, expected in (
+            (0, record + "\ntype=PROCTITLE proctitle=FAKE_SECRET\n", "passed"),
+            (1, "<no matches>\n", "passed"),
+            (124, "<no matches>\n", "failed"),
+            (1, record + "\n", "failed"),
+            (0, (record + "\n") * 65, "failed"),
+            (0, record + " scontext=" + "x" * 9000 + "\n", "failed"),
+            (0, "FAKE_SECRET_UNEXPECTED_ERROR\n", "failed"),
+        ):
+            with self.subTest(query_status=query_status, expected=expected):
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        self.diagnostic_functions() + """
+timeout() { shift; "$@"; }
+ausearch() { printf '%s' "$AUDIT_INPUT"; return "$QUERY_STATUS"; }
+helper_audit systemd-repart
+""",
+                    ],
+                    env={
+                        **os.environ,
+                        "PATH": "/usr/bin:/bin",
+                        "QUERY_STATUS": str(query_status),
+                        "AUDIT_INPUT": content,
+                    },
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"helper-audit: {expected}", result.stdout)
+                self.assertNotIn("FAKE_SECRET", result.stdout)
+                self.assertLessEqual(result.stdout.count("type=AVC"), 64)
+                self.assertLess(len(result.stdout.encode()), 8500)
+
     def test_native_observer_checks_process_start_service_pid_and_domain(self):
         script = (
             (
@@ -800,14 +930,25 @@ observe_trident "$pid" "$start"
                 )
 
     def test_native_rebuild_module_version_and_final_label_fail_closed(self):
-        script = cohort.ROOT / "scripts/cloud-agent/image-policy-admission.sh"
+        source = (
+            cohort.ROOT / "scripts/cloud-agent/image-policy-admission.sh"
+        ).read_text()
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
+            helper = directory / "mkswap"
+            script = directory / "admission.sh"
+            # A private helper fixture replaces only the system path allowlist entry.
+            script.write_text(
+                source.replace(
+                    "/sbin/mkswap|", f"{json.dumps(str(helper))}|/sbin/mkswap|", 1
+                )
+            )
             commands = {
-                "rpm": 'case "${*: -1}" in selinux-policy) echo "${POLICY_VERSION:-base}" ;; *) echo candidate ;; esac',
+                "rpm": 'if [[ "$1" == -qf ]]; then echo "${HELPER_OWNER:-util-linux}"; else case "${*: -1}" in selinux-policy) echo "${POLICY_VERSION:-base}" ;; util-linux) if [[ "${MISSING_HELPER:-0}" != 1 ]]; then echo "$HELPER_PATH 100755"; fi ;; *) echo candidate ;; esac; fi',
                 "semodule": 'if [[ "$1" == -B ]]; then exit "${REBUILD_EXIT:-0}"; fi; if [[ "$1" == -i ]]; then exit "${INSTALL_EXIT:-0}"; fi; echo "${MODULE_NAME:-trident} 1.0.0"',
-                "matchpathcon": 'if [[ "$1" == -V ]]; then exit "${LABEL_EXIT:-0}"; fi; echo system_u:object_r:trident_exec_t:s0',
+                "matchpathcon": 'if [[ "$1" == -V ]]; then if [[ "${*: -1}" == */mkswap ]]; then exit "${HELPER_LABEL_EXIT:-0}"; fi; exit "${LABEL_EXIT:-0}"; fi; echo system_u:object_r:trident_exec_t:s0',
                 "ls": "echo executable-label",
+                "stat": 'if [[ "$2" == %C ]]; then echo "${HELPER_CONTEXT:-system_u:object_r:trident_exec_t:s0}"; else /usr/bin/stat "$@"; fi',
             }
             for name, content in commands.items():
                 path = directory / name
@@ -816,16 +957,30 @@ observe_trident "$pid" "$start"
             for phase, overrides, expected in (
                 ("candidate", {}, 0),
                 ("final", {}, 0),
+                ("base", {}, 0),
                 ("base", {"REBUILD_EXIT": "23"}, 23),
+                ("base", {"MISSING_HELPER": "1"}, 1),
+                ("base", {"MISSING_HELPER_FILE": "1"}, 1),
+                ("base", {"HELPER_OWNER": "other"}, 1),
+                ("base", {"HELPER_EXIT": "13"}, 13),
                 ("candidate", {"POLICY_VERSION": "downlevel"}, 1),
                 ("candidate", {"MODULE_NAME": "other"}, 1),
                 ("candidate", {"INSTALL_EXIT": "17"}, 17),
                 ("final", {"LABEL_EXIT": "31"}, 31),
+                ("final", {"HELPER_LABEL_EXIT": "29"}, 29),
+                ("final", {"HELPER_CONTEXT": "wrong-label"}, 1),
             ):
                 with self.subTest(phase=phase, overrides=overrides):
+                    helper.write_text(
+                        '#!/bin/bash\necho "mkswap fixture"; exit "${HELPER_EXIT:-0}"\n'
+                    )
+                    helper.chmod(0o755)
+                    if overrides.get("MISSING_HELPER_FILE") == "1":
+                        helper.unlink()
                     environment = {
                         **os.environ,
                         "PATH": f"{directory}{os.pathsep}/usr/bin:/bin",
+                        "HELPER_PATH": str(helper),
                         **overrides,
                     }
                     result = subprocess.run(
