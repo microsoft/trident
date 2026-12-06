@@ -166,12 +166,18 @@ Acceptance requires all 32 source-selected nonoptional cases to pass and all fou
 conditional diagnostics to be accounted for; pending/not-run cases fail.
 Its `--verify-secure-boot` scenario argument additionally checks the installed
 guest's `SecureBoot=1`, `SetupMode=0` EFI variables and TPM resource-manager
-device without changing default scenario behavior. Only bounded JUnit and
-console files enter published reports; broker disk/key outputs remain local.
+device without changing default scenario behavior. Only bounded JUnit,
+console and explicitly prefixed installer-loop diagnostics enter published
+reports; raw serial/configuration and broker disk/key outputs remain local.
 Host setup installs pinned `virt-firmware` for the privileged interpreter,
 checks its root-owned executable/version/help through actual sudo resolution,
 and initializes a private copy of the selected stock OVMF NVRAM template before
 image expense. This does not relax sudo PATH or modify the stock template.
+The optional image-scoped loop probe uses a tiny owned VFAT image in the
+installer service unit, records its actual security context, and enables
+libmount/loop-device diagnostics for Trident's own mount invocation. Mount
+audit records remain separate from the shell probe, whose success cannot
+establish access in Trident's SELinux domain. No security policy is relaxed.
 This preparation is not an enabled-profile acceptance result. New-source
 Linux validation, installed CLI contracts, image builds and B.3 VM matrices
 remain pending.

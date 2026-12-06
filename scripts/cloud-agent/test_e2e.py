@@ -117,11 +117,79 @@ class RepresentativeContractTests(unittest.TestCase):
         )
         self.assertIn("--pipeline-run", args)
         self.assertIn("--verify-secure-boot", args)
+        self.assertIn("--installer-loop-diagnostics", args)
         self.assertEqual(args[args.index("--test-ring") + 1], "ci")
         self.assertNotIn("--dump-ssh-key", args)
         self.assertNotIn("--pause-cleanup", args)
         self.assertNotIn("--include", args)
         self.assertLess(args.index("-j"), args.index("--"))
+
+    def test_loop_publication_keeps_only_explicit_diagnostics_not_raw_serial(self):
+        raw = self.root / "raw"
+        source = raw / "artifacts/install/serial.log"
+        source.parent.mkdir(parents=True)
+        reports = self.root / "reports"
+        reports.mkdir()
+        source.write_bytes(
+            b"raw config or private serial data\n"
+            b"-----BEGIN OPENSSH PRIVATE KEY-----\n"
+            b"LOOP_DIAG phase: pre\r\n"
+            b"LOOP_DIAG preflight-result: passed (unit shell context)\r\n"
+            b"LOOP_DIAG preflight-exit: 0\r\n"
+            b"unrelated serial output\n"
+        )
+        result = e2e.publish_loop_diagnostics(raw, reports)
+        self.assertTrue(result["preflightPassed"])
+        self.assertEqual(
+            (reports / "installer-loop-diagnostics.log").read_bytes(),
+            b"LOOP_DIAG phase: pre\n"
+            b"LOOP_DIAG preflight-result: passed (unit shell context)\n"
+            b"LOOP_DIAG preflight-exit: 0\n",
+        )
+        self.assertFalse((reports / "serial.log").exists())
+
+    def test_failed_loop_probe_preserves_diagnostics_without_success_claim(self):
+        raw = self.root / "raw"
+        source = raw / "artifacts/install/serial.log"
+        source.parent.mkdir(parents=True)
+        reports = self.root / "reports"
+        reports.mkdir()
+        source.write_bytes(b"LOOP_DIAG mount: failed to setup loop device\n")
+        result = e2e.publish_loop_diagnostics(raw, reports)
+        self.assertFalse(result["preflightPassed"])
+        self.assertFalse(result["postflightRecorded"])
+        self.assertTrue((reports / "installer-loop-diagnostics.log").is_file())
+
+    def test_loop_publication_rejects_missing_oversized_and_secret_diagnostics(self):
+        raw = self.root / "raw"
+        source = raw / "artifacts/install/serial.log"
+        source.parent.mkdir(parents=True)
+        reports = self.root / "reports"
+        reports.mkdir()
+        for content in (
+            b"raw serial without diagnostic evidence\n",
+            b"LOOP_DIAG -----BEGIN OPENSSH PRIVATE KEY-----\n",
+            b"LOOP_DIAG " + b"x" * e2e.MAX_LOOP_DIAGNOSTIC_BYTES,
+        ):
+            with self.subTest(content=content[:50]):
+                source.write_bytes(content)
+                with self.assertRaises(RuntimeError):
+                    e2e.publish_loop_diagnostics(raw, reports)
+        source.unlink()
+        with self.assertRaisesRegex(RuntimeError, "Missing or invalid"):
+            e2e.publish_loop_diagnostics(raw, reports)
+
+    def test_loop_publication_does_not_follow_serial_symlink(self):
+        raw = self.root / "raw"
+        source = raw / "artifacts/install/serial.log"
+        source.parent.mkdir(parents=True)
+        reports = self.root / "reports"
+        reports.mkdir()
+        target = self.root / "other.log"
+        target.write_bytes(b"LOOP_DIAG foreign diagnostics\n")
+        source.symlink_to(target)
+        with self.assertRaisesRegex(RuntimeError, "Missing or invalid"):
+            e2e.publish_loop_diagnostics(raw, reports)
 
 
 class InstalledCatalogContractTests(unittest.TestCase):

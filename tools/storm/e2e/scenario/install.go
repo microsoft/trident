@@ -66,6 +66,13 @@ func (s *TridentE2EScenario) installOs(tc storm.TestCase) error {
 		CertificateFile:     signingCert,
 		EnableSecureBoot:    true,
 	}
+	if s.args.LoopDiagnostics {
+		override := "[Service]\n" +
+			"Environment=LIBMOUNT_DEBUG=all LOOPDEV_DEBUG=all\n" +
+			"ExecStartPre=/bin/bash /usr/libexec/trident-installer-loop-diagnostics.sh pre\n" +
+			"ExecStopPost=/bin/bash /usr/libexec/trident-installer-loop-diagnostics.sh post\n"
+		config.Iso.ServiceOverride = &override
+	}
 
 	timeoutCtx, cancel := context.WithTimeout(tc.Context(), time.Duration(s.args.VmWaitForLoginTimeout)*time.Second)
 	defer cancel()
@@ -89,6 +96,10 @@ func (s *TridentE2EScenario) installOs(tc storm.TestCase) error {
 				// continue to post-install validation rather than failing.
 				log.Infof("Expected phonehome failure for rollback-intent scenario: %s", phonehomeErr.Message)
 			} else {
+				if s.args.LoopDiagnostics {
+					// Let the bounded stop probe reach the still-open serial monitor.
+					time.Sleep(5 * time.Second)
+				}
 				log.Errorf("Phonehome error details: %s", phonehomeErr.Message)
 				tc.FailFromError(nlErr)
 			}

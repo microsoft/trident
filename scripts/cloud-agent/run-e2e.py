@@ -61,6 +61,7 @@ CONDITIONAL_CASES = (
 )
 PUBLIC_FILES = ("junit.xml", "console.log")
 MAX_PUBLIC_BYTES = 64 * 1024 * 1024
+MAX_LOOP_DIAGNOSTIC_BYTES = 128 * 1024
 PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 CI_CONFIGURATIONS = (
     "base",
@@ -280,6 +281,7 @@ def check_cli(reports):
         "--logstream-file",
         "--tracestream-file",
         "--verify-secure-boot",
+        "--installer-loop-diagnostics",
     ):
         if re.search(re.escape(option) + r"\b", scenario_help) is None:
             raise RuntimeError(f"Installed Storm is missing scenario option {option}")
@@ -324,6 +326,41 @@ def publish_allowlist(raw, reports):
     return result
 
 
+def publish_loop_diagnostics(raw, reports):
+    source = raw / "artifacts/install/serial.log"
+    if (
+        any(path.is_symlink() for path in (source, source.parent, source.parent.parent))
+        or not source.is_file()
+        or source.stat().st_size > MAX_PUBLIC_BYTES
+    ):
+        raise RuntimeError("Missing or invalid private installer serial source")
+    data = (
+        b"\n".join(
+            line.rstrip(b"\r")
+            for line in source.read_bytes().splitlines()
+            if line.startswith(b"LOOP_DIAG ")
+        )
+        + b"\n"
+    )
+    if (
+        data == b"\n"
+        or len(data) > MAX_LOOP_DIAGNOSTIC_BYTES
+        or PRIVATE_KEY.search(data)
+    ):
+        raise RuntimeError("Missing, excessive or secret-bearing installer diagnostics")
+    output = reports / "installer-loop-diagnostics.log"
+    output.write_bytes(data)
+    return {
+        "sha256": functional.digest(output),
+        "bytes": len(data),
+        "preflightPassed": (
+            b"LOOP_DIAG preflight-result: passed " in data
+            and b"LOOP_DIAG preflight-exit: 0\n" in data
+        ),
+        "postflightRecorded": b"LOOP_DIAG phase: post\n" in data,
+    }
+
+
 def scenario_command(raw, images, iso, namespace, storage, network):
     return (
         ROOT / "bin/storm-trident",
@@ -344,6 +381,7 @@ def scenario_command(raw, images, iso, namespace, storage, network):
         "ci",
         "--pipeline-run",
         "--verify-secure-boot",
+        "--installer-loop-diagnostics",
         "--namespace",
         namespace,
         "--storage-directory",
@@ -526,6 +564,14 @@ def execute(data, reports):
         except (RuntimeError, OSError):
             traceback.print_exc()
             result["publication"] = {"status": "failed"}
+            exit_code = exit_code or 1
+        try:
+            result["loopDiagnostics"] = publish_loop_diagnostics(raw, reports)
+            if exit_code == 0 and not result["loopDiagnostics"]["preflightPassed"]:
+                raise RuntimeError("Installer loop preflight did not record success")
+        except (RuntimeError, OSError):
+            traceback.print_exc()
+            result["loopDiagnostics"] = {"status": "failed"}
             exit_code = exit_code or 1
         if result["phase"] != "executed":
             exit_code = exit_code or 1

@@ -76,6 +76,7 @@ type TridentE2EScenario struct {
 		StorageDirectory      string             `name:"storage-directory" help:"Existing canonical directory for this scenario's namespace pools; empty preserves the legacy storage locations."`
 		Network               string             `name:"network" help:"IPv4 network selected for this scenario's VM." default:"192.168.242.0/24"`
 		VerifySecureBoot      bool               `name:"verify-secure-boot" help:"Require installed guest Secure Boot enforcement, enrolled firmware mode and a TPM 2 resource-manager device."`
+		LoopDiagnostics       bool               `name:"installer-loop-diagnostics" help:"Run an image-scoped loop mount probe and bounded device/SELinux diagnostics; requires the cloud diagnostic installer recipe."`
 		DumpSshKeyFile        string             `name:"dump-ssh-key" help:"If set, the SSH private key used for VM access will be dumped to the specified file."`
 		VmWaitForLoginTimeout int                `name:"vm-wait-for-login-timeout" help:"Time in seconds to wait for the VM to reach login prompt." default:"600"`
 		TestRing              testrings.TestRing `name:"test-ring" help:"The test ring in which this scenario is being executed. Defaults to lowest ring for this scenario." env:"TEST_RING"`
