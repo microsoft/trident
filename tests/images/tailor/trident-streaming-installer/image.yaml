@@ -1,0 +1,119 @@
+name: trident-streaming-installer
+matrix:
+  arch:
+    - amd64
+    - arm64
+  distro:
+    - azl3
+selectors:
+  include:
+    - arch: amd64
+      distro: azl3
+    - arch: arm64
+      distro: azl3
+base:
+  ref: baremetal
+outputs:
+  - format: iso
+params:
+  shellDollar: $
+extraDependencies:
+  - image.yaml
+  - ../common/files
+  - ../../../../bin/rcp-agent
+  - ../../../../tools/cmd/rcp-agent/rcp-agent.service
+  - ../common/scripts
+config:
+  iso:
+    additionalFiles:
+      - destination: /pre-trident-script.sh
+        source: ../common/files/streaming-pre-trident-script.slot
+      - destination: /rcp-agent.yaml
+        source: ../common/files/streaming-rcp-agent-config.slot
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.luks=0
+        - selinux=1
+  os:
+    additionalFiles:
+      - destination: /usr/lib/systemd/system/getty@.service
+        source: ../common/files/live-getty@.service
+      - destination: /usr/lib/systemd/system/serial-getty@.service
+        source: ../common/files/live-serial-getty@.service
+      - destination: /root/.profile
+        source: ../common/files/installer-host-root.profile
+      - destination: /usr/bin/rcp-agent
+        permissions: '755'
+        source: ../common/files/rcp-agent
+      - destination: /usr/lib/systemd/system/rcp-agent.service
+        source: ../common/files/rcp-agent.service
+    bootloader:
+      resetType: hard-reset
+    hostname: trident-direct-streaming-mos-testimage
+    packages:
+      install:
+        - binutils
+        - curl
+        - device-mapper
+        - dnf
+        - dosfstools
+        - efibootmgr
+        - iproute
+        - iptables
+        - lsof
+        - mdadm
+        - netplan
+        - ntfs-3g
+        - ntfsprogs
+        - openssh-server
+        - squashfs-tools
+        - tar
+        - tpm2-tools
+        - veritysetup
+        - vim
+        - selinux-policy-devel
+        - setools-console
+        - trident
+        - trident-selinux
+        - trident-install-service
+      update:
+        - systemd
+    selinux:
+      mode: enforcing
+    services:
+      disable:
+        - trident-install
+      enable:
+        - sshd
+        - rcp-agent
+        - tridentd.socket
+  scripts:
+    postCustomization:
+      - arguments:
+          - stream-image-test
+        content:
+          $include: ../common/scripts/installer-host-post-install.yaml
+        interpreter: /bin/sh
+  storage:
+    bootType: efi
+    disks:
+      - maxSize: 4G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            size: 8M
+            type: esp
+          - id: rootfs
+            size: grow
+    filesystems:
+      - deviceId: esp
+        mountPoint:
+          options: umask=0077
+          path: /boot/efi
+        type: fat32
+      - deviceId: rootfs
+        mountPoint:
+          path: /
+        type: ext4

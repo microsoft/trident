@@ -1,0 +1,14 @@
+rpmSources:
+  - ../../../../bin/RPMS/azl3/amd64
+config:
+  os:
+    additionalFiles:
+      - destination: /usr/lib/systemd/system/trident-install.service
+        source: ../common/files/installer-host-trident-install.service
+    packages:
+      install:
+        - binutils
+        - trident-static-pcrlock-files
+        - selinux-policy
+        - selinux-policy-devel
+        - audit

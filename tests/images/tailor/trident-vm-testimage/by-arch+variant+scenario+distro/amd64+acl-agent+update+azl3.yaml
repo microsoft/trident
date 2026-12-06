@@ -1,0 +1,15 @@
+outputs:
+  $replace:
+    - format: cosi
+rpmSources:
+  - ../../../../bin/RPMS/azl3/amd64
+  - ../../../../artifacts/rpm-overrides/azl3/amd64
+config:
+  os:
+    additionalFiles:
+      - destination: /etc/systemd/system/trident-acl-agent-cert-install.service
+        source: files/trident-acl-agent-cert-install.service
+    services:
+      enable:
+        - trident-acl-agent-cert-install.service
+        - trident-acl-agent.service

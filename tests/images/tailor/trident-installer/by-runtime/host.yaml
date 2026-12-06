@@ -1,0 +1,38 @@
+config:
+  iso:
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.luks=0
+  os:
+    additionalFiles:
+      - destination: /root/.profile
+        source: ../common/files/installer-host-root.profile
+    hostname: trident-mos-testimage
+    packages:
+      install:
+        - dosfstools
+        - efibootmgr
+        - lsof
+        - netplan
+        - ntfs-3g
+        - ntfsprogs
+        - squashfs-tools
+        - tar
+        - tpm2-tools
+        - trident
+        - vim
+        - veritysetup
+    selinux:
+      mode: enforcing
+    services:
+      enable:
+        - sshd
+        - trident-install
+        - tridentd.socket
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/installer-host-post-install.yaml
+        interpreter: /bin/bash

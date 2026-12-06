@@ -1,0 +1,87 @@
+name: trident-testimage
+matrix:
+  arch:
+    - amd64
+    - arm64
+  scenario:
+    - base
+  runtime:
+    - host
+    - container
+  variant:
+    - plain
+    - root-verity
+  distro:
+    - azl3
+selectors:
+  include:
+    - arch: amd64
+      scenario: base
+      runtime: container
+      variant: plain
+      distro: azl3
+    - arch: amd64
+      scenario: base
+      runtime: container
+      variant: root-verity
+      distro: azl3
+    - arch: amd64
+      scenario: base
+      runtime: host
+      variant: plain
+      distro: azl3
+    - arch: amd64
+      scenario: base
+      runtime: host
+      variant: root-verity
+      distro: azl3
+    - arch: arm64
+      scenario: base
+      runtime: host
+      variant: plain
+      distro: azl3
+base:
+  ref: baremetal
+outputs:
+  - format: cosi
+params:
+  shellDollar: $
+extraDependencies:
+  - image.yaml
+  - ../common/files
+  - ../common/scripts
+config:
+  os:
+    bootloader:
+      resetType: hard-reset
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.info
+        - log_buf_len=1M
+    packages:
+      install:
+        - curl
+        - efibootmgr
+        - iproute
+        - lsof
+        - mdadm
+        - netplan
+        - openssh-server
+        - tpm2-tools
+        - vim
+        - device-mapper
+        - dosfstools
+        - lvm2
+        - veritysetup
+      remove:
+        - grub2-efi-binary
+  storage:
+    bootType: efi
+    filesystems:
+      - deviceId: esp
+        mountPoint:
+          options: umask=0077
+          path: /boot/efi
+        type: fat32

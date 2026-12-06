@@ -1,0 +1,84 @@
+name: trident-mos
+matrix:
+  arch:
+    - amd64
+  scenario:
+    - base
+  distro:
+    - azl3
+  runtime:
+    - host
+    - container
+selectors:
+  include:
+    - arch: amd64
+      scenario: base
+      distro: azl3
+      runtime: container
+    - arch: amd64
+      scenario: base
+      distro: azl3
+      runtime: host
+base:
+  ref: baremetal
+outputs:
+  - format: iso
+params:
+  shellDollar: $
+extraDependencies:
+  - image.yaml
+  - ../common/files
+  - files
+  - ../common/scripts
+config:
+  iso:
+    additionalFiles:
+      - destination: /trident-config.yaml
+        source: ../common/files/live-config-placeholder.yaml
+      - destination: /pre-trident-script.sh
+        source: ../common/files/live-pre-trident-script.sh
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.luks=0
+  os:
+    additionalFiles:
+      - destination: /usr/lib/systemd/system/getty@.service
+        source: ../common/files/live-getty@.service
+      - destination: /usr/lib/systemd/system/serial-getty@.service
+        source: ../common/files/live-serial-getty@.service
+      - destination: /root/.profile
+        source: ../common/files/mos-root.profile
+    bootloader:
+      resetType: hard-reset
+    packages:
+      install:
+        - curl
+        - device-mapper
+        - openssh-server
+        - squashfs-tools
+        - tar
+        - vim
+  storage:
+    bootType: efi
+    disks:
+      - maxSize: 4G
+        partitionTableType: gpt
+        partitions:
+          - end: 9M
+            id: esp
+            start: 1M
+            type: esp
+          - id: rootfs
+            start: 9M
+    filesystems:
+      - deviceId: esp
+        mountPoint:
+          options: umask=0077
+          path: /boot/efi
+        type: fat32
+      - deviceId: rootfs
+        mountPoint:
+          path: /
+        type: ext4
