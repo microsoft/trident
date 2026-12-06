@@ -87,6 +87,19 @@ class CloneContractTests(unittest.TestCase):
             config["scripts"]["postCustomization"][0],
             expected["scripts"]["postCustomization"][0],
         )
+        query_step = config["scripts"]["finalizeCustomization"][-2]
+        self.assertEqual(
+            query_step,
+            {
+                "path": "files/installer-loop-diagnostics.sh",
+                "interpreter": "/bin/bash",
+                "arguments": ["query-contract", "installed"],
+            },
+        )
+        self.assertEqual(
+            (destination / query_step["path"]).read_bytes(),
+            (source.parent / query_step["path"]).read_bytes(),
+        )
         for key, phase in (
             ("postCustomization", "candidate"),
             ("finalizeCustomization", "final"),
@@ -106,6 +119,27 @@ class CloneContractTests(unittest.TestCase):
         for name, digest in manifest["files"].items():
             self.assertEqual(digest, cohort.functional.digest(destination / name))
 
+    def test_derived_clone_has_no_installer_audit_contract(self):
+        source = cohort.ROOT / "tests/images/trident-testimage/base/baseimg.yaml"
+        original = source.read_bytes()
+        record = {
+            "basePolicyAdmission": {"version": "base-policy"},
+            "rpmVersion": "1.2.3",
+            "rpmRelease": "dev.42",
+        }
+        config = yaml.safe_load(
+            cohort.derive_policy_config(
+                "trident-testimage", self.root / "clone-derived", record
+            ).read_text()
+        )
+        expected = yaml.safe_load(original)
+        self.assertEqual(config["os"], expected["os"])
+        self.assertEqual(source.read_bytes(), original)
+        for steps in config["scripts"].values():
+            self.assertTrue(
+                all("query-contract" not in step.get("arguments", []) for step in steps)
+            )
+
     def test_base_policy_probe_failure_retains_exact_admission_inputs(self):
         record = {"inputs": {"customizer": "pinned-mic", "baseSha256": "base-sha"}}
 
@@ -116,7 +150,7 @@ class CloneContractTests(unittest.TestCase):
             self.assertNotIn("os", config)
             self.assertEqual(
                 [step["arguments"] for step in config["scripts"]["postCustomization"]],
-                [["query-contract"], ["base"]],
+                [["query-contract", "stock"], ["base"]],
             )
             query_script = (
                 Path(args[args.index("--config-file") + 1]).parent
@@ -891,6 +925,46 @@ helper_file mkswap "$HELPER_PATH"
                     if name not in ("absent", "noncanonical"):
                         self.assertIn(f"path={helper} identity=", result.stdout)
 
+    def test_native_query_contract_requires_audit_only_at_installed_boundary(self):
+        for scope, expected in (
+            ("stock", 0),
+            ("installed", 1),
+            ("", 1),
+            ("invalid", 2),
+        ):
+            with self.subTest(scope=scope):
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        self.diagnostic_functions()
+                        + """
+rpm() {
+    if [[ "$*" == *audit* ]]; then echo 'package audit is not installed'; return 1; fi
+    echo 'fixture metadata only'
+}
+query_contract $CONTRACT_SCOPE
+""",
+                    ],
+                    env={**os.environ, "CONTRACT_SCOPE": scope},
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(
+                    result.returncode, expected, result.stdout + result.stderr
+                )
+                self.assertEqual(
+                    "query-contract: passed" in result.stdout, scope == "stock"
+                )
+                self.assertNotIn("query-contract-audit: passed", result.stdout)
+                if scope == "stock":
+                    self.assertIn("query-contract-shell: passed", result.stdout)
+                    self.assertIn("query-contract-audit: not-run", result.stdout)
+                    self.assertNotIn("package audit is not installed", result.stdout)
+                elif scope in ("", "installed"):
+                    self.assertIn("package audit is not installed", result.stdout)
+
     def test_native_query_contract_rejects_newline_only_executable_output(self):
         with tempfile.TemporaryDirectory() as directory:
             query = Path(directory) / "ausearch"
@@ -919,6 +993,9 @@ helper_file mkswap "$HELPER_PATH"
                     )
                     self.assertEqual(
                         "query-contract: passed" in result.stdout, expected == 0
+                    )
+                    self.assertEqual(
+                        "query-contract-audit: passed" in result.stdout, expected == 0
                     )
 
     def test_native_query_with_actual_executable_preserves_empty_and_error_shapes(self):

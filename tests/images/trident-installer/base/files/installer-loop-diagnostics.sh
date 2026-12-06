@@ -125,9 +125,14 @@ helper_query() {
 }
 
 query_contract() {
-    local output status code
+    local scope="${1:-installed}" output status code
+    case "$scope" in
+        stock|installed) ;;
+        *) echo 'query-contract: expected stock or installed scope'; return 2 ;;
+    esac
+    printf 'query-contract-scope: %s\n' "$scope"
     printf 'query-contract-bash: %s\n' "$BASH_VERSION"
-    rpm -q bash coreutils audit libselinux-utils || return $?
+    rpm -q bash coreutils || return $?
     for code in 0 1 2; do
         if output="$(
             status=0
@@ -144,21 +149,6 @@ query_contract() {
             return 1
         }
     done
-    if output="$(
-        status=0
-        helper_query timeout 2s ausearch --input /dev/null --raw -c mkswap -m AVC,USER_AVC -ts recent || status=$?
-        printf '.'
-        exit "$status"
-    )"; then
-        status=0
-    else
-        status=$?
-    fi
-    [[ "$status" == 1 && "$output" == . ]] || {
-        printf 'query-contract: failed expected=1 actual=%s (ausearch controlled empty input)\n' "$status"
-        return 1
-    }
-    echo 'query-contract-audit: passed (ausearch --input /dev/null --raw -c mkswap -m AVC,USER_AVC -ts recent; empty/exit1)'
     if output="$(helper_query timeout 2s /usr/bin/bash -c '
         for ((i=0; i<10000; i++)); do
             printf "contract-diagnostic\n" >&2 || exit 99
@@ -173,7 +163,28 @@ query_contract() {
         printf 'query-contract: failed expected=7 actual=%s (external multiwrite fixture)\n' "$status"
         return 1
     }
-    echo 'query-contract: passed (external 0/1/2/7 fixtures; not guest audit absence or policy proof)'
+    echo 'query-contract-shell: passed (external 0/1/2/7 fixtures)'
+    if [[ "$scope" == installed ]]; then
+        rpm -q audit libselinux-utils || return $?
+        if output="$(
+            status=0
+            helper_query timeout 2s ausearch --input /dev/null --raw -c mkswap -m AVC,USER_AVC -ts recent || status=$?
+            printf '.'
+            exit "$status"
+        )"; then
+            status=0
+        else
+            status=$?
+        fi
+        [[ "$status" == 1 && "$output" == . ]] || {
+            printf 'query-contract: failed expected=1 actual=%s (ausearch controlled empty input)\n' "$status"
+            return 1
+        }
+        echo 'query-contract-audit: passed (ausearch --input /dev/null --raw -c mkswap -m AVC,USER_AVC -ts recent; empty/exit1)'
+    else
+        echo 'query-contract-audit: not-run (stock scope; required at installed boundary)'
+    fi
+    printf 'query-contract: passed scope=%s (not guest audit absence or policy proof)\n' "$scope"
 }
 
 helper_access() {
@@ -412,7 +423,7 @@ postflight() {
 }
 
 case "${1:-}" in
-    query-contract) query_contract 2>&1 | sed 's/^/QUERY_DIAG /' ;;
+    query-contract) query_contract "${2:-installed}" 2>&1 | sed 's/^/QUERY_DIAG /' ;;
     pre) preflight 2>&1 | sed 's/^/LOOP_DIAG /' | tee /dev/ttyS0 ;;
     post)
         postflight 2>&1 | sed -n '1,240p' | sed 's/^/LOOP_DIAG /' | tee /dev/ttyS0

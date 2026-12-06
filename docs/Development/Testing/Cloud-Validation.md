@@ -221,9 +221,14 @@ only that query status with the empty-input filter status is accepted.
 Timeouts, unexpected stderr, malformed records and empty successful queries
 remain failed quality. No helper execution or guest acceptance is inferred.
 The exact no-added-package base first runs external Bash query fixtures
-(empty exits 0/1/2, real ausearch with controlled `/dev/null` input, and
-multiwrite stderr/exit 7), recording Bash and tool
-versions before policy/RPM/image expense. The stderr descriptor holds its
+(empty exits 0/1/2 and multiwrite stderr/exit 7), recording Bash and installed
+tool versions before policy/RPM/image expense. Stock scope explicitly leaves
+the audit contract unqualified because the pinned stock image has no audit
+package. The derived installer requires the full installed scope at final
+MIC customization, after its unchanged normal audit package installation and
+relabeling and before final policy/label admission. That scope fails if audit
+is missing and checks real ausearch with controlled `/dev/null` input; no
+package, policy or default recipe is changed. The stderr descriptor holds its
 process substitution open; its PID is captured before invoking any external
 query. These controlled-input contracts are not guest audit absence or loaded-policy
 proof.

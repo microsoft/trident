@@ -618,7 +618,7 @@ def qualify_base_policy(output, record, save):
     query_step = {
         "path": query_script.name,
         "interpreter": "/bin/bash",
-        "arguments": ["query-contract"],
+        "arguments": ["query-contract", "stock"],
     }
     config = directory / "base-policy.yaml"
     config.write_text(
@@ -699,6 +699,14 @@ def derive_policy_config(name, directory, record):
         f'{record["rpmVersion"]}-{record["rpmRelease"]}',
     ]
     scripts = config.setdefault("scripts", {})
+    if name == "trident-installer":
+        scripts.setdefault("finalizeCustomization", []).append(
+            {
+                "path": "files/installer-loop-diagnostics.sh",
+                "interpreter": "/bin/bash",
+                "arguments": ["query-contract", "installed"],
+            }
+        )
     for key, phase in (
         ("postCustomization", "candidate"),
         ("finalizeCustomization", "final"),
