@@ -1,0 +1,94 @@
+name: acl
+matrix:
+  arch:
+    - amd64
+  variant:
+    - standard
+    - mshv
+  scenario:
+    - base
+    - update
+  distro:
+    - azl3
+selectors:
+  include:
+    - arch: amd64
+      variant: mshv
+      scenario: base
+      distro: azl3
+    - arch: amd64
+      variant: mshv
+      scenario: update
+      distro: azl3
+    - arch: amd64
+      variant: standard
+      scenario: base
+      distro: azl3
+    - arch: amd64
+      variant: standard
+      scenario: update
+      distro: azl3
+base:
+  ref: acl_template_image
+outputs:
+  - format: qcow2
+params:
+  shellDollar: $
+toolchain: acl-imagecustomizer
+extraDependencies:
+  - image.yaml
+  - files
+  - ../common/scripts
+config:
+  acl:
+    oemId: metal
+    regenerateUsrFsUuid: true
+  os:
+    additionalFiles:
+      - destination: /etc/systemd/network/10-dhcp.network
+        source: files/10-dhcp.network
+      - destination: /etc/ssh/sshd_config.d/90-acl-test.conf
+        source: files/sshd.conf
+      - destination: /etc/sudoers.d/wheel
+        permissions: '440'
+        source: files/sudoers-wheel
+    kernelCommandLine:
+      extraCommandLine:
+        - console=ttyS0,115200n8
+    packages:
+      install:
+        - trident
+        - trident-acl
+        - trident-selinux
+        - trident-static-pcrlock-files
+        - sudo
+      manifest:
+        mode: create
+      remove:
+        - trident-acl
+        - trident-selinux
+        - trident-static-pcrlock-files
+        - trident
+    services:
+      disable:
+        - trident-acl-agent
+      enable:
+        - sshd
+        - systemd-networkd
+    uki:
+      mode: create
+    users:
+      - name: testuser
+        secondaryGroups:
+          - wheel
+        sshPublicKeyPaths:
+          - files/id_rsa.pub
+  previewFeatures:
+    - preview-distro-version
+    - package-manifest
+    - uki
+    - reinitialize-verity
+    - acl-oem-id
+    - acl-regenerate-usr-fs-uuid
+  storage:
+    reinitializeVerity: all

@@ -1,0 +1,30 @@
+rpmSources:
+  - ../../../../bin/RPMS/azl3/amd64
+config:
+  os:
+    additionalFiles:
+      - destination: /etc/systemd/system/trident.service.d/override.conf
+        source: ../common/files/use-grpc-client-commit.conf
+      - source: ../common/files/netplan-runtime-labels.cil
+        destination: /usr/share/selinux/packages/netplan-runtime-labels.cil
+    hostname: trident-verity-testimg
+    packages:
+      install:
+        - trident-service
+        - grub2-efi-binary-noprefix
+        - dracut-overlayfs
+        - policycoreutils
+    services:
+      enable:
+        - trident
+        - tridentd.socket
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/verity-debug-trident-service.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/verity-create-web-directory.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/customize-image-c3269a28da.yaml

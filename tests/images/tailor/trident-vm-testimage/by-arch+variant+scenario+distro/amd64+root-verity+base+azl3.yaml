@@ -1,0 +1,3 @@
+rpmSources:
+  - ../../../../bin/RPMS/azl3/amd64
+  - ../../../../artifacts/rpm-overrides/azl3/amd64

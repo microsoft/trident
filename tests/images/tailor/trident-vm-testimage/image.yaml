@@ -1,0 +1,110 @@
+name: vm
+matrix:
+  arch:
+    - amd64
+    - arm64
+  variant:
+    - grub
+    - grub-verity
+    - root-verity
+    - usr-verity
+    - acl-agent
+    - azure-grub-verity
+  scenario:
+    - base
+    - update
+  distro:
+    - azl3
+selectors:
+  include:
+    - arch: amd64
+      variant: acl-agent
+      scenario: base
+      distro: azl3
+    - arch: amd64
+      variant: acl-agent
+      scenario: update
+      distro: azl3
+    - arch: amd64
+      variant: azure-grub-verity
+      scenario: base
+      distro: azl3
+    - arch: amd64
+      variant: azure-grub-verity
+      scenario: update
+      distro: azl3
+    - arch: amd64
+      variant: grub-verity
+      scenario: base
+      distro: azl3
+    - arch: amd64
+      variant: grub-verity
+      scenario: update
+      distro: azl3
+    - arch: amd64
+      variant: grub
+      scenario: base
+      distro: azl3
+    - arch: amd64
+      variant: grub
+      scenario: update
+      distro: azl3
+    - arch: amd64
+      variant: root-verity
+      scenario: base
+      distro: azl3
+    - arch: amd64
+      variant: root-verity
+      scenario: update
+      distro: azl3
+    - arch: amd64
+      variant: usr-verity
+      scenario: base
+      distro: azl3
+    - arch: amd64
+      variant: usr-verity
+      scenario: update
+      distro: azl3
+    - arch: arm64
+      variant: grub-verity
+      scenario: update
+      distro: azl3
+    - arch: arm64
+      variant: grub
+      scenario: base
+      distro: azl3
+    - arch: arm64
+      variant: grub
+      scenario: update
+      distro: azl3
+base:
+  ref: qemu_guest
+outputs:
+  - format: qcow2
+params:
+  shellDollar: $
+extraDependencies:
+  - image.yaml
+  - ../common/files
+  - files
+  - ../common/scripts
+config:
+  os:
+    bootloader:
+      resetType: hard-reset
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=tty1
+        - console=ttyS0
+        - rd.debug
+        - loglevel=6
+        - log_buf_len=1M
+        - systemd.journald.forward_to_console=1
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/audit-directory.yaml
+        interpreter: /bin/bash
+  storage:
+    bootType: efi

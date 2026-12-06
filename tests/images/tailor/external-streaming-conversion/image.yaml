@@ -1,0 +1,31 @@
+name: external-streaming-conversion
+matrix:
+  arch:
+    - amd64
+    - arm64
+  variant:
+    - ubuntu2204
+    - ubuntu2404
+    - gb2002404
+selectors:
+  include:
+    - arch: amd64
+      variant: ubuntu2204
+    - arch: amd64
+      variant: ubuntu2404
+    - arch: arm64
+      variant: gb2002404
+    - arch: arm64
+      variant: ubuntu2204
+    - arch: arm64
+      variant: ubuntu2404
+base:
+  ref: ubuntu_2204_amd64
+outputs:
+  - format: cosi
+params:
+  shellDollar: $
+operation: convert
+extraDependencies:
+  - image.yaml
+  - ../common/scripts
