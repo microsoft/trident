@@ -132,6 +132,26 @@ class CloneContractTests(unittest.TestCase):
                 cohort.cleanup_containers({}, self.root)
             command.assert_called_once_with("docker", "inspect", identity, capture=True)
 
+    def test_context_probe_cleanup_requires_created_id_name_and_image(self):
+        record = {
+            "contextProbeImage": "context:42-1",
+            "contextProbeName": "context-42-1",
+            "contextProbeContainer": "owned-id",
+        }
+        original = {
+            "Config": {"Image": "context:42-1"},
+            "Name": "/context-42-1",
+            "Id": "owned-id",
+        }
+        self.assertTrue(cohort.owned_container(original, record, self.root))
+        for field in ("Name", "Id", "Image"):
+            foreign = copy.deepcopy(original)
+            if field == "Image":
+                foreign["Config"]["Image"] = "foreign"
+            else:
+                foreign[field] = "foreign"
+            self.assertFalse(cohort.owned_container(foreign, record, self.root))
+
     def test_candidate_rpm_repository_must_be_fresh(self):
         repository = self.root / "RPMS"
         with mock.patch.object(cohort, "Path", return_value=repository):
@@ -216,6 +236,7 @@ class CloneContractTests(unittest.TestCase):
 
             with (
                 self.subTest(expected=expected),
+                mock.patch.object(cohort, "verify_build_context"),
                 mock.patch.dict(
                     cohort.os.environ,
                     {

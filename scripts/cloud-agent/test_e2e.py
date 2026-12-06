@@ -1,4 +1,5 @@
 import importlib.util
+import copy
 from pathlib import Path
 import tempfile
 import unittest
@@ -120,6 +121,121 @@ class RepresentativeContractTests(unittest.TestCase):
         self.assertNotIn("--pause-cleanup", args)
         self.assertNotIn("--include", args)
         self.assertLess(args.index("-j"), args.index("--"))
+
+
+class InstalledCatalogContractTests(unittest.TestCase):
+    def catalog(self, ring="ci"):
+        ab_configs = {
+            "base",
+            "combined",
+            "memory-constraint-combined",
+            "raid-resync-small",
+            "raid-small",
+            "rerun",
+            "root-verity",
+            "usr-verity",
+        }
+        raid_configs = {
+            "encrypted-raid",
+            "raid-mirrored",
+            "raid-resync-small",
+            "raid-small",
+        }
+        profiles = []
+        for runtime in ("host", "container"):
+            for config in e2e.CI_CONFIGURATIONS:
+                if runtime == "container" and config in (
+                    "memory-constraint-combined",
+                    "split",
+                ):
+                    continue
+                if ring == "pr-e2e" and (
+                    (runtime == "host" and config in e2e.PR_HOST_EXCLUSIONS)
+                    or (runtime == "container" and config == "raid-small")
+                ):
+                    continue
+                cases = list(
+                    e2e.REQUIRED_CASES + e2e.CONDITIONAL_CASES
+                    if config in ab_configs
+                    else e2e.REQUIRED_CASES[:8] + e2e.CONDITIONAL_CASES[:3]
+                )
+                if config in raid_configs:
+                    cases += [
+                        "rebuild-raid-fail-disk",
+                        "rebuild-raid",
+                        "validate-rebuild-raid",
+                    ]
+                installer = (
+                    "trident-split-installer"
+                    if config == "split"
+                    else (
+                        "trident-container-installer"
+                        if runtime == "container"
+                        else "trident-installer"
+                    )
+                )
+                profiles.append(
+                    {
+                        "scenario": f"{config}_vm-{runtime}",
+                        "configuration": config,
+                        "runtime": runtime,
+                        "installerISO": installer,
+                        "cases": cases,
+                    }
+                )
+        return {"schemaVersion": 1, "testRing": ring, "scenarios": profiles}
+
+    def test_accepts_complete_ci_and_pr_with_their_distinct_scope(self):
+        for ring in ("ci", "pr-e2e"):
+            with self.subTest(ring=ring):
+                e2e.verify_catalog(self.catalog(ring), ring)
+
+    def test_rejects_missing_duplicate_foreign_and_wrong_installer_profiles(self):
+        original = self.catalog()
+        for mutation in ("missing", "duplicate", "foreign", "installer"):
+            with self.subTest(mutation=mutation):
+                catalog = copy.deepcopy(original)
+                profiles = catalog["scenarios"]
+                if mutation == "missing":
+                    profiles.pop()
+                elif mutation == "duplicate":
+                    profiles.append(copy.deepcopy(profiles[0]))
+                elif mutation == "foreign":
+                    profiles[0]["scenario"] = "acl_vm-host"
+                else:
+                    profiles[0]["installerISO"] = "trident-container-installer"
+                with self.assertRaises(RuntimeError):
+                    e2e.verify_catalog(catalog, "ci")
+
+    def test_rejects_case_identity_substitution_duplicate_and_missing_registration(
+        self,
+    ):
+        for mutation in ("substitute", "duplicate", "missing"):
+            with self.subTest(mutation=mutation):
+                catalog = self.catalog()
+                cases = catalog["scenarios"][0]["cases"]
+                if mutation == "substitute":
+                    cases[0] = "foreign-case"
+                elif mutation == "duplicate":
+                    cases.append(cases[0])
+                else:
+                    cases.pop()
+                with self.assertRaises(RuntimeError):
+                    e2e.verify_catalog(catalog, "ci")
+
+    def test_rejects_unknown_or_mismatched_ring_and_schema(self):
+        for mutation in ("ring", "version", "unknown"):
+            with self.subTest(mutation=mutation):
+                catalog = self.catalog()
+                ring = "ci"
+                if mutation == "ring":
+                    catalog["testRing"] = "pr-e2e"
+                elif mutation == "version":
+                    catalog["schemaVersion"] = True
+                else:
+                    ring = "unknown"
+                with self.assertRaises(RuntimeError):
+                    e2e.verify_catalog(catalog, ring)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,8 @@ import traceback
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE = "mcr.microsoft.com/azurelinux/base/core"
+CONTEXT_GUARD_MARKER = "TRIDENT_CONTEXT_EXCLUDED_OUTPUT_PRESENT"
+CONTEXT_GUARD_EXIT = 42
 spec = importlib.util.spec_from_file_location(
     "functional", Path(__file__).with_name("run-functional.py")
 )
@@ -101,6 +103,10 @@ def require_fresh_rpm_repository():
 
 def owned_container(container, record, output):
     image = container["Config"]["Image"]
+    if image == record.get("contextProbeImage"):
+        return container["Name"] == "/" + record["contextProbeName"] and container[
+            "Id"
+        ] == record.get("contextProbeContainer")
     if image == record.get("builderImage"):
         return container["Name"] == "/" + record["builderContainerName"]
     if image == record.get("packagerImage"):
@@ -146,6 +152,103 @@ def cleanup_containers(record, output):
     if container_ids():
         raise RuntimeError("Cohort container inventory was not restored")
     record["containerCleanup"] = "passed"
+
+
+def verify_build_context(reports, core, record):
+    context = reports.parent / "context-probe"
+    context.mkdir(mode=0o700)
+    for name in ("target", "artifacts", "bin", "crates", "proto"):
+        (context / name).mkdir()
+        (context / name / "context-marker").write_text("owned context fixture\n")
+    (context / "bin/trident").write_text("required packaging binary fixture\n")
+    for name in (".dockerignore", "Cargo.toml", "Cargo.lock"):
+        (context / name).write_bytes((ROOT / name).read_bytes())
+    dockerfile = context / "Dockerfile"
+    dockerfile.write_text(
+        f"FROM {core}\n"
+        "COPY bin/trident /context-bin\n"
+        "RUN --mount=type=bind,source=.,target=/src "
+        "if test -e /src/target || test -e /src/artifacts; then "
+        f"echo {CONTEXT_GUARD_MARKER}; exit {CONTEXT_GUARD_EXIT}; fi; "
+        "test -f /src/Cargo.toml && test -f /src/Cargo.lock "
+        "&& test -d /src/crates && test -d /src/proto && test -f /src/bin/trident\n"
+        'CMD ["/bin/sh"]\n'
+    )
+    identity = f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+    tag = f"trident-b3-context-probe:{identity}"
+    record.update(
+        contextProbeImage=tag, contextProbeName=f"trident-b3-context-{identity}"
+    )
+    present = {name: (ROOT / name).is_dir() for name in ("target", "artifacts")}
+    ignore = context / ".dockerignore"
+    ignored = ignore.read_bytes()
+    try:
+        ignore.write_bytes(b"")
+        try:
+            functional.command(
+                "docker",
+                "build",
+                "--progress",
+                "plain",
+                "--file",
+                dockerfile,
+                context,
+                capture=True,
+                capture_errors=True,
+            )
+        except subprocess.CalledProcessError as error:
+            if (
+                not isinstance(error.output, str)
+                or CONTEXT_GUARD_MARKER not in error.output
+                or f"exit code: {CONTEXT_GUARD_EXIT}" not in error.output
+            ):
+                raise
+            (reports / "docker-context-negative.log").write_text(error.output)
+        else:
+            raise RuntimeError("Docker context negative guard unexpectedly succeeded")
+    finally:
+        ignore.write_bytes(ignored)
+    output = functional.command(
+        "docker",
+        "build",
+        "--progress",
+        "plain",
+        "--tag",
+        tag,
+        "--file",
+        dockerfile,
+        context,
+        capture=True,
+        capture_errors=True,
+    )
+    (reports / "docker-context.log").write_text(output)
+    container = functional.command(
+        "docker",
+        "create",
+        "--name",
+        record["contextProbeName"],
+        tag,
+        capture=True,
+    ).strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", container):
+        raise RuntimeError("Invalid owned context probe container identity")
+    record["contextProbeContainer"] = container
+    exported = reports / "docker-context-retained-bin.txt"
+    functional.command("docker", "cp", f"{container}:/context-bin", exported)
+    if functional.digest(exported) != functional.digest(context / "bin/trident"):
+        raise RuntimeError("Native Docker context changed the required binary fixture")
+    functional.command("docker", "rm", "--", container)
+    record["dockerContext"] = {
+        "status": "passed",
+        "negativeControl": "excluded-output-sentinels-rejected",
+        "sourceOutputsPresent": present,
+        "dockerfileSha256": functional.digest(dockerfile),
+        "ignoreSha256": functional.digest(ROOT / ".dockerignore"),
+        "exportedBinSha256": functional.digest(exported),
+        "dockerRoot": functional.command(
+            "docker", "info", "--format", "{{.DockerRootDir}}", capture=True
+        ).strip(),
+    }
 
 
 def build(reports, output, record, phase="all"):
@@ -207,6 +310,7 @@ def build(reports, output, record, phase="all"):
     record["recipes"] = {
         path: functional.digest(path)
         for path in (
+            ".dockerignore",
             "tests/images/trident-installer/base/baseimg.yaml",
             "tests/images/trident-testimage/base/baseimg.yaml",
             "packaging/docker/Dockerfile.azl-builder",
@@ -231,6 +335,8 @@ def build(reports, output, record, phase="all"):
     if not re.fullmatch(re.escape(CORE) + r"@sha256:[0-9a-f]{64}", core):
         raise RuntimeError("Invalid Azure Linux builder digest")
     record["builderBase"] = core
+    verify_build_context(reports, core, record)
+    save()
     version = command("python3", "scripts/get-version.py", capture=True).strip()
     release = f"dev.{os.environ['GITHUB_RUN_ID']}.v{candidate[:12]}.azl3"
     record["rpmVersion"] = version

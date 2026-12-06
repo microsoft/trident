@@ -141,6 +141,10 @@ The cohort selects `TRIDENT_IMAGE_BUILD_DIRECTORY` and `TMPDIR` beneath that
 run directory. Image Customizer receives distinct data-backed build directories
 for each output; when the optional setting is absent its `/tmp` default is
 unchanged. This does not move global Docker storage.
+The root Docker context excludes generated `target` and `artifacts` directories;
+otherwise Docker copies their data-disk contents into its root-disk cache.
+A native Docker bind-context probe verifies those exclusions and required Cargo
+inputs before the RPM builder; packaged binaries/RPMs under `bin` remain inputs.
 The optional `--phase rpms` and `--phase images` boundary allows a small RPM
 checkpoint before image generation. Continuation verifies this exact run and
 attempt, clean candidate source, recipe/RPM/binary/base hashes and an empty
@@ -160,6 +164,18 @@ console files enter published reports; broker disk/key outputs remain local.
 This preparation is not an enabled-profile acceptance result. New-source
 Linux validation, installed CLI contracts, image builds and B.3 VM matrices
 remain pending.
+
+The optional `bin/storm-trident script e2e-matrix ci --catalog-file NEW.json`
+exports the installed binary's selected VM scenarios, runtime/installer choices
+and registered case identities without executing the cases. The default command
+without this option still emits the existing Azure DevOps variables. Catalog
+generation rejects unknown rings, empty or duplicate selections and existing
+output files. The selected CI contract is 16 host and 14 container scenarios,
+729 registered cases; PR selection is 11 host and 13 container scenarios,
+579 registered cases. Registration is not evidence that those cases ran.
+The cloud driver's installed-CLI preflight saves both catalogs and their
+producer binary hash, rejecting profile-selection/installer mismatches and
+missing or duplicate registrations before building the cohort.
 
 Later milestones cover container preparation and E2E execution.
 Full parity also requires ARM64, official release builds,

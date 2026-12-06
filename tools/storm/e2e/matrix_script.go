@@ -3,6 +3,7 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"tridenttools/storm/e2e/scenario"
@@ -22,7 +23,8 @@ type TridentE2EMatrixScriptSet struct {
 // variable will contain the list of all scenarios that must be run for this
 // ring with its combination of settings.
 type TridentE2EScenarioMatrix struct {
-	TestRing testrings.TestRing `arg:"" name:"test-ring" help:"The current test ring to consider when generating the matrix"`
+	TestRing    testrings.TestRing `arg:"" name:"test-ring" help:"The current test ring to consider when generating the matrix"`
+	CatalogFile string             `name:"catalog-file" help:"Write an exclusive JSON catalog of selected VM scenarios and registered cases instead of Azure DevOps variables."`
 }
 
 func (s *TridentE2EScenarioMatrix) Run(suite core.SuiteContext) error {
@@ -32,6 +34,9 @@ func (s *TridentE2EScenarioMatrix) Run(suite core.SuiteContext) error {
 		suite.Logger().Infof("Pipeline stage type '%s' maps to test ring '%s'",
 			s.TestRing.ToString(), testRing.ToString())
 	case testrings.ResolvedFallback:
+		if s.CatalogFile != "" {
+			return fmt.Errorf("unknown test ring %q for VM catalog", s.TestRing.ToString())
+		}
 		// Surface this in the pipeline UI: the alternative is an empty matrix
 		// and a stage that reports success without running any scenario.
 		utils.LogAzureDevopsWarning(fmt.Sprintf(
@@ -39,6 +44,30 @@ func (s *TridentE2EScenarioMatrix) Run(suite core.SuiteContext) error {
 			s.TestRing.ToString(), testRing.ToString()))
 		suite.Logger().Warnf("Unknown test ring '%s'; falling back to '%s'",
 			s.TestRing.ToString(), testRing.ToString())
+	}
+
+	if s.CatalogFile != "" {
+		catalog, err := vmCatalog(suite.Scenarios(), testRing)
+		if err != nil {
+			return err
+		}
+		content, err := json.MarshalIndent(catalog, "", "  ")
+		if err != nil {
+			return fmt.Errorf("failed to marshal VM catalog: %w", err)
+		}
+		file, err := os.OpenFile(s.CatalogFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err != nil {
+			return fmt.Errorf("failed to create VM catalog %q: %w", s.CatalogFile, err)
+		}
+		_, writeErr := file.Write(append(content, '\n'))
+		closeErr := file.Close()
+		if writeErr != nil {
+			return fmt.Errorf("failed to write VM catalog %q: %w", s.CatalogFile, writeErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("failed to close VM catalog %q: %w", s.CatalogFile, closeErr)
+		}
+		return nil
 	}
 
 	suite.Logger().Infof("Generating Trident E2E test matrices for test ring '%s'", testRing.ToString())
@@ -73,6 +102,85 @@ func (s *TridentE2EScenarioMatrix) Run(suite core.SuiteContext) error {
 	}
 
 	return nil
+}
+
+type vmProfileCatalog struct {
+	SchemaVersion int                 `json:"schemaVersion"`
+	TestRing      string              `json:"testRing"`
+	Scenarios     []vmProfileScenario `json:"scenarios"`
+}
+
+type vmProfileScenario struct {
+	Scenario      string   `json:"scenario"`
+	Configuration string   `json:"configuration"`
+	Runtime       string   `json:"runtime"`
+	InstallerISO  string   `json:"installerISO"`
+	Cases         []string `json:"cases"`
+}
+
+type caseCatalog struct {
+	names []string
+	seen  map[string]bool
+	err   error
+}
+
+func (c *caseCatalog) RegisterTestCase(name string, _ core.TestCaseFunction) {
+	if c.err != nil {
+		return
+	}
+	if err := core.ValidateEntityName(name, "test case"); err != nil {
+		c.err = err
+		return
+	}
+	if c.seen[name] {
+		c.err = fmt.Errorf("duplicate registered case %q", name)
+		return
+	}
+	c.seen[name] = true
+	c.names = append(c.names, name)
+}
+
+func vmCatalog(scenarios []core.Scenario, ring testrings.TestRing) (vmProfileCatalog, error) {
+	catalog := vmProfileCatalog{SchemaVersion: 1, TestRing: ring.ToString()}
+	names := make(map[string]bool)
+	for _, candidate := range scenarios {
+		sc, ok := candidate.(*scenario.TridentE2EScenario)
+		if !ok || sc.HardwareType() != scenario.HardwareTypeVM || !sc.TestRings().Contains(ring) {
+			continue
+		}
+		name := sc.Name()
+		if names[name] {
+			return catalog, fmt.Errorf("duplicate selected VM scenario %q", name)
+		}
+		names[name] = true
+		config, _, _, err := scenario.ParseScenarioName(name)
+		if err != nil {
+			return catalog, err
+		}
+		cases := caseCatalog{seen: make(map[string]bool)}
+		if err := sc.RegisterTestCases(&cases); err != nil {
+			return catalog, fmt.Errorf("failed to catalog cases for %q: %w", name, err)
+		}
+		if cases.err != nil {
+			return catalog, fmt.Errorf("invalid cases for %q: %w", name, cases.err)
+		}
+		if len(cases.names) == 0 {
+			return catalog, fmt.Errorf("selected VM scenario %q has no cases", name)
+		}
+		catalog.Scenarios = append(catalog.Scenarios, vmProfileScenario{
+			Scenario: name, Configuration: config,
+			Runtime:      sc.RuntimeType().ToString(),
+			InstallerISO: installerIsoName(config, sc.RuntimeType()),
+			Cases:        cases.names,
+		})
+	}
+	if len(catalog.Scenarios) == 0 {
+		return catalog, fmt.Errorf("test ring %q selected no VM scenarios", ring.ToString())
+	}
+	slices.SortFunc(catalog.Scenarios, func(a, b vmProfileScenario) int {
+		return strings.Compare(a.Scenario, b.Scenario)
+	})
+	return catalog, nil
 }
 
 // This function returns all e2e test scenarios that match the given hardware type,

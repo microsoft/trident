@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 SCENARIO = "base_vm-host"
-REQUIRED_CASES = (
+INSTALL_REQUIRED_CASES = (
     "install-vm-deps",
     "prepare-hc",
     "prepare-test-images",
@@ -24,6 +24,8 @@ REQUIRED_CASES = (
     "check-trident-ssh",
     "validate-install",
     "validate-host-diagnostics",
+)
+REQUIRED_CASES = INSTALL_REQUIRED_CASES + (
     "ab-update-1-sync-hc",
     "ab-update-1-update-hc",
     "ab-update-1-upload-new-hc",
@@ -58,6 +60,52 @@ CONDITIONAL_CASES = (
 PUBLIC_FILES = ("junit.xml", "console.log")
 MAX_PUBLIC_BYTES = 64 * 1024 * 1024
 PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+CI_CONFIGURATIONS = (
+    "base",
+    "combined",
+    "encrypted-partition",
+    "encrypted-raid",
+    "encrypted-swap",
+    "health-checks-install",
+    "memory-constraint-combined",
+    "raid-mirrored",
+    "raid-resync-small",
+    "raid-small",
+    "rerun",
+    "root-verity",
+    "simple",
+    "split",
+    "usr-verity",
+    "usr-verity-raid",
+)
+PR_HOST_EXCLUSIONS = {
+    "encrypted-partition",
+    "encrypted-raid",
+    "encrypted-swap",
+    "memory-constraint-combined",
+    "raid-small",
+}
+AB_CONFIGURATIONS = {
+    "base",
+    "combined",
+    "memory-constraint-combined",
+    "raid-resync-small",
+    "raid-small",
+    "rerun",
+    "root-verity",
+    "usr-verity",
+}
+REBUILD_RAID_CONFIGURATIONS = {
+    "encrypted-raid",
+    "raid-mirrored",
+    "raid-resync-small",
+    "raid-small",
+}
+REBUILD_RAID_CASES = (
+    "rebuild-raid-fail-disk",
+    "rebuild-raid",
+    "validate-rebuild-raid",
+)
 spec = importlib.util.spec_from_file_location(
     "functional", Path(__file__).with_name("run-functional.py")
 )
@@ -114,6 +162,94 @@ def verify_junit(path):
     return {"status": "passed", "required": len(REQUIRED_CASES), "outcomes": outcomes}
 
 
+def verify_catalog(catalog, ring):
+    if (
+        not isinstance(catalog, dict)
+        or set(catalog) != {"schemaVersion", "testRing", "scenarios"}
+        or type(catalog["schemaVersion"]) is not int
+        or catalog["schemaVersion"] != 1
+        or catalog["testRing"] != ring
+        or ring not in ("ci", "pr-e2e")
+        or not isinstance(catalog["scenarios"], list)
+    ):
+        raise RuntimeError("Invalid installed Storm catalog envelope")
+    expected = {}
+    for runtime in ("host", "container"):
+        for config in CI_CONFIGURATIONS:
+            if runtime == "container" and config in (
+                "memory-constraint-combined",
+                "split",
+            ):
+                continue
+            if ring == "pr-e2e" and (
+                (runtime == "host" and config in PR_HOST_EXCLUSIONS)
+                or (runtime == "container" and config == "raid-small")
+            ):
+                continue
+            installer = (
+                "trident-split-installer"
+                if config == "split"
+                else (
+                    "trident-container-installer"
+                    if runtime == "container"
+                    else "trident-installer"
+                )
+            )
+            expected[f"{config}_vm-{runtime}"] = (config, runtime, installer)
+    profiles = {}
+    for profile in catalog["scenarios"]:
+        if (
+            not isinstance(profile, dict)
+            or set(profile)
+            != {"scenario", "configuration", "runtime", "installerISO", "cases"}
+            or not isinstance(profile["scenario"], str)
+            or profile["scenario"] not in expected
+            or profile["scenario"] in profiles
+        ):
+            raise RuntimeError("Unexpected or duplicate installed Storm profile")
+        identity = profile["scenario"]
+        if (
+            (profile["configuration"], profile["runtime"], profile["installerISO"])
+            != expected[identity]
+            or not isinstance(profile["cases"], list)
+            or not profile["cases"]
+            or any(
+                not isinstance(name, str)
+                or re.fullmatch(r"[a-zA-Z0-9_-]+", name) is None
+                for name in profile["cases"]
+            )
+            or len(set(profile["cases"])) != len(profile["cases"])
+        ):
+            raise RuntimeError(f"Invalid installed Storm profile metadata: {identity}")
+        config = profile["configuration"]
+        expected_cases = (
+            REQUIRED_CASES + CONDITIONAL_CASES
+            if config in AB_CONFIGURATIONS
+            else INSTALL_REQUIRED_CASES
+            + tuple(
+                name
+                for name in CONDITIONAL_CASES
+                if name != "collect-ab-update-boot-metrics"
+            )
+        )
+        if config in REBUILD_RAID_CONFIGURATIONS:
+            expected_cases += REBUILD_RAID_CASES
+        if Counter(profile["cases"]) != Counter(expected_cases):
+            raise RuntimeError(f"Installed Storm case identities differ: {identity}")
+        profiles[identity] = profile
+    if set(profiles) != set(expected):
+        raise RuntimeError(
+            "Installed Storm profile selection differs from frozen scope"
+        )
+    if sum(len(profile["cases"]) for profile in profiles.values()) != (
+        729 if ring == "ci" else 579
+    ) or Counter(profiles[SCENARIO]["cases"]) != Counter(
+        REQUIRED_CASES + CONDITIONAL_CASES
+    ):
+        raise RuntimeError("Installed Storm registered-case contract differs")
+    return profiles
+
+
 def check_cli(reports):
     executable = ROOT / "bin/storm-trident"
     help_text = functional.command(
@@ -147,6 +283,22 @@ def check_cli(reports):
             raise RuntimeError(f"Installed Storm is missing scenario option {option}")
     reports.mkdir(parents=True, exist_ok=True)
     (reports / "storm-cli-help.txt").write_text(help_text + "\n" + scenario_help)
+    for ring in ("ci", "pr-e2e"):
+        catalog = reports / f"storm-{ring}-catalog.json"
+        functional.command(
+            executable,
+            "script",
+            "e2e-matrix",
+            ring,
+            "--catalog-file",
+            catalog,
+        )
+        if catalog.is_symlink() or catalog.stat().st_size > MAX_PUBLIC_BYTES:
+            raise RuntimeError("Invalid installed Storm catalog file")
+        verify_catalog(json.loads(catalog.read_text()), ring)
+    (reports / "storm-catalog-binary-sha256.txt").write_text(
+        functional.digest(executable) + "\n"
+    )
 
 
 def publish_allowlist(raw, reports):
