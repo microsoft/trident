@@ -4,6 +4,10 @@ sidebar_position: 9
 
 # Trident ACL Agent Tests
 
+For base acquisition, isolated RPM inputs, SSH/RCP assets and native filenames,
+see [Tailor image builds](../../../tests/images/tailor/README.md#building-images-directly).
+Build the CLI first with `make bin/tailor`.
+
 `storm-trident run aclagent` is the single supported validation entrypoint for
 the annotation-driven `trident-acl-agent` protocol. Unlike [Servicing
 Tests](Servicing-Tests.md), which drive Trident's own `stage`/`finalize` gRPC
@@ -193,10 +197,12 @@ The scenario needs two images built from the current source:
 
 ```bash
 # Base image: trident-acl-agent installed but disabled
-make artifacts/trident-vm-acl-agent-testimage.qcow2
+bin/tailor --manifest tests/images/tailor/tailor.yaml build vm \
+    -s arch=amd64,distro=azl3,scenario=base,variant=acl-agent --output-dir artifacts
 
 # Update image: what the agent updates the VM to
-make artifacts/trident-vm-acl-agent-update-testimage.cosi
+bin/tailor --manifest tests/images/tailor/tailor.yaml build vm \
+    -s arch=amd64,distro=azl3,scenario=update,variant=acl-agent --output-dir artifacts
 ```
 
 :::caution Rebuild after any `trident-acl-agent` change
@@ -207,8 +213,8 @@ the failure (or fix) you're trying to observe silently won't reproduce. Clear
 stale artifacts first if you're not sure they're current:
 
 ```bash
-rm -f artifacts/trident-vm-acl-agent-testimage.qcow2 \
-      artifacts/trident-vm-acl-agent-update-testimage.cosi
+rm -f artifacts/vm_amd64_acl-agent_base_azl3_qcow2.qcow2 \
+      artifacts/vm_amd64_acl-agent_update_azl3_cosi.cosi
 ```
 :::
 

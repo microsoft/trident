@@ -4,13 +4,17 @@ sidebar_position: 7
 
 # Servicing Tests
 
+For base acquisition, isolated RPM inputs, SSH/RCP assets and native filenames,
+see [Tailor image builds](../../../tests/images/tailor/README.md#building-images-directly).
+Build the CLI first with `make bin/tailor`.
+
 Servicing tests validate multi-update workflows on pre-built VM images using
 `storm-trident run servicing`. Unlike [E2E tests](E2E-Tests.md) which use
 `netlaunch` and an installer ISO for initial provisioning, servicing tests start
 from a QCOW2 image that already has Trident and an OS installed, then run
 repeated A/B updates with optional rollback testing.
 
-The VM images are defined in `tests/images/trident-vm-testimage/` and built
+The VM images are defined in `tests/images/tailor/trident-vm-testimage/` and built
 with Image Customizer from a `qemu_guest` base image downloaded from MCR.
 
 ## VM Image Types
@@ -24,7 +28,7 @@ image types are:
 | `trident-vm-grub-verity-testimage` | grub2 | Root verity | No | `updateimg-grub-verity.yaml` |
 | `trident-vm-usr-verity-testimage` | systemd-boot | `/usr` verity | Yes | `baseimg-usr-verity.yaml` |
 
-All image configs live under `tests/images/trident-vm-testimage/base/`. The
+All image configs live under `tests/images/tailor/trident-vm-testimage/`. The
 base image is `qemu_guest` (see [step 4](#4-download-the-qemu_guest-base-image)
 for how to obtain it).
 
@@ -105,7 +109,7 @@ step, so the base image's pre-installed package set does not matter.
 :::tip Internal shortcut
 If you have access to the internal Azure DevOps artifacts feed, the Makefile
 downloads `qemu_guest` automatically (requires `az login`). You can also
-download it directly: `./tests/images/testimages.py download-image qemu_guest`
+download it directly: `make artifacts/qemu_guest.vhdx`
 :::
 
 ### 5. Build the VM Image
@@ -114,10 +118,12 @@ Choose an image type and build the QCOW2:
 
 ```bash
 # For grub with root verity:
-make artifacts/trident-vm-grub-verity-testimage.qcow2
+bin/tailor --manifest tests/images/tailor/tailor.yaml build vm \
+    -s arch=amd64,distro=azl3,scenario=base,variant=grub-verity --output-dir artifacts
 
 # For UKI with usr verity:
-make artifacts/trident-vm-usr-verity-testimage.qcow2
+bin/tailor --manifest tests/images/tailor/tailor.yaml build vm \
+    -s arch=amd64,distro=azl3,scenario=base,variant=usr-verity --output-dir artifacts
 ```
 
 ### 6. Prepare Update Images
@@ -131,14 +137,14 @@ the same filename in each directory (the update loop picks the filename from
 ```bash
 mkdir -p artifacts/update-a artifacts/update-b
 
-# Build two clones of the COSI image (produces _0 and _1 suffixed files)
-sudo ./tests/images/testimages.py build trident-vm-grub-verity-testimage \
-    --output-dir ./artifacts --clones 2
+# Build two clones of the COSI image (produces _clone0 and _clone1 suffixed files)
+sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build vm \
+    -s arch=amd64,distro=azl3,scenario=update,variant=grub-verity --output-dir artifacts --clones 2
 
 # Move the clones into the update directories with the same filename
-mv artifacts/trident-vm-grub-verity-testimage_0.cosi \
+mv artifacts/vm_amd64_grub-verity_update_azl3_cosi_clone0.cosi \
     artifacts/update-a/trident-vm-grub-verity-testimage.cosi
-mv artifacts/trident-vm-grub-verity-testimage_1.cosi \
+mv artifacts/vm_amd64_grub-verity_update_azl3_cosi_clone1.cosi \
     artifacts/update-b/trident-vm-grub-verity-testimage.cosi
 ```
 
