@@ -427,6 +427,9 @@ def build(reports, output, record, phase="all"):
             "packaging/docker/Dockerfile.azl",
             "packaging/rpm/trident.spec",
             "scripts/cloud-agent/image-policy-admission.sh",
+            "scripts/cloud-agent/formatter-contract.sh",
+            "scripts/cloud-agent/formatter-decision-fixture.c",
+            "tests/images/trident-installer/base/files/installer-loop-diagnostics.sh",
         )
     }
     save()
@@ -603,6 +606,83 @@ def policy_script(directory):
     return {"path": destination.name, "interpreter": "/bin/bash"}
 
 
+def prepare_formatter_fixture(directory):
+    source = ROOT / "scripts/cloud-agent/formatter-decision-fixture.c"
+    header = Path("/usr/include/selinux/selinux.h")
+    compiler = shutil.which("cc")
+    result = {
+        "status": "not-qualified",
+        "scope": "formatter-only-injected-decisions",
+        "sourceSha256": functional.digest(source),
+        "loadedNullAcceptance": False,
+    }
+    if any(
+        name in os.environ
+        for name in (
+            "LD_PRELOAD",
+            "TRIDENT_FORMATTER_FIXTURE_ROOT",
+            "TRIDENT_FORMATTER_FIXTURE_CASE",
+        )
+    ):
+        result["reason"] = "inherited-injection-environment"
+        return result
+    if not compiler:
+        result["reason"] = "existing-compiler-or-header-unavailable"
+        return result
+    try:
+        if not header.is_file():
+            result["reason"] = "existing-compiler-or-header-unavailable"
+            return result
+        compiler = Path(compiler).resolve(strict=True)
+        result.update(
+            compilerSha256=functional.digest(compiler),
+            headerSha256=functional.digest(header),
+        )
+        target = functional.command(compiler, "-dumpmachine", capture=True).strip()
+        result["compilerTarget"] = target
+        result["compilerVersion"] = functional.command(
+            compiler, "-dumpfullversion", capture=True
+        ).strip()
+        if target not in ("x86_64-linux-gnu", "x86_64-pc-linux-gnu"):
+            result["reason"] = "unsupported-compiler-target"
+            return result
+        library = directory / "formatter-decision-fixture.so"
+        functional.command(
+            compiler,
+            "-shared",
+            "-fPIC",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-o",
+            library,
+            source,
+        )
+        if (
+            functional.digest(compiler) != result["compilerSha256"]
+            or functional.digest(header) != result["headerSha256"]
+        ):
+            result["reason"] = "compiler-or-header-changed-during-preflight"
+            return result
+        result.update(
+            status="compiled-not-qualified",
+            shimSha256=functional.digest(library),
+            publicABI="libselinux-3.6-av-decision-24-byte-class16-vector32",
+        )
+    except subprocess.CalledProcessError as error:
+        result.update(reason="compiler-or-header-ABI-failed", exitCode=error.returncode)
+        return result
+    except OSError as error:
+        result.update(
+            status="not-qualified",
+            reason="compiler-or-header-unavailable",
+            errno=error.errno,
+        )
+        result.pop("shimSha256", None)
+        return result
+    return result
+
+
 def qualify_base_policy(output, record, save):
     directory = output.parent / "policy-baseline"
     directory.mkdir()
@@ -620,21 +700,41 @@ def qualify_base_policy(output, record, save):
         "interpreter": "/bin/bash",
         "arguments": ["query-contract", "stock"],
     }
+    formatter = prepare_formatter_fixture(directory)
+    print("formatter-fixture-preflight: " + json.dumps(formatter, sort_keys=True))
+    steps = [query_step, script]
+    definition = {"scripts": {"postCustomization": steps}}
+    if formatter["status"] == "compiled-not-qualified":
+        contract = ROOT / "scripts/cloud-agent/formatter-contract.sh"
+        shutil.copyfile(contract, directory / contract.name)
+        formatter["contractSha256"] = functional.digest(contract)
+        definition["os"] = {
+            "additionalFiles": [
+                {
+                    "source": "formatter-decision-fixture.so",
+                    "destination": "/var/tmp/trident-formatter-fixture.so",
+                },
+                {
+                    "source": query_script.name,
+                    "destination": "/var/tmp/trident-formatter-diagnostics.sh",
+                },
+            ]
+        }
+        steps.insert(0, {"path": contract.name, "interpreter": "/bin/bash"})
     config = directory / "base-policy.yaml"
-    config.write_text(
-        yaml.safe_dump({"scripts": {"postCustomization": [query_step, script]}})
-    )
+    config.write_text(yaml.safe_dump(definition))
     record["basePolicyAdmission"] = {
         "status": "building",
         "baseSha256": record["inputs"]["baseSha256"],
         "configSha256": functional.digest(config),
         "scriptSha256": functional.digest(directory / script["path"]),
         "queryScriptSha256": functional.digest(query_script),
+        "formatterContract": formatter,
     }
     save()
     # This existing non-RPM definition provides a stock COSI probe, not a guest cohort.
     try:
-        functional.command(
+        log = functional.command(
             "sudo",
             "env",
             f"TRIDENT_IMAGE_BUILD_DIRECTORY={build_directory}",
@@ -651,11 +751,46 @@ def qualify_base_policy(output, record, save):
             record["inputs"]["customizer"],
             "--output-dir",
             directory,
+            capture=True,
+            capture_errors=True,
         )
-    except subprocess.CalledProcessError:
+        print(log, end="", flush=True)
+    except subprocess.CalledProcessError as error:
+        if error.output:
+            print(error.output, end="", flush=True)
         record["basePolicyAdmission"]["status"] = "failed"
+        if formatter["status"] == "compiled-not-qualified":
+            formatter["status"] = "not-qualified"
+            formatter["reason"] = "native-stock-contract-or-admission-failed"
         save()
         raise
+    if formatter["status"] == "compiled-not-qualified":
+        markers = re.findall(
+            r"(?m)^.*formatter-contract-result: (\{[^\r\n]{1,256}\})\s*$", log
+        )
+        if len(markers) == 1:
+            try:
+                result = json.loads(markers[0])
+            except json.JSONDecodeError:
+                result = {}
+            if (
+                set(result) == {"status", "exitCode", "scope"}
+                and result["scope"] == formatter["scope"]
+                and type(result["exitCode"]) is int
+                and (
+                    result["status"] == "passed"
+                    and result["exitCode"] == 0
+                    or result["status"] == "not-qualified"
+                    and 1 <= result["exitCode"] <= 255
+                )
+            ):
+                formatter.update(result)
+            else:
+                formatter.update(status="not-qualified", reason="invalid-native-result")
+        else:
+            formatter.update(
+                status="not-qualified", reason="missing-or-duplicate-native-result"
+            )
     image = directory / "trident-container-testimage.cosi"
     metadata = parse_cosi_metadata(image)
     record["basePolicyAdmission"].update(

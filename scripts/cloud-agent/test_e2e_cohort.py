@@ -170,7 +170,18 @@ class CloneContractTests(unittest.TestCase):
             )
             raise subprocess.CalledProcessError(23, args)
 
-        with mock.patch.object(cohort.functional, "command", side_effect=fail):
+        with (
+            mock.patch.object(cohort.functional, "command", side_effect=fail),
+            mock.patch.object(
+                cohort,
+                "prepare_formatter_fixture",
+                return_value={
+                    "status": "not-qualified",
+                    "reason": "existing-compiler-or-header-unavailable",
+                    "loadedNullAcceptance": False,
+                },
+            ),
+        ):
             with self.assertRaises(subprocess.CalledProcessError) as failure:
                 cohort.qualify_base_policy(
                     self.root / "cohort",
@@ -182,6 +193,117 @@ class CloneContractTests(unittest.TestCase):
         self.assertEqual(saved["basePolicyAdmission"]["status"], "failed")
         self.assertEqual(saved["basePolicyAdmission"]["baseSha256"], "base-sha")
         self.assertNotIn("version", saved["basePolicyAdmission"])
+        self.assertEqual(
+            saved["basePolicyAdmission"]["formatterContract"]["status"],
+            "not-qualified",
+        )
+
+    def test_missing_optional_formatter_compiler_preserves_capture_only_status(self):
+        with mock.patch.object(cohort.shutil, "which", return_value=None):
+            result = cohort.prepare_formatter_fixture(self.root)
+        self.assertEqual(result["status"], "not-qualified")
+        self.assertEqual(result["reason"], "existing-compiler-or-header-unavailable")
+        self.assertFalse(result["loadedNullAcceptance"])
+        self.assertNotIn("shimSha256", result)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_unreadable_optional_formatter_header_stays_unqualified(self):
+        digest = cohort.functional.digest
+        compiler = self.root / "cc"
+        compiler.write_bytes(b"fixture compiler, never executed")
+
+        def unavailable_header(path):
+            if Path(path).name == "selinux.h":
+                raise PermissionError(13, "fixture header is unreadable")
+            return digest(path)
+
+        for failure in ("predicate", "digest"):
+            with (
+                self.subTest(failure=failure),
+                mock.patch.object(cohort.shutil, "which", return_value=str(compiler)),
+                mock.patch.object(
+                    cohort.Path,
+                    "is_file",
+                    return_value=True,
+                    side_effect=(
+                        PermissionError(13, "fixture header predicate failed")
+                        if failure == "predicate"
+                        else None
+                    ),
+                ),
+                mock.patch.object(
+                    cohort.functional, "digest", side_effect=unavailable_header
+                ),
+            ):
+                result = cohort.prepare_formatter_fixture(self.root)
+                self.assertEqual(result["status"], "not-qualified")
+                self.assertEqual(result["reason"], "compiler-or-header-unavailable")
+                self.assertEqual(result["errno"], 13)
+                self.assertFalse(result["loadedNullAcceptance"])
+                self.assertNotIn("shimSha256", result)
+
+    def test_optional_formatter_failure_preserves_stock_and_capture_only_contracts(
+        self,
+    ):
+        for marker, reason in (
+            (
+                '{"status":"not-qualified","exitCode":3,"scope":"formatter-only-injected-decisions"}',
+                None,
+            ),
+            ('{"status":"passed","exitCode":3}', "invalid-native-result"),
+            ("{invalid}", "invalid-native-result"),
+            ("", "missing-or-duplicate-native-result"),
+        ):
+            with self.subTest(marker=marker):
+                parent = self.root / str(len(list(self.root.iterdir())))
+                parent.mkdir()
+                record = {
+                    "inputs": {"customizer": "pinned-mic", "baseSha256": "base-sha"}
+                }
+
+                def image(*args, **kwargs):
+                    self.assertTrue(kwargs["capture"])
+                    destination = Path(args[args.index("--output-dir") + 1])
+                    (destination / "trident-container-testimage.cosi").write_bytes(
+                        b"fixture image, not a native image"
+                    )
+                    return "formatter-contract-result: " + marker + "\n"
+
+                formatter = {
+                    "status": "compiled-not-qualified",
+                    "scope": "formatter-only-injected-decisions",
+                    "loadedNullAcceptance": False,
+                }
+                with (
+                    mock.patch.object(
+                        cohort, "prepare_formatter_fixture", return_value=formatter
+                    ),
+                    mock.patch.object(cohort.functional, "command", side_effect=image),
+                    mock.patch.object(
+                        cohort,
+                        "parse_cosi_metadata",
+                        return_value={
+                            "osPackages": [
+                                {
+                                    "name": "selinux-policy",
+                                    "version": "base",
+                                    "release": "policy",
+                                }
+                            ]
+                        },
+                    ),
+                ):
+                    cohort.qualify_base_policy(parent / "output", record, lambda: None)
+                admission = record["basePolicyAdmission"]
+                self.assertEqual(admission["status"], "passed")
+                self.assertEqual(
+                    admission["formatterContract"]["status"], "not-qualified"
+                )
+                self.assertFalse(admission["formatterContract"]["loadedNullAcceptance"])
+                if reason:
+                    self.assertEqual(admission["formatterContract"]["reason"], reason)
+                else:
+                    self.assertEqual(admission["formatterContract"]["exitCode"], 3)
 
     def test_rejects_cloned_filesystem_identity(self):
         with self.assertRaisesRegex(RuntimeError, "share filesystem UUIDs"):
@@ -728,6 +850,24 @@ class CloneContractTests(unittest.TestCase):
 
 
 class PolicyAdmissionTests(unittest.TestCase):
+    def test_native_optional_formatter_header_preflight(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = cohort.prepare_formatter_fixture(Path(directory))
+            print("formatter-fixture-preflight: " + json.dumps(result, sort_keys=True))
+            self.assertFalse(result["loadedNullAcceptance"])
+            self.assertIn(result["status"], ("not-qualified", "compiled-not-qualified"))
+            if result["status"] == "compiled-not-qualified":
+                self.assertTrue(
+                    (Path(directory) / "formatter-decision-fixture.so").is_file()
+                )
+                self.assertEqual(
+                    result["publicABI"],
+                    "libselinux-3.6-av-decision-24-byte-class16-vector32",
+                )
+            else:
+                self.assertIn("reason", result)
+                self.assertNotIn("shimSha256", result)
+
     def diagnostic_functions(self):
         return (
             (
@@ -997,6 +1137,16 @@ fi
                     if query == "1":
                         self.assertIn(
                             "reason=query-failed stage=loaded-kernel", result.stdout
+                        )
+                        self.assertIn(
+                            "computed-after-actual-trident-pid:", result.stdout
+                        )
+                        self.assertIn(
+                            "computed-after-domain-observation: passed", result.stdout
+                        )
+                        self.assertIn(
+                            "computed-policy-input-requalification: passed",
+                            result.stdout,
                         )
                     if raced == "1":
                         self.assertIn("reason=raced stage=parent", result.stdout)
@@ -1280,6 +1430,10 @@ helper_policy system_u:system_r:trident_t:s0 system_u:system_r:lvm_t:s0
         for status, output, stderr, expected in (
             (0, "allowed= { getattr open }\n", "", 0),
             (0, "allowed= { }\n", "", 0),
+            (0, "allowed= null\n", "", 1),
+            (0, "allowed= { 0x80000000 }\n", "", 1),
+            (0, "allowed= { }\nauditdeny null\n", "", 1),
+            (0, "allowed= { }\nallowed= { }\n", "", 1),
             (3, "allowed= { getattr }\n", "", 1),
             (124, "", "", 1),
             (0, "", "", 1),
@@ -1313,6 +1467,18 @@ helper_access mkswap system_u:system_r:lvm_t:s0 system_u:object_r:fsadm_exec_t:s
                 )
                 self.assertIn(f"query-status={status}", result.stdout)
                 self.assertNotIn("FAKE_SECRET", result.stdout + result.stderr)
+                if output == "allowed= null\n":
+                    self.assertIn(
+                        "header=allowed= shape=null value=null", result.stdout
+                    )
+                    self.assertNotIn(
+                        "helper-access: name=mkswap allowed=", result.stdout
+                    )
+                if "0x80000000" in output:
+                    self.assertIn(
+                        "shape=unsupported-hex value=unknown-bits:0x80000000",
+                        result.stdout,
+                    )
                 self.assertLess(len(result.stdout.encode()), 4500)
 
     def test_native_observer_checks_process_start_service_pid_and_domain(self):

@@ -240,6 +240,26 @@ package, policy or default recipe is changed. The stderr descriptor holds its
 process substitution open; its PID is captured before invoking any external
 query. These controlled-input contracts are not guest audit absence or loaded-policy
 proof.
+An optional formatter-only fixture first checks the existing native compiler
+and SELinux headers during source preflight. No dependency is installed:
+missing headers/compiler or failed public 3.6 ABI checks explicitly record
+`not-qualified`, leaving the loaded-query path capture-only with unchanged
+strict acceptance. Compilation alone is not formatter qualification.
+When available, the no-added-package stock probe checks the exact installed
+3.6 utility/library package owners, ELF ABI and SHA-256 identities before and
+after invoking the real utility with controlled API decisions. Injection is
+process-local to fixture children; their class/permission files are privately
+owned scratch and removed with the fixture files. Neither host policy nor
+Trident queries receive the injection. Nonzero vectors, literal `null`, auxiliary
+records, unknown bits and real utility error statuses exercise the installed
+formatter, not loaded decisions. Literal-null normalization is fixture-only:
+runtime capture still rejects it until separately qualified acceptance is
+reviewed. Bounded query-output shapes and safe values survive parser rejection;
+unexpected stderr is identified as a wrapper marker, not raw utility output.
+Actual loaded vectors and complete before/after identity qualification remain
+separate requirements, regardless of fixture success.
+The computed worker still attempts after-query input requalification when a
+query/parser fails, without turning that failed query into passed quality.
 Libmount/loop-device diagnostics and mount audit records remain observations of
 Trident's own mount invocation. No security policy is relaxed.
 Probe failures remain explicit and prevent diagnostic acceptance, but do not

@@ -188,38 +188,67 @@ query_contract() {
 }
 
 helper_access() {
-    local name="$1" source="$2" target="$3" class="$4"
+    local name="$1" source="$2" target="$3" class="$4" scope="${5:-loaded-kernel}"
     local -a statuses
+    local -a query=(compute_av)
+    case "$scope" in
+        loaded-kernel) [[ $# -le 5 ]] || return 1 ;;
+        formatter-fixture|formatter-capture) [[ $# -gt 5 ]] || return 1; query=("${@:6}") ;;
+        *) return 1 ;;
+    esac
     [[ ${#source} -le 128 && ${#target} -le 128 &&
        "$source" =~ ^[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:s[0-9]+([:-][a-zA-Z0-9_,.-]+)*$ &&
        "$target" =~ ^[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:s[0-9]+([:-][a-zA-Z0-9_,.-]+)*$ ]] || {
         printf 'LOOP_DIAG helper-access-status: failed name=%s reason=invalid-context\n' "$name"
         return 1
     }
-    if LC_ALL=C helper_query timeout 2s compute_av "$source" "$target" "$class" |
-        awk -v name="$name" '
+    if LC_ALL=C helper_query timeout 2s "${query[@]}" "$source" "$target" "$class" |
+        awk -v name="$name" -v scope="$scope" '
             {
                 bytes+=length($0)+1
-                if (bytes > 4096 || NR > 4) { failed=1; exit 2 }
-                if ($0 !~ /^(allowed=|decided=|auditallow=|auditdeny)[[:space:]]*\{[[:space:]a-z_]*\}[[:space:]]*$/) {
-                    failed=1; next
-                }
-                if ($0 ~ /^allowed=/) {
-                    allowed++
+                if (bytes > 4096 || NR > 4) { failed=1; next }
+                header="unknown"; shape="unsupported"; value=""
+                if ($0 ~ /^(allowed=|decided=|auditallow=|auditdeny)[[:space:]]/) {
+                    header=$0
+                    sub(/[[:space:]].*$/, "", header)
                     value=$0
-                    sub(/^allowed=[[:space:]]*/, "", value)
+                    sub(/^[^[:space:]]+[[:space:]]*/, "", value)
                     sub(/[[:space:]]*$/, "", value)
-                    print "LOOP_DIAG helper-access: name=" name " allowed=" value
+                    if (value == "null") {
+                        shape="null"
+                    } else if (value ~ /^\{[[:space:]a-z_]*\}$/) {
+                        shape="permission-set"
+                    } else if (value ~ /^\{[[:space:]a-z_0-9x]*\}$/ && value ~ /0x[0-9a-f]+/) {
+                        shape="unsupported-hex"
+                    }
+                }
+                safe_value=(shape == "null" || shape == "permission-set" ? value : "not-retained")
+                if (shape == "unsupported-hex" && match(value, /0x[0-9a-f]+/)) {
+                    hex=substr(value, RSTART, RLENGTH)
+                    if (length(hex) <= 10) safe_value="unknown-bits:" hex
+                }
+                if ($0 == "unexpected-query-stderr") shape="query-stderr-marker"
+                print "LOOP_DIAG helper-access-raw: name=" name " line=" NR " bytes=" length($0) " header=" header " shape=" shape " value=" safe_value
+                if (shape != "null" && shape != "permission-set") { failed=1; next }
+                if (shape == "null" && scope != "formatter-fixture") { failed=1; next }
+                if (seen[header]++) { failed=1; next }
+                if (header == "allowed=") {
+                    allowed++
+                    result=(shape == "null" ? "{ }" : value)
+                    print "LOOP_DIAG helper-access: name=" name " allowed=" result
                 }
             }
-            END { if (failed || allowed != 1) exit 2 }
+            END {
+                print "LOOP_DIAG helper-access-raw-summary: name=" name " lines=" NR " bytes=" bytes " bounded=" (bytes <= 4096 && NR <= 4 ? "true" : "false")
+                if (failed || allowed != 1) exit 2
+            }
         '; then
         statuses=("${PIPESTATUS[@]}")
     else
         statuses=("${PIPESTATUS[@]}")
     fi
-    printf 'LOOP_DIAG helper-access-status: name=%s query-status=%s filter-status=%s source=%s target=%s class=%s scope=loaded-kernel\n' \
-        "$name" "${statuses[0]}" "${statuses[1]}" "$source" "$target" "$class"
+    printf 'LOOP_DIAG helper-access-status: name=%s query-status=%s filter-status=%s source=%s target=%s class=%s scope=%s\n' \
+        "$name" "${statuses[0]}" "${statuses[1]}" "$source" "$target" "$class" "$scope"
     [[ "${statuses[0]}" == 0 && "${statuses[1]}" == 0 ]]
 }
 
@@ -353,7 +382,7 @@ computed_parent() {
 }
 
 observe_computed_policy() {
-    local pid="$1" start="$2" before_repart before_mkswap after_repart after_mkswap
+    local pid="$1" start="$2" before_repart before_mkswap after_repart after_mkswap valid=0
     computed_parent "$pid" "$start" before || return 1
     before_repart="$(helper_file repart /usr/bin/systemd-repart)" &&
         before_mkswap="$(helper_file mkswap /usr/sbin/mkswap)" || {
@@ -368,7 +397,7 @@ observe_computed_policy() {
     if ! helper_policy system_u:system_r:trident_t:s0 '' computed |
         sed 's/^LOOP_DIAG /LOOP_DIAG computed-/'; then
         echo 'LOOP_DIAG computed-policy-failure: reason=query-failed stage=loaded-kernel'
-        return 1
+        valid=1
     fi
     after_repart="$(helper_file repart /usr/bin/systemd-repart)" &&
         after_mkswap="$(helper_file mkswap /usr/sbin/mkswap)" || {
@@ -385,6 +414,8 @@ observe_computed_policy() {
         return 1
     }
     computed_parent "$pid" "$start" after || return 1
+    echo 'LOOP_DIAG computed-policy-input-requalification: passed (query quality is separate)'
+    [[ "$valid" == 0 ]] || return "$valid"
     echo 'LOOP_DIAG computed-policy-observation: passed (expected only; not observed child identity)'
 }
 
