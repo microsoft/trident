@@ -208,6 +208,62 @@ class RepresentativeContractTests(unittest.TestCase):
             with self.subTest(content=content):
                 self.assertFalse(e2e.observed_trident_domain(content))
 
+    def test_computed_policy_requires_parent_and_file_requalification_not_child(self):
+        parent = b"actual-trident-pid: 42 start-time: 17 main-pid: 42 context: system_u:system_r:trident_t:s0\n"
+        files = (
+            b"helper-file: name=repart path=/usr/bin/systemd-repart identity=1 2 755 actual=system_u:object_r:lvm_exec_t:s0 expected=system_u:object_r:lvm_exec_t:s0\n",
+            b"helper-file: name=mkswap path=/usr/sbin/mkswap identity=1 3 755 actual=system_u:object_r:fsadm_exec_t:s0 expected=system_u:object_r:fsadm_exec_t:s0\n",
+        )
+        proof = (
+            b"LOOP_DIAG service-pid: 42 start-time: 17\n"
+            + b"LOOP_DIAG "
+            + parent
+            + b"LOOP_DIAG domain-observation: passed\n"
+        )
+        for phase in (b"before", b"after"):
+            prefix = b"LOOP_DIAG computed-" + phase + b"-"
+            proof += prefix + parent + prefix + b"domain-observation: passed\n"
+            proof += b"".join(prefix + line for line in files)
+        proof += (
+            b"LOOP_DIAG computed-helper-expected-transition: source=system_u:system_r:trident_t:s0 expected=system_u:system_r:lvm_t:s0 scope=loaded-kernel\n"
+            b"LOOP_DIAG computed-helper-access: name=mkswap allowed={ }\n"
+            b"LOOP_DIAG computed-helper-access: name=loop-control allowed={ }\n"
+            b"LOOP_DIAG computed-helper-access-status: name=mkswap query-status=0 filter-status=0 source=system_u:system_r:lvm_t:s0 target=system_u:object_r:fsadm_exec_t:s0 class=file scope=loaded-kernel\n"
+            b"LOOP_DIAG computed-helper-access-status: name=loop-control query-status=0 filter-status=0 source=system_u:system_r:lvm_t:s0 target=system_u:object_r:loop_control_device_t:s0 class=chr_file scope=loaded-kernel\n"
+            b"LOOP_DIAG computed-policy-observation: passed (expected only; not observed child identity)\n"
+        )
+        self.assertTrue(e2e.computed_helper_policy(proof))
+        self.assertFalse(e2e.observed_helper_runtime(proof))
+        for content in (
+            proof.replace(
+                b"computed-after-actual-trident-pid: 42 start-time: 17",
+                b"computed-after-actual-trident-pid: 42 start-time: 99",
+            ),
+            proof.replace(b"main-pid: 42", b"main-pid: 43"),
+            proof.replace(
+                b"computed-after-domain-observation: passed",
+                b"computed-after-domain-observation: failed",
+            ),
+            proof.replace(
+                b"computed-after-helper-file: name=repart path=/usr/bin/systemd-repart identity=1 2",
+                b"computed-after-helper-file: name=repart path=/usr/bin/systemd-repart identity=1 9",
+            ),
+            proof.replace(b"query-status=0", b"query-status=1"),
+            proof.replace(
+                b"target=system_u:object_r:fsadm_exec_t:s0",
+                b"target=system_u:object_r:bin_t:s0",
+            ),
+            proof.replace(
+                b"computed-helper-expected-transition:", b"missing-transition:"
+            ),
+            proof.replace(b"allowed={ }", b"malformed"),
+            proof + b"LOOP_DIAG computed-policy-failure: reason=query-failed\n",
+            proof + b"LOOP_DIAG computed-policy-worker: failed\n",
+            proof + b"LOOP_DIAG computed-after-" + parent,
+        ):
+            with self.subTest(content=content):
+                self.assertFalse(e2e.computed_helper_policy(content))
+
     def test_helper_runtime_observation_requires_linked_identity_paths_and_audit_queries(
         self,
     ):

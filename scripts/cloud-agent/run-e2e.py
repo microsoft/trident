@@ -356,6 +356,133 @@ def observed_trident_domain(data):
     )
 
 
+def helper_files(data):
+    lines = data.splitlines()
+    files = {}
+    for name, path in (
+        (b"repart", b"/usr/bin/systemd-repart"),
+        (b"mkswap", b"/usr/sbin/mkswap"),
+    ):
+        selected = [
+            line
+            for line in lines
+            if line.startswith(b"LOOP_DIAG helper-file: name=" + name + b" ")
+        ]
+        if len(selected) != 1:
+            return None
+        match = re.fullmatch(
+            rb"LOOP_DIAG helper-file: name="
+            + name
+            + rb" path="
+            + path
+            + rb" identity=([0-9]+) ([1-9][0-9]*) ([0-7]{3,4}) actual=([a-zA-Z0-9_:,.-]{1,128}) expected=([a-zA-Z0-9_:,.-]{1,128})",
+            selected[0],
+        )
+        if match is None or match[4] != match[5] or not int(match[3], 8) & 0o111:
+            return None
+        files[name] = match
+    return files
+
+
+def helper_access_queries(data, context, files):
+    lines = data.splitlines()
+    for name in (b"mkswap", b"loop-control"):
+        prefix = b"LOOP_DIAG helper-access: name=" + name + b" "
+        values = [line for line in lines if line.startswith(prefix)]
+        status_prefix = b"LOOP_DIAG helper-access-status: name=" + name + b" "
+        statuses = [line for line in lines if line.startswith(status_prefix)]
+        query = (
+            re.fullmatch(
+                re.escape(status_prefix)
+                + rb"query-status=0 filter-status=0 source="
+                + re.escape(context)
+                + rb" target=([a-zA-Z0-9_:,.-]{1,128}) class="
+                + (b"file" if name == b"mkswap" else b"chr_file")
+                + rb" scope=loaded-kernel",
+                statuses[0],
+            )
+            if len(statuses) == 1
+            else None
+        )
+        if (
+            len(values) != 1
+            or len(values[0]) > 4096
+            or re.fullmatch(re.escape(prefix) + rb"allowed=\{[ \ta-z_]*\}", values[0])
+            is None
+            or query is None
+            or name == b"mkswap"
+            and query[1] != files[b"mkswap"][4]
+        ):
+            return False
+    return True
+
+
+def computed_helper_policy(data):
+    lines = data.splitlines()
+    service = [line for line in lines if line.startswith(b"LOOP_DIAG service-pid:")]
+    status = [
+        line
+        for line in lines
+        if line.startswith(b"LOOP_DIAG computed-policy-observation:")
+    ]
+    if (
+        not observed_trident_domain(data)
+        or len(service) != 1
+        or status
+        != [
+            b"LOOP_DIAG computed-policy-observation: passed (expected only; not observed child identity)"
+        ]
+        or any(
+            line.startswith(b"LOOP_DIAG computed-policy-failure:")
+            or line == b"LOOP_DIAG computed-policy-worker: failed"
+            for line in lines
+        )
+    ):
+        return False
+    frames = []
+    for phase in (b"before", b"after"):
+        prefix = b"LOOP_DIAG computed-" + phase + b"-"
+        frame = b"\n".join(
+            service
+            + [
+                b"LOOP_DIAG " + line[len(prefix) :]
+                for line in lines
+                if line.startswith(prefix)
+            ]
+        )
+        if not observed_trident_domain(frame):
+            return False
+        files = helper_files(frame)
+        if files is None:
+            return False
+        frames.append(files)
+    if any(
+        frames[0][name].groups() != frames[1][name].groups()
+        for name in (b"repart", b"mkswap")
+    ):
+        return False
+    selected = [
+        line
+        for line in lines
+        if line.startswith(b"LOOP_DIAG computed-helper-expected-transition:")
+    ]
+    transition = (
+        re.fullmatch(
+            rb"LOOP_DIAG computed-helper-expected-transition: source=system_u:system_r:trident_t:s0 expected=([a-zA-Z0-9_]+:[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:s[0-9]+(?:[:-][a-zA-Z0-9_,.-]+)*) scope=loaded-kernel",
+            selected[0],
+        )
+        if len(selected) == 1
+        else None
+    )
+    prefix = b"LOOP_DIAG computed-"
+    queries = b"\n".join(
+        b"LOOP_DIAG " + line[len(prefix) :] for line in lines if line.startswith(prefix)
+    )
+    return transition is not None and helper_access_queries(
+        queries, transition[1], frames[0]
+    )
+
+
 def observed_helper_runtime(data):
     lines = data.splitlines()
     paths = {}
@@ -413,30 +540,8 @@ def observed_helper_runtime(data):
         data,
         re.M,
     )
-    files = {}
-    for name, path in (
-        (b"repart", b"/usr/bin/systemd-repart"),
-        (b"mkswap", b"/usr/sbin/mkswap"),
-    ):
-        selected = [
-            line
-            for line in lines
-            if line.startswith(b"LOOP_DIAG helper-file: name=" + name + b" ")
-        ]
-        if len(selected) != 1:
-            return False
-        match = re.fullmatch(
-            rb"LOOP_DIAG helper-file: name="
-            + name
-            + rb" path="
-            + path
-            + rb" identity=([0-9]+) ([1-9][0-9]*) ([0-7]{3,4}) actual=([a-zA-Z0-9_:,.-]{1,128}) expected=([a-zA-Z0-9_:,.-]{1,128})",
-            selected[0],
-        )
-        if match is None or match[4] != match[5] or not int(match[3], 8) & 0o111:
-            return False
-        files[name] = match
-    if actual is None:
+    files = helper_files(data)
+    if actual is None or files is None:
         return False
     exe = (
         b"LOOP_DIAG helper-exe-file: pid="
@@ -461,34 +566,8 @@ def observed_helper_runtime(data):
     ):
         if [line for line in lines if line.startswith(prefix)] != [expected]:
             return False
-    for name in (b"mkswap", b"loop-control"):
-        prefix = b"LOOP_DIAG helper-access: name=" + name + b" "
-        values = [line for line in lines if line.startswith(prefix)]
-        status_prefix = b"LOOP_DIAG helper-access-status: name=" + name + b" "
-        statuses = [line for line in lines if line.startswith(status_prefix)]
-        query = (
-            re.fullmatch(
-                re.escape(status_prefix)
-                + rb"query-status=0 filter-status=0 source="
-                + re.escape(actual[5])
-                + rb" target=([a-zA-Z0-9_:,.-]{1,128}) class="
-                + (b"file" if name == b"mkswap" else b"chr_file")
-                + rb" scope=loaded-kernel",
-                statuses[0],
-            )
-            if len(statuses) == 1
-            else None
-        )
-        if (
-            len(values) != 1
-            or len(values[0]) > 4096
-            or re.fullmatch(re.escape(prefix) + rb"allowed=\{[ \ta-z_]*\}", values[0])
-            is None
-            or query is None
-            or name == b"mkswap"
-            and query[1] != files[b"mkswap"][4]
-        ):
-            return False
+    if not helper_access_queries(data, actual[5], files):
+        return False
     for comm, audit in zip((b"systemd-repart", b"mkswap"), audits):
         query_prefix = (
             b"LOOP_DIAG helper-audit-query: command=ausearch --raw -c " + comm
@@ -569,6 +648,7 @@ def publish_loop_diagnostics(raw, reports):
             and observed_trident_domain(data)
         ),
         "helperObservationPassed": helper_observed,
+        "computedPolicyObservationPassed": computed_helper_policy(data),
         "postflightRecorded": b"LOOP_DIAG phase: post\n" in data,
     }
 

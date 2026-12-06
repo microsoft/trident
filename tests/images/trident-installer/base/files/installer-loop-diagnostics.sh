@@ -225,6 +225,11 @@ helper_access() {
 
 helper_policy() {
     local parent="$1" context="$2" expected mkswap loop status valid=0
+    local scope="${3:-observed}"
+    [[ "$scope" == observed || "$scope" == computed ]] || {
+        echo 'LOOP_DIAG helper-transition: failed reason=unsupported-observation-scope'
+        return 2
+    }
     expected="$(helper_query timeout 2s selinuxexeccon /usr/bin/systemd-repart "$parent")" || {
         status=$?
         printf 'LOOP_DIAG helper-transition: failed query-status=%s\n' "$status"
@@ -235,9 +240,15 @@ helper_policy() {
         echo 'LOOP_DIAG helper-transition: failed reason=invalid-query-output'
         return 1
     }
-    printf 'LOOP_DIAG helper-transition: expected=%s actual=%s scope=loaded-kernel\n' \
-        "$expected" "$context"
-    [[ "$expected" == "$context" ]] || valid=1
+    if [[ "$scope" == computed ]]; then
+        printf 'LOOP_DIAG helper-expected-transition: source=%s expected=%s scope=loaded-kernel\n' \
+            "$parent" "$expected"
+        context="$expected"
+    else
+        printf 'LOOP_DIAG helper-transition: expected=%s actual=%s scope=loaded-kernel\n' \
+            "$expected" "$context"
+        [[ "$expected" == "$context" ]] || valid=1
+    fi
     mkswap="$(stat -Lc '%C' /usr/sbin/mkswap 2>/dev/null)" || return 1
     loop="$(stat -Lc '%C' /dev/loop-control 2>/dev/null)" || return 1
     [[ "$mkswap" =~ ^[a-zA-Z0-9_:,.-]+$ && "$loop" =~ ^[a-zA-Z0-9_:,.-]+$ ]] || return 1
@@ -247,6 +258,16 @@ helper_policy() {
 }
 
 observe_repart() {
+    # Dynamic scope keeps the failure category local to this one observation.
+    local repart_reason=not-seen
+    if sample_repart "$@"; then
+        return 0
+    fi
+    printf 'LOOP_DIAG helper-repart-failure: reason=%s\n' "$repart_reason"
+    return 1
+}
+
+sample_repart() {
     local pid="$1" start="$2" attempt children child executable current context path
     local stat parent child_start parent_path parent_context main_pid valid child_file
     local -r observation_seconds=60
@@ -254,14 +275,17 @@ observe_repart() {
     local -a fields
     for ((attempt=0; attempt<3000; attempt++)); do
         ((SECONDS < deadline)) || return 1
+        repart_reason=parent-exited
         current="$(process_start "$pid")" || return 1
-        [[ "$current" == "$start" ]] || return 1
+        [[ "$current" == "$start" ]] || { repart_reason=raced; return 1; }
+        repart_reason=not-seen
         for children in /proc/"$pid"/task/[0-9]*/children; do
             # A non-target thread may finish while the owned task list is scanned.
             children="$(cat "$children" 2>/dev/null)" || continue
             for child in $children; do
                 executable="$(readlink "/proc/$child/exe" 2>/dev/null)" || continue
                 [[ "$executable" == /usr/bin/systemd-repart ]] || continue
+                repart_reason=raced
                 IFS= read -r stat < "/proc/$child/stat" || return 1
                 read -r -a fields <<< "${stat##*) }"
                 parent="${fields[1]:-}"
@@ -292,6 +316,7 @@ observe_repart() {
                 printf 'LOOP_DIAG helper-exe-file: pid=%s start=%s identity=%s\n' "$child" "$child_start" "$child_file"
                 # Query after the identity sample so a short-lived helper is not held open or substituted.
                 valid=0
+                repart_reason=query-failed
                 helper_file repart /usr/bin/systemd-repart || valid=1
                 helper_file mkswap /usr/sbin/mkswap || valid=1
                 [[ "$child_file" == "$(stat -Lc '%d %i' /usr/bin/systemd-repart 2>/dev/null)" ]] || valid=1
@@ -302,6 +327,65 @@ observe_repart() {
         sleep 0.02
     done
     return 1
+}
+
+computed_parent() {
+    local pid="$1" start="$2" phase="$3" current reason
+    current="$(process_start "$pid")" || {
+        echo 'LOOP_DIAG computed-policy-failure: reason=parent-exited'
+        return 1
+    }
+    [[ "$current" == "$start" ]] || {
+        echo 'LOOP_DIAG computed-policy-failure: reason=raced stage=parent'
+        return 1
+    }
+    if ! observe_trident "$pid" "$start" |
+        sed "s/^LOOP_DIAG /LOOP_DIAG computed-$phase-/"; then
+        reason=query-failed
+        if current="$(process_start "$pid")"; then
+            [[ "$current" == "$start" ]] || reason=raced
+        else
+            reason=parent-exited
+        fi
+        printf 'LOOP_DIAG computed-policy-failure: reason=%s stage=parent\n' "$reason"
+        return 1
+    fi
+}
+
+observe_computed_policy() {
+    local pid="$1" start="$2" before_repart before_mkswap after_repart after_mkswap
+    computed_parent "$pid" "$start" before || return 1
+    before_repart="$(helper_file repart /usr/bin/systemd-repart)" &&
+        before_mkswap="$(helper_file mkswap /usr/sbin/mkswap)" || {
+            echo 'LOOP_DIAG computed-policy-failure: reason=query-failed stage=files-before'
+            return 1
+        }
+    printf '%s\n' "$before_repart" "$before_mkswap" |
+        sed 's/^LOOP_DIAG /LOOP_DIAG computed-before-/' || {
+            echo 'LOOP_DIAG computed-policy-failure: reason=query-failed stage=publication'
+            return 1
+        }
+    if ! helper_policy system_u:system_r:trident_t:s0 '' computed |
+        sed 's/^LOOP_DIAG /LOOP_DIAG computed-/'; then
+        echo 'LOOP_DIAG computed-policy-failure: reason=query-failed stage=loaded-kernel'
+        return 1
+    fi
+    after_repart="$(helper_file repart /usr/bin/systemd-repart)" &&
+        after_mkswap="$(helper_file mkswap /usr/sbin/mkswap)" || {
+            echo 'LOOP_DIAG computed-policy-failure: reason=query-failed stage=files-after'
+            return 1
+        }
+    printf '%s\n' "$after_repart" "$after_mkswap" |
+        sed 's/^LOOP_DIAG /LOOP_DIAG computed-after-/' || {
+            echo 'LOOP_DIAG computed-policy-failure: reason=query-failed stage=publication'
+            return 1
+        }
+    [[ "$before_repart" == "$after_repart" && "$before_mkswap" == "$after_mkswap" ]] || {
+        echo 'LOOP_DIAG computed-policy-failure: reason=raced stage=files'
+        return 1
+    }
+    computed_parent "$pid" "$start" after || return 1
+    echo 'LOOP_DIAG computed-policy-observation: passed (expected only; not observed child identity)'
 }
 
 helper_audit() {
@@ -437,10 +521,20 @@ case "${1:-}" in
                 echo 'LOOP_DIAG domain-observation: service identity publication failed' >&2
             (
                 if observe_trident "$$" "$start"; then
+                    (
+                        if ! observe_computed_policy "$$" "$start"; then
+                            echo 'LOOP_DIAG computed-policy-observation: failed'
+                            exit 1
+                        fi
+                    ) &
+                    computed_pid=$!
                     if observe_repart "$$" "$start"; then
                         echo 'LOOP_DIAG helper-observation: passed'
                     else
                         echo 'LOOP_DIAG helper-observation: failed (missing, raced or redacted process evidence)'
+                    fi
+                    if ! wait "$computed_pid"; then
+                        echo 'LOOP_DIAG computed-policy-worker: failed'
                     fi
                 fi
             ) > /dev/ttyS0 2>&1 &

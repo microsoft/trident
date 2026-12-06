@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import subprocess
 import tarfile
@@ -815,6 +816,192 @@ observe_repart "$pid" "$start"
                 self.assertEqual(
                     "LOOP_DIAG helper-repart:" in result.stdout, expected == 0
                 )
+
+    def test_native_repart_short_lived_capture_and_lost_child_are_bounded(self):
+        functions = (
+            self.diagnostic_functions()
+            .replace("/usr/bin/trident", "/usr/bin/bash")
+            .replace("/usr/bin/systemd-repart", "/usr/bin/sleep")
+            .replace("attempt<3000", "attempt<3")
+        )
+        for duration, before, slow, expected in (
+            ("5", "", "", 0),
+            ("0.076", "", "", None),
+            ("0.076", 'wait "$child"', "", 1),
+            ("0.076", "", "/usr/bin/sleep 0.2;", None),
+        ):
+            with self.subTest(duration=duration, before=before, slow=bool(slow)):
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        functions
+                        + """
+pid=$$
+start="$(process_start "$pid")"
+tr() { printf 'system_u:system_r:trident_t:s0'; }
+timeout() { shift; "$@"; }
+helper_file() { return 0; }
+helper_policy() { return 0; }
+printf 'fixture-bash: %s\\n' "$BASH_VERSION"
+systemctl() { """
+                        + slow
+                        + """ echo "$pid"; }
+/usr/bin/sleep """
+                        + duration
+                        + """ &
+child=$!
+"""
+                        + before
+                        + """
+if child_start="$(process_start "$child")"; then
+    echo 'fixture-start-identity: available'
+else
+    child_start=unavailable
+    echo 'fixture-start-identity: unavailable'
+fi
+"""
+                        + (
+                            """
+for ((attempt=0; attempt<100; attempt++)); do
+    [[ "$(readlink "/proc/$child/exe")" == /usr/bin/sleep ]] && break
+    /usr/bin/sleep 0.005
+done
+[[ "$(readlink "/proc/$child/exe")" == /usr/bin/sleep ]] || exit 2
+"""
+                            if duration == "5"
+                            else ""
+                        )
+                        + """
+status=0
+observe_repart "$pid" "$start" || status=$?
+wait "$child"
+if [[ "$status" == 0 ]]; then
+    echo "fixture-owned-child: $child start: $child_start parent: $pid start: $start"
+    printf 'fixture-exe-file: %s\\n' "$(stat -Lc '%d %i' /usr/bin/sleep)"
+fi
+exit "$status"
+""",
+                    ],
+                    env={**os.environ, "PATH": "/usr/bin:/bin"},
+                    capture_output=True,
+                    text=True,
+                    timeout=8,
+                )
+                if expected is None:
+                    self.assertIn(
+                        result.returncode, (0, 1), result.stdout + result.stderr
+                    )
+                else:
+                    self.assertEqual(
+                        result.returncode, expected, result.stdout + result.stderr
+                    )
+                if result.returncode == 0:
+                    identity = re.search(
+                        r"^fixture-owned-child: ([0-9]+) start: ([0-9]+) parent: ([0-9]+) start: ([0-9]+)$",
+                        result.stdout,
+                        re.MULTILINE,
+                    )
+                    self.assertIsNotNone(identity, result.stdout)
+                    child, child_start, parent, parent_start = identity.groups()
+                    self.assertIn(
+                        f"LOOP_DIAG helper-repart: pid: {child} start-time: {child_start} parent-pid: {parent} parent-start: {parent_start} context:",
+                        result.stdout,
+                    )
+                    executable = re.search(
+                        r"^fixture-exe-file: ([0-9]+ [0-9]+)$",
+                        result.stdout,
+                        re.MULTILINE,
+                    )
+                    self.assertIsNotNone(executable, result.stdout)
+                    self.assertIn(
+                        f"LOOP_DIAG helper-exe-file: pid={child} start={child_start} identity={executable[1]}",
+                        result.stdout,
+                    )
+                else:
+                    self.assertRegex(
+                        result.stdout, r"helper-repart-failure: reason=(not-seen|raced)"
+                    )
+                    self.assertNotIn("LOOP_DIAG helper-repart:", result.stdout)
+                    if before:
+                        self.assertIn(
+                            "fixture-start-identity: unavailable", result.stdout
+                        )
+                version = re.search(
+                    r"^fixture-bash: (\S+)$", result.stdout, re.MULTILINE
+                )
+                self.assertIsNotNone(version, result.stdout)
+                print(
+                    f"native-repart-fixture: bash={version[1]} requested-sleep={duration} "
+                    f"already-exited={bool(before)} slow-query={bool(slow)} "
+                    f"snapshot={result.returncode == 0} bounded=true metadata=fixture-only"
+                )
+
+    def test_native_computed_policy_parent_and_query_failures_are_explicit(self):
+        functions = self.diagnostic_functions().replace(
+            "/usr/bin/trident", "/usr/bin/bash"
+        )
+        setup = """
+pid=$$
+start="$(process_start "$pid")"
+tr() { printf 'system_u:system_r:trident_t:s0'; }
+timeout() { shift; "$@"; }
+systemctl() { echo "$pid"; }
+helper_file() { printf 'LOOP_DIAG helper-file: fixture name=%s\\n' "$1"; }
+helper_policy() {
+    helper_query /usr/bin/bash -c 'exit "$1"' fixture "$FAIL_QUERY" || return
+    if [[ "$LOSE_PARENT" == 1 ]]; then echo changed > "$PARENT_MARKER"; fi
+    echo 'LOOP_DIAG helper-expected-transition: fixture only'
+}
+original_process_start="$(declare -f process_start)"
+eval "${original_process_start/process_start/original_process_start}"
+process_start() {
+    if [[ -f "$PARENT_MARKER" ]]; then echo "$((start+1))"; else original_process_start "$@"; fi
+}
+if [[ "$MISSING_PARENT" == 1 ]]; then
+    observe_computed_policy 999999999 "$start"
+else
+    observe_computed_policy "$pid" "$start"
+fi
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            for query, raced, missing, expected in (
+                ("0", "0", "0", 0),
+                ("1", "0", "0", 1),
+                ("0", "1", "0", 1),
+                ("0", "0", "1", 1),
+            ):
+                with self.subTest(query=query, raced=raced, missing=missing):
+                    marker = Path(directory) / f"{query}-{raced}-{missing}"
+                    result = subprocess.run(
+                        ["bash", "-c", functions + setup],
+                        env={
+                            **os.environ,
+                            "PATH": "/usr/bin:/bin",
+                            "FAIL_QUERY": query,
+                            "LOSE_PARENT": raced,
+                            "MISSING_PARENT": missing,
+                            "PARENT_MARKER": str(marker),
+                        },
+                        capture_output=True,
+                        text=True,
+                        timeout=3,
+                    )
+                    self.assertEqual(
+                        result.returncode, expected, result.stdout + result.stderr
+                    )
+                    self.assertEqual(
+                        "computed-policy-observation: passed" in result.stdout,
+                        expected == 0,
+                    )
+                    if query == "1":
+                        self.assertIn(
+                            "reason=query-failed stage=loaded-kernel", result.stdout
+                        )
+                    if raced == "1":
+                        self.assertIn("reason=raced stage=parent", result.stdout)
+                    if missing == "1":
+                        self.assertIn("reason=parent-exited", result.stdout)
 
     def test_native_helper_audit_preserves_query_status_and_bounds_redacted_records(
         self,

@@ -220,6 +220,14 @@ permission result. Raw ausearch no-match is genuinely empty output/exit 1;
 only that query status with the empty-input filter status is accepted.
 Timeouts, unexpected stderr, malformed records and empty successful queries
 remain failed quality. No helper execution or guest acceptance is inferred.
+Computed loaded-kernel evidence is a separate, explicitly expected track:
+it requalifies the actual Trident PID/start/MainPID/domain and canonical
+repart/mkswap file identities and labels before and after the queries.
+`computedPolicyObservationPassed` cannot satisfy `helperObservationPassed`,
+which still requires a complete observed child snapshot. The computed worker
+runs independently so its tool queries do not postpone the child scan.
+Child observation failures retain a bounded category (`not-seen`, `raced`,
+`parent-exited` or `query-failed`), not an inferred policy defect.
 The exact no-added-package base first runs external Bash query fixtures
 (empty exits 0/1/2 and multiwrite stderr/exit 7), recording Bash and installed
 tool versions before policy/RPM/image expense. Stock scope explicitly leaves
