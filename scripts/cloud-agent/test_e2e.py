@@ -218,7 +218,19 @@ class RepresentativeContractTests(unittest.TestCase):
             b"LOOP_DIAG helper-trident-path: pid: 42 start-time: 17 value: /usr/bin:/usr/sbin\n"
             b"LOOP_DIAG helper-repart: pid: 43 start-time: 18 parent-pid: 42 parent-start: 17 context: system_u:system_r:trident_t:s0\n"
             b"LOOP_DIAG helper-repart-path: pid: 43 start-time: 18 value: /usr/bin:/usr/sbin\n"
+            b"LOOP_DIAG helper-exe-file: pid=43 start=18 identity=1 2\n"
+            b"LOOP_DIAG helper-file: name=repart path=/usr/bin/systemd-repart identity=1 2 755 actual=system_u:object_r:lvm_exec_t:s0 expected=system_u:object_r:lvm_exec_t:s0\n"
+            b"LOOP_DIAG helper-file: name=mkswap path=/usr/sbin/mkswap identity=1 3 755 actual=system_u:object_r:fsadm_exec_t:s0 expected=system_u:object_r:fsadm_exec_t:s0\n"
+            b"LOOP_DIAG helper-transition: expected=system_u:system_r:trident_t:s0 actual=system_u:system_r:trident_t:s0 scope=loaded-kernel\n"
+            b"LOOP_DIAG helper-access: name=mkswap allowed={ getattr open }\n"
+            b"LOOP_DIAG helper-access: name=loop-control allowed={ }\n"
+            b"LOOP_DIAG helper-access-status: name=mkswap query-status=0 filter-status=0 source=system_u:system_r:trident_t:s0 target=system_u:object_r:fsadm_exec_t:s0 class=file scope=loaded-kernel\n"
+            b"LOOP_DIAG helper-access-status: name=loop-control query-status=0 filter-status=0 source=system_u:system_r:trident_t:s0 target=system_u:object_r:loop_control_device_t:s0 class=chr_file scope=loaded-kernel\n"
             b"LOOP_DIAG helper-observation: passed\n"
+            b"LOOP_DIAG helper-audit-input: comm=systemd-repart shape=records bytes=100\n"
+            b"LOOP_DIAG helper-audit-input: comm=mkswap shape=raw-empty bytes=0\n"
+            b"LOOP_DIAG helper-audit-query: command=ausearch --raw -c systemd-repart -m AVC,USER_AVC -ts recent\n"
+            b"LOOP_DIAG helper-audit-query: command=ausearch --raw -c mkswap -m AVC,USER_AVC -ts recent\n"
             b"LOOP_DIAG helper-audit: passed comm=systemd-repart query-status=0 filter-status=0 (observation only)\n"
             b"LOOP_DIAG helper-audit: passed comm=mkswap query-status=1 filter-status=3 (observation only)\n"
         )
@@ -235,6 +247,22 @@ class RepresentativeContractTests(unittest.TestCase):
             ),
             proof + b"LOOP_DIAG helper-observation: passed\n",
             proof.replace(b"LOOP_DIAG helper-repart: ", b"missing: "),
+            proof.replace(b"identity=1 2\n", b"identity=1 9\n"),
+            proof.replace(
+                b"actual=system_u:object_r:fsadm_exec_t:s0",
+                b"actual=system_u:object_r:bin_t:s0",
+            ),
+            proof.replace(b"helper-file: name=mkswap", b"missing-file: name=mkswap"),
+            proof.replace(
+                b"query-status=0 filter-status=0 source=",
+                b"query-status=3 filter-status=0 source=",
+            ),
+            proof.replace(
+                b"target=system_u:object_r:fsadm_exec_t:s0",
+                b"target=system_u:object_r:bin_t:s0",
+            ),
+            proof.replace(b"shape=raw-empty bytes=0", b"shape=raw-empty bytes=1"),
+            proof.replace(b"helper-transition:", b"missing-transition:"),
         ):
             with self.subTest(content=content):
                 self.assertFalse(e2e.observed_helper_runtime(content))

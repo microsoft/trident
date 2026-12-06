@@ -13,7 +13,7 @@ report_command() {
 inspect_installer() {
     printf 'phase: %s\n' "$1"
     report_command uname -r
-    report_command rpm -q kernel util-linux systemd selinux-policy trident-selinux
+    report_command rpm -q kernel util-linux systemd selinux-policy trident-selinux audit libselinux-utils
     report_command ls -lZ /sbin/mkswap /usr/sbin/mkswap /bin/mkswap /usr/bin/mkswap
     report_command rpm -qf /sbin/mkswap /usr/sbin/mkswap /bin/mkswap /usr/bin/mkswap
     report_command cat /proc/self/attr/current
@@ -73,9 +73,117 @@ process_path() {
     ' "/proc/$1/environ"
 }
 
+helper_file() {
+    local name="$1" path="$2" identity actual expected canonical status
+    canonical="$(readlink -f "$path" 2>/dev/null)" || {
+        printf 'LOOP_DIAG helper-file: failed name=%s reason=canonical-unavailable\n' "$name"
+        return 1
+    }
+    [[ "$canonical" == "$path" ]] || {
+        printf 'LOOP_DIAG helper-file: failed name=%s reason=noncanonical\n' "$name"
+        return 1
+    }
+    identity="$(stat -Lc '%d %i %a' "$path" 2>/dev/null)" || {
+        status=$?
+        printf 'LOOP_DIAG helper-file: failed name=%s stat-status=%s\n' "$name" "$status"
+        return 1
+    }
+    actual="$(stat -Lc '%C' "$path" 2>/dev/null)" || {
+        printf 'LOOP_DIAG helper-file: failed name=%s reason=context-unavailable\n' "$name"
+        return 1
+    }
+    expected="$(matchpathcon -n "$path" 2>/dev/null)" || {
+        printf 'LOOP_DIAG helper-file: failed name=%s reason=expected-context-unavailable\n' "$name"
+        return 1
+    }
+    [[ "$identity" =~ ^[0-9]+\ [1-9][0-9]*\ [0-7]{3,4}$ &&
+       ${#actual} -le 128 && ${#expected} -le 128 &&
+       "$actual" =~ ^[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:s[0-9]+([:-][a-zA-Z0-9_,.-]+)*$ &&
+       "$expected" =~ ^[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:s[0-9]+([:-][a-zA-Z0-9_,.-]+)*$ ]] || {
+        printf 'LOOP_DIAG helper-file: failed name=%s reason=invalid-metadata\n' "$name"
+        return 1
+    }
+    printf 'LOOP_DIAG helper-file: name=%s path=%s identity=%s actual=%s expected=%s\n' \
+        "$name" "$path" "$identity" "$actual" "$expected"
+    [[ "$(stat -Lc '%d %i %a' "$path" 2>/dev/null)" == "$identity" &&
+       "$(stat -Lc '%C' "$path" 2>/dev/null)" == "$actual" &&
+       "$actual" == "$expected" && -f "$path" && -x "$path" ]] || {
+        printf 'LOOP_DIAG helper-file: failed name=%s reason=changed-or-invalid-file\n' "$name"
+        return 1
+    }
+}
+
+helper_query() {
+    local status=0 stderr_pid
+    # Publish only the presence of stderr, never its potentially sensitive contents.
+    "$@" 2> >(wc -c | awk '$1 > 0 { print "unexpected-query-stderr" }') || status=$?
+    stderr_pid=$!
+    wait "$stderr_pid" || return 125
+    return "$status"
+}
+
+helper_access() {
+    local name="$1" source="$2" target="$3" class="$4"
+    local -a statuses
+    [[ ${#source} -le 128 && ${#target} -le 128 &&
+       "$source" =~ ^[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:s[0-9]+([:-][a-zA-Z0-9_,.-]+)*$ &&
+       "$target" =~ ^[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:s[0-9]+([:-][a-zA-Z0-9_,.-]+)*$ ]] || {
+        printf 'LOOP_DIAG helper-access-status: failed name=%s reason=invalid-context\n' "$name"
+        return 1
+    }
+    if LC_ALL=C helper_query timeout 2s compute_av "$source" "$target" "$class" |
+        awk -v name="$name" '
+            {
+                bytes+=length($0)+1
+                if (bytes > 4096 || NR > 4) { failed=1; exit 2 }
+                if ($0 !~ /^(allowed=|decided=|auditallow=|auditdeny)[[:space:]]*\{[[:space:]a-z_]*\}[[:space:]]*$/) {
+                    failed=1; next
+                }
+                if ($0 ~ /^allowed=/) {
+                    allowed++
+                    value=$0
+                    sub(/^allowed=[[:space:]]*/, "", value)
+                    sub(/[[:space:]]*$/, "", value)
+                    print "LOOP_DIAG helper-access: name=" name " allowed=" value
+                }
+            }
+            END { if (failed || allowed != 1) exit 2 }
+        '; then
+        statuses=("${PIPESTATUS[@]}")
+    else
+        statuses=("${PIPESTATUS[@]}")
+    fi
+    printf 'LOOP_DIAG helper-access-status: name=%s query-status=%s filter-status=%s source=%s target=%s class=%s scope=loaded-kernel\n' \
+        "$name" "${statuses[0]}" "${statuses[1]}" "$source" "$target" "$class"
+    [[ "${statuses[0]}" == 0 && "${statuses[1]}" == 0 ]]
+}
+
+helper_policy() {
+    local parent="$1" context="$2" expected mkswap loop status valid=0
+    expected="$(helper_query timeout 2s selinuxexeccon /usr/bin/systemd-repart "$parent")" || {
+        status=$?
+        printf 'LOOP_DIAG helper-transition: failed query-status=%s\n' "$status"
+        return 1
+    }
+    [[ ${#expected} -le 128 &&
+       "$expected" =~ ^[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:[a-zA-Z0-9_]+:s[0-9]+([:-][a-zA-Z0-9_,.-]+)*$ ]] || {
+        echo 'LOOP_DIAG helper-transition: failed reason=invalid-query-output'
+        return 1
+    }
+    printf 'LOOP_DIAG helper-transition: expected=%s actual=%s scope=loaded-kernel\n' \
+        "$expected" "$context"
+    [[ "$expected" == "$context" ]] || valid=1
+    mkswap="$(stat -Lc '%C' /usr/sbin/mkswap 2>/dev/null)" || return 1
+    loop="$(stat -Lc '%C' /dev/loop-control 2>/dev/null)" || return 1
+    [[ "$mkswap" =~ ^[a-zA-Z0-9_:,.-]+$ && "$loop" =~ ^[a-zA-Z0-9_:,.-]+$ ]] || return 1
+    helper_access mkswap "$context" "$mkswap" file || valid=1
+    helper_access loop-control "$context" "$loop" chr_file || valid=1
+    return "$valid"
+}
+
 observe_repart() {
     local pid="$1" start="$2" attempt children child executable current context path
-    local stat parent child_start parent_path parent_context main_pid
+    local stat parent child_start parent_path parent_context main_pid valid child_file
     local -r observation_seconds=60
     local deadline=$((SECONDS+observation_seconds))
     local -a fields
@@ -100,6 +208,8 @@ observe_repart() {
                 parent_path="$(process_path "$pid")" || return 1
                 parent_context="$(tr -d '\000' < "/proc/$pid/attr/current")" || return 1
                 [[ "$parent_context" == system_u:system_r:trident_t:s0 ]] || return 1
+                child_file="$(stat -Lc '%d %i' "/proc/$child/exe" 2>/dev/null)" || return 1
+                [[ "$child_file" == "$(stat -Lc '%d %i' /usr/bin/systemd-repart 2>/dev/null)" ]] || return 1
                 main_pid="$(timeout 1s systemctl show trident-install.service -p ExecMainPID --value)" || return 1
                 executable="$(readlink "/proc/$child/exe" 2>/dev/null)" || return 1
                 current="$(process_start "$child")" || return 1
@@ -114,7 +224,14 @@ observe_repart() {
                 printf 'LOOP_DIAG helper-repart: pid: %s start-time: %s parent-pid: %s parent-start: %s context: %s\n' \
                     "$child" "$child_start" "$pid" "$start" "$context"
                 printf 'LOOP_DIAG helper-repart-path: pid: %s start-time: %s value: %s\n' "$child" "$child_start" "$path"
-                return
+                printf 'LOOP_DIAG helper-exe-file: pid=%s start=%s identity=%s\n' "$child" "$child_start" "$child_file"
+                # Query after the identity sample so a short-lived helper is not held open or substituted.
+                valid=0
+                helper_file repart /usr/bin/systemd-repart || valid=1
+                helper_file mkswap /usr/sbin/mkswap || valid=1
+                [[ "$child_file" == "$(stat -Lc '%d %i' /usr/bin/systemd-repart 2>/dev/null)" ]] || valid=1
+                helper_policy "$parent_context" "$context" || valid=1
+                return "$valid"
             done
         done
         sleep 0.02
@@ -125,9 +242,13 @@ observe_repart() {
 helper_audit() {
     local comm="$1"
     local -a statuses
-    if LC_ALL=C timeout 2s ausearch --raw -c "$comm" -m AVC,USER_AVC -ts recent 2>&1 |
-        awk '
-            /^<no matches>$/ { empty=1; next }
+    printf 'helper-audit-query: command=ausearch --raw -c %s -m AVC,USER_AVC -ts recent\n' "$comm"
+    if LC_ALL=C helper_query timeout 2s ausearch --raw -c "$comm" -m AVC,USER_AVC -ts recent |
+        awk -v comm="$comm" '
+            {
+                input_bytes+=length($0)+1
+                if (input_bytes > 65536) { failed=1; exit 2 }
+            }
             /^----$/ { next }
             /^type=/ {
                 if ($1 !~ /^type=(AVC|USER_AVC|SYSCALL|PATH)$/) next
@@ -158,8 +279,12 @@ helper_audit() {
             }
             NF { failed=1 }
             END {
-                if (failed || (!empty && !records)) exit 2
-                if (empty) { print "no-matches"; exit 3 }
+                if (NR == 0) {
+                    print "helper-audit-input: comm=" comm " shape=raw-empty bytes=0"
+                    exit 3
+                }
+                if (failed || !records) exit 2
+                print "helper-audit-input: comm=" comm " shape=records bytes=" input_bytes
             }
         '; then
         statuses=("${PIPESTATUS[@]}")

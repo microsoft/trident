@@ -210,6 +210,16 @@ entries are never published. Targeted repart/mkswap audit queries retain only
 allowlisted access fields, with record/byte/time bounds and explicit query/filter
 status. Missing/raced identities, redacted PATH values and failed audit queries
 fail observation quality without changing the primary Trident invocation.
+Canonical helper/repart device, inode, mode and actual/expected labels are
+retained, with repart's file identity tied to the sampled executable/PID/start.
+Existing libselinux-utils `selinuxexeccon` and `compute_av` query the loaded
+kernel's transition and narrow helper/loop-control access decisions without
+changing contexts or adding packages. Installed package versions remain
+separate from those loaded-policy observations. Query failure is not a denied
+permission result. Raw ausearch no-match is genuinely empty output/exit 1;
+only that query status with the empty-input filter status is accepted.
+Timeouts, unexpected stderr, malformed records and empty successful queries
+remain failed quality. No helper execution or guest acceptance is inferred.
 Libmount/loop-device diagnostics and mount audit records remain observations of
 Trident's own mount invocation. No security policy is relaxed.
 Probe failures remain explicit and prevent diagnostic acceptance, but do not

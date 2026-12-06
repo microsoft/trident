@@ -727,6 +727,8 @@ start="$(process_start "$pid")"
 tr() { printf 'system_u:system_r:trident_t:s0'; }
 timeout() { shift; "$@"; }
 systemctl() { echo "$pid"; }
+helper_file() { return 0; }
+helper_policy() { return 0; }
 """
         child = """
 /usr/bin/sleep 5 &
@@ -773,14 +775,20 @@ observe_repart "$pid" "$start"
             "scontext=system_u:system_r:trident_t:s0 "
             "tcontext=system_u:object_r:fsadm_exec_t:s0 tclass=file permissive=0"
         )
-        for query_status, content, expected in (
-            (0, record + "\ntype=PROCTITLE proctitle=FAKE_SECRET\n", "passed"),
-            (1, "<no matches>\n", "passed"),
-            (124, "<no matches>\n", "failed"),
-            (1, record + "\n", "failed"),
-            (0, (record + "\n") * 65, "failed"),
-            (0, record + " scontext=" + "x" * 9000 + "\n", "failed"),
-            (0, "FAKE_SECRET_UNEXPECTED_ERROR\n", "failed"),
+        for query_status, content, stderr, expected in (
+            (0, record + "\ntype=PROCTITLE proctitle=FAKE_SECRET\n", "", "passed"),
+            (1, "", "", "passed"),
+            (0, "", "", "failed"),
+            (124, "", "", "failed"),
+            (2, "", "", "failed"),
+            (1, "", "FAKE_SECRET_UNEXPECTED_ERROR", "failed"),
+            (1, "<no matches>\n", "", "failed"),
+            (1, " \n", "", "failed"),
+            (124, "<no matches>\n", "", "failed"),
+            (1, record + "\n", "", "failed"),
+            (0, (record + "\n") * 65, "", "failed"),
+            (0, record + " scontext=" + "x" * 9000 + "\n", "", "failed"),
+            (0, "FAKE_SECRET_UNEXPECTED_ERROR\n", "", "failed"),
         ):
             with self.subTest(query_status=query_status, expected=expected):
                 result = subprocess.run(
@@ -790,7 +798,7 @@ observe_repart "$pid" "$start"
                         self.diagnostic_functions()
                         + """
 timeout() { shift; "$@"; }
-ausearch() { printf '%s' "$AUDIT_INPUT"; return "$QUERY_STATUS"; }
+ausearch() { printf '%s' "$AUDIT_INPUT"; printf '%s' "$AUDIT_STDERR" >&2; return "$QUERY_STATUS"; }
 helper_audit systemd-repart
 """,
                     ],
@@ -799,6 +807,7 @@ helper_audit systemd-repart
                         "PATH": "/usr/bin:/bin",
                         "QUERY_STATUS": str(query_status),
                         "AUDIT_INPUT": content,
+                        "AUDIT_STDERR": stderr,
                     },
                     text=True,
                     capture_output=True,
@@ -808,6 +817,162 @@ helper_audit systemd-repart
                 self.assertNotIn("FAKE_SECRET", result.stdout)
                 self.assertLessEqual(result.stdout.count("type=AVC"), 64)
                 self.assertLess(len(result.stdout.encode()), 8500)
+                if content == "" and stderr == "":
+                    self.assertIn("shape=raw-empty bytes=0", result.stdout)
+
+    def test_native_helper_file_requires_canonical_stable_executable_labels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "helper"
+            path.write_text("fixture")
+            path.chmod(0o755)
+            alias = Path(directory) / "alias"
+            alias.symlink_to(path)
+            setup = """
+stat() {
+    if [[ "$2" == %C ]]; then
+        echo "$ACTUAL_CONTEXT"
+    else
+        command stat "$@"
+    fi
+}
+matchpathcon() { echo 'system_u:object_r:fsadm_exec_t:s0'; }
+helper_file mkswap "$HELPER_PATH"
+"""
+            for name, mode, context, helper in (
+                ("valid", 0o755, "system_u:object_r:fsadm_exec_t:s0", str(path)),
+                ("label", 0o755, "system_u:object_r:bin_t:s0", str(path)),
+                ("mode", 0o644, "system_u:object_r:fsadm_exec_t:s0", str(path)),
+                (
+                    "absent",
+                    0o755,
+                    "system_u:object_r:fsadm_exec_t:s0",
+                    str(path) + "-absent",
+                ),
+                (
+                    "noncanonical",
+                    0o755,
+                    "system_u:object_r:fsadm_exec_t:s0",
+                    str(alias),
+                ),
+            ):
+                with self.subTest(name=name):
+                    path.chmod(mode)
+                    result = subprocess.run(
+                        ["bash", "-c", self.diagnostic_functions() + setup],
+                        env={
+                            **os.environ,
+                            "HELPER_PATH": helper,
+                            "ACTUAL_CONTEXT": context,
+                        },
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(
+                        result.returncode == 0,
+                        name == "valid",
+                        result.stdout + result.stderr,
+                    )
+                    if name not in ("absent", "noncanonical"):
+                        self.assertIn(f"path={helper} identity=", result.stdout)
+
+    def test_native_query_drains_multiwrite_stderr_preserving_original_status(self):
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                self.diagnostic_functions()
+                + """
+query_fixture() {
+    for ((i=0; i<10000; i++)); do
+        printf 'FAKE_SECRET_MULTIPLE_WRITES\\n' >&2 || return 99
+    done
+    return 7
+}
+helper_query query_fixture
+""",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "unexpected-query-stderr\n")
+        self.assertEqual(result.stderr, "")
+
+    def test_native_loaded_transition_requires_successful_matching_output(self):
+        for status, output, stderr, expected in (
+            (0, "system_u:system_r:lvm_t:s0", "", 0),
+            (0, "system_u:system_r:trident_t:s0", "", 1),
+            (0, "FAKE_SECRET_INVALID_CONTEXT", "", 1),
+            (3, "", "", 1),
+            (0, "system_u:system_r:lvm_t:s0", "FAKE_SECRET_ERROR", 1),
+        ):
+            with self.subTest(status=status, output=output):
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        self.diagnostic_functions()
+                        + """
+timeout() { shift; "$@"; }
+selinuxexeccon() { printf '%s' "$QUERY_OUTPUT"; printf '%s' "$QUERY_STDERR" >&2; return "$QUERY_STATUS"; }
+stat() { echo 'system_u:object_r:fsadm_exec_t:s0'; }
+helper_access() { return 0; }
+helper_policy system_u:system_r:trident_t:s0 system_u:system_r:lvm_t:s0
+""",
+                    ],
+                    env={
+                        **os.environ,
+                        "QUERY_OUTPUT": output,
+                        "QUERY_STDERR": stderr,
+                        "QUERY_STATUS": str(status),
+                    },
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(
+                    result.returncode, expected, result.stdout + result.stderr
+                )
+                self.assertNotIn("FAKE_SECRET", result.stdout + result.stderr)
+
+    def test_native_loaded_access_queries_bound_output_and_preserve_failures(self):
+        for status, output, stderr, expected in (
+            (0, "allowed= { getattr open }\n", "", 0),
+            (0, "allowed= { }\n", "", 0),
+            (3, "allowed= { getattr }\n", "", 1),
+            (124, "", "", 1),
+            (0, "", "", 1),
+            (0, "FAKE_SECRET_ERROR\n", "", 1),
+            (0, "allowed= { }\n", "FAKE_SECRET_ERROR", 1),
+            (0, "allowed= { " + "x" * 5000 + " }\n", "", 1),
+        ):
+            with self.subTest(status=status, output=output[:30]):
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        self.diagnostic_functions()
+                        + """
+timeout() { shift; "$@"; }
+compute_av() { printf '%s' "$QUERY_OUTPUT"; printf '%s' "$QUERY_STDERR" >&2; return "$QUERY_STATUS"; }
+helper_access mkswap system_u:system_r:lvm_t:s0 system_u:object_r:fsadm_exec_t:s0 file
+""",
+                    ],
+                    env={
+                        **os.environ,
+                        "QUERY_OUTPUT": output,
+                        "QUERY_STATUS": str(status),
+                        "QUERY_STDERR": stderr,
+                    },
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(
+                    result.returncode, expected, result.stdout + result.stderr
+                )
+                self.assertIn(f"query-status={status}", result.stdout)
+                self.assertNotIn("FAKE_SECRET", result.stdout + result.stderr)
+                self.assertLess(len(result.stdout.encode()), 4500)
 
     def test_native_observer_checks_process_start_service_pid_and_domain(self):
         script = (

@@ -405,7 +405,7 @@ def observed_helper_runtime(data):
     ):
         return False
     actual = re.fullmatch(
-        rb"LOOP_DIAG helper-repart: pid: ([1-9][0-9]*) start-time: ([0-9]+) parent-pid: ([1-9][0-9]*) parent-start: ([0-9]+) context: [a-zA-Z0-9_:,.-]+",
+        rb"LOOP_DIAG helper-repart: pid: ([1-9][0-9]*) start-time: ([0-9]+) parent-pid: ([1-9][0-9]*) parent-start: ([0-9]+) context: ([a-zA-Z0-9_:,.-]+)",
         actual[0],
     )
     service = re.search(
@@ -413,6 +413,109 @@ def observed_helper_runtime(data):
         data,
         re.M,
     )
+    files = {}
+    for name, path in (
+        (b"repart", b"/usr/bin/systemd-repart"),
+        (b"mkswap", b"/usr/sbin/mkswap"),
+    ):
+        selected = [
+            line
+            for line in lines
+            if line.startswith(b"LOOP_DIAG helper-file: name=" + name + b" ")
+        ]
+        if len(selected) != 1:
+            return False
+        match = re.fullmatch(
+            rb"LOOP_DIAG helper-file: name="
+            + name
+            + rb" path="
+            + path
+            + rb" identity=([0-9]+) ([1-9][0-9]*) ([0-7]{3,4}) actual=([a-zA-Z0-9_:,.-]{1,128}) expected=([a-zA-Z0-9_:,.-]{1,128})",
+            selected[0],
+        )
+        if match is None or match[4] != match[5] or not int(match[3], 8) & 0o111:
+            return False
+        files[name] = match
+    if actual is None:
+        return False
+    exe = (
+        b"LOOP_DIAG helper-exe-file: pid="
+        + actual[1]
+        + b" start="
+        + actual[2]
+        + b" identity="
+        + files[b"repart"][1]
+        + b" "
+        + files[b"repart"][2]
+    )
+    transition = (
+        b"LOOP_DIAG helper-transition: expected="
+        + actual[5]
+        + b" actual="
+        + actual[5]
+        + b" scope=loaded-kernel"
+    )
+    for prefix, expected in (
+        (b"LOOP_DIAG helper-exe-file:", exe),
+        (b"LOOP_DIAG helper-transition:", transition),
+    ):
+        if [line for line in lines if line.startswith(prefix)] != [expected]:
+            return False
+    for name in (b"mkswap", b"loop-control"):
+        prefix = b"LOOP_DIAG helper-access: name=" + name + b" "
+        values = [line for line in lines if line.startswith(prefix)]
+        status_prefix = b"LOOP_DIAG helper-access-status: name=" + name + b" "
+        statuses = [line for line in lines if line.startswith(status_prefix)]
+        query = (
+            re.fullmatch(
+                re.escape(status_prefix)
+                + rb"query-status=0 filter-status=0 source="
+                + re.escape(actual[5])
+                + rb" target=([a-zA-Z0-9_:,.-]{1,128}) class="
+                + (b"file" if name == b"mkswap" else b"chr_file")
+                + rb" scope=loaded-kernel",
+                statuses[0],
+            )
+            if len(statuses) == 1
+            else None
+        )
+        if (
+            len(values) != 1
+            or len(values[0]) > 4096
+            or re.fullmatch(re.escape(prefix) + rb"allowed=\{[ \ta-z_]*\}", values[0])
+            is None
+            or query is None
+            or name == b"mkswap"
+            and query[1] != files[b"mkswap"][4]
+        ):
+            return False
+    for comm, audit in zip((b"systemd-repart", b"mkswap"), audits):
+        query_prefix = (
+            b"LOOP_DIAG helper-audit-query: command=ausearch --raw -c " + comm
+        )
+        if [line for line in lines if line.startswith(query_prefix)] != [
+            query_prefix + b" -m AVC,USER_AVC -ts recent"
+        ]:
+            return False
+        prefix = b"LOOP_DIAG helper-audit-input: comm=" + comm + b" "
+        values = [line for line in lines if line.startswith(prefix)]
+        if len(values) != 1:
+            return False
+        match = re.fullmatch(
+            re.escape(prefix) + rb"shape=(raw-empty|records) bytes=([0-9]+)",
+            values[0],
+        )
+        if match is None or int(match[2]) > 65536:
+            return False
+        empty = match[1] == b"raw-empty" and match[2] == b"0"
+        records = match[1] == b"records" and int(match[2]) > 0
+        if not (
+            empty
+            and b"query-status=1 filter-status=3" in audit
+            or records
+            and b"query-status=0 filter-status=0" in audit
+        ):
+            return False
     return (
         actual is not None
         and service is not None
