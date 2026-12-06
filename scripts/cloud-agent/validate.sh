@@ -22,6 +22,7 @@ run() {
 validate_format() {
     run bash scripts/cloud-agent/test-firmware.sh
     run bash -n tests/images/trident-installer/base/files/installer-loop-diagnostics.sh
+    run bash -n scripts/cloud-agent/image-policy-admission.sh
     run cargo fmt -- --check
     run python3 -m black --check . --exclude "azure-linux-image-tools"
 

@@ -326,6 +326,36 @@ def publish_allowlist(raw, reports):
     return result
 
 
+def observed_trident_domain(data):
+    lines = data.splitlines()
+    service = [line for line in lines if line.startswith(b"LOOP_DIAG service-pid:")]
+    actual = [
+        line for line in lines if line.startswith(b"LOOP_DIAG actual-trident-pid:")
+    ]
+    status = [
+        line for line in lines if line.startswith(b"LOOP_DIAG domain-observation:")
+    ]
+    if (
+        len(service) != 1
+        or len(actual) != 1
+        or status != [b"LOOP_DIAG domain-observation: passed"]
+    ):
+        return False
+    service = re.fullmatch(
+        rb"LOOP_DIAG service-pid: ([1-9][0-9]*) start-time: ([0-9]+)", service[0]
+    )
+    actual = re.fullmatch(
+        rb"LOOP_DIAG actual-trident-pid: ([1-9][0-9]*) start-time: ([0-9]+) main-pid: ([1-9][0-9]*) context: system_u:system_r:trident_t:s0",
+        actual[0],
+    )
+    return (
+        service is not None
+        and actual is not None
+        and service.groups() == actual.groups()[:2]
+        and actual[1] == actual[3]
+    )
+
+
 def publish_loop_diagnostics(raw, reports):
     source = raw / "artifacts/install/serial.log"
     if (
@@ -356,6 +386,7 @@ def publish_loop_diagnostics(raw, reports):
         "preflightPassed": (
             b"LOOP_DIAG preflight-result: passed " in data
             and b"LOOP_DIAG preflight-exit: 0\n" in data
+            and observed_trident_domain(data)
         ),
         "postflightRecorded": b"LOOP_DIAG phase: post\n" in data,
     }
@@ -568,7 +599,9 @@ def execute(data, reports):
         try:
             result["loopDiagnostics"] = publish_loop_diagnostics(raw, reports)
             if exit_code == 0 and not result["loopDiagnostics"]["preflightPassed"]:
-                raise RuntimeError("Installer loop preflight did not record success")
+                raise RuntimeError(
+                    "Installer policy or actual Trident domain did not qualify"
+                )
         except (RuntimeError, OSError):
             traceback.print_exc()
             result["loopDiagnostics"] = {"status": "failed"}

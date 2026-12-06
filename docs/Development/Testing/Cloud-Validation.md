@@ -137,6 +137,16 @@ package identity and clone filesystem UUIDs. Its output directory is
 `/mnt/storage/trident-e2e-RUN-ATTEMPT/cohort`; only the sibling `reports`
 directory is intended for report publication. Image-builder outputs may
 contain private test keys and must not be uploaded wholesale.
+Before candidate RPM compilation, a stock COSI probe from the same pinned base
+rebuilds its policy store and records the actual base policy package version.
+This probe is not a guest cohort or container-validation result.
+Cloud-only derived configs preserve that policy version instead of installing
+the legacy installer policy/devel additions. Original image definitions and
+recipes are unchanged; copied config files, scripts and derived YAML are
+hashed in the cohort record. No installer hook compiles policy from devel files.
+The candidate's packaged Trident module is explicitly installed and the store
+rebuilt with failures propagated. A finalization hook verifies expected and
+actual executable labels after MIC's normal `setfiles`, before output conversion.
 The cohort selects `TRIDENT_IMAGE_BUILD_DIRECTORY` and `TMPDIR` beneath that
 run directory. Image Customizer receives distinct data-backed build directories
 for each output; when the optional setting is absent its `/tmp` default is
@@ -173,11 +183,17 @@ Host setup installs pinned `virt-firmware` for the privileged interpreter,
 checks its root-owned executable/version/help through actual sudo resolution,
 and initializes a private copy of the selected stock OVMF NVRAM template before
 image expense. This does not relax sudo PATH or modify the stock template.
-The optional image-scoped loop probe uses a tiny owned VFAT image in the
-installer service unit, records its actual security context, and enables
-libmount/loop-device diagnostics for Trident's own mount invocation. Mount
-audit records remain separate from the shell probe, whose success cannot
-establish access in Trident's SELinux domain. No security policy is relaxed.
+The optional image-scoped diagnostic checks policy/module presence and executable
+labels without creating or formatting files from the service shell domain.
+Its exec wrapper preserves the service PID and a bounded child directly observes
+that PID's executable and SELinux context. The wrapper captures kernel process
+start ticks before exec; sampling verifies that identity and systemd's
+`ExecMainPID` before accepting a single matching PID/start/context record.
+Missing, changed or contradictory observations fail diagnostic quality.
+Diagnostic acceptance requires the
+actual `trident_t` context, not an inference from a mount child or shell context.
+Libmount/loop-device diagnostics and mount audit records remain observations of
+Trident's own mount invocation. No security policy is relaxed.
 Probe failures remain explicit and prevent diagnostic acceptance, but do not
 stop Trident's own invocation. Debug output is enabled only for Trident,
 not the separate pre/post shell probes.

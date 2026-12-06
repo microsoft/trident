@@ -3,13 +3,16 @@ from contextlib import redirect_stderr
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import sys
+import subprocess
 import tarfile
 import tempfile
 import threading
 import unittest
 from unittest import mock
+import yaml
 
 spec = importlib.util.spec_from_file_location(
     "cohort", Path(__file__).with_name("build-e2e-cohort.py")
@@ -63,6 +66,71 @@ class CloneContractTests(unittest.TestCase):
         result = cohort.verify_clones(self.pair(), "1.2.3", "dev.42")
         self.assertEqual(len(result), 2)
 
+    def test_derived_installer_preserves_source_and_uses_only_base_policy_cohort(self):
+        source = cohort.ROOT / "tests/images/trident-installer/base/baseimg.yaml"
+        original = source.read_bytes()
+        record = {
+            "basePolicyAdmission": {"version": "base-policy"},
+            "rpmVersion": "1.2.3",
+            "rpmRelease": "dev.42",
+        }
+        destination = self.root / "derived"
+        path = cohort.derive_policy_config("trident-installer", destination, record)
+        config = yaml.safe_load(path.read_text())
+        expected = yaml.safe_load(original)
+        packages = expected["os"]["packages"]["install"]
+        packages.remove("selinux-policy")
+        packages.remove("selinux-policy-devel")
+        self.assertEqual(config["os"], expected["os"])
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(
+            config["scripts"]["postCustomization"][0],
+            expected["scripts"]["postCustomization"][0],
+        )
+        for key, phase in (
+            ("postCustomization", "candidate"),
+            ("finalizeCustomization", "final"),
+        ):
+            step = config["scripts"][key][-1]
+            self.assertEqual(step["arguments"], [phase, "base-policy", "1.2.3-dev.42"])
+            self.assertEqual(
+                (destination / step["path"]).read_bytes(),
+                (
+                    cohort.ROOT / "scripts/cloud-agent/image-policy-admission.sh"
+                ).read_bytes(),
+            )
+        manifest = record["derivedConfigs"]["trident-installer"]
+        self.assertEqual(
+            manifest["sourceRecipeSha256"], cohort.functional.digest(source)
+        )
+        for name, digest in manifest["files"].items():
+            self.assertEqual(digest, cohort.functional.digest(destination / name))
+
+    def test_base_policy_probe_failure_retains_exact_admission_inputs(self):
+        record = {"inputs": {"customizer": "pinned-mic", "baseSha256": "base-sha"}}
+
+        def fail(*args, **kwargs):
+            config = yaml.safe_load(
+                Path(args[args.index("--config-file") + 1]).read_text()
+            )
+            self.assertNotIn("os", config)
+            self.assertEqual(
+                config["scripts"]["postCustomization"][0]["arguments"], ["base"]
+            )
+            raise RuntimeError("native policy rebuild failed")
+
+        with mock.patch.object(cohort.functional, "command", side_effect=fail):
+            with self.assertRaisesRegex(RuntimeError, "native policy rebuild failed"):
+                cohort.qualify_base_policy(
+                    self.root / "cohort",
+                    record,
+                    lambda: cohort.save_record(self.root, record),
+                )
+        saved = json.loads((self.root / "cohort.json").read_text())
+        self.assertEqual(saved["basePolicyAdmission"]["status"], "building")
+        self.assertEqual(saved["basePolicyAdmission"]["baseSha256"], "base-sha")
+        self.assertNotIn("version", saved["basePolicyAdmission"])
+
     def test_rejects_cloned_filesystem_identity(self):
         with self.assertRaisesRegex(RuntimeError, "share filesystem UUIDs"):
             cohort.verify_clones(self.pair(self.metadata), "1.2.3", "dev.42")
@@ -89,6 +157,7 @@ class CloneContractTests(unittest.TestCase):
         record = {
             "inputs": {"customizer": "pinned-mic", "baseSha256": "pinned-base"},
             "rpmVersion": "1.2.3",
+            "basePolicyAdmission": {"version": "test-base-policy"},
             "rpmRelease": "dev.42",
             "rpmSha256": {"candidate.rpm": "candidate-hash"},
             "images": {},
@@ -139,6 +208,7 @@ class CloneContractTests(unittest.TestCase):
                 record = {
                     "inputs": {"customizer": "pinned"},
                     "rpmVersion": "1.2.3",
+                    "basePolicyAdmission": {"version": "test-base-policy"},
                     "rpmRelease": "dev.42",
                     "images": {},
                 }
@@ -268,6 +338,45 @@ class CloneContractTests(unittest.TestCase):
             -1
         ] = "/host/mnt/storage/foreign/trident-installer.iso"
         self.assertFalse(cohort.owned_container(customizer, record, output))
+
+    def test_interrupted_stock_policy_probe_is_owned_and_removed(self):
+        output = Path("/mnt/storage/trident-e2e-42-1/cohort")
+        identity = "b" * 64
+        record = {"inputs": {"customizer": "mic@sha256:pinned"}}
+        probe = {
+            "Id": identity,
+            "Config": {
+                "Image": "mic@sha256:pinned",
+                "Cmd": [
+                    "--output-image-file",
+                    "/host/mnt/storage/trident-e2e-42-1/policy-baseline/trident-container-testimage.cosi",
+                ],
+            },
+            "State": {"Running": True},
+        }
+        self.assertTrue(cohort.owned_container(probe, record, output))
+        with (
+            mock.patch.object(
+                cohort, "container_ids", side_effect=[[identity], [identity], []]
+            ),
+            mock.patch.object(
+                cohort.functional, "command", return_value=json.dumps([probe])
+            ) as command,
+        ):
+            cohort.cleanup_containers(record, output)
+        self.assertEqual(record["containerCleanup"], "passed")
+        self.assertEqual(
+            command.call_args_list,
+            [
+                mock.call("docker", "inspect", identity, capture=True),
+                mock.call("docker", "stop", "--time", "600", identity),
+                mock.call("docker", "rm", "--", identity),
+            ],
+        )
+        probe["Config"]["Cmd"][
+            -1
+        ] = "/host/mnt/storage/foreign/policy-baseline/trident-container-testimage.cosi"
+        self.assertFalse(cohort.owned_container(probe, record, output))
 
     def test_foreign_container_is_rejected_before_any_teardown(self):
         identity = "a" * 64
@@ -478,6 +587,7 @@ class CloneContractTests(unittest.TestCase):
                     "prepare_image_inputs",
                     return_value={"customizer": "mic@sha256:pinned"},
                 ),
+                mock.patch.object(cohort, "qualify_base_policy"),
                 redirect_stderr(io.StringIO()),
             ):
                 with self.assertRaises(SystemExit) as raised:
@@ -517,6 +627,7 @@ class CloneContractTests(unittest.TestCase):
             "rpmSha256": {str(rpm): "recorded"},
             "binaries": {"trident": "recorded"},
             "inputs": {"baseSha256": "recorded"},
+            "basePolicyAdmission": {"status": "passed", "baseSha256": "recorded"},
         }
         for mutation in ("none", "run", "candidate", "hash", "extra-rpm"):
             with self.subTest(mutation=mutation):
@@ -562,6 +673,172 @@ class CloneContractTests(unittest.TestCase):
                         images.assert_not_called()
                 if extra.exists():
                     extra.unlink()
+
+
+class PolicyAdmissionTests(unittest.TestCase):
+    def test_native_observer_checks_process_start_service_pid_and_domain(self):
+        script = (
+            (
+                cohort.ROOT
+                / "tests/images/trident-installer/base/files/installer-loop-diagnostics.sh"
+            )
+            .read_text()
+            .split('case "${1:-}" in')[0]
+        )
+        setup = """
+pid=$$
+start="$(process_start "$pid")"
+counter="$1"
+export EXPECTED_PID="$pid"
+readlink() { echo /usr/bin/trident; }
+tr() { printf 'system_u:system_r:trident_t:s0'; }
+"""
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            counter = directory / "counter"
+            systemctl = directory / "systemctl"
+            systemctl.write_text('#!/bin/bash\necho "$EXPECTED_PID"\n')
+            systemctl.chmod(0o755)
+            for name, scenario, expected in (
+                ("stable", 'observe_trident "$pid" "$start"', 0),
+                ("reused", 'observe_trident "$pid" "$((start+1))"', 1),
+                ("disappeared", 'observe_trident 999999999 "$start"', 1),
+                (
+                    "changed while sampling",
+                    """
+process_start() {
+    local count
+    count="$(cat "$counter")"
+    printf '%s' "$((count+1))" > "$counter"
+    if [[ "$count" == 0 ]]; then echo "$start"; else echo "$((start+1))"; fi
+}
+observe_trident "$pid" "$start"
+""",
+                    1,
+                ),
+                (
+                    "wrong main pid",
+                    'export EXPECTED_PID="$((pid+1))"; observe_trident "$pid" "$start"',
+                    1,
+                ),
+                (
+                    "wrong domain",
+                    'tr() { printf "system_u:system_r:initrc_t:s0"; }; observe_trident "$pid" "$start"',
+                    1,
+                ),
+            ):
+                with self.subTest(name=name):
+                    counter.write_text("0")
+                    result = subprocess.run(
+                        [
+                            "bash",
+                            "-c",
+                            script + setup + scenario,
+                            "observer-test",
+                            str(counter),
+                        ],
+                        text=True,
+                        capture_output=True,
+                        env={**os.environ, "PATH": f"{directory}:/usr/bin:/bin"},
+                    )
+                    self.assertEqual(
+                        result.returncode, expected, result.stdout + result.stderr
+                    )
+                    if expected:
+                        self.assertNotIn("domain-observation: passed", result.stdout)
+                    else:
+                        self.assertIn("domain-observation: passed", result.stdout)
+
+    def test_config_override_resets_cache_without_mutating_image_definition(self):
+        with mock.patch.object(
+            sys, "path", [str(cohort.ROOT / "tests/images"), *sys.path]
+        ):
+            image_builder = importlib.import_module("builder")
+            run = importlib.import_module("builder.run")
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            source = directory / "image"
+            source.mkdir()
+            (source / "original.yaml").write_text("original: true\n")
+            override = directory / "override.yaml"
+            override.write_text("override: true\n")
+            image = image_builder.ImageConfig(
+                "image",
+                source=str(directory),
+                config_file=Path("original.yaml"),
+                requires_trident=False,
+            )
+            self.assertEqual(image.base_ic_config, {"original": True})
+            with mock.patch.object(run, "build_image") as build:
+                run.build(
+                    artifacts=None,
+                    configs=[image],
+                    name="image",
+                    container_name="pinned",
+                    output_dir=directory / "output",
+                    clones=1,
+                    dry_run=True,
+                    force=True,
+                    config_file=override,
+                )
+            selected = build.call_args.kwargs["image"]
+            self.assertEqual(selected.base_ic_config, {"override": True})
+            self.assertEqual(image.base_ic_config, {"original": True})
+            self.assertEqual(image.config_file, Path("original.yaml"))
+            image.image_customizer_convert = True
+            with self.assertRaisesRegex(ValueError, "convert"):
+                run.build(
+                    artifacts=None,
+                    configs=[image],
+                    name="image",
+                    container_name="pinned",
+                    output_dir=directory / "output",
+                    clones=1,
+                    dry_run=True,
+                    force=True,
+                    config_file=override,
+                )
+
+    def test_native_rebuild_module_version_and_final_label_fail_closed(self):
+        script = cohort.ROOT / "scripts/cloud-agent/image-policy-admission.sh"
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            commands = {
+                "rpm": 'case "${*: -1}" in selinux-policy) echo "${POLICY_VERSION:-base}" ;; *) echo candidate ;; esac',
+                "semodule": 'if [[ "$1" == -B ]]; then exit "${REBUILD_EXIT:-0}"; fi; if [[ "$1" == -i ]]; then exit "${INSTALL_EXIT:-0}"; fi; echo "${MODULE_NAME:-trident} 1.0.0"',
+                "matchpathcon": 'if [[ "$1" == -V ]]; then exit "${LABEL_EXIT:-0}"; fi; echo system_u:object_r:trident_exec_t:s0',
+                "ls": "echo executable-label",
+            }
+            for name, content in commands.items():
+                path = directory / name
+                path.write_text("#!/bin/bash\n" + content + "\n")
+                path.chmod(0o755)
+            for phase, overrides, expected in (
+                ("candidate", {}, 0),
+                ("final", {}, 0),
+                ("base", {"REBUILD_EXIT": "23"}, 23),
+                ("candidate", {"POLICY_VERSION": "downlevel"}, 1),
+                ("candidate", {"MODULE_NAME": "other"}, 1),
+                ("candidate", {"INSTALL_EXIT": "17"}, 17),
+                ("final", {"LABEL_EXIT": "31"}, 31),
+            ):
+                with self.subTest(phase=phase, overrides=overrides):
+                    environment = {
+                        **os.environ,
+                        "PATH": f"{directory}{os.pathsep}/usr/bin:/bin",
+                        **overrides,
+                    }
+                    result = subprocess.run(
+                        ["bash", str(script), phase, "base", "candidate"],
+                        env=environment,
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertEqual(
+                        result.returncode, expected, result.stdout + result.stderr
+                    )
+                    if expected:
+                        self.assertNotIn("policy-admission: passed", result.stdout)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 from pathlib import Path
 import json
 from typing import List, Optional
@@ -90,8 +91,13 @@ def build(
     image_architecture: Optional[str] = None,
     download: bool = True,
     serial_clones: bool = False,
+    config_file: Optional[Path] = None,
 ) -> None:
     image = find_image(configs, name)
+    if config_file is not None:
+        if image.image_customizer_convert:
+            raise ValueError("A customization config cannot override a convert image")
+        image = replace(image, config_file=config_file.resolve(strict=True))
     log.info(f"Building image '{image.name}'")
 
     container_image: Optional[str] = container_name

@@ -81,6 +81,11 @@ Add `--serial-clones` to build the requested clone cohort sequentially. Clone
 suffixes, package inputs and the shared signing CA remain unchanged; parallel
 execution is still the default.
 
+`--config-file PATH` selects an explicit customization config without mutating
+the registered image definition or its cached config. Its relative resources
+must reside beside or beneath that config, as required by Image Customizer.
+It is not applicable to convert-only images.
+
 ### Resource Management
 
 The builder uses `ExitStack()` context managers to ensure proper cleanup of temporary resources.

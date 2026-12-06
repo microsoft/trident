@@ -2,16 +2,19 @@
 """Build the initial host-installation cohort without producer artifact downloads."""
 
 import argparse
+import copy
 import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import signal
+import shutil
 import subprocess
 import tarfile
 import tempfile
 import traceback
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE = "mcr.microsoft.com/azurelinux/base/core"
@@ -173,6 +176,7 @@ def owned_container(container, record, output):
                 PurePosixPath("/host") / PurePosixPath(path.as_posix()).relative_to("/")
             )
             for path in (
+                output.parent / "policy-baseline/trident-container-testimage.cosi",
                 output / "trident-installer/trident-installer.iso",
                 output / "trident-testimage/trident-testimage_0.cosi",
                 output / "trident-testimage/trident-testimage_1.cosi",
@@ -374,6 +378,9 @@ def build(reports, output, record, phase="all"):
             or previous["exitCode"] != 0
             or previous["containerCleanup"] != "passed"
             or previous["images"]
+            or previous.get("basePolicyAdmission", {}).get("status") != "passed"
+            or previous["basePolicyAdmission"]["baseSha256"]
+            != previous["inputs"]["baseSha256"]
             or not output.is_dir()
             or any(output.iterdir())
         ):
@@ -419,10 +426,12 @@ def build(reports, output, record, phase="all"):
             "packaging/docker/Dockerfile.azl-builder",
             "packaging/docker/Dockerfile.azl",
             "packaging/rpm/trident.spec",
+            "scripts/cloud-agent/image-policy-admission.sh",
         )
     }
     save()
     record["inputs"] = functional.prepare_image_inputs(reports)
+    qualify_base_policy(output, record, save)
     command("docker", "pull", CORE + ":3.0")
     core = json.loads(
         command(
@@ -587,6 +596,111 @@ def build(reports, output, record, phase="all"):
         build_images(output, record, save)
 
 
+def policy_script(directory):
+    source = ROOT / "scripts/cloud-agent/image-policy-admission.sh"
+    destination = directory / source.name
+    shutil.copyfile(source, destination)
+    return {"path": destination.name, "interpreter": "/bin/bash"}
+
+
+def qualify_base_policy(output, record, save):
+    directory = output.parent / "policy-baseline"
+    directory.mkdir()
+    build_directory = directory / "build"
+    build_directory.mkdir()
+    script = policy_script(directory)
+    script["arguments"] = ["base"]
+    config = directory / "base-policy.yaml"
+    config.write_text(yaml.safe_dump({"scripts": {"postCustomization": [script]}}))
+    record["basePolicyAdmission"] = {
+        "status": "building",
+        "baseSha256": record["inputs"]["baseSha256"],
+        "configSha256": functional.digest(config),
+        "scriptSha256": functional.digest(directory / script["path"]),
+    }
+    save()
+    # This existing non-RPM definition provides a stock COSI probe, not a guest cohort.
+    functional.command(
+        "sudo",
+        "env",
+        f"TRIDENT_IMAGE_BUILD_DIRECTORY={build_directory}",
+        f"TMPDIR={directory}",
+        "python3",
+        "tests/images/testimages.py",
+        "build",
+        "trident-container-testimage",
+        "--config-file",
+        config,
+        "--no-download",
+        "--force",
+        "--container",
+        record["inputs"]["customizer"],
+        "--output-dir",
+        directory,
+    )
+    image = directory / "trident-container-testimage.cosi"
+    metadata = parse_cosi_metadata(image)
+    record["basePolicyAdmission"].update(
+        metadata=metadata, probeSha256=functional.digest(image)
+    )
+    save()
+    policies = [
+        package
+        for package in metadata["osPackages"]
+        if package["name"] == "selinux-policy"
+    ]
+    if len(policies) != 1:
+        raise RuntimeError(
+            "Pinned base must contain exactly one SELinux policy package"
+        )
+    policy = policies[0]
+    if not policy.get("version") or not policy.get("release"):
+        raise RuntimeError("Pinned base policy package has no version or release")
+    record["basePolicyAdmission"].update(
+        status="passed", version=f'{policy["version"]}-{policy["release"]}'
+    )
+    save()
+
+
+def derive_policy_config(name, directory, record):
+    source = ROOT / "tests/images" / name / "base"
+    if any(path.is_symlink() for path in source.rglob("*")):
+        raise RuntimeError("Policy config source must not contain symlinks")
+    shutil.copytree(source, directory)
+    config_path = directory / "baseimg.yaml"
+    config = yaml.safe_load(config_path.read_text())
+    if name == "trident-installer":
+        packages = config["os"]["packages"]["install"]
+        for package in ("selinux-policy", "selinux-policy-devel"):
+            if packages.count(package) != 1:
+                raise RuntimeError(f"Unexpected installer policy recipe: {package}")
+            packages.remove(package)
+    script = policy_script(directory)
+    arguments = [
+        record["basePolicyAdmission"]["version"],
+        f'{record["rpmVersion"]}-{record["rpmRelease"]}',
+    ]
+    scripts = config.setdefault("scripts", {})
+    for key, phase in (
+        ("postCustomization", "candidate"),
+        ("finalizeCustomization", "final"),
+    ):
+        step = copy.deepcopy(script)
+        step["arguments"] = [phase, *arguments]
+        scripts.setdefault(key, []).append(step)
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False))
+    record.setdefault("derivedConfigs", {})[name] = {
+        "sourceRecipeSha256": functional.digest(source / "baseimg.yaml"),
+        "config": config,
+        "files": {
+            str(path.relative_to(directory)): functional.digest(path)
+            for path in sorted(directory.rglob("*"))
+            if path.is_file()
+        },
+    }
+    return config_path
+
+
 def build_images(output, record, save):
     command = functional.command
     record["status"] = "images-building"
@@ -603,6 +717,8 @@ def build_images(output, record, save):
     save()
     for name, clones in (("trident-installer", 1), ("trident-testimage", 2)):
         destination = output / name
+        config = derive_policy_config(name, image_build / f"{name}-config", record)
+        save()
         command(
             "sudo",
             "env",
@@ -612,6 +728,8 @@ def build_images(output, record, save):
             "tests/images/testimages.py",
             "build",
             name,
+            "--config-file",
+            config,
             "--no-download",
             "--force",
             "--clones",

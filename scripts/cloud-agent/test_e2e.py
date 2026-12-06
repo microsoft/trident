@@ -136,6 +136,9 @@ class RepresentativeContractTests(unittest.TestCase):
             b"LOOP_DIAG phase: pre\r\n"
             b"LOOP_DIAG preflight-result: passed (unit shell context)\r\n"
             b"LOOP_DIAG preflight-exit: 0\r\n"
+            b"LOOP_DIAG service-pid: 42 start-time: 17\r\n"
+            b"LOOP_DIAG actual-trident-pid: 42 start-time: 17 main-pid: 42 context: system_u:system_r:trident_t:s0\r\n"
+            b"LOOP_DIAG domain-observation: passed\r\n"
             b"unrelated serial output\n"
         )
         result = e2e.publish_loop_diagnostics(raw, reports)
@@ -144,7 +147,10 @@ class RepresentativeContractTests(unittest.TestCase):
             (reports / "installer-loop-diagnostics.log").read_bytes(),
             b"LOOP_DIAG phase: pre\n"
             b"LOOP_DIAG preflight-result: passed (unit shell context)\n"
-            b"LOOP_DIAG preflight-exit: 0\n",
+            b"LOOP_DIAG preflight-exit: 0\n"
+            b"LOOP_DIAG service-pid: 42 start-time: 17\n"
+            b"LOOP_DIAG actual-trident-pid: 42 start-time: 17 main-pid: 42 context: system_u:system_r:trident_t:s0\n"
+            b"LOOP_DIAG domain-observation: passed\n",
         )
         self.assertFalse((reports / "serial.log").exists())
 
@@ -159,6 +165,48 @@ class RepresentativeContractTests(unittest.TestCase):
         self.assertFalse(result["preflightPassed"])
         self.assertFalse(result["postflightRecorded"])
         self.assertTrue((reports / "installer-loop-diagnostics.log").is_file())
+
+    def test_policy_checks_without_actual_trident_domain_do_not_qualify(self):
+        raw = self.root / "raw"
+        source = raw / "artifacts/install/serial.log"
+        source.parent.mkdir(parents=True)
+        reports = self.root / "reports"
+        reports.mkdir()
+        checks = (
+            b"LOOP_DIAG preflight-result: passed (policy checks)\n"
+            b"LOOP_DIAG preflight-exit: 0\n"
+        )
+        for context in (None, b"system_u:system_r:initrc_t:s0"):
+            with self.subTest(context=context):
+                data = checks
+                if context is not None:
+                    data += (
+                        b"LOOP_DIAG service-pid: 42 start-time: 17\n"
+                        b"LOOP_DIAG actual-trident-pid: 42 start-time: 17 main-pid: 42 context: "
+                        + context
+                        + b"\n"
+                    )
+                    data += b"LOOP_DIAG domain-observation: passed\n"
+                source.write_bytes(data)
+                self.assertFalse(
+                    e2e.publish_loop_diagnostics(raw, reports)["preflightPassed"]
+                )
+
+    def test_domain_observation_rejects_reused_mismatched_and_duplicate_identity(self):
+        proof = (
+            b"LOOP_DIAG service-pid: 42 start-time: 17\n"
+            b"LOOP_DIAG actual-trident-pid: 42 start-time: 17 main-pid: 42 context: system_u:system_r:trident_t:s0\n"
+            b"LOOP_DIAG domain-observation: passed\n"
+        )
+        for content in (
+            proof.replace(b"start-time: 17 main-pid", b"start-time: 18 main-pid"),
+            proof.replace(b"main-pid: 42", b"main-pid: 43"),
+            proof + proof,
+            proof + b"LOOP_DIAG domain-observation: process identity unavailable\n",
+            proof.replace(b"service-pid: 42", b"service-pid: 43"),
+        ):
+            with self.subTest(content=content):
+                self.assertFalse(e2e.observed_trident_domain(content))
 
     def test_loop_publication_rejects_missing_oversized_and_secret_diagnostics(self):
         raw = self.root / "raw"

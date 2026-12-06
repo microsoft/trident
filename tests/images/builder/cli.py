@@ -153,6 +153,11 @@ def setup_parser_build(
         help="Build clones sequentially instead of the default parallel execution.",
     )
     parser_build.add_argument(
+        "--config-file",
+        type=Path,
+        help="Use an explicit customization config without changing the image definition.",
+    )
+    parser_build.add_argument(
         "-f",
         "--force",
         action="store_true",
@@ -271,6 +276,7 @@ def run_cmd(
             output_dir=args.output_dir,
             clones=args.clones,
             serial_clones=args.serial_clones,
+            config_file=args.config_file,
             image_architecture=args.image_architecture,
             dry_run=args.dry_run,
             force=args.force,

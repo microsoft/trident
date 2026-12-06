@@ -71,6 +71,8 @@ func (s *TridentE2EScenario) installOs(tc storm.TestCase) error {
 		override := "[Service]\n" +
 			"Environment=LIBMOUNT_DEBUG=all LOOPDEV_DEBUG=all\n" +
 			"ExecStartPre=-/usr/bin/env -u LIBMOUNT_DEBUG -u LOOPDEV_DEBUG /bin/bash /usr/libexec/trident-installer-loop-diagnostics.sh pre\n" +
+			"ExecStart=\n" +
+			"ExecStart=/bin/bash /usr/libexec/trident-installer-loop-diagnostics.sh run /usr/bin/trident install --verbosity DEBUG\n" +
 			"ExecStopPost=/usr/bin/env -u LIBMOUNT_DEBUG -u LOOPDEV_DEBUG /bin/bash /usr/libexec/trident-installer-loop-diagnostics.sh post\n"
 		config.Iso.ServiceOverride = &override
 	}
