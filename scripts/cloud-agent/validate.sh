@@ -20,6 +20,7 @@ run() {
 }
 
 validate_format() {
+    run bash scripts/cloud-agent/test-firmware.sh
     run cargo fmt -- --check
     run python3 -m black --check . --exclude "azure-linux-image-tools"
 

@@ -168,6 +168,10 @@ Its `--verify-secure-boot` scenario argument additionally checks the installed
 guest's `SecureBoot=1`, `SetupMode=0` EFI variables and TPM resource-manager
 device without changing default scenario behavior. Only bounded JUnit and
 console files enter published reports; broker disk/key outputs remain local.
+Host setup installs pinned `virt-firmware` for the privileged interpreter,
+checks its root-owned executable/version/help through actual sudo resolution,
+and initializes a private copy of the selected stock OVMF NVRAM template before
+image expense. This does not relax sudo PATH or modify the stock template.
 This preparation is not an enabled-profile acceptance result. New-source
 Linux validation, installed CLI contracts, image builds and B.3 VM matrices
 remain pending.

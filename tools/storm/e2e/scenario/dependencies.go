@@ -96,7 +96,7 @@ func installUbuntuDependencies(osRelease *env.OsReleaseInfo) error {
 		// The feed is an ADO artifact proxy that intermittently stalls
 		// mid-download; pip's 15s default read timeout turns that blip
 		// into a failure of the whole 40-minute E2E job.
-		err = cmd.Run("sudo", "-E", "pip3", "install",
+		err = cmd.Run("sudo", "-E", "-H", "pip3", "install",
 			"--retries", strconv.Itoa(pipRetries),
 			"--timeout", strconv.Itoa(pipTimeoutSeconds),
 			"virt-firmware==26.2", "-vvv")
