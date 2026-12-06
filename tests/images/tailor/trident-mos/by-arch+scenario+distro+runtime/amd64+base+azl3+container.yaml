@@ -1,6 +1,0 @@
-config:
-  os:
-    packages:
-      install:
-        - moby-cli
-        - dnf

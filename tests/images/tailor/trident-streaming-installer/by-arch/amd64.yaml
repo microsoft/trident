@@ -1,7 +1,0 @@
-config:
-  iso:
-    kernelCommandLine:
-      extraCommandLine:
-        - console=ttyS0
-        - rd.luks=0
-        - selinux=1
