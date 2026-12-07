@@ -6,7 +6,7 @@ rpmSources:
 config:
   os:
     additionalFiles:
-      - destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+      - destination: /usr/lib/systemd/network/99-live-ethernet-dhcp.network
         source: ../common/files/10-live-ethernet-dhcp.network
       - destination: /usr/lib/systemd/system/systemd-networkd.service.d/10-live-dbus-ordering.conf
         source: ../common/files/live-networkd-dbus.conf
