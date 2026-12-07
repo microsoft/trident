@@ -1,0 +1,42 @@
+name: Immutable candidate source-only checks
+on:
+  push:
+    branches: [user/britel/runner-lifetime-control]
+    paths: [.github/workflows/runner-source-only.yml, scripts/runner-control/source_only.py]
+permissions:
+  contents: read
+jobs:
+  source:
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[source-only-1]')
+    concurrency:
+      group: runner-lifetime-control
+      cancel-in-progress: false
+    runs-on: trident-github-runner-ubuntu2204-amd64
+    timeout-minutes: 30
+    env:
+      SOURCE_CANDIDATE: 2b1873e351324f4f99584cd0718f7a600de787a8
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostics
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_CANDIDATE }}
+          path: source
+          persist-credentials: false
+      - name: Run existing source checks without package or security setup
+        run: >-
+          python3 diagnostics/scripts/runner-control/source_only.py
+          --source "$GITHUB_WORKSPACE/source"
+          --reports "$RUNNER_TEMP/trident-source-only-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Retain command outcomes and prerequisite failures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trident-source-only-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trident-source-only-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: error
+          retention-days: 14
