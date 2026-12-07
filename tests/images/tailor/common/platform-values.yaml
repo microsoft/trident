@@ -100,6 +100,13 @@ variants:
         - {$select: native-rpm-inputs#/overrides}
       azl4: []
 
+  rpm-overrides-amd64:
+    axes: [distro]
+    values:
+      azl3:
+        - {$select: rpm-inputs#/amd64/overrides}
+      azl4: []
+
   rpms:
     value:
       - {$select: native-rpm-inputs#/trident}
@@ -108,7 +115,7 @@ variants:
   rpms-amd64:
     value:
       - {$select: rpm-inputs#/amd64/trident}
-      - {$select: rpm-overrides}
+      - {$select: rpm-overrides-amd64}
 
   networking:
     axes:

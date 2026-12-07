@@ -10,7 +10,7 @@ imports:
 
 base: {$select: platform::live-base}
 
-rpmSources: {$select: platform::rpm-overrides}
+rpmSources: {$select: platform::rpm-overrides-amd64}
 
 outputs:
   - format: qcow2
