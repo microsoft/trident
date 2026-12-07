@@ -2,8 +2,8 @@
 
 This workspace owns all test-image customization, conversion and signing.
 Ten family manifests define 75 supported cells across Azure Linux 3 and 4.
-Shared assets live in `common/files`; ordinary config includes and `by-*`
-fragments share layouts and hook scalars under `common/scripts/`.
+Shared assets live in `common/files`; shared hook bodies are named entries in
+`common/scripts.yaml`.
 
 ```bash
 make bin/tailor

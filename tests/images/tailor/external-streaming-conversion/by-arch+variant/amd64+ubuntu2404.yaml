@@ -1,3 +1,0 @@
-base:
-  $set:
-    ref: ubuntu_2404_amd64
