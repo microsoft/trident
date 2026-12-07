@@ -1326,13 +1326,12 @@ async fn convert(args: &ConvertArgs, engine: &EngineOverride) -> Result<(), AppE
 
     // Default the output beside the input (its name with the target extension); an explicit `-o` is
     // resolved against the current directory.
-    let default_name = format!(
-        "{}.{}",
+    let default_name = core::artifact_name(
         input
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("converted"),
-        format_extension(args.to)
+        args.to,
     );
     let input_parent = input
         .parent()
@@ -1461,21 +1460,6 @@ async fn convert(args: &ConvertArgs, engine: &EngineOverride) -> Result<(), AppE
     published?;
     status("Converted", &final_output.display().to_string());
     Ok(())
-}
-
-/// The output-file extension for a format (mirrors [`artifact_name`]); `convert` never produces the
-/// directory/`pxe` forms, so every convert format has a real extension.
-fn format_extension(format: OutputFormat) -> &'static str {
-    match format {
-        OutputFormat::Cosi => "cosi",
-        OutputFormat::Vhd | OutputFormat::VhdFixed => "vhd",
-        OutputFormat::Vhdx => "vhdx",
-        OutputFormat::Qcow2 => "qcow2",
-        OutputFormat::Raw | OutputFormat::BaremetalImage => "raw",
-        OutputFormat::Iso => "iso",
-        OutputFormat::PxeTar => "tar.gz",
-        OutputFormat::PxeDir => "",
-    }
 }
 
 /// Synthesize the single `Cell` for a workspace-free convert: a local-file base, `operation: convert`,
