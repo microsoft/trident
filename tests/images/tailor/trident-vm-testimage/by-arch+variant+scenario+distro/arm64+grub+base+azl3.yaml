@@ -3,6 +3,7 @@ base:
     ref: core_arm64
 rpmSources:
   - ../../../../bin/RPMS/azl3/arm64
+  - ../../../../artifacts/rpm-overrides/azl3/arm64
 config:
   os:
     additionalFiles:
