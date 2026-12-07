@@ -13,12 +13,10 @@ parameters:
     displayName: Test Azure Linux 3
     type: boolean
     default: true
-
   - name: testAzl4
     displayName: Test Azure Linux 4
     type: boolean
     default: true
-
   - name: aclAgentTestParallelJobs
     displayName: Number of parallel ACL-agent test jobs
     type: number

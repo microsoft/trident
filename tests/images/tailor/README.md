@@ -187,3 +187,8 @@ Existing files are reused locally; add `--force` to refresh them, as CI does.
 
 Use `distro=azl4` in the same family selectors and stage AZL4 RPMs in
 `bin/RPMS/azl4/<arch>`. ACL remains AZL3-only and still uses genuine ACL-T inputs.
+
+## Pipeline grouping
+
+`purpose-image-stages.yml` groups the same jobs into purpose-named stages;
+image selections and the shared direct Tailor build steps are unchanged.
