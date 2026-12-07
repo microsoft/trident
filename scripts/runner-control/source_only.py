@@ -1,4 +1,4 @@
-"""Run existing candidate checks with no dependency or platform installation."""
+"""Run existing candidate checks, optionally using isolated pinned test tooling."""
 
 import argparse
 from collections import Counter
@@ -8,10 +8,14 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 
 CANDIDATE = "2b1873e351324f4f99584cd0718f7a600de787a8"
 TOOLCHAIN = "1.93.1"
+TOOL_VERSIONS = {"cargo-deny": "0.16.2", "cargo-about": "0.9.2"}
+DATA_DISK = Path("/mnt/storage")
+MIN_FREE_BYTES = 25 * 1024**3
 SECURITY_FILES = (
     "/sys/fs/selinux/enforce",
     "/sys/kernel/security/lsm",
@@ -46,26 +50,276 @@ def run(source, reports, name, args, env):
     log = reports / f"{name}.log"
     started = datetime.now(timezone.utc).isoformat()
     with log.open("w") as stream:
-        process = subprocess.run(
-            args, cwd=source, env=env, stdout=stream, stderr=subprocess.STDOUT
+        process = subprocess.Popen(
+            args,
+            cwd=source,
+            env=env,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            start_new_session=os.name == "posix",
         )
+        timed_out = False
+        try:
+            process.wait(timeout=1200)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGTERM)
+            else:
+                process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                if os.name == "posix":
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+            if os.name == "posix":
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            process.wait()
     return {
         "command": args,
         "cwd": str(source),
         "started": started,
         "completed": datetime.now(timezone.utc).isoformat(),
         "exitCode": process.returncode,
-        "status": "PASS" if process.returncode == 0 else "FAIL",
+        "status": "PASS" if process.returncode == 0 and not timed_out else "FAIL",
+        "timedOut": timed_out,
         "log": log.name,
         "logSha256": digest(log),
     }
+
+
+def tooling_root():
+    return (
+        DATA_DISK
+        / f"trident-source-tools-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+    )
+
+
+def cleanup_tooling():
+    root = tooling_root()
+    if not root.exists():
+        return "Run-owned tooling absent"
+    if root.is_symlink() or root.stat().st_uid != os.getuid():
+        raise RuntimeError("Refusing cleanup of unexpected tooling root")
+    if (root / "owner-control-sha").read_text() != os.environ["GITHUB_SHA"]:
+        raise RuntimeError("Refusing cleanup without matching control ownership marker")
+    shutil.rmtree(root)
+    return "Run-owned tooling removed after retaining logs and hashes"
+
+
+def provision_tools(source, reports, env, result):
+    setup = result["isolatedTooling"] = {
+        "rust": TOOLCHAIN,
+        "tools": TOOL_VERSIONS,
+        "provenance": "upstream Rust, NOT official ADO ms-prod-1.93",
+        "sources": ["https://static.rust-lang.org", "https://crates.io"],
+        "setup": {},
+        "ready": False,
+    }
+    rustup = shutil.which("rustup")
+    if (
+        not rustup
+        or not shutil.which("cc")
+        or not shutil.which("make")
+        or not shutil.which("bash")
+    ):
+        setup["blocked"] = (
+            "Existing rustup, cc, make and bash are required; no system repair"
+        )
+        return env
+    if not DATA_DISK.is_mount() or not os.access(DATA_DISK, os.W_OK):
+        setup["blocked"] = (
+            "Existing /mnt/storage must be mounted and user-writable; no sudo or root-disk fallback"
+        )
+        return env
+    if shutil.disk_usage(DATA_DISK).free < MIN_FREE_BYTES:
+        setup["blocked"] = "Data disk has less than 25 GiB free; no storage changes"
+        return env
+    root = tooling_root()
+    if any(
+        (parent / ".cargo" / name).exists()
+        for parent in (root / "work").parents
+        for name in ("config", "config.toml")
+    ):
+        setup["blocked"] = (
+            "Unexpected ancestor Cargo config above isolated install workspace"
+        )
+        return env
+    root.mkdir(mode=0o700)
+    (root / "owner-control-sha").write_text(os.environ["GITHUB_SHA"])
+    setup["root"] = str(root)
+    for name in (
+        "cargo",
+        "rustup",
+        "tmp",
+        "build",
+        "work",
+        "home",
+        "cache",
+        "config",
+        "share",
+    ):
+        (root / name).mkdir()
+    isolated = {
+        name: value
+        for name, value in env.items()
+        if not name.startswith(("CARGO_", "RUSTUP_", "RUSTC_", "GIT_CONFIG_"))
+        and name not in ("RUSTC", "RUSTDOC", "RUSTFLAGS", "RUSTDOCFLAGS")
+        and not name.endswith(("TOKEN", "PASSWORD", "SECRET"))
+    }
+    isolated.update(
+        {
+            "CARGO_HOME": str(root / "cargo"),
+            "RUSTUP_HOME": str(root / "rustup"),
+            "HOME": str(root / "home"),
+            "XDG_CACHE_HOME": str(root / "cache"),
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "XDG_DATA_HOME": str(root / "share"),
+            "RUSTUP_TOOLCHAIN": TOOLCHAIN,
+            "RUSTUP_DIST_SERVER": "https://static.rust-lang.org",
+            "TMPDIR": str(root / "tmp"),
+            "TMP": str(root / "tmp"),
+            "TEMP": str(root / "tmp"),
+            "CARGO_BUILD_JOBS": "2",
+            "CARGO_INCREMENTAL": "0",
+            "CARGO_PROFILE_RELEASE_OPT_LEVEL": "0",
+            "CARGO_TARGET_DIR": str(root / "build" / "checks"),
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_SYSTEM": "/dev/null",
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+    )
+    setup["environment"] = {
+        name: isolated[name]
+        for name in (
+            "CARGO_HOME",
+            "RUSTUP_HOME",
+            "RUSTUP_TOOLCHAIN",
+            "RUSTUP_DIST_SERVER",
+            "HOME",
+            "XDG_CACHE_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "TMPDIR",
+            "CARGO_TARGET_DIR",
+            "CARGO_BUILD_JOBS",
+        )
+    }
+    setup["setup"]["compiler"] = run(
+        root / "work", reports, "native-compiler-version", ["cc", "--version"], isolated
+    )
+    if setup["setup"]["compiler"]["status"] != "PASS":
+        setup["blocked"] = "Existing native compiler probe failed"
+        return isolated
+    setup["setup"]["rust"] = run(
+        root / "work",
+        reports,
+        "isolated-rust-install",
+        [
+            rustup,
+            "toolchain",
+            "install",
+            TOOLCHAIN,
+            "--profile",
+            "minimal",
+            "--no-self-update",
+        ],
+        isolated,
+    )
+    if setup["setup"]["rust"]["status"] != "PASS":
+        setup["blocked"] = "Isolated pinned Rust installation failed"
+        return isolated
+    setup["setup"]["cargoPath"] = run(
+        root / "work",
+        reports,
+        "isolated-cargo-path",
+        [rustup, "which", "--toolchain", TOOLCHAIN, "cargo"],
+        isolated,
+    )
+    if setup["setup"]["cargoPath"]["status"] != "PASS":
+        setup["blocked"] = "Isolated cargo path lookup failed"
+        return isolated
+    cargo = Path((reports / "isolated-cargo-path.log").read_text().strip()).resolve(
+        strict=True
+    )
+    if root / "rustup" not in cargo.parents or cargo.name != "cargo":
+        raise RuntimeError("Cargo executable escaped isolated Rust home")
+    isolated["PATH"] = os.pathsep.join(
+        (str(root / "cargo" / "bin"), str(cargo.parent), env["PATH"])
+    )
+    for tool in ("cargo", "rustc"):
+        path = cargo.parent / tool
+        setup["setup"][tool] = run(
+            root / "work",
+            reports,
+            f"isolated-{tool}-version",
+            [str(path), "-Vv"],
+            isolated,
+        )
+        setup.setdefault("binarySha256", {})[tool] = digest(path)
+    if any(setup["setup"][tool]["status"] != "PASS" for tool in ("cargo", "rustc")):
+        setup["blocked"] = "Isolated compiler/toolchain version probe failed"
+        return isolated
+    public = root / "cargo" / "config.toml"
+    public.write_text(
+        "[net]\ngit-fetch-with-cli = true\n[registry]\nglobal-credential-providers = []\n"
+    )
+    setup["publicConfigSha256"] = digest(public)
+    for tool, version in TOOL_VERSIONS.items():
+        command = [
+            str(cargo),
+            "--config",
+            str(public),
+            "install",
+            "--locked",
+            "--version",
+            version,
+            "--root",
+            str(root / "cargo"),
+            "--target-dir",
+            str(root / "build" / tool),
+        ]
+        if tool == "cargo-about":
+            command.extend(("--features", "cli"))
+        command.append(tool)
+        setup["setup"][tool] = run(
+            root / "work", reports, f"install-{tool}", command, isolated
+        )
+        if setup["setup"][tool]["status"] == "PASS":
+            setup["binarySha256"][tool] = digest(root / "cargo" / "bin" / tool)
+        for path in (root / "cargo" / "registry").glob(
+            f"src/*/{tool}-{version}/Cargo.lock"
+        ):
+            setup.setdefault("packageLockSha256", {})[tool] = digest(path)
+        for path in (root / "cargo" / "registry").glob(
+            f"cache/*/{tool}-{version}.crate"
+        ):
+            setup.setdefault("packageArchiveSha256", {})[tool] = digest(path)
+    setup["ready"] = True
+    return isolated
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
+    parser.add_argument("--provision-tools", action="store_true")
+    parser.add_argument("--cleanup-tools", action="store_true")
     args = parser.parse_args()
+    if args.cleanup_tools:
+        outcome = cleanup_tooling()
+        summary = args.reports / "summary.json"
+        if summary.is_file():
+            saved = json.loads(summary.read_text())
+            saved["alwaysStepToolingCleanup"] = outcome
+            summary.write_text(json.dumps(saved, indent=2) + "\n")
+        print(outcome)
+        return
     source = args.source.resolve(strict=True)
     reports = args.reports
     expected_reports = Path(os.environ["RUNNER_TEMP"]) / (
@@ -78,7 +332,11 @@ def main():
     result = {
         "candidate": CANDIDATE,
         "control": os.environ["GITHUB_SHA"],
-        "scope": "source-only-no-platform-or-package-installation",
+        "scope": (
+            "source-only-job-local-tooling"
+            if args.provision_tools
+            else "source-only-no-platform-or-package-installation"
+        ),
         "checks": {
             name: {"status": "NOT-RUN"} for name in ("shell", "licenses", "notice")
         },
@@ -143,12 +401,37 @@ def main():
             "reason": "Existing make and bash are required; nothing installed",
         }
     save()
+    global_paths = (
+        Path.home() / ".rustup" / "settings.toml",
+        Path.home() / ".cargo" / "config",
+        Path.home() / ".cargo" / "config.toml",
+    )
+    result["globalConfigBefore"] = {
+        str(path): digest(path) if path.is_file() else None for path in global_paths
+    }
+    if args.provision_tools:
+        env = provision_tools(source, reports, env, result)
+        save()
     cargo_ready = False
     result["tools"] = {}
     if not shutil.which("make") or not shutil.which("bash"):
         result["cargoPrerequisite"] = (
             "Existing make and bash are required for public Cargo setup; nothing installed"
         )
+    elif args.provision_tools:
+        if result["isolatedTooling"]["ready"]:
+            env["TRIDENT_CARGO_FEED_MODE"] = "public"
+            setup = run(
+                source,
+                reports,
+                "public-cargo-config",
+                ["bash", "scripts/cloud-agent/configure-cargo.sh"],
+                env,
+            )
+            result["publicCargoConfig"] = setup
+            cargo_ready = setup["status"] == "PASS"
+        else:
+            result["cargoPrerequisite"] = result["isolatedTooling"]["blocked"]
     elif shutil.which("rustup") and shutil.which("cargo"):
         probe = run(
             source,
@@ -203,10 +486,18 @@ def main():
             reason = result.get(
                 "cargoPrerequisite", "Public Cargo configuration failed"
             )
-        elif not shutil.which(tool):
+        elif (
+            args.provision_tools
+            and result["isolatedTooling"]["setup"][tool]["status"] != "PASS"
+        ):
+            reason = f"Isolated {tool} {version} setup failed; see retained install log"
+        elif not shutil.which(tool, path=env.get("PATH")):
             reason = f"Existing {tool} {version} is missing; nothing installed"
         else:
-            probe = run(source, reports, f"{name}-version", [tool, "--version"], env)
+            executable = shutil.which(tool, path=env.get("PATH"))
+            probe = run(
+                source, reports, f"{name}-version", [executable, "--version"], env
+            )
             actual = (reports / f"{name}-version.log").read_text().strip()
             result["tools"][tool] = {"version": actual, "probe": probe}
             if probe["status"] != "PASS" or version not in actual.split():
@@ -249,13 +540,25 @@ def main():
         and result["inputSha256"] == result["inputSha256After"]
     )
     result["securityUnchanged"] = result["securityBefore"] == result["securityAfter"]
+    result["globalConfigAfter"] = {
+        str(path): digest(path) if path.is_file() else None for path in global_paths
+    }
+    result["globalConfigUnchanged"] = (
+        result["globalConfigBefore"] == result["globalConfigAfter"]
+    )
+    if args.provision_tools and "root" in result["isolatedTooling"]:
+        result["isolatedTooling"]["cleanup"] = cleanup_tooling()
     result["cleanup"] = (
         "No guests, Docker, pools, mounts, policy modules or infrastructure created; "
         "generated evidence retained, ordinary disposable runner recycling only"
     )
     save()
     print(json.dumps(result, indent=2))
-    if not result["sourceUnchanged"] or not result["securityUnchanged"]:
+    if (
+        not result["sourceUnchanged"]
+        or not result["securityUnchanged"]
+        or not result["globalConfigUnchanged"]
+    ):
         raise SystemExit(1)
     raise SystemExit(0 if result["totals"] == {"PASS": 3} else 1)
 
