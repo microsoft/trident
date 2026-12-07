@@ -13,6 +13,8 @@ An image definition lives in an `image.yaml`. The top level belongs to tailor. T
 | `outputs` | list of `{format, skip?, cosiCompressionLevel?, compression?}` | no | Defaults from workspace or built-in `cosi`. One artifact per cell × output; `skip: true` makes that output opt-in. |
 | `base` | one of `path`, `oci`, `azureLinux`, `ref`, `image` | conditional | Exactly one base resolves per cell. `ref: <name>` references a `baseImages:` slot; `image: <name>` bases on another workspace image's output (see [Inter-image dependencies](#inter-image-dependencies)). |
 | `features` | string list | no | Enables matching `by-feature/<name>.yaml` fragments. Does not multiply cells. |
+| `imports` | namespace-to-path map | no | Explicit image-relative typed-value libraries. |
+| `variants` | named value declarations | no | Typed constants or explicit axis tables, selected at use sites. |
 | `params` | scalar map | no | Values interpolated into `config:` strings with `${name}`. Params may reference other params. |
 | `rpmSources` | path list | no | Each path is a directory of RPMs or a `.repo` file; passed as IC `--rpm-source`. |
 | `operation` | `customize` or `convert` | no | Default: `customize`. |
@@ -181,6 +183,53 @@ arch with the axis, or let the base image's own arch supply it. The default is f
 never the host arch, so a workspace builds the same set everywhere. See
 [Target architectures](../explanation/target-architectures.md)
 and [Cross-arch building](../how-to/cross-arch-building.md).
+
+## Typed values
+
+Use one baseline with named values for meaningful family decisions. `value` accepts any YAML
+value; `axes` plus `values` selects an exact nested table entry in the declared axis order.
+The two forms are exclusive. Names and import aliases match `[A-Za-z_][A-Za-z0-9_-]*`;
+`::` and `#` are reference syntax, not name characters.
+
+```yaml
+imports:
+  platform: ../common/platform-values.yaml
+variants:
+  layout:
+    axes: [scenario]
+    values:
+      base: {size: 10G, outputs: [{format: qcow2}]}
+      update: {size: 5G, outputs: [{format: cosi}]}
+base: {$select: platform::base}
+outputs: {$select: layout#/outputs}
+rpmSources: {$select: platform::rpms}
+config:
+  storage:
+    disks:
+      - partitionTableType: gpt
+        maxSize: {$select: layout#/size}
+```
+
+Libraries contain `imports` and `variants` with the same declaration syntax. A selected library
+value resolves local names and imports in its defining library, never the caller's namespace.
+Import paths are relative to the declaring file. `$include` retains image-relative filenames,
+including nested includes; ordinary base/asset paths and shell strings are not automatically rebased.
+
+`$select` replaces exactly one YAML value without stringification. In direct list-item position,
+a selected list splices one level, preserving order and duplicates. Ordinary nested lists stay nested.
+`#/field` projects a JSON-pointer field before expansion; unused fields/axis rows/import files stay
+lazy. Empty lists, null values and missing names are distinct. There is no fallback or inferred file.
+
+Only `config`, `base`, `outputs` and `rpmSources` support references. They expand per cell before
+their existing merge/typed decoding boundaries, including matched external-fragment contributions.
+External fragments share the image's value namespace. Matrix, selectors, identity and signing stay
+static. `${...}` string interpolation remains a separate later pass.
+
+`$include` and `$select` share canonical file/pointer cycle detection. Errors name the cell, use site,
+defining file and reference chain. Expansion is bounded to 64 nested steps and 100,000 visited nodes.
+`tailor explain` reports the selected record/field and use site. Rendered config/base/RPM inputs retain
+their existing fingerprint paths; external assets still require `extraDependencies` declarations.
+Declaring an entire library there intentionally hashes all its bytes, including unselected values.
 
 ## Fragments
 
