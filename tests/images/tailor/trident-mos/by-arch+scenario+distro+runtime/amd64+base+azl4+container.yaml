@@ -4,7 +4,7 @@ base:
 config:
   os:
     additionalFiles:
-      - destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+      - destination: /usr/lib/systemd/network/99-live-ethernet-dhcp.network
         source: ../common/files/10-live-ethernet-dhcp.network
       - destination: /etc/docker/daemon.json
         source: ../common/files/live-docker-daemon.json
