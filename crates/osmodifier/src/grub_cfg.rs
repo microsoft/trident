@@ -127,7 +127,7 @@ fn extract_options_from_bls_entries(ctx: &OsModifierContext) -> Result<Vec<Strin
             .with_context(|| format!("Failed to read BLS entry '{}'", conf_path.display()))?;
 
         let mut title = None;
-        let mut options = None;
+        let mut options = Vec::new();
 
         for line in content.lines() {
             // BLS entries may be indented; trim leading whitespace and require a
@@ -143,7 +143,7 @@ fn extract_options_from_bls_entries(ctx: &OsModifierContext) -> Result<Vec<Strin
                 .strip_prefix("options")
                 .filter(|v| v.starts_with(char::is_whitespace))
             {
-                options = Some(value.trim().to_string());
+                options.push(value.trim());
             }
         }
 
@@ -159,7 +159,8 @@ fn extract_options_from_bls_entries(ctx: &OsModifierContext) -> Result<Vec<Strin
             }
         }
 
-        if let Some(opts) = options {
+        if !options.is_empty() {
+            let opts = options.join(" ");
             debug!(
                 "Found BLS entry '{}': options = {opts}",
                 conf_path.display()
@@ -884,6 +885,48 @@ mod tests {
         let (args, root_device) = extract_boot_args_from_grub_cfg(&ctx).unwrap();
         assert_eq!(root_device, Some("/dev/sda2".to_string()));
         assert!(args.contains(&"selinux=1".to_string()));
+    }
+
+    #[test]
+    fn test_extract_bls_combines_options_before_sync() {
+        let tmp = tempdir().unwrap();
+        let grub_dir = tmp.path().join("boot/grub2");
+        fs::create_dir_all(&grub_dir).unwrap();
+        fs::write(grub_dir.join("grub.cfg"), "blscfg\n").unwrap();
+
+        let bls_dir = tmp.path().join("boot/loader/entries");
+        fs::create_dir_all(&bls_dir).unwrap();
+        fs::write(
+            bls_dir.join("azl4.conf"),
+            "title Azure Linux 4.0\n\
+             options root=/dev/sda2 roothash=abc123 selinux=0\n\
+             options\tselinux=1\n\
+             options \n",
+        )
+        .unwrap();
+
+        let ctx = OsModifierContext {
+            root: tmp.path().to_path_buf(),
+        };
+        let (args, root_device) = extract_boot_args_from_grub_cfg(&ctx).unwrap();
+        assert_eq!(root_device.as_deref(), Some("/dev/sda2"));
+        assert_eq!(args, ["roothash=abc123", "selinux=0", "selinux=1"]);
+
+        let defaults_dir = tmp.path().join("etc/default");
+        fs::create_dir_all(&defaults_dir).unwrap();
+        fs::write(
+            defaults_dir.join("grub"),
+            "GRUB_CMDLINE_LINUX=\"quiet roothash=old selinux=0\"\n",
+        )
+        .unwrap();
+        let mut defaults = crate::default_grub::DefaultGrub::read(&ctx).unwrap();
+        defaults.update_cmdline_args(SYNC_ARG_NAMES, &args).unwrap();
+        assert_eq!(
+            defaults
+                .get_variable(crate::constants::GRUB_VAR_CMDLINE_LINUX)
+                .as_deref(),
+            Some("quiet roothash=abc123 selinux=0 selinux=1")
+        );
     }
 
     #[test]
