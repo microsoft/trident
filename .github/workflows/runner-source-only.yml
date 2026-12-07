@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   source:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[source-only-2]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[source-only-3]')
     concurrency:
       group: runner-lifetime-control
       cancel-in-progress: false

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -94,22 +95,239 @@ def run(source, reports, name, args, env):
 
 
 def tooling_root():
+    if not all(
+        re.fullmatch(r"[0-9]+", os.environ[name])
+        for name in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")
+    ):
+        raise RuntimeError("Run identity must contain ASCII digits only")
     return (
         DATA_DISK
         / f"trident-source-tools-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
     )
 
 
-def cleanup_tooling():
+def cleanup_tooling(reports):
     root = tooling_root()
-    if not root.exists():
+    if not root.exists() and not root.is_symlink():
         return "Run-owned tooling absent"
-    if root.is_symlink() or root.stat().st_uid != os.getuid():
+    allocation = json.loads((reports / "tooling-allocation.json").read_text())
+    metadata = root.lstat()
+    mount = DATA_DISK.stat()
+    if (
+        root.is_symlink()
+        or allocation["root"] != str(root)
+        or allocation["control"] != os.environ["GITHUB_SHA"]
+        or (metadata.st_dev, metadata.st_ino)
+        != (allocation["device"], allocation["inode"])
+        or (mount.st_dev, mount.st_ino)
+        != (allocation["mountDevice"], allocation["mountInode"])
+        or not DATA_DISK.is_mount()
+    ):
         raise RuntimeError("Refusing cleanup of unexpected tooling root")
+    if metadata.st_uid == 0 and allocation["owner"] != 0:
+        removal = run(
+            DATA_DISK,
+            reports,
+            "partial-allocation-cleanup",
+            ["sudo", "-n", "rmdir", "--", str(root)],
+            os.environ.copy(),
+        )
+        if removal["status"] != "PASS":
+            raise RuntimeError(
+                "Could not remove newly allocated empty root-owned directory"
+            )
+        return "Removed only the newly allocated empty directory after incomplete ownership setup"
+    if metadata.st_uid != allocation["owner"] or metadata.st_uid != os.getuid():
+        raise RuntimeError("Refusing cleanup of foreign-owned tooling root")
     if (root / "owner-control-sha").read_text() != os.environ["GITHUB_SHA"]:
         raise RuntimeError("Refusing cleanup without matching control ownership marker")
     shutil.rmtree(root)
     return "Run-owned tooling removed after retaining logs and hashes"
+
+
+def allocate_tooling(reports, env, setup):
+    root = tooling_root()
+    disk = setup["dataDisk"] = {
+        "exists": DATA_DISK.exists(),
+        "symlink": DATA_DISK.is_symlink(),
+        "mountpoint": DATA_DISK.is_mount(),
+        "rootWritableByUser": os.access(DATA_DISK, os.W_OK),
+    }
+    if (
+        not disk["exists"]
+        or disk["symlink"]
+        or not disk["mountpoint"]
+        or DATA_DISK.resolve() != DATA_DISK
+    ):
+        setup["blocked"] = (
+            "Existing /mnt/storage is not a canonical mounted directory; no mount or root-disk fallback"
+        )
+        return False
+    metadata = DATA_DISK.stat()
+    disk.update(
+        {
+            "uid": metadata.st_uid,
+            "gid": metadata.st_gid,
+            "mode": oct(metadata.st_mode & 0o777),
+            "device": metadata.st_dev,
+            "inode": metadata.st_ino,
+            "rootDevice": Path("/").stat().st_dev,
+            "freeBytes": shutil.disk_usage(DATA_DISK).free,
+        }
+    )
+    probe = run(
+        DATA_DISK,
+        reports,
+        "data-mount",
+        [
+            "findmnt",
+            "--json",
+            "--mountpoint",
+            str(DATA_DISK),
+            "--output",
+            "TARGET,SOURCE,FSTYPE,OPTIONS,MAJ:MIN,ID",
+        ],
+        env,
+    )
+    setup["setup"]["dataMount"] = probe
+    if probe["status"] != "PASS":
+        setup["blocked"] = "Existing data mount identity query failed"
+        return False
+    try:
+        filesystems = json.loads((reports / "data-mount.log").read_text()).get(
+            "filesystems", []
+        )
+    except json.JSONDecodeError:
+        setup["blocked"] = (
+            "Existing data mount query returned invalid JSON; raw output retained"
+        )
+        return False
+    if len(filesystems) != 1:
+        setup["blocked"] = "Expected exactly one existing data filesystem"
+        return False
+    disk["findmnt"] = filesystem = filesystems[0]
+    if (
+        not {"source", "target", "fstype", "options", "maj:min", "id"}
+        <= filesystem.keys()
+    ):
+        setup["blocked"] = (
+            "Existing data mount query omitted required identity fields; raw output retained"
+        )
+        return False
+    device = Path(filesystem["source"])
+    if (
+        filesystem["target"] != str(DATA_DISK)
+        or filesystem["fstype"] != "ext4"
+        or "rw" not in filesystem["options"].split(",")
+        or metadata.st_dev == disk["rootDevice"]
+        or not device.is_block_device()
+        or device.stat().st_rdev != metadata.st_dev
+        or filesystem["maj:min"]
+        != f"{os.major(metadata.st_dev)}:{os.minor(metadata.st_dev)}"
+        or metadata.st_uid != 0
+        or metadata.st_mode & 0o022
+    ):
+        setup["blocked"] = (
+            "Data mount does not match verified root-owned, non-shared-writable, separate rw ext4 block-device contract"
+        )
+        return False
+    if disk["freeBytes"] < MIN_FREE_BYTES:
+        setup["blocked"] = "Data disk has less than 25 GiB free; no storage changes"
+        return False
+    if root.exists() or root.is_symlink():
+        setup["blocked"] = "Refusing existing or symlinked run workspace"
+        return False
+    uid, gid = os.getuid(), os.getgid()
+    if disk["rootWritableByUser"]:
+        root.mkdir(mode=0o700)
+    else:
+        if not shutil.which("sudo"):
+            setup["blocked"] = (
+                "Existing noninteractive sudo is required only to allocate the new job directory"
+            )
+            return False
+        creation = run(
+            DATA_DISK,
+            reports,
+            "allocate-job-directory",
+            ["sudo", "-n", "mkdir", "--mode=0700", "--", str(root)],
+            env,
+        )
+        setup["setup"]["allocation"] = creation
+        if creation["status"] != "PASS":
+            setup["blocked"] = (
+                "Could not atomically create the new job directory; no permission repair"
+            )
+            return False
+    created = root.lstat()
+    allocation = {
+        "root": str(root),
+        "control": os.environ["GITHUB_SHA"],
+        "device": created.st_dev,
+        "inode": created.st_ino,
+        "owner": uid,
+        "group": gid,
+        "mountDevice": metadata.st_dev,
+        "mountInode": metadata.st_ino,
+        "mount": filesystem,
+    }
+    (reports / "tooling-allocation.json").write_text(
+        json.dumps(allocation, indent=2) + "\n"
+    )
+    setup["root"] = str(root)
+    if not disk["rootWritableByUser"]:
+        ownership = run(
+            DATA_DISK,
+            reports,
+            "own-job-directory",
+            [
+                "sudo",
+                "-n",
+                "chown",
+                "--no-dereference",
+                f"{uid}:{gid}",
+                "--",
+                str(root),
+            ],
+            env,
+        )
+        setup["setup"]["ownership"] = ownership
+        if ownership["status"] != "PASS":
+            setup["blocked"] = (
+                "Ownership assignment failed for only the newly allocated directory"
+            )
+            return False
+    owned = root.lstat()
+    disk_after = DATA_DISK.stat()
+    if (
+        root.is_symlink()
+        or (owned.st_dev, owned.st_ino) != (created.st_dev, created.st_ino)
+        or owned.st_dev != metadata.st_dev
+        or owned.st_uid != uid
+        or owned.st_gid != gid
+        or owned.st_mode & 0o777 != 0o700
+        or (
+            disk_after.st_dev,
+            disk_after.st_ino,
+            disk_after.st_uid,
+            disk_after.st_gid,
+            disk_after.st_mode,
+        )
+        != (
+            metadata.st_dev,
+            metadata.st_ino,
+            metadata.st_uid,
+            metadata.st_gid,
+            metadata.st_mode,
+        )
+        or not os.access(root, os.W_OK)
+    ):
+        raise RuntimeError(
+            "New job workspace identity/ownership or shared mount metadata changed"
+        )
+    (root / "owner-control-sha").write_text(os.environ["GITHUB_SHA"])
+    setup["allocation"] = allocation
+    return True
 
 
 def provision_tools(source, reports, env, result):
@@ -127,18 +345,11 @@ def provision_tools(source, reports, env, result):
         or not shutil.which("cc")
         or not shutil.which("make")
         or not shutil.which("bash")
+        or not shutil.which("findmnt")
     ):
         setup["blocked"] = (
-            "Existing rustup, cc, make and bash are required; no system repair"
+            "Existing rustup, cc, make, bash and findmnt are required; no system repair"
         )
-        return env
-    if not DATA_DISK.is_mount() or not os.access(DATA_DISK, os.W_OK):
-        setup["blocked"] = (
-            "Existing /mnt/storage must be mounted and user-writable; no sudo or root-disk fallback"
-        )
-        return env
-    if shutil.disk_usage(DATA_DISK).free < MIN_FREE_BYTES:
-        setup["blocked"] = "Data disk has less than 25 GiB free; no storage changes"
         return env
     root = tooling_root()
     if any(
@@ -150,9 +361,8 @@ def provision_tools(source, reports, env, result):
             "Unexpected ancestor Cargo config above isolated install workspace"
         )
         return env
-    root.mkdir(mode=0o700)
-    (root / "owner-control-sha").write_text(os.environ["GITHUB_SHA"])
-    setup["root"] = str(root)
+    if not allocate_tooling(reports, env, setup):
+        return env
     for name in (
         "cargo",
         "rustup",
@@ -312,7 +522,7 @@ def main():
     parser.add_argument("--cleanup-tools", action="store_true")
     args = parser.parse_args()
     if args.cleanup_tools:
-        outcome = cleanup_tooling()
+        outcome = cleanup_tooling(args.reports)
         summary = args.reports / "summary.json"
         if summary.is_file():
             saved = json.loads(summary.read_text())
@@ -547,7 +757,7 @@ def main():
         result["globalConfigBefore"] == result["globalConfigAfter"]
     )
     if args.provision_tools and "root" in result["isolatedTooling"]:
-        result["isolatedTooling"]["cleanup"] = cleanup_tooling()
+        result["isolatedTooling"]["cleanup"] = cleanup_tooling(reports)
     result["cleanup"] = (
         "No guests, Docker, pools, mounts, policy modules or infrastructure created; "
         "generated evidence retained, ordinary disposable runner recycling only"
