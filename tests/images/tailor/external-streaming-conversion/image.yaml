@@ -22,7 +22,7 @@ selectors:
 base:
   ref: ubuntu_2204_amd64
 outputs:
-  - format: cosi
+  - format: baremetal-image
 params:
   shellDollar: $
 operation: convert

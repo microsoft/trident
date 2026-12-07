@@ -14,7 +14,7 @@ selectors:
 base:
   ref: baremetal
 outputs:
-  - format: cosi
+  - format: baremetal-image
 params:
   shellDollar: $
 extraDependencies:
