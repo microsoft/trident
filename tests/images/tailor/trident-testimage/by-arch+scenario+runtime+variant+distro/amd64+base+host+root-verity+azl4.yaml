@@ -8,7 +8,7 @@ config:
     additionalFiles:
       - destination: /etc/systemd/system/trident.service.d/override.conf
         source: ../common/files/use-grpc-client-commit.conf
-      - destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+      - destination: /usr/lib/systemd/network/99-live-ethernet-dhcp.network
         source: ../common/files/10-live-ethernet-dhcp.network
     hostname: trident-verity-testimg
     kernelCommandLine:
