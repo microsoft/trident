@@ -45,6 +45,9 @@ parameters:
   - name: includeQemuGrub
     displayName: "Include qemu grub testing"
     type: boolean
+    # Expect GRUB w/o verity to succeed and it works locally, but
+    # fails in pipeline to reconnect to VM after first A/B update,
+    # so default to false for now
     default: false
 
   - name: includeQemu
@@ -75,6 +78,9 @@ parameters:
     type: string
     default: ""
 
+  # Define whether to run tests using SecureBoot or not. This impacts both
+  # which tests run (many encryption-related tests only run with SecureBoot enabled) and
+  # how the test machines are configured.
   - name: testSecureBoot
     type: boolean
     default: true
@@ -85,51 +91,57 @@ stages:
           - stage: BuildImagesQemuGrub${{ parameters.stageSuffix }}
             displayName: Build Base and Update Images for QEMU GRUB
             dependsOn:
-              - BuildingTools
               - PrepareSSHKeys
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
                   - ${{ parameters.dependsOnStage }}
+
             jobs:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: qemu-grub-base${{ parameters.artifactSuffix }}
+                  distro: ${{ parameters.distro }}
                   tailorImage: vm
+                  tailorVariant: grub
+                  tailorScenario: base
+                  tailorOutputName: trident-vm-grub-testimage
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
                   useStagedSshKeys: true
-                  imageFile: artifacts/trident-vm-grub-testimage.qcow2
-                  tailorSelect: arch=amd64,distro=${{ parameters.distro }},variant=grub,scenario=base
+
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: qemu-grub-update-a${{ parameters.artifactSuffix }}
+                  distro: ${{ parameters.distro }}
                   tailorImage: vm
+                  tailorVariant: grub
+                  tailorScenario: update
+                  tailorOutputName: trident-vm-grub-testimage
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
                   useStagedSshKeys: true
-                  imageFile: artifacts/trident-vm-grub-testimage.cosi
-                  tailorSelect: arch=amd64,distro=${{ parameters.distro }},variant=grub,scenario=update
+
   - stage: RuntimeUpdateAndRollbackTesting${{ parameters.stageSuffix }}
     displayName: Runtime Update and Rollback Testing (${{ parameters.distro }})
     dependsOn:
-      - ${{ if and(ne(parameters.imageStage, ''), not(parameters.testingRun)) }}:
-          - ${{ parameters.imageStage }}
-      - ${{ if eq(parameters.testingRun, true) }}:
-          - DownloadTestingElements
-      - ${{ else }}:
-          - BuildingTools
-          - ${{ if eq(parameters.includeQemuGrub, true) }}:
-              - BuildImagesQemuGrub${{ parameters.stageSuffix }}
-          - ${{ if eq(parameters.includeQemu, true) }}:
-              - ${{ if eq(parameters.imageStage, '') }}:
-                  - BuildImagesQemu${{ parameters.stageSuffix }}
-          - ${{ if eq(parameters.includeUKI, true) }}:
-              - ${{ if eq(parameters.imageStage, '') }}:
-                  - BuildImagesUKI${{ parameters.stageSuffix }}
+    - ${{ if and(ne(parameters.imageStage, ''), not(parameters.testingRun)) }}:
+      - ${{ parameters.imageStage }}
+    - ${{ if eq(parameters.testingRun, true) }}:
+      - DownloadTestingElements
+    - ${{ else }}:
+      - BuildingTools
+      - ${{ if eq(parameters.includeQemuGrub, true) }}:
+        - BuildImagesQemuGrub${{ parameters.stageSuffix }}
+      - ${{ if eq(parameters.includeQemu, true) }}:
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - BuildImagesQemu
+      - ${{ if eq(parameters.includeUKI, true) }}:
+        - ${{ if eq(parameters.imageStage, '') }}:
+          - BuildImagesUKI
     variables:
       - group: servicing_testing_params
       - name: SSH_PRIVATE_KEY_PATH
@@ -138,6 +150,7 @@ stages:
         value: "$(SSH_PRIVATE_KEY_PATH).pub"
       - name: IMAGE_DEFINITION
         value: "trident-vm-grub-verity-testimage-$(System.DefinitionId)${{ parameters.artifactSuffix }}"
+
     jobs:
       - ${{ if eq(parameters.includeQemuGrub, true) }}:
           - template: testing-template.yml
@@ -160,6 +173,10 @@ stages:
               verboseLogging: ${{ parameters.verboseLogging }}
               platform: qemu
               flavor: qemu
+              # For qemu w/ root-verity, only test rollback of A/B update because:
+              #   * extensions cannot be added to qcow2; IC cannot modify verity volume
+              #   * netplan runtime changes cannot be made to config file on verity rootfs
+              #   * without extensions and netplan, runtime updates will service nothing
               skipExtensionTesting: true
               skipRuntimeUpdateTesting: true
               skipNetplanRuntimeTesting: true

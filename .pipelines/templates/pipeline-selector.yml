@@ -7,7 +7,7 @@
 
 parameters:
   - name: testDistros
-    displayName: Azure Linux distributions to test
+    displayName: "Azure Linux distributions to test"
     type: object
     default:
       - azl3
@@ -57,34 +57,24 @@ parameters:
     default: ""
 
 stages:
-  - ${{ if eq(parameters.targetStage, 'pr') }}:
-      - template: pr-template.yml
-
-  - ${{ elseif eq(parameters.targetStage, 'crate-publishing') }}:
-      - template: stages/publish_crates/publish-trident-crates.yml
-        parameters:
-          dryRun: ${{ parameters.cratePublishingDryRun }}
-          cargoRegistry: TridentDev
-
-  - ${{ elseif eq(parameters.targetStage, 'release') }}:
-      - template: release-template.yml
-        parameters:
-          specificVersion: ${{ parameters.specificVersion }}
-          skipPublishing: true
-          sourceCommit: ${{ parameters.sourceCommit }}
-
-  - ${{ else }}:
-      - template: e2e-template.yml
-        parameters:
-          stageType: ${{ parameters.targetStage }}
-          blockPublishing: ${{ parameters.blockPublishing }}
-          # TODO: enable this when Azure resources are available
-          # # Only perform Azure testing from official pipelines, as only those have access to the Azure subscription.
-          # includeAzure: ${{ or(eq(parameters.targetStage, 'pre'), eq(parameters.targetStage, 'ci'), eq(parameters.targetStage, 'pr-e2e-azure')) }}
-          numberOfUpdateIterations: ${{ parameters.numberOfUpdateIterations }}
-          aclAgentTestParallelJobs: ${{ parameters.aclAgentTestParallelJobs }}
-          testDistros: ${{ parameters.testDistros }}
-      - template: e2e-arm64-template.yml
-        parameters:
-          stageType: ${{ parameters.targetStage }}
-          testDistros: ${{ parameters.testDistros }}
+- ${{ if eq(parameters.targetStage, 'pr') }}:
+  - template: pr-template.yml
+- ${{ elseif eq(parameters.targetStage, 'crate-publishing') }}:
+  - template: stages/publish_crates/publish-trident-crates.yml
+    parameters:
+      dryRun: ${{ parameters.cratePublishingDryRun }}
+      cargoRegistry: TridentDev
+- ${{ elseif eq(parameters.targetStage, 'release') }}:
+  - template: release-template.yml
+    parameters:
+      specificVersion: ${{ parameters.specificVersion }}
+      skipPublishing: true
+      sourceCommit: ${{ parameters.sourceCommit }}
+- ${{ else }}:
+  - template: e2e-all-architectures.yml
+    parameters:
+      stageType: ${{ parameters.targetStage }}
+      testDistros: ${{ parameters.testDistros }}
+      blockPublishing: ${{ parameters.blockPublishing }}
+      numberOfUpdateIterations: ${{ parameters.numberOfUpdateIterations }}
+      aclAgentTestParallelJobs: ${{ parameters.aclAgentTestParallelJobs }}
