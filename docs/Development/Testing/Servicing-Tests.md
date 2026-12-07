@@ -5,7 +5,7 @@ sidebar_position: 7
 # Servicing Tests
 
 For base acquisition, isolated RPM inputs, SSH/RCP assets and native filenames,
-see [Tailor image builds](../../../tests/images/tailor/README.md#building-images-directly).
+see [Tailor image builds](https://github.com/microsoft/trident/blob/main/tests/images/tailor/README.md#building-images-directly).
 Build the CLI first with `make bin/tailor`.
 
 Servicing tests validate multi-update workflows on pre-built VM images using
