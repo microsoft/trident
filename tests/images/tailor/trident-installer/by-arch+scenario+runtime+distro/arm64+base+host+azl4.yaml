@@ -1,0 +1,50 @@
+base:
+  $set:
+    ref: azl4_minimal_os_arm64
+rpmSources:
+  - ../../../../bin/RPMS/azl4/arm64
+config:
+  iso:
+    kernelCommandLine:
+      extraCommandLine:
+        - console=ttyAMA0
+        - rd.luks=0
+  os:
+    additionalFiles:
+      - destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+        source: ../common/files/10-live-ethernet-dhcp.network
+      - destination: /usr/lib/systemd/system/systemd-networkd.service.d/10-live-dbus-ordering.conf
+        source: ../common/files/live-networkd-dbus.conf
+    packages:
+      install:
+        - dosfstools
+        - efibootmgr
+        - lsof
+        - netplan
+        - ntfs-3g
+        - ntfsprogs
+        - squashfs-tools
+        - tar
+        - tpm2-tools
+        - trident
+        - vim
+        - veritysetup
+        - binutils
+        - efivar
+        - trident-static-pcrlock-files
+        - selinux-policy
+        - selinux-policy-devel
+        - container-selinux
+        - audit
+        - policycoreutils
+        - cryptsetup
+        - systemd-udev
+        - dracut-live
+        - netplan-default-backend-networkd
+        - systemd-networkd
+        - systemd-resolved
+    services:
+      enable:
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-configure.service

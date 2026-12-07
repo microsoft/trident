@@ -11,6 +11,14 @@ config:
       - destination: /etc/sudoers.d/wheel
         source: ../common/files/sudoers-wheel
     hostname: trident-vm-testimg
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty1
+        - console=ttyS0
+        - rd.debug
+        - loglevel=6
+        - log_buf_len=1M
+        - systemd.journald.forward_to_console=1
     packages:
       install:
         - dnf
