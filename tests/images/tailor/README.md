@@ -173,16 +173,17 @@ plan or successful image build does not establish a VM test pass.
 
 ### Azure Linux 4
 
-Acquire the official multi-architecture minimal-OS image independently of Tailor.
-Install Python 3 with `lzma`, CA certificates and `qemu-img` (`qemu-utils` on Ubuntu).
-The helper verifies the public OCI payload, decodes XZ, checks the disk and
-writes provenance beside the staged disk. Tailor consumes a source-less local slot.
+Both AZL4 catalogue slots use the official multi-architecture minimal-OS OCI
+source. Tailor selects the architecture, verifies the registry payload and
+decodes XZ into the declared local VHDX path.
 
 ```bash
-python3 tests/images/tailor/acquire_azl4.py artifacts/azl4_minimal_os.vhdx --arch amd64
+bin/tailor --manifest "$manifest" bases download azl4_minimal_os
 # For ARM64:
-python3 tests/images/tailor/acquire_azl4.py artifacts/azl4_minimal_os_arm64.vhdx --arch arm64
+bin/tailor --manifest "$manifest" bases download azl4_minimal_os_arm64
 ```
+
+Existing files are reused locally; add `--force` to refresh them, as CI does.
 
 Use `distro=azl4` in the same family selectors and stage AZL4 RPMs in
 `bin/RPMS/azl4/<arch>`. ACL remains AZL3-only and still uses genuine ACL-T inputs.
