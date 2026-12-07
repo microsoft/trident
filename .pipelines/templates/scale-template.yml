@@ -93,11 +93,6 @@ stages:
       dependsOnStage: CreateBaseImageConfig
       targetArchitecture: amd64
 
-  - stage: PrepareSSHKeys
-    displayName: Prepare SSH Keys
-    jobs:
-      - template: stages/testing_servicing/generate-ssh-keys.yml
-
   # Test Servicing on VMs
   - template: stages/testing_servicing/vm-testing.yml
     parameters:
