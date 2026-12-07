@@ -521,6 +521,7 @@ functional-test-core: build-functional-test-cc generate-functional-test-manifest
 	@test -s "$(FUNCTIONAL_TEST_IMAGE)" || { echo "Stage the functional test image at $(FUNCTIONAL_TEST_IMAGE) before running functional-test-core." >&2; exit 1; }
 	python3 -u -m \
 		pytest --color=yes \
+		--distro=$(DISTRO) \
 		--log-level=INFO \
 		--force-upload \
 		tests/functional_tests/test_setup.py \
@@ -538,6 +539,7 @@ functional-test-core: build-functional-test-cc generate-functional-test-manifest
 patch-functional-test: build-functional-test-cc generate-functional-test-manifest
 	python3 -u -m \
 		pytest --color=yes \
+		--distro=$(DISTRO) \
 		--log-level=INFO \
 		--force-upload \
 		tests/functional_tests/$(FILTER) \
