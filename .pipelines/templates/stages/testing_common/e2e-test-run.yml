@@ -1,4 +1,17 @@
 parameters:
+  - name: distro
+    displayName: "Azure Linux distribution"
+    type: string
+    default: azl3
+    values:
+      - azl3
+      - azl4
+
+  - name: executionName
+    displayName: "Test execution name"
+    type: string
+    default: ""
+
   - name: tridentSourceDirectory
     type: string
 
@@ -105,9 +118,10 @@ steps:
         EXPECTED_HOST_STATUS_STATE_ARG="--expected-host-status-state not-provisioned"
       fi
       python3 -u -m pytest \
+          --distro ${{ parameters.distro }} \
           -m "${{ parameters.buildPurpose }}" \
           --capture=no \
-          --junit-xml=${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ parameters.tridentConfigurationName }}_${{ parameters.jUnitXMLIdentifier }}_clean_install_$(System.JobAttempt).junit.xml \
+          --junit-xml=${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_${{ parameters.jUnitXMLIdentifier }}_clean_install_$(System.JobAttempt).junit.xml \
           --host ${{ parameters.hostIp }} \
           --runtime-env ${{ parameters.runtimeEnv }} \
           --configuration ${{ parameters.tridentConfigPath }} \
@@ -118,8 +132,8 @@ steps:
 
   - template: ../junit/handle-junit-test-results.yml
     parameters:
-      testRunName: "${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_trident_e2e_tests_${{ parameters.tridentConfigurationName }}_clean_install_$(System.JobAttempt)"
-      junitTestFile: "./tests/e2e_tests/${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ parameters.tridentConfigurationName }}_${{ parameters.jUnitXMLIdentifier }}_clean_install_$(System.JobAttempt).junit.xml"
+      testRunName: "${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_trident_e2e_tests_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_clean_install_$(System.JobAttempt)"
+      junitTestFile: "./tests/e2e_tests/${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_${{ parameters.jUnitXMLIdentifier }}_clean_install_$(System.JobAttempt).junit.xml"
       displayNameSpecifier: "clean install of target OS"
       artifactName: "junit_for_trident_clean_install"
 
@@ -239,9 +253,10 @@ steps:
   - bash: |
       set -eux
       python3 -u -m pytest \
+          --distro ${{ parameters.distro }} \
           -m "${{ parameters.buildPurpose }}" \
           --capture=no \
-          --junit-xml=${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ parameters.tridentConfigurationName }}_${{ parameters.jUnitXMLIdentifier }}_ab_update_B_$(System.JobAttempt).junit.xml \
+          --junit-xml=${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_${{ parameters.jUnitXMLIdentifier }}_ab_update_B_$(System.JobAttempt).junit.xml \
           --host ${{ parameters.hostIp }} \
           --runtime-env ${{ parameters.runtimeEnv }} \
           --configuration ${{ parameters.tridentConfigPath }} \
@@ -253,8 +268,8 @@ steps:
 
   - template: ../junit/handle-junit-test-results.yml
     parameters:
-      testRunName: "${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_trident_e2e_tests_${{ parameters.tridentConfigurationName }}_ab_update_B_$(System.JobAttempt)"
-      junitTestFile: "./tests/e2e_tests/${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ parameters.tridentConfigurationName }}_${{ parameters.jUnitXMLIdentifier }}_ab_update_B_$(System.JobAttempt).junit.xml"
+      testRunName: "${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_trident_e2e_tests_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_ab_update_B_$(System.JobAttempt)"
+      junitTestFile: "./tests/e2e_tests/${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_${{ parameters.jUnitXMLIdentifier }}_ab_update_B_$(System.JobAttempt).junit.xml"
       displayNameSpecifier: "A/B update into target OS B"
       artifactName: "junit_for_trident_ab_update_B"
 
@@ -281,6 +296,8 @@ steps:
       tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
       buildPurpose: ${{ parameters.buildPurpose }}
       tridentConfigurationName: ${{ parameters.tridentConfigurationName }}
+      distro: ${{ parameters.distro }}
+      executionName: ${{ parameters.executionName }}
       tridentConfigFile: $(tridentConfigFile)
       deploymentEnvironment: ${{ parameters.deploymentEnvironment }}
       runtimeEnv: ${{ parameters.runtimeEnv }}
@@ -392,9 +409,10 @@ steps:
   - bash: |
       set -eux
       python3 -u -m pytest \
+          --distro ${{ parameters.distro }} \
           -m "${{ parameters.buildPurpose }}" \
           --capture=no \
-          --junit-xml=${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ parameters.tridentConfigurationName }}_${{ parameters.jUnitXMLIdentifier }}_ab_update_A_$(System.JobAttempt).junit.xml \
+          --junit-xml=${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_${{ parameters.jUnitXMLIdentifier }}_ab_update_A_$(System.JobAttempt).junit.xml \
           --host ${{ parameters.hostIp }} \
           --runtime-env ${{ parameters.runtimeEnv }} \
           --configuration ${{ parameters.tridentConfigPath }} \
@@ -406,8 +424,8 @@ steps:
 
   - template: ../junit/handle-junit-test-results.yml
     parameters:
-      testRunName: "${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_trident_e2e_tests_${{ parameters.tridentConfigurationName }}_ab_update_A_$(System.JobAttempt)"
-      junitTestFile: "${{ parameters.tridentSourceDirectory }}/tests/e2e_tests/${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ parameters.tridentConfigurationName }}_${{ parameters.jUnitXMLIdentifier }}_ab_update_A_$(System.JobAttempt).junit.xml"
+      testRunName: "${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_trident_e2e_tests_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_ab_update_A_$(System.JobAttempt)"
+      junitTestFile: "${{ parameters.tridentSourceDirectory }}/tests/e2e_tests/${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_${{ parameters.jUnitXMLIdentifier }}_ab_update_A_$(System.JobAttempt).junit.xml"
       displayNameSpecifier: "A/B update into target OS A"
       artifactName: "junit_for_trident_ab_update_A"
 
@@ -424,6 +442,8 @@ steps:
           tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
           buildPurpose: ${{ parameters.buildPurpose }}
           tridentConfigurationName: ${{ parameters.tridentConfigurationName }}
+          distro: ${{ parameters.distro }}
+          executionName: ${{ parameters.executionName }}
           hostIp: ${{ parameters.hostIp }}
           runtimeEnv: ${{ parameters.runtimeEnv }}
           tridentConfigPath: ${{ parameters.tridentConfigPath }}
@@ -506,9 +526,10 @@ steps:
           SPECIFIC_TESTS="$SPECIFIC_TESTS or encryption"
         fi
         python3 -u -m pytest \
+            --distro ${{ parameters.distro }} \
           -m "$SPECIFIC_TESTS" \
           --capture=no \
-          --junit-xml=${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ parameters.tridentConfigurationName }}_${{ parameters.jUnitXMLIdentifier }}_ab_rollback_${TARGET_OS}_$(System.JobAttempt).junit.xml \
+          --junit-xml=${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_${{ parameters.jUnitXMLIdentifier }}_ab_rollback_${TARGET_OS}_$(System.JobAttempt).junit.xml \
           --host ${{ parameters.hostIp }} \
           --runtime-env ${{ parameters.runtimeEnv }} \
           --configuration ${{ parameters.tridentConfigPath }} \

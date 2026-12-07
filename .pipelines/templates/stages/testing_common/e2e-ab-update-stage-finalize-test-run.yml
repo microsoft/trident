@@ -1,4 +1,17 @@
 parameters:
+  - name: distro
+    displayName: "Azure Linux distribution"
+    type: string
+    default: azl3
+    values:
+      - azl3
+      - azl4
+
+  - name: executionName
+    displayName: "Test execution name"
+    type: string
+    default: ""
+
   - name: tridentSourceDirectory
     type: string
 
@@ -109,9 +122,10 @@ steps:
   - bash: |
       set -eux
       python3 -u -m pytest \
+          --distro ${{ parameters.distro }} \
           -m "ab_update_staged" \
           --capture=no \
-          --junit-xml=${{ parameters.tridentConfigurationName }}_${{ parameters.jUnitXMLIdentifier }}_ab_update_A_$(System.JobAttempt).junit.xml \
+          --junit-xml=${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_${{ parameters.jUnitXMLIdentifier }}_ab_update_A_$(System.JobAttempt).junit.xml \
           --host ${{ parameters.hostIp }} \
           --runtime-env ${{ parameters.runtimeEnv }} \
           --configuration ${{ parameters.tridentConfigPath }} \
@@ -235,9 +249,10 @@ steps:
   - bash: |
       set -eux
       python3 -u -m pytest \
+          --distro ${{ parameters.distro }} \
           -m "${{ parameters.buildPurpose }}" \
           --capture=no \
-          --junit-xml=${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ parameters.tridentConfigurationName }}_${{ parameters.jUnitXMLIdentifier }}_stage_finalize_ab_update_B_$(System.JobAttempt).junit.xml \
+          --junit-xml=${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_${{ parameters.jUnitXMLIdentifier }}_stage_finalize_ab_update_B_$(System.JobAttempt).junit.xml \
           --host ${{ parameters.hostIp }} \
           --runtime-env ${{ parameters.runtimeEnv }} \
           --configuration ${{ parameters.tridentConfigPath }} \
@@ -249,7 +264,7 @@ steps:
 
   - template: ../junit/handle-junit-test-results.yml
     parameters:
-      testRunName: "${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ parameters.tridentConfigurationName }}_${{ parameters.jUnitXMLIdentifier }}_stage_finalize_ab_update_B_$(System.JobAttempt)"
-      junitTestFile: "./tests/e2e_tests/${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ parameters.tridentConfigurationName }}_${{ parameters.jUnitXMLIdentifier }}_stage_finalize_ab_update_B_$(System.JobAttempt).junit.xml"
+      testRunName: "${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_${{ parameters.jUnitXMLIdentifier }}_stage_finalize_ab_update_B_$(System.JobAttempt)"
+      junitTestFile: "./tests/e2e_tests/${{ parameters.deploymentEnvironment }}_${{ parameters.runtimeEnv }}_${{ coalesce(parameters.executionName, parameters.tridentConfigurationName) }}_${{ parameters.jUnitXMLIdentifier }}_stage_finalize_ab_update_B_$(System.JobAttempt).junit.xml"
       displayNameSpecifier: "A/B update into target OS A that was staged and finalized independently"
       artifactName: "junit_for_trident_ab_update_stage"
