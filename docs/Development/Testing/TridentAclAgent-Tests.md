@@ -5,7 +5,7 @@ sidebar_position: 9
 # Trident ACL Agent Tests
 
 For base acquisition, isolated RPM inputs, SSH/RCP assets and native filenames,
-see [Tailor image builds](../../../tests/images/tailor/README.md#building-images-directly).
+see [Tailor image builds](https://github.com/microsoft/trident/blob/main/tests/images/tailor/README.md#building-images-directly).
 Build the CLI first with `make bin/tailor`.
 
 `storm-trident run aclagent` is the single supported validation entrypoint for
