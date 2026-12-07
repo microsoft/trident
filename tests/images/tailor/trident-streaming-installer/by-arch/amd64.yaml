@@ -1,10 +1,4 @@
 config:
-  iso:
-    kernelCommandLine:
-      extraCommandLine:
-        - console=ttyS0
-        - rd.luks=0
-        - selinux=1
   os:
     additionalFiles:
       - destination: /etc/systemd/network/05-installer-dhcp.network

@@ -1,3 +1,0 @@
-base:
-  $set:
-    ref: ubuntu_2204_arm64
