@@ -2,21 +2,28 @@ rpmSources:
   - ../../../../artifacts/rpm-overrides/azl3/amd64
 config:
   os:
-    additionalFiles:
-      - destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
-        source: ../common/files/dracut-nohostonly.conf
-      - destination: /etc/sudoers.d/wheel
-        source: ../common/files/sudoers-wheel
-      - destination: /usr/lib/systemd/system/trident-container.service
-        source: ../common/files/verity-root-container.service
-    hostname: trident-container-usrverity-testimg
     packages:
       install:
         - docker-cli
         - moby-engine
         - squashfs-tools
         - tar
-    services:
-      enable:
-        - trident-container
-        - sshd
+  storage:
+    disks:
+      - maxSize: 5G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            label: esp
+            size: 500M
+            type: esp
+          - id: boot
+            size: 150M
+          - id: root
+            size: 2G
+          - id: usr-data
+            label: usr
+            size: 1G
+          - id: usr-hash
+            label: usr-hash
+            size: 128M
