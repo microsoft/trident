@@ -61,6 +61,37 @@ In CI the feed step writes the same files; verify they landed before building:
 $ tailor bases verify            # fail fast if any referenced slot file is missing
 ```
 
+### Azure Linux 4 minimal-OS
+
+The public minimal-OS catalogue carries XZ-compressed VHDX layers. Declare one
+slot per architecture using its OCI reference:
+
+```yaml
+baseImages:
+  - name: minimal_os
+    path: bases/minimal-os.vhdx
+    arch: amd64
+    source:
+      oci:
+        uri: mcr.microsoft.com/azurelinux/catalog/minimal-os:4
+  - name: minimal_os_arm64
+    path: bases/minimal-os-arm64.vhdx
+    arch: arm64
+    source:
+      oci:
+        uri: mcr.microsoft.com/azurelinux/catalog/minimal-os:4
+```
+
+```console
+$ tailor bases download minimal_os minimal_os_arm64
+```
+
+Tailor selects the platform, verifies the registry layer, decompresses XZ and
+atomically publishes the VHDX at the slot's local path. Its recorded SHA-256 and
+size describe the decompressed disk. Failed downloads or decoding leave an
+existing file unchanged. Raw image layers remain supported; no `oras` or `xz`
+executable is required.
+
 ## 4. See which slots the matrix needs
 
 `tailor matrix --format json` tags each catalogue-backed cell with `baseImage`, so you download or
