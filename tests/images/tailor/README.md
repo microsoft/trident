@@ -127,7 +127,7 @@ VM/ACL recipes need a public SSH key and its retained private counterpart:
 
 ```bash
 mkdir -p artifacts tests/images/tailor/trident-vm-testimage/files tests/images/tailor/acl/files
-ssh-keygen -t rsa -b 2048 -f artifacts/id_rsa -q -N ""
+make artifacts/id_rsa artifacts/id_rsa.pub
 cp artifacts/id_rsa.pub tests/images/tailor/trident-vm-testimage/files/
 cp artifacts/id_rsa.pub tests/images/tailor/acl/files/
 ```

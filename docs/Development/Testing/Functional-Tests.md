@@ -4,9 +4,7 @@ sidebar_position: 5
 
 # Functional Tests
 
-For base acquisition, isolated RPM inputs, SSH/RCP assets and native filenames,
-see [Tailor image builds](https://github.com/microsoft/trident/blob/main/tests/images/tailor/README.md#building-images-directly).
-Build the CLI first with `make bin/tailor`.
+Before building images, complete the shared [Tailor image setup](Testing.md#tailor-image-setup).
 
 Functional testing is a `pytest` test suite (rooted in `tests/functional_tests/`) for
 tests that are meant to be run in an isolated environment. Functional testing is

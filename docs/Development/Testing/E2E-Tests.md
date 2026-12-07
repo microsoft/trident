@@ -4,9 +4,7 @@ sidebar_position: 6
 
 # E2E Tests
 
-For base acquisition, isolated RPM inputs, SSH/RCP assets and native filenames,
-see [Tailor image builds](https://github.com/microsoft/trident/blob/main/tests/images/tailor/README.md#building-images-directly).
-Build the CLI first with `make bin/tailor`.
+Before building images, complete the shared [Tailor image setup](Testing.md#tailor-image-setup).
 
 E2E tests validate complete Trident install-and-update workflows using
 `netlaunch` to boot a QEMU VM from an installer ISO, followed by pytest

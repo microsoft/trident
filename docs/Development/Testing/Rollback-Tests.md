@@ -4,6 +4,8 @@ sidebar_position: 8
 
 # Rollback Tests
 
+Before building images, complete the shared [Tailor image setup](Testing.md#tailor-image-setup).
+
 Rollback tests validate manual rollback and runtime update workflows using
 `storm-trident run rollback`. Like [servicing tests](Servicing-Tests.md),
 they start from a pre-built VM image defined in
@@ -24,7 +26,7 @@ extensions:
 All image configs live under `tests/images/tailor/trident-vm-testimage/`. The
 base image is `qemu_guest` (see
 [Servicing Tests — Download the qemu\_guest Base Image](Servicing-Tests.md#4-download-the-qemu_guest-base-image)
-for how to download it from the publicly available `minimal-os` image on MCR).
+for how to download the genuine input from the Azure DevOps feed).
 
 **`trident-vm-usr-verity-testimage`** (recommended) uses systemd-boot with a
 Unified Kernel Image (UKI) and `/usr` dm-verity. This is the only image type
@@ -135,6 +137,9 @@ for scenario in base update; do
 done
 
 mkdir -p artifacts
+# Remove only the two supported rollback variants' previous image aliases.
+sudo rm -f -- artifacts/trident-vm-{usr-verity,grub-verity}-testimage.{qcow2,cosi}
+
 cp --reflink=auto "$image_output/vm_amd64_${variant}_base_azl3_qcow2.qcow2" \
     "artifacts/$image_name.qcow2"
 cp --reflink=auto "$image_output/vm_amd64_${variant}_update_azl3_cosi.cosi" \

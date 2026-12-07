@@ -4,9 +4,7 @@ sidebar_position: 9
 
 # Trident ACL Agent Tests
 
-For base acquisition, isolated RPM inputs, SSH/RCP assets and native filenames,
-see [Tailor image builds](https://github.com/microsoft/trident/blob/main/tests/images/tailor/README.md#building-images-directly).
-Build the CLI first with `make bin/tailor`.
+Before building images, complete the shared [Tailor image setup](Testing.md#tailor-image-setup).
 
 `storm-trident run aclagent` is the single supported validation entrypoint for
 the annotation-driven `trident-acl-agent` protocol. Unlike [Servicing
@@ -179,8 +177,8 @@ make artifacts/id_rsa
 ```
 
 :::note
-The VM images below bake in the public key from `artifacts/id_rsa.pub` (via
-the `files/id_rsa.pub` Makefile rule), **not** `~/.ssh/id_rsa.pub`. Always
+The VM images below bake in the public key staged by the shared Tailor setup
+from `artifacts/id_rsa.pub`, **not** `~/.ssh/id_rsa.pub`. Always
 pass `--ssh-private-key-path artifacts/id_rsa` when running the scenario
 locally — using your personal `~/.ssh/id_rsa` doesn't fail fast, it just
 hangs/retries during `check-deployment`'s SSH auth.
