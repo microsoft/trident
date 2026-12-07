@@ -19,8 +19,12 @@ parameters:
     values:
       - trident-container-testimage
       - trident-testimage
+      - trident-azl4-testimage
+      - trident-container-testimage-azl4
       - azurelinux-direct-streaming-testimage-amd64
       - azurelinux-direct-streaming-testimage-arm64
+      - azurelinux-direct-streaming-testimage-azl4-amd64
+      - azurelinux-direct-streaming-testimage-azl4-arm64
       - ubuntu-direct-streaming-testimage-2204-amd64
       - ubuntu-direct-streaming-testimage-2204-arm64
       - ubuntu-direct-streaming-testimage-2404-amd64
@@ -34,6 +38,8 @@ parameters:
     values:
       - trident-verity-testimage
       - trident-container-verity-testimage
+      - trident-verity-testimage-azl4
+      - trident-container-verity-testimage-azl4
       - skip
 
   - name: tridentTestImageUsrVerity
@@ -43,6 +49,8 @@ parameters:
     values:
       - trident-usrverity-testimage
       - trident-container-usrverity-testimage
+      - trident-usrverity-testimage-azl4
+      - trident-container-usrverity-testimage-azl4
       - skip
 
   - name: downloadTridentContainer
@@ -92,11 +100,11 @@ steps:
       # So, do validation here.
       #
       case "${{ parameters.installerISO }}" in
-          trident-installer|trident-split-installer|trident-container-installer|trident-direct-streaming-installer-amd64|trident-direct-streaming-installer-arm64)
+          trident-installer|trident-split-installer|trident-container-installer|trident-azl4-installer|trident-container-azl4-installer|trident-split-installer-azl4|trident-direct-streaming-installer-amd64|trident-direct-streaming-installer-arm64|trident-direct-streaming-installer-azl4-amd64|trident-direct-streaming-installer-azl4-arm64)
               # Valid image_type, do nothing
               ;;
           *)
-              echo "installerISO should be either 'trident-installer', 'trident-split-installer', 'trident-container-installer', 'trident-direct-streaming-installer-amd64', or 'trident-direct-streaming-installer-arm64'."
+              echo "Unsupported installerISO: ${{ parameters.installerISO }}."
               exit 1
               ;;
       esac

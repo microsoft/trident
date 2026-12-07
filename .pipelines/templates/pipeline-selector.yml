@@ -6,6 +6,13 @@
 # should route through here.
 
 parameters:
+  - name: testDistros
+    displayName: Azure Linux distributions to test
+    type: object
+    default:
+      - azl3
+      - azl4
+
   - name: targetStage
     type: string
     values:
@@ -76,6 +83,8 @@ stages:
           # includeAzure: ${{ or(eq(parameters.targetStage, 'pre'), eq(parameters.targetStage, 'ci'), eq(parameters.targetStage, 'pr-e2e-azure')) }}
           numberOfUpdateIterations: ${{ parameters.numberOfUpdateIterations }}
           aclAgentTestParallelJobs: ${{ parameters.aclAgentTestParallelJobs }}
+          testDistros: ${{ parameters.testDistros }}
       - template: e2e-arm64-template.yml
         parameters:
           stageType: ${{ parameters.targetStage }}
+          testDistros: ${{ parameters.testDistros }}

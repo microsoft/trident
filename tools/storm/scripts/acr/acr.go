@@ -1,8 +1,9 @@
 package acr
 
 import (
-	"fmt"
 	"os/exec"
+
+	acrutil "tridenttools/storm/utils/acr"
 
 	"github.com/sirupsen/logrus"
 )
@@ -12,8 +13,8 @@ type AcrScriptSet struct {
 	AcrDelete AcrDeleteScript `cmd:"" help:"Deletes images from an ACR"`
 }
 
-func generateTagBase(buildId string, config string, deploymentEnvironment string) string {
-	return fmt.Sprintf("v%s.%s.%s", buildId, config, deploymentEnvironment)
+func generateTagBase(buildId, config, deploymentEnvironment, distro string) string {
+	return acrutil.TagBase(buildId, config, deploymentEnvironment, distro)
 }
 
 func loginToACR(acrName string) error {
