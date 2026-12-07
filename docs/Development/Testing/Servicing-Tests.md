@@ -93,18 +93,16 @@ cp -- artifacts/base-inputs/qemu_guest/*.vhdx artifacts/qemu_guest.vhdx
 ```
 
 Do not rename a different base image to satisfy this provider path.
-For AZL4, use
-the public minimal-OS acquisition helper (Python 3 with `lzma` and `qemu-img`
-are required):
+For AZL4, download the public minimal-OS image through Tailor's catalogue:
 
 ```bash
-python3 tests/images/tailor/acquire_azl4.py artifacts/azl4_minimal_os.vhdx --arch amd64
+bin/tailor --manifest tests/images/tailor/tailor.yaml bases download azl4_minimal_os
 ```
 
-For ARM64, select `--arch arm64` and destination
-`artifacts/azl4_minimal_os_arm64.vhdx`. The helper validates and decompresses the
-public disk outside Tailor; see the [image workspace](https://github.com/microsoft/trident/blob/main/tests/images/tailor/README.md#azure-linux-4)
-for digest pins, pre-staged inputs and provenance.
+For ARM64, select the `azl4_minimal_os_arm64` slot instead. Tailor verifies the
+registry payload and decompresses the disk into the slot's declared VHDX path.
+Add `--force` to refresh an existing file; see the
+[image workspace](https://github.com/microsoft/trident/blob/main/tests/images/tailor/README.md#azure-linux-4).
 
 ### 5. Build the VM Image
 
