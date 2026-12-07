@@ -13,7 +13,7 @@ use maplit::hashmap;
 
 use osutils::{
     lsblk::{self, BlockDevice},
-    osrelease, sfdisk,
+    osrelease,
 };
 use sysdefs::partition_types::DiscoverablePartitionType;
 use trident_api::{
@@ -313,125 +313,22 @@ fn generate_host_status(
         .structured(ExecutionEnvironmentMisconfigurationError::PrismChrootEnvironment)
         .message("Failed to find root device in lsblk output")?;
 
-    let disk_uuid = match lsblk_device
+    let disk_uuid = lsblk_device
         .ptuuid
         .clone()
         .and_then(|ptuuid| ptuuid.as_uuid())
-    {
-        Some(uuid) => uuid,
-        None => {
-            // Read GPT directly if discovery still lacks a usable disk UUID.
-            // Preserve the existing initialization behavior if GPT truly has none.
-            let disk_dev_path = PathBuf::from("/dev").join(&lsblk_device.name);
-            warn!(
-                "PTUUID not reported by lsblk for {}; falling back to sfdisk",
-                disk_dev_path.display()
-            );
-            let from_sfdisk = sfdisk::get_disk_uuid(&disk_dev_path)
-                .structured(ExecutionEnvironmentMisconfigurationError::PrismChrootEnvironment)
-                .message("Failed to read GPT disk-id via sfdisk")?
-                .and_then(|u| u.as_uuid());
-            match from_sfdisk {
-                Some(uuid) => uuid,
-                None => {
-                    let new_uuid = uuid::Uuid::new_v4();
-                    warn!(
-                        "No GPT disk-id present on {}; assigning {}",
-                        disk_dev_path.display(),
-                        new_uuid
-                    );
-                    sfdisk::set_disk_uuid(&disk_dev_path, &new_uuid.to_string())
-                        .structured(
-                            ExecutionEnvironmentMisconfigurationError::PrismChrootEnvironment,
-                        )
-                        .message(format!(
-                            "Failed to assign GPT disk-id on {}",
-                            disk_dev_path.display()
-                        ))?;
-                    new_uuid
-                }
-            }
-        }
-    };
+        .structured(ExecutionEnvironmentMisconfigurationError::PrismChrootEnvironment)
+        .message("No UUID found for root device")?;
 
     lsblk_device.children.sort_by_key(|p| p.partn);
 
-    // Compute disk_dev_path once for partition-UUID fallback below.
-    let disk_dev_path = PathBuf::from("/dev").join(&lsblk_device.name);
-
-    // Retain GPT UUID recovery after discovery; the AZL4 retry above only reads metadata.
-    // UUID initialization remains a separate fallback when GPT has no usable value.
-    for part in &mut lsblk_device.children {
-        if part.part_uuid.as_ref().and_then(|u| u.as_uuid()).is_some() {
-            continue;
+    for (i, part) in lsblk_device.children.iter().enumerate() {
+        if part.part_uuid.is_none() {
+            return Err(TridentError::new(
+                ExecutionEnvironmentMisconfigurationError::PrismChrootEnvironment,
+            ))
+            .message(format!("No part UUID found for partition {}", i + 1));
         }
-        let partn = part
-            .partn
-            .structured(ExecutionEnvironmentMisconfigurationError::PrismChrootEnvironment)
-            .message(format!(
-                "PARTN not reported by lsblk for {}; cannot recover PARTUUID without a partition number",
-                part.name
-            ))? as usize;
-        warn!(
-            "PARTUUID not reported by lsblk for partition {} on {}; falling back to sfdisk",
-            partn,
-            disk_dev_path.display()
-        );
-        // Re-read the disk via sfdisk -J to find any UUID already present
-        // on this partition (sfdisk reads the GPT directly).
-        let sf_info = sfdisk::SfDisk::get_info(&disk_dev_path)
-            .structured(ExecutionEnvironmentMisconfigurationError::PrismChrootEnvironment)
-            .message(format!(
-                "Failed to read GPT info via sfdisk for {}",
-                disk_dev_path.display()
-            ))?;
-        if let Some(existing) = sf_info
-            .partitions
-            .iter()
-            .find(|p| p.number == partn)
-            .and_then(|p| p.id.as_uuid())
-        {
-            // Reuse the UUID sfdisk read straight from the GPT for this
-            // partition rather than generating a new one.
-            part.part_uuid = Some(existing.to_string().into());
-            continue;
-        }
-
-        let new_uuid = uuid::Uuid::new_v4();
-        warn!(
-            "Partition {} on {} has no PARTUUID; assigning {}",
-            partn,
-            disk_dev_path.display(),
-            new_uuid
-        );
-        sfdisk::set_part_uuid(&disk_dev_path, partn, &new_uuid.to_string())
-            .structured(ExecutionEnvironmentMisconfigurationError::PrismChrootEnvironment)
-            .message(format!(
-                "Failed to assign PARTUUID on partition {} of {}",
-                partn,
-                disk_dev_path.display()
-            ))?;
-
-        // Re-read via sfdisk to confirm the write landed and to re-fetch the
-        // UUID straight from the GPT rather than trusting our in-memory copy.
-        let written_uuid = sfdisk::SfDisk::get_info(&disk_dev_path)
-            .structured(ExecutionEnvironmentMisconfigurationError::PrismChrootEnvironment)
-            .message(format!(
-                "Failed to re-read GPT info via sfdisk for {} after writing partition UUID",
-                disk_dev_path.display()
-            ))?
-            .partitions
-            .iter()
-            .find(|p| p.number == partn)
-            .and_then(|p| p.id.as_uuid())
-            .ok_or_else(|| {
-                TridentError::new(ExecutionEnvironmentMisconfigurationError::PrismChrootEnvironment)
-            })
-            .message(format!(
-                "sfdisk reported no PARTUUID for partition {} after writing {}",
-                partn, new_uuid
-            ))?;
-        part.part_uuid = Some(written_uuid.to_string().into());
     }
 
     // Get partition paths created from combining Prism history and lsblk output.
@@ -952,29 +849,17 @@ mod tests {
     }
 
     #[test]
-    fn test_generate_host_status_rejects_uuid_recovery_without_partn() {
+    fn test_generate_host_status_rejects_missing_disk_uuid() {
         let history: Vec<PrismHistoryEntry> = serde_json::from_str(PRISM_HISTORY).unwrap();
-        for part_uuid in [None, Some("not-a-uuid".into())] {
+        for ptuuid in [None, Some("not-a-uuid".into())] {
             let mut lsblk_output: LsBlkOutput = serde_json::from_str(LSBLK).unwrap();
             let device = lsblk_output
                 .blockdevices
                 .iter_mut()
-                .find(|device| {
-                    device
-                        .children
-                        .iter()
-                        .any(|part| part.mountpoint.as_deref() == Some(Path::new("/")))
-                })
+                .find(|device| has_root_partition(device))
                 .unwrap();
-            // A regression must not direct sfdisk at a real host device.
             device.name = format!("trident-unit-test-{}", Uuid::new_v4());
-            let root = device
-                .children
-                .iter_mut()
-                .find(|part| part.mountpoint.as_deref() == Some(Path::new("/")))
-                .unwrap();
-            root.partn = None;
-            root.part_uuid = part_uuid;
+            device.ptuuid = ptuuid;
 
             let error = generate_host_status(
                 &history,
@@ -983,8 +868,30 @@ mod tests {
                 &"/dev/sda".to_string(),
             )
             .unwrap_err();
-            assert!(format!("{error:?}").contains("PARTN not reported by lsblk"));
+            assert!(format!("{error:?}").contains("No UUID found for root device"));
         }
+    }
+
+    #[test]
+    fn test_generate_host_status_rejects_missing_partition_uuid() {
+        let history: Vec<PrismHistoryEntry> = serde_json::from_str(PRISM_HISTORY).unwrap();
+        let mut lsblk_output: LsBlkOutput = serde_json::from_str(LSBLK).unwrap();
+        let device = lsblk_output
+            .blockdevices
+            .iter_mut()
+            .find(|device| has_root_partition(device))
+            .unwrap();
+        device.name = format!("trident-unit-test-{}", Uuid::new_v4());
+        device.children[0].part_uuid = None;
+
+        let error = generate_host_status(
+            &history,
+            lsblk_output.blockdevices,
+            &[],
+            &"/dev/sda".to_string(),
+        )
+        .unwrap_err();
+        assert!(format!("{error:?}").contains("No part UUID found for partition"));
     }
 
     #[test]
