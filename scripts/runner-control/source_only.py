@@ -386,39 +386,7 @@ def allocate_tooling(reports, env, setup):
     return True
 
 
-def provision_tools(source, reports, env, result):
-    setup = result["isolatedTooling"] = {
-        "rust": TOOLCHAIN,
-        "tools": TOOL_VERSIONS,
-        "provenance": "upstream Rust, NOT official ADO ms-prod-1.93",
-        "sources": ["https://static.rust-lang.org", "https://crates.io"],
-        "setup": {},
-        "ready": False,
-    }
-    rustup = shutil.which("rustup")
-    if (
-        not rustup
-        or not shutil.which("cc")
-        or not shutil.which("make")
-        or not shutil.which("bash")
-        or not shutil.which("findmnt")
-    ):
-        setup["blocked"] = (
-            "Existing rustup, cc, make, bash and findmnt are required; no system repair"
-        )
-        return env
-    root = tooling_root()
-    if any(
-        (parent / ".cargo" / name).exists()
-        for parent in (root / "work").parents
-        for name in ("config", "config.toml")
-    ):
-        setup["blocked"] = (
-            "Unexpected ancestor Cargo config above isolated install workspace"
-        )
-        return env
-    if not allocate_tooling(reports, env, setup):
-        return env
+def isolated_environment(root, env):
     for name in (
         "cargo",
         "rustup",
@@ -430,7 +398,7 @@ def provision_tools(source, reports, env, result):
         "config",
         "share",
     ):
-        (root / name).mkdir()
+        (root / name).mkdir(exist_ok=True)
     isolated = {
         name: value
         for name, value in env.items()
@@ -460,6 +428,44 @@ def provision_tools(source, reports, env, result):
             "GIT_TERMINAL_PROMPT": "0",
         }
     )
+    return isolated
+
+
+def provision_tools(source, reports, env, result, tool_versions=None):
+    versions = TOOL_VERSIONS if tool_versions is None else tool_versions
+    setup = result["isolatedTooling"] = {
+        "rust": TOOLCHAIN,
+        "tools": versions,
+        "provenance": "upstream Rust, NOT official ADO ms-prod-1.93",
+        "sources": ["https://static.rust-lang.org", "https://crates.io"],
+        "setup": {},
+        "ready": False,
+    }
+    rustup = shutil.which("rustup")
+    if (
+        not rustup
+        or not shutil.which("cc")
+        or not shutil.which("make")
+        or not shutil.which("bash")
+        or not shutil.which("findmnt")
+    ):
+        setup["blocked"] = (
+            "Existing rustup, cc, make, bash and findmnt are required; no system repair"
+        )
+        return env
+    root = tooling_root()
+    if any(
+        (parent / ".cargo" / name).exists()
+        for parent in (root / "work").parents
+        for name in ("config", "config.toml")
+    ):
+        setup["blocked"] = (
+            "Unexpected ancestor Cargo config above isolated install workspace"
+        )
+        return env
+    if not allocate_tooling(reports, env, setup):
+        return env
+    isolated = isolated_environment(root, env)
     setup["environment"] = {
         name: isolated[name]
         for name in (
@@ -536,7 +542,7 @@ def provision_tools(source, reports, env, result):
         "[net]\ngit-fetch-with-cli = true\n[registry]\nglobal-credential-providers = []\n"
     )
     setup["publicConfigSha256"] = digest(public)
-    for tool, version in TOOL_VERSIONS.items():
+    for tool, version in versions.items():
         command = [
             str(cargo),
             "--config",

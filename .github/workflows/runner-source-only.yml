@@ -2,17 +2,17 @@ name: Immutable candidate source-only checks
 on:
   push:
     branches: [user/britel/runner-lifetime-control]
-    paths: [.github/workflows/runner-source-only.yml, scripts/runner-control/source_only.py, scripts/runner-control/qualify_source_cleanup.py]
+    paths: [.github/workflows/runner-source-only.yml, scripts/runner-control/source_only.py, scripts/runner-control/independent_builds.py]
 permissions:
   contents: read
 jobs:
   source:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[source-cleanup-1]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[independent-builds-1]')
     concurrency:
       group: runner-lifetime-control
       cancel-in-progress: false
     runs-on: trident-github-runner-ubuntu2204-amd64
-    timeout-minutes: 10
+    timeout-minutes: 60
     env:
       SOURCE_CANDIDATE: 2b1873e351324f4f99584cd0718f7a600de787a8
       PYTHONDONTWRITEBYTECODE: "1"
@@ -27,15 +27,15 @@ jobs:
           ref: ${{ env.SOURCE_CANDIDATE }}
           path: source
           persist-credentials: false
-      - name: Qualify only native owned allocation and cleanup
+      - name: Run four independent candidate build commands
         run: >-
-          python3 diagnostics/scripts/runner-control/qualify_source_cleanup.py
+          python3 diagnostics/scripts/runner-control/independent_builds.py
           --source "$GITHUB_WORKSPACE/source"
           --reports "$RUNNER_TEMP/trident-source-only-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Remove only owned isolated test tooling
         if: always()
         run: >-
-          python3 diagnostics/scripts/runner-control/qualify_source_cleanup.py
+          python3 diagnostics/scripts/runner-control/independent_builds.py
           --source "$GITHUB_WORKSPACE/source"
           --reports "$RUNNER_TEMP/trident-source-only-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --cleanup-only
