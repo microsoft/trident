@@ -104,7 +104,7 @@ func TestRepositoriesAreNamespacedPerRuntime(t *testing.T) {
 }
 
 func TestTagBaseIdentifiesTheRun(t *testing.T) {
-	got := TagBase("1205999", "misc", "virtualMachine")
+	got := TagBase("1205999", "misc", "virtualMachine", "azl3")
 	if got != "v1205999.misc.virtualMachine" {
 		t.Errorf("TagBase = %q", got)
 	}

@@ -91,9 +91,11 @@ else
 fi
 `
 
-// configName recovers the Host Configuration name from the scenario name, which
-// discover.go composes as "<config>_<hardware>-<runtime>".
+// configName uses explicit source identity, retaining compatibility for legacy callers.
 func (s *TridentE2EScenario) configName() string {
+	if s.configParams.Configuration != "" {
+		return s.configParams.Configuration
+	}
 	return strings.TrimSuffix(s.name, fmt.Sprintf("_%s-%s", s.hardware, s.runtime))
 }
 

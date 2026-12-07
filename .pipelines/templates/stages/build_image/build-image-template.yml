@@ -19,6 +19,7 @@ parameters:
     values:
       - "2.0"
       - "3.0"
+      - '4.0'
     default: "3.0"
 
   - name: micBuildType
@@ -68,8 +69,6 @@ parameters:
     type: string
 
 steps:
-  - template: ../common_tasks/avoid-pypi-usage.yml
-
   - task: DownloadPipelineArtifact@2
     inputs:
       buildType: current
@@ -79,6 +78,8 @@ steps:
         artifactName: tailor-arm64
       targetPath: ${{ parameters.tridentSourceDirectory }}/artifacts/tailor-tool
     displayName: Download native Tailor
+
+  - template: ../common_tasks/avoid-pypi-usage.yml
 
   - template: common/sfi-enforce-isolation-with-etc-hosts.yaml@platform-pipelines
 
@@ -122,37 +123,48 @@ steps:
       buildType: ${{ parameters.micBuildType }}
       arch: ${{ parameters.architecture }}
       micVersion: ${{ parameters.micVersion }}
-  
+
 # Note: DHCP packages are not being installed in this image template.
 # If needed use template download-dhcp.yml on test-images.
 
-  - template: common/base-images-download-template.yaml@platform-pipelines
-    parameters:
-      buildType: ${{ parameters.baseimgBuildType }}
-      baseImageType: $(baseImageType)
-      imageVersion: ${{ parameters.baseimgVersion }}
-      azureLinuxVersion: ${{ parameters.azureLinuxVersion }}
+  - ${{ if eq(parameters.azureLinuxVersion, '4.0') }}:
+      - template: ../common_tasks/acquire-azl4-base.yml
+        parameters:
+          tridentSourceDirectory: ${{ parameters.tridentSourceDirectory }}
+          architecture: ${{ parameters.architecture }}
+          tailorImage: ${{ parameters.tailorImage }}
+          tailorSelect: ${{ parameters.tailorSelect }}
+  - ${{ if ne(parameters.azureLinuxVersion, '4.0') }}:
+      - template: common/base-images-download-template.yaml@platform-pipelines
+        parameters:
+          buildType: ${{ parameters.baseimgBuildType }}
+          baseImageType: $(baseImageType)
+          imageVersion: ${{ parameters.baseimgVersion }}
+          azureLinuxVersion: ${{ parameters.azureLinuxVersion }}
 
   # For dev builds, the RPMs are not necessarily published, so download them here. The
   # parameter is set based on a runtime variable, so we cannot use ${{ if }}, so the
   # template is always run and contains logic to skip if not needed.
-  - template: common/rpms-download-template.yaml@platform-pipelines
-    parameters:
-      rpmsVersion: ${{ parameters.rpmsVersion }}
-      azureLinuxVersion: ${{ parameters.azureLinuxVersion }}
-      runtimeBuildType: ${{ parameters.baseimgBuildType }}
+  - ${{ if ne(parameters.azureLinuxVersion, '4.0') }}:
+      - template: common/rpms-download-template.yaml@platform-pipelines
+        parameters:
+          rpmsVersion: ${{ parameters.rpmsVersion }}
+          azureLinuxVersion: ${{ parameters.azureLinuxVersion }}
+          runtimeBuildType: ${{ parameters.baseimgBuildType }}
 
   - bash: |
       set -ex
 
-      # Move base VHDX to artifacts/ (builder expects artifacts/*.vhdx)
-      mkdir -p artifacts
-      if ls "$(Build.ArtifactStagingDirectory)/images" | grep -q ".*\.vhdx$"; then
-        mv $(Build.ArtifactStagingDirectory)/images/*.vhdx artifacts/
-        rm -rf $(Build.ArtifactStagingDirectory)/images
-      else
-        echo "No base image found"
-        exit 1
+      if [[ "${{ parameters.azureLinuxVersion }}" != "4.0" ]]; then
+        # Move base VHDX to artifacts/ (builder expects artifacts/*.vhdx)
+        mkdir -p artifacts
+        if ls "$(Build.ArtifactStagingDirectory)/images" | grep -q ".*\.vhdx$"; then
+          mv $(Build.ArtifactStagingDirectory)/images/*.vhdx artifacts/
+          rm -rf $(Build.ArtifactStagingDirectory)/images
+        else
+          echo "No base image found"
+          exit 1
+        fi
       fi
 
       # Move dev RPM overrides to artifacts/rpm-overrides/
@@ -165,7 +177,7 @@ steps:
       fi
 
       DISTRO=azl3
-      if [[ "${{ parameters.azureLinuxVersion }}" == "4.0-preview" ]]; then
+      if [[ "${{ parameters.azureLinuxVersion }}" == "4.0" ]]; then
         DISTRO=azl4
       fi
 
