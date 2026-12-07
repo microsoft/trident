@@ -15,6 +15,7 @@ matrix:
     - update
   distro:
     - azl3
+    - azl4
 selectors:
   include:
     - arch: amd64
@@ -23,60 +24,120 @@ selectors:
       distro: azl3
     - arch: amd64
       variant: acl-agent
+      scenario: base
+      distro: azl4
+    - arch: amd64
+      variant: acl-agent
       scenario: update
       distro: azl3
+    - arch: amd64
+      variant: acl-agent
+      scenario: update
+      distro: azl4
     - arch: amd64
       variant: azure-grub-verity
       scenario: base
       distro: azl3
     - arch: amd64
       variant: azure-grub-verity
+      scenario: base
+      distro: azl4
+    - arch: amd64
+      variant: azure-grub-verity
       scenario: update
       distro: azl3
+    - arch: amd64
+      variant: azure-grub-verity
+      scenario: update
+      distro: azl4
     - arch: amd64
       variant: grub-verity
       scenario: base
       distro: azl3
     - arch: amd64
       variant: grub-verity
+      scenario: base
+      distro: azl4
+    - arch: amd64
+      variant: grub-verity
       scenario: update
       distro: azl3
+    - arch: amd64
+      variant: grub-verity
+      scenario: update
+      distro: azl4
     - arch: amd64
       variant: grub
       scenario: base
       distro: azl3
     - arch: amd64
       variant: grub
+      scenario: base
+      distro: azl4
+    - arch: amd64
+      variant: grub
       scenario: update
       distro: azl3
+    - arch: amd64
+      variant: grub
+      scenario: update
+      distro: azl4
     - arch: amd64
       variant: root-verity
       scenario: base
       distro: azl3
     - arch: amd64
       variant: root-verity
+      scenario: base
+      distro: azl4
+    - arch: amd64
+      variant: root-verity
       scenario: update
       distro: azl3
+    - arch: amd64
+      variant: root-verity
+      scenario: update
+      distro: azl4
     - arch: amd64
       variant: usr-verity
       scenario: base
       distro: azl3
     - arch: amd64
       variant: usr-verity
+      scenario: base
+      distro: azl4
+    - arch: amd64
+      variant: usr-verity
       scenario: update
       distro: azl3
+    - arch: amd64
+      variant: usr-verity
+      scenario: update
+      distro: azl4
     - arch: arm64
       variant: grub-verity
       scenario: update
       distro: azl3
     - arch: arm64
+      variant: grub-verity
+      scenario: update
+      distro: azl4
+    - arch: arm64
       variant: grub
       scenario: base
       distro: azl3
     - arch: arm64
       variant: grub
+      scenario: base
+      distro: azl4
+    - arch: arm64
+      variant: grub
       scenario: update
       distro: azl3
+    - arch: arm64
+      variant: grub
+      scenario: update
+      distro: azl4
 base:
   ref: qemu_guest
 outputs:
@@ -95,12 +156,6 @@ config:
     kernelCommandLine:
       extraCommandLine:
         - console=tty0
-        - console=tty1
-        - console=ttyS0
-        - rd.debug
-        - loglevel=6
-        - log_buf_len=1M
-        - systemd.journald.forward_to_console=1
   scripts:
     postCustomization:
       - content:

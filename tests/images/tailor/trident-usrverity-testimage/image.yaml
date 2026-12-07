@@ -9,6 +9,7 @@ matrix:
     - container
   distro:
     - azl3
+    - azl4
 selectors:
   include:
     - arch: amd64
@@ -17,8 +18,16 @@ selectors:
       distro: azl3
     - arch: amd64
       scenario: base
+      runtime: container
+      distro: azl4
+    - arch: amd64
+      scenario: base
       runtime: host
       distro: azl3
+    - arch: amd64
+      scenario: base
+      runtime: host
+      distro: azl4
 base:
   ref: baremetal
 outputs:
@@ -47,21 +56,6 @@ config:
         - device-mapper
         - efibootmgr
         - iproute
-        - iptables
-        - lvm2
-        - mdadm
-        - netplan
-        - openssh-server
-        - systemd-udev
-        - tpm2-tools
-        - veritysetup
-        - vim
-        - systemd-ukify
-        - systemd-boot
-      remove:
-        - grub2-efi-binary
-    selinux:
-      mode: disabled
     uki:
       mode: create
   output:
@@ -74,24 +68,6 @@ config:
     - output-artifacts
   storage:
     bootType: efi
-    disks:
-      - maxSize: 5G
-        partitionTableType: gpt
-        partitions:
-          - id: esp
-            label: esp
-            size: 500M
-            type: esp
-          - id: boot
-            size: 150M
-          - id: root
-            size: 2G
-          - id: usr-data
-            label: usr
-            size: 1G
-          - id: usr-hash
-            label: usr-hash
-            size: 128M
     filesystems:
       - deviceId: esp
         mountPoint:

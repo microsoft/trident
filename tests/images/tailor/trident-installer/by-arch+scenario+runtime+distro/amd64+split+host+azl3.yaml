@@ -12,9 +12,21 @@ config:
         source: ../common/files/10-installer-wait-online.conf
       - destination: /etc/systemd/system/trident-install.service.d/10-installer-network-online.conf
         source: ../common/files/10-installer-network-online.conf
-      - destination: /usr/lib/systemd/system/trident-install.service
-        source: ../common/files/installer-host-split-install.service
     services:
       enable:
         - systemd-networkd
         - systemd-networkd-wait-online
+    packages:
+      install:
+        - dosfstools
+        - efibootmgr
+        - lsof
+        - netplan
+        - ntfs-3g
+        - ntfsprogs
+        - squashfs-tools
+        - tar
+        - tpm2-tools
+        - trident
+        - vim
+        - veritysetup
