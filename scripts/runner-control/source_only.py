@@ -115,6 +115,9 @@ def cleanup_tooling(reports):
     mount = DATA_DISK.stat()
     if (
         root.is_symlink()
+        or root.parent != DATA_DISK
+        or DATA_DISK.is_symlink()
+        or DATA_DISK.resolve() != DATA_DISK
         or allocation["root"] != str(root)
         or allocation["control"] != os.environ["GITHUB_SHA"]
         or (metadata.st_dev, metadata.st_ino)
@@ -122,6 +125,8 @@ def cleanup_tooling(reports):
         or (mount.st_dev, mount.st_ino)
         != (allocation["mountDevice"], allocation["mountInode"])
         or not DATA_DISK.is_mount()
+        or (mount.st_uid, mount.st_gid, mount.st_mode)
+        != (allocation["mountOwner"], allocation["mountGroup"], allocation["mountMode"])
     ):
         raise RuntimeError("Refusing cleanup of unexpected tooling root")
     if metadata.st_uid == 0 and allocation["owner"] != 0:
@@ -139,9 +144,57 @@ def cleanup_tooling(reports):
         return "Removed only the newly allocated empty directory after incomplete ownership setup"
     if metadata.st_uid != allocation["owner"] or metadata.st_uid != os.getuid():
         raise RuntimeError("Refusing cleanup of foreign-owned tooling root")
-    if (root / "owner-control-sha").read_text() != os.environ["GITHUB_SHA"]:
-        raise RuntimeError("Refusing cleanup without matching control ownership marker")
-    shutil.rmtree(root)
+    if any(root.iterdir()):
+        marker = root / "owner-control-sha"
+        if marker.read_text() != os.environ["GITHUB_SHA"]:
+            raise RuntimeError(
+                "Refusing cleanup without matching control ownership marker"
+            )
+        for path in root.iterdir():
+            if path == marker:
+                continue
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+        marker.unlink()
+    current = root.lstat()
+    if root.is_symlink() or (current.st_dev, current.st_ino, current.st_uid) != (
+        allocation["device"],
+        allocation["inode"],
+        allocation["owner"],
+    ):
+        raise RuntimeError(
+            "Tooling root identity changed before empty-directory removal"
+        )
+    parent = DATA_DISK.stat()
+    if (
+        DATA_DISK.is_symlink()
+        or not DATA_DISK.is_mount()
+        or (parent.st_dev, parent.st_ino, parent.st_uid, parent.st_gid, parent.st_mode)
+        != (
+            allocation["mountDevice"],
+            allocation["mountInode"],
+            allocation["mountOwner"],
+            allocation["mountGroup"],
+            allocation["mountMode"],
+        )
+    ):
+        raise RuntimeError("Data mount identity changed before empty-directory removal")
+    if os.access(DATA_DISK, os.W_OK):
+        root.rmdir()
+    else:
+        removal = run(
+            DATA_DISK,
+            reports,
+            "remove-job-directory",
+            ["sudo", "-n", "rmdir", "--", str(root)],
+            os.environ.copy(),
+        )
+        if removal["status"] != "PASS":
+            raise RuntimeError(
+                "Could not remove the identity-verified empty job directory"
+            )
     return "Run-owned tooling removed after retaining logs and hashes"
 
 
@@ -269,6 +322,9 @@ def allocate_tooling(reports, env, setup):
         "group": gid,
         "mountDevice": metadata.st_dev,
         "mountInode": metadata.st_ino,
+        "mountOwner": metadata.st_uid,
+        "mountGroup": metadata.st_gid,
+        "mountMode": metadata.st_mode,
         "mount": filesystem,
     }
     (reports / "tooling-allocation.json").write_text(
@@ -522,10 +578,15 @@ def main():
     parser.add_argument("--cleanup-tools", action="store_true")
     args = parser.parse_args()
     if args.cleanup_tools:
-        outcome = cleanup_tooling(args.reports)
         summary = args.reports / "summary.json"
+        saved = json.loads(summary.read_text()) if summary.is_file() else {}
+        try:
+            outcome = cleanup_tooling(args.reports)
+        except (OSError, RuntimeError) as error:
+            saved["alwaysStepToolingCleanup"] = {"status": "FAIL", "error": str(error)}
+            summary.write_text(json.dumps(saved, indent=2) + "\n")
+            raise
         if summary.is_file():
-            saved = json.loads(summary.read_text())
             saved["alwaysStepToolingCleanup"] = outcome
             summary.write_text(json.dumps(saved, indent=2) + "\n")
         print(outcome)
@@ -756,8 +817,17 @@ def main():
     result["globalConfigUnchanged"] = (
         result["globalConfigBefore"] == result["globalConfigAfter"]
     )
+    save()
     if args.provision_tools and "root" in result["isolatedTooling"]:
-        result["isolatedTooling"]["cleanup"] = cleanup_tooling(reports)
+        try:
+            result["isolatedTooling"]["cleanup"] = cleanup_tooling(reports)
+        except (OSError, RuntimeError) as error:
+            result["isolatedTooling"]["cleanup"] = {
+                "status": "FAIL",
+                "error": str(error),
+            }
+            save()
+            raise
     result["cleanup"] = (
         "No guests, Docker, pools, mounts, policy modules or infrastructure created; "
         "generated evidence retained, ordinary disposable runner recycling only"
