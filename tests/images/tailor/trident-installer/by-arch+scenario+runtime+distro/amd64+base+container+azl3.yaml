@@ -1,13 +1,6 @@
 rpmSources:
   - ../../../../artifacts/rpm-overrides/azl3/amd64
 config:
-  iso:
-    kernelCommandLine:
-      extraCommandLine:
-        - enforcing=0
-        - console=tty0
-        - console=ttyS0
-        - rd.luks=0
   os:
     additionalFiles:
       - destination: /etc/systemd/network/05-installer-dhcp.network
@@ -18,13 +11,8 @@ config:
         source: ../common/files/10-installer-wait-online.conf
       - destination: /etc/systemd/system/trident-container.service.d/10-installer-network-online.conf
         source: ../common/files/10-installer-network-online.conf
-      - destination: /root/.profile
-        source: ../common/files/installer-container-root.profile
-      - destination: /usr/lib/systemd/system/trident-container.service
-        source: ../common/files/installer-container-trident-container.service
       - destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
         source: ../common/files/installer-container-containerd-mmap-fix.cil
-    hostname: trident-container-mos-testimg
     packages:
       install:
         - docker-cli
@@ -37,13 +25,8 @@ config:
       enable:
         - systemd-networkd
         - systemd-networkd-wait-online
-        - trident-container
-        - sshd
   scripts:
     postCustomization:
-      - content:
-          $include: ../common/scripts/installer-container-post-install.yaml
-        interpreter: /bin/bash
       - content:
           $include: ../common/scripts/azl3-load-containerd-selinux-fix.yaml
         interpreter: /bin/bash

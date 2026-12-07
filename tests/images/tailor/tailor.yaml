@@ -20,6 +20,12 @@ baseImages:
   - name: acl_template_image
     path: ../../../artifacts/acl_template_image.vhdx
     arch: amd64
+  - name: azl4_minimal_os
+    path: ../../../artifacts/azl4_minimal_os.vhdx
+    arch: amd64
+  - name: azl4_minimal_os_arm64
+    path: ../../../artifacts/azl4_minimal_os_arm64.vhdx
+    arch: arm64
   - name: baremetal
     path: ../../../artifacts/baremetal.vhdx
     arch: amd64

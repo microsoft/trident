@@ -1,0 +1,71 @@
+base:
+  $set:
+    ref: azl4_minimal_os
+outputs:
+  $replace:
+    - format: cosi
+rpmSources:
+  - ../../../../bin/RPMS/azl4/amd64
+  - ../../../../artifacts/rpm-overrides/azl4/amd64
+config:
+  os:
+    additionalFiles:
+      - destination: /usr/local/bin/hostname
+        permissions: '755'
+        source: ../common/files/hostname-shim.sh
+      - destination: /etc/systemd/system/regen-sshd-keys.service
+        source: ../common/files/regen-sshd-keys.service
+    kernelCommandLine:
+      extraCommandLine:
+        - net.ifnames=0
+        - rd.debug
+        - loglevel=6
+        - log_buf_len=1M
+        - systemd.journald.forward_to_console=1
+        - rd.hostonly=0
+    packages:
+      install:
+        - dnf5
+        - iptables-nft
+        - systemd-ukify
+        - binutils
+        - attr
+        - sudo
+        - openssh-clients
+        - hostname
+        - efivar
+        - selinux-policy
+        - policycoreutils
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-default-backend-networkd
+        - systemd-sysext
+        - systemd-confext
+        - systemd-dissect
+      remove: []
+    services:
+      enable:
+        - sshd
+        - regen-sshd-keys.service
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-configure.service
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/azl4-systemd-boot-shim-chain.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/offline-initialize.yaml
+        interpreter: /bin/bash
+      - arguments:
+          - uki
+        content:
+          $include: ../common/scripts/vm-prepare-verity-update-config.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/azl4-move-host-keys.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/azl4-rebuild-initrd.yaml
+        interpreter: /bin/bash
