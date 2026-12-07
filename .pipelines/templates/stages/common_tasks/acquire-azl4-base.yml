@@ -12,35 +12,17 @@ parameters:
 steps:
   - bash: |
       set -euo pipefail
-      if ! command -v qemu-img >/dev/null; then
-        if command -v tdnf >/dev/null; then
-          sudo tdnf install -y qemu-img
-        else
-          sudo apt-get install -y qemu-utils
-        fi
-      fi
-    displayName: Ensure VHDX validation tools
-
-  - bash: |
-      set -euo pipefail
       tailor="$PWD/artifacts/tailor-tool/tailor"
       chmod +x "$tailor"
       slot=$("$tailor" --manifest tests/images/tailor/tailor.yaml matrix "$TAILOR_IMAGE" \
         -s "$TAILOR_SELECT" --format json | jq -er 'map(.baseImage) | unique | select(length == 1) | .[0]')
       case "$ARCHITECTURE:$slot" in
-        amd64:azl4_minimal_os) disk="${AZL4_BASE_AMD64_PATH:-}" ;;
-        arm64:azl4_minimal_os_arm64) disk="${AZL4_BASE_ARM64_PATH:-}" ;;
+        amd64:azl4_minimal_os|arm64:azl4_minimal_os_arm64) ;;
         *) echo "Unexpected AZL4 slot for $ARCHITECTURE: $slot" >&2; exit 1 ;;
       esac
-      args=("artifacts/$slot.vhdx" --arch "$ARCHITECTURE")
-      if [[ -n "$disk" ]]; then
-        args+=(--disk "$disk" --source-arch "$ARCHITECTURE")
-      else
-        args+=(--oci "${AZL4_BASE_OCI_REFERENCE:-mcr.microsoft.com/azurelinux/catalog/minimal-os:4}")
-      fi
-      python3 tests/images/tailor/acquire_azl4.py "${args[@]}"
+      "$tailor" --manifest tests/images/tailor/tailor.yaml bases download "$slot" --force
     workingDirectory: ${{ parameters.tridentSourceDirectory }}
-    displayName: Acquire and validate pipeline-owned AZL4 base
+    displayName: Download AZL4 base with Tailor
     env:
       ARCHITECTURE: ${{ parameters.architecture }}
       TAILOR_IMAGE: ${{ parameters.tailorImage }}
