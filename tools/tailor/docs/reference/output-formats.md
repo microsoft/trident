@@ -19,7 +19,7 @@ outputs:
 | `iso` | `.iso` |
 | `pxe-dir` | directory named as the cell slug |
 | `pxe-tar` | `.tar.gz` |
-| `baremetal-image` | `.raw` |
+| `baremetal-image` | `.cosi` |
 
 Optional output fields:
 
@@ -30,7 +30,9 @@ Optional output fields:
 | `compression` | Post-build compression tailor applies to the artifact (`zstd` ⇒ `<slug>.<ext>.zst`). Not an IC feature; see below. |
 
 There is no `name` output field: filenames come from the cell slug. Both `vhd` and `vhd-fixed`
-use `.vhd`; select a producer output by **format**, not extension.
+use `.vhd`; both `cosi` and `baremetal-image` use `.cosi`. Select a producer output by **format**,
+not extension. `baremetal-image` retains its VHD-compatible contents; sharing the `.cosi` extension
+does not change the format passed to Image Customizer.
 
 ## Optional outputs
 

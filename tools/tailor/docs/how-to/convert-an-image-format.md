@@ -24,6 +24,9 @@ OS-build-only formats `iso`/`pxe-*` are not available):
 
 `vhd`, `vhd-fixed`, `vhdx`, `qcow2`, `raw`, `cosi`, `baremetal-image`.
 
+Both `cosi` and `baremetal-image` default to a `.cosi` filename. `baremetal-image` still requests
+VHD-compatible output from Image Customizer; use `-o` to override the filename.
+
 ## Options
 
 | Flag | Meaning |
