@@ -59,12 +59,14 @@ and a base image also from MCR.
 2. **Build the functional test image:**
 
    ```bash
-   sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-functest \
-       -s arch=amd64,distro=azl3 --output-dir artifacts
+   make artifacts/trident-functest.qcow2
    ```
 
-   This produces `artifacts/trident-functest_amd64_azl3_qcow2.qcow2`. The image configuration is
-   defined in `tests/images/tailor/trident-functest/image.yaml`.
+   This invokes Tailor and copies its native output to
+   `artifacts/trident-functest.qcow2`, the filename pytest uses.
+   Tailor checks its inputs on every invocation and reuses up-to-date output.
+   `make functional-test` performs this step automatically.
+   The image configuration is defined in `tests/images/tailor/trident-functest/image.yaml`.
 
 ## Building Test Dependencies
 

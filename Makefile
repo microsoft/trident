@@ -474,7 +474,7 @@ build-functional-test: .cargo/config
 	cargo build --tests --features functional-test --all
 
 FUNCTIONAL_TEST_DIR := /tmp/trident-test
-FUNCTIONAL_TEST_IMAGE ?= artifacts/trident-functest_amd64_$(DISTRO)_qcow2.qcow2
+FUNCTIONAL_TEST_IMAGE ?= artifacts/trident-functest.qcow2
 FUNCTIONAL_TEST_JUNIT_XML := target/trident_functional_tests.xml
 TRIDENT_COVERAGE_TARGET := target/coverage
 BUILD_OUTPUT := $(shell mktemp)
@@ -498,6 +498,11 @@ build-functional-test-cc: .cargo/config
 		RUSTFLAGS='-Cinstrument-coverage' \
 		LLVM_PROFILE_FILE='target/coverage/profraw/cargo-test-%p-%m.profraw' \
 		cargo build --target-dir $(TRIDENT_COVERAGE_TARGET) --lib --tests --features functional-test --all
+
+artifacts/trident-functest.qcow2: bin/tailor FORCE
+	bin/tailor -vv --manifest tests/images/tailor/tailor.yaml build trident-functest \
+		-s arch=amd64,distro=azl3 --output-dir artifacts
+	cp --reflink=auto artifacts/trident-functest_amd64_azl3_qcow2.qcow2 "$@"
 
 .PHONY: functional-test
 functional-test: $(FUNCTIONAL_TEST_IMAGE)

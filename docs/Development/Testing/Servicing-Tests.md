@@ -91,39 +91,35 @@ make artifacts/id_rsa
 
 ### 4. Download the qemu\_guest Base Image
 
-The VM test images are built from a `qemu_guest` base image. Download the
-`minimal-os` image from MCR and rename it to `qemu_guest.vhdx`:
+Download the genuine AZL3 `qemu_guest` provider from the canonical Azure
+DevOps feed. This requires Azure CLI authentication and authorized feed access.
 
 ```bash
-mkdir -p artifacts
-oras pull mcr.microsoft.com/azurelinux/3.0/image/minimal-os:latest \
-    --output ./artifacts --platform linux/amd64
-mv artifacts/image.vhdx artifacts/qemu_guest.vhdx
+az artifacts universal download --organization https://dev.azure.com/mariner-org/ \
+    --project 36d030d6-1d99-4ebd-878b-09af1f4f722f --scope project \
+    --feed AzureLinuxArtifacts --name qemu_guest_vhdx-3.0-stable \
+    --version '*' --path artifacts/base-inputs/qemu_guest
+cp -- artifacts/base-inputs/qemu_guest/*.vhdx artifacts/qemu_guest.vhdx
 ```
 
-The `minimal-os` image is a publicly available Azure Linux 3.0 base image that
-works as a drop-in `qemu_guest` replacement. Image Customizer installs all
-required packages (including VirtIO drivers and SSH) during the VM image build
-step, so the base image's pre-installed package set does not matter.
-
-:::tip Internal shortcut
-If you have access to the internal Azure DevOps artifacts feed, the Makefile
-downloads `qemu_guest` automatically (requires `az login`). You can also
-download it directly: `make artifacts/qemu_guest.vhdx`
-:::
+Do not rename a different base image to satisfy this provider path.
 
 ### 5. Build the VM Image
 
-Choose an image type and build the QCOW2:
+Choose one image type and use the same selection for its base and updates:
 
 ```bash
 # For grub with root verity:
-bin/tailor --manifest tests/images/tailor/tailor.yaml build vm \
-    -s arch=amd64,distro=azl3,scenario=base,variant=grub-verity --output-dir artifacts
+variant=grub-verity
 
 # For UKI with usr verity:
+# variant=usr-verity
+image_name="trident-vm-${variant}-testimage"
+
 bin/tailor --manifest tests/images/tailor/tailor.yaml build vm \
-    -s arch=amd64,distro=azl3,scenario=base,variant=usr-verity --output-dir artifacts
+    -s "arch=amd64,distro=azl3,scenario=base,variant=$variant" --output-dir artifacts
+cp --reflink=auto "artifacts/vm_amd64_${variant}_base_azl3_qcow2.qcow2" \
+    "artifacts/$image_name.qcow2"
 ```
 
 ### 6. Prepare Update Images
@@ -139,13 +135,13 @@ mkdir -p artifacts/update-a artifacts/update-b
 
 # Build two clones of the COSI image (produces _clone0 and _clone1 suffixed files)
 sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build vm \
-    -s arch=amd64,distro=azl3,scenario=update,variant=grub-verity --output-dir artifacts --clones 2
+    -s "arch=amd64,distro=azl3,scenario=update,variant=$variant" --output-dir artifacts --clones 2
 
 # Move the clones into the update directories with the same filename
-mv artifacts/vm_amd64_grub-verity_update_azl3_cosi_clone0.cosi \
-    artifacts/update-a/trident-vm-grub-verity-testimage.cosi
-mv artifacts/vm_amd64_grub-verity_update_azl3_cosi_clone1.cosi \
-    artifacts/update-b/trident-vm-grub-verity-testimage.cosi
+mv "artifacts/vm_amd64_${variant}_update_azl3_cosi_clone0.cosi" \
+    "artifacts/update-a/$image_name.cosi"
+mv "artifacts/vm_amd64_${variant}_update_azl3_cosi_clone1.cosi" \
+    "artifacts/update-b/$image_name.cosi"
 ```
 
 :::note

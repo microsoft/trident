@@ -100,7 +100,7 @@ make artifacts/id_rsa
 
 Follow the instructions in
 [Servicing Tests — Download the qemu\_guest Base Image](Servicing-Tests.md#4-download-the-qemu_guest-base-image)
-to download the `minimal-os` image from MCR and rename it to `qemu_guest.vhdx`.
+to download the genuine `qemu_guest` input from the Azure DevOps feed.
 
 ### 5. Build Extension Images
 
@@ -115,21 +115,30 @@ popd
 
 ### 6. Build the VM Image
 
-Choose an image type and build both COSI and QCOW2:
+Choose an image type and build both COSI and QCOW2. Keep Tailor's native
+outputs outside `artifacts`: the rollback runner requires exactly one COSI
+under its artifacts directory.
 
 ```bash
 # For UKI with usr verity (recommended — full extension testing):
-TEST_IMAGE_NAME="trident-vm-usr-verity-testimage"
+variant=usr-verity
 
 # Alternative: grub with root verity (no extension testing):
-# TEST_IMAGE_NAME="trident-vm-grub-verity-testimage"
+# variant=grub-verity
+image_name="trident-vm-${variant}-testimage"
+image_output=target/rollback-images
 
-# Clean any previous test images
-sudo rm -f artifacts/trident-vm-*-testimage.qcow2 artifacts/trident-vm-*-testimage.cosi
+for scenario in base update; do
+    bin/tailor --manifest tests/images/tailor/tailor.yaml build vm \
+        -s "arch=amd64,distro=azl3,variant=$variant,scenario=$scenario" \
+        --output-dir "$image_output"
+done
 
-# Build the COSI and QCOW2
-sudo make artifacts/$TEST_IMAGE_NAME.cosi
-make artifacts/$TEST_IMAGE_NAME.qcow2
+mkdir -p artifacts
+cp --reflink=auto "$image_output/vm_amd64_${variant}_base_azl3_qcow2.qcow2" \
+    "artifacts/$image_name.qcow2"
+cp --reflink=auto "$image_output/vm_amd64_${variant}_update_azl3_cosi.cosi" \
+    "artifacts/$image_name.cosi"
 ```
 
 ## Running the Rollback Scenario

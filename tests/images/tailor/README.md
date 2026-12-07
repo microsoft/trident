@@ -47,7 +47,8 @@ agents; they do not depend on host emulation.
 Run these commands from the Trident repository root on a native Linux build
 host of the selected architecture. Keep separate checkouts for concurrent
 distro/architecture builds. Image Make targets and their filename catalogue
-are removed; `make bin/tailor` builds only the CLI.
+are removed, except the functional-test convenience target.
+`make functional-test` builds its image through Tailor; `make bin/tailor` builds only the CLI.
 
 ```bash
 make bin/tailor
@@ -160,7 +161,8 @@ bin/tailor --manifest "$manifest" build trident-testimage \
 ```
 
 The plan's `steps[].output` gives the actual output filenames. Clones have
-`_clone0`, `_clone1`, etc.; there is no local legacy filename aliasing.
+`_clone0`, `_clone1`, etc. Direct Tailor builds retain these native names.
+The functional-test Make target copies its image to the filename pytest expects.
 The signed `/usr` image publishes `<slug>.ca_cert.pem` alongside its COSI.
 CI copies planned outputs into its existing public artifact names so
 downstream consumers are unchanged.

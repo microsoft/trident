@@ -228,8 +228,8 @@ sudo bin/storm-trident run aclagent \
     --output-path /tmp/aclagent-output \
     --ssh-private-key-path ./artifacts/id_rsa \
     --postgres-image postgres:16-alpine \
-    --image-pattern '^trident-vm-acl-agent-testimage\.qcow2$' \
-    --cosi-pattern '^trident-vm-acl-agent-update-testimage\.cosi$' \
+    --image-pattern '^vm_amd64_acl-agent_base_azl3_qcow2\.qcow2$' \
+    --cosi-pattern '^vm_amd64_acl-agent_update_azl3_cosi\.cosi$' \
     --verbose
 ```
 
