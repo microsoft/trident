@@ -200,7 +200,7 @@ fn materialize_layer(
     }
 
     let source = StdFile::open(&staged).map_err(local_error)?;
-    let mut decoder = XzDecoder::new(source);
+    let mut decoder = XzDecoder::new_multi_decoder(source);
     let mut output =
         tempfile::NamedTempFile::new_in(destination.parent().unwrap_or_else(|| Path::new(".")))
             .map_err(local_error)?;
@@ -390,12 +390,42 @@ mod materialization_tests {
     }
 
     #[test]
+    fn materializes_concatenated_xz_with_the_hash_of_the_complete_image() {
+        let root = tempfile::tempdir().unwrap();
+        let mut input = tempfile::NamedTempFile::new_in(root.path()).unwrap();
+        let chunks = [
+            vec![0x11; DECODE_BUFFER_SIZE + 1],
+            vec![0x22; DECODE_BUFFER_SIZE + 7],
+        ];
+        let contents = chunks.concat();
+        for chunk in &chunks {
+            let mut encoder = xz2::write::XzEncoder::new(input.as_file_mut(), 1);
+            encoder.write_all(chunk).unwrap();
+            encoder.finish().unwrap();
+        }
+        let destination = root.path().join("base.vhdx");
+        fs::write(&destination, b"cached image fixture").unwrap();
+        let expected: [u8; 32] = Sha256::digest(&contents).into();
+        let (hash, size) =
+            materialize_layer(input.into_temp_path(), &destination, true, [0; 32]).unwrap();
+        assert_eq!(fs::read(destination).unwrap(), contents);
+        assert_eq!(hash, expected);
+        assert_eq!(size, u64::try_from(contents.len()).unwrap());
+    }
+
+    #[test]
     fn malformed_xz_preserves_the_existing_cache() {
         let mut encoder = xz2::write::XzEncoder::new(Vec::new(), 1);
         encoder.write_all(b"disk image test fixture").unwrap();
-        let mut truncated = encoder.finish().unwrap();
+        let complete_stream = encoder.finish().unwrap();
+        let mut truncated = complete_stream.clone();
         truncated.truncate(truncated.len() - 8);
-        for payload in [b"not an xz stream".to_vec(), truncated] {
+        let truncated_second_stream = [complete_stream, truncated.clone()].concat();
+        for payload in [
+            b"not an xz stream".to_vec(),
+            truncated,
+            truncated_second_stream,
+        ] {
             let root = tempfile::tempdir().unwrap();
             let destination = root.path().join("base.vhdx");
             fs::write(&destination, b"cached image fixture").unwrap();
