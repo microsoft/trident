@@ -1,0 +1,34 @@
+config:
+  os:
+    additionalFiles:
+      - destination: /etc/sudoers.d/wheel
+        source: ../common/files/sudoers-wheel
+      - destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
+        source: ../common/files/dracut-nohostonly.conf
+      - destination: /etc/systemd/system/trident.service.d/override.conf
+        source: ../common/files/use-grpc-client-commit.conf
+    hostname: trident-usrverity-testimg
+    services:
+      enable:
+        - sshd
+        - trident
+        - tridentd.socket
+  storage:
+    disks:
+      - maxSize: 5G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            label: esp
+            size: 500M
+            type: esp
+          - id: boot
+            size: 150M
+          - id: root
+            size: 2G
+          - id: usr-data
+            label: usr
+            size: 1G
+          - id: usr-hash
+            label: usr-hash
+            size: 128M

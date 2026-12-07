@@ -1,0 +1,3 @@
+config:
+  previewFeatures:
+    - preview-distro-version

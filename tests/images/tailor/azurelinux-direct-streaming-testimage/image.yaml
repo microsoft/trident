@@ -5,12 +5,17 @@ matrix:
     - arm64
   distro:
     - azl3
+    - azl4
 selectors:
   include:
     - arch: amd64
       distro: azl3
+    - arch: amd64
+      distro: azl4
     - arch: arm64
       distro: azl3
+    - arch: arm64
+      distro: azl4
 base:
   ref: baremetal
 outputs:
@@ -29,30 +34,9 @@ config:
     kernelCommandLine:
       extraCommandLine:
         - console=tty0
-        - console=ttyS0
-        - rd.info
-        - log_buf_len=1M
     packages:
       install:
         - curl
-        - dnf
-        - efibootmgr
-        - iproute
-        - iptables
-        - lsof
-        - mdadm
-        - netplan
-        - openssh-server
-        - tpm2-tools
-        - vim
-        - audit
-        - device-mapper
-        - dosfstools
-        - lvm2
-        - veritysetup
-        - ntfs-3g
-        - ntfsprogs
-        - selinux-policy
     selinux:
       mode: permissive
     services:

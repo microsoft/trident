@@ -1,0 +1,5 @@
+base:
+  $set:
+    ref: azl4_minimal_os
+rpmSources:
+  - ../../../../bin/RPMS/azl4/amd64
