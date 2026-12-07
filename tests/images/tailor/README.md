@@ -170,6 +170,16 @@ plan or successful image build does not establish a VM test pass.
 
 ### Azure Linux 4
 
-AZL4 definitions use source-less `azl4_minimal_os` and
-`azl4_minimal_os_arm64` catalogue slots. Stage the genuine matching disks
-at their declared paths; the following pipeline layer adds public acquisition.
+Acquire the official multi-architecture minimal-OS image independently of Tailor.
+Install Python 3 with `lzma`, CA certificates and `qemu-img` (`qemu-utils` on Ubuntu).
+The helper verifies the public OCI payload, decodes XZ, checks the disk and
+writes provenance beside the staged disk. Tailor consumes a source-less local slot.
+
+```bash
+python3 tests/images/tailor/acquire_azl4.py artifacts/azl4_minimal_os.vhdx --arch amd64
+# For ARM64:
+python3 tests/images/tailor/acquire_azl4.py artifacts/azl4_minimal_os_arm64.vhdx --arch arm64
+```
+
+Use `distro=azl4` in the same family selectors and stage AZL4 RPMs in
+`bin/RPMS/azl4/<arch>`. ACL remains AZL3-only and still uses genuine ACL-T inputs.
