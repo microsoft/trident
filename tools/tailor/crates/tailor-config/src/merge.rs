@@ -4,8 +4,7 @@
 //! (preserving the insertion order the cell slug and goldens depend on), lists **append** by default
 //! — with `$prepend`/`$append`/`$remove` for ordered edits and `$replace` for a whole-list swap — and
 //! scalars **conflict** on a differing value unless overridden with `$set`. A key whose value is the
-//! bare token `$unset` is removed entirely. `$include` is resolved in an earlier pass and must never
-//! reach the merger; `$select` is reserved and currently errors here.
+//! bare token `$unset` is removed entirely. `$include` and `$select` resolve before merge.
 
 use std::mem;
 
@@ -319,7 +318,7 @@ fn apply_directive(
             directive: INCLUDE,
             path: ctx.dotted(),
         }),
-        SELECT => Err(ConfigError::ReservedDirective {
+        SELECT => Err(ConfigError::UnresolvedDirective {
             directive: SELECT,
             path: ctx.dotted(),
         }),
@@ -668,7 +667,7 @@ mod tests {
     // ───────────────────────────── $select ─────────────────────────────
 
     #[test]
-    fn select_is_a_reserved_directive_error() {
+    fn unresolved_select_is_rejected_before_merge() {
         let mut acc = yaml("base: {}\n");
         let err = merge_into(
             &mut acc,
@@ -679,7 +678,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                ConfigError::ReservedDirective {
+                ConfigError::UnresolvedDirective {
                     directive: "$select",
                     ..
                 }
