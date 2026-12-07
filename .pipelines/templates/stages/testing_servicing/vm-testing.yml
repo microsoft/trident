@@ -97,6 +97,7 @@ stages:
           - stage: BuildImagesQemu
             displayName: Build Base and Update Images for QEMU
             dependsOn:
+              - BuildingTools
               - PrepareSSHKeys
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -143,6 +144,7 @@ stages:
           - stage: BuildImagesAzure
             displayName: Build Base and Update Images for Azure
             dependsOn:
+              - BuildingTools
               - PrepareSSHKeys
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -186,6 +188,7 @@ stages:
           - stage: BuildImagesUKI
             displayName: Build Base and Update Images for UKI
             dependsOn:
+              - BuildingTools
               - PrepareSSHKeys
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
