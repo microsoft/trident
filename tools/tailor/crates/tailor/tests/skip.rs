@@ -113,6 +113,19 @@ fn a_non_pinning_selector_does_not_resurrect_skip_cells() {
 }
 
 #[test]
+fn removed_inline_fragment_api_is_rejected() {
+    let ws = workspace_with_fragment_skip();
+    let path = ws.path().join("gadget/image.yaml");
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{original}\nfragments: []\n")).unwrap();
+    tailor_in(ws.path())
+        .arg("slugs")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("unknown field `fragments`"));
+}
+
+#[test]
 fn naming_a_skip_cell_keeps_it() {
     let ws = workspace_with_fragment_skip();
     tailor_in(ws.path())
