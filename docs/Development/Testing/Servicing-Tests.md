@@ -86,8 +86,11 @@ make artifacts/id_rsa
 Download the genuine AZL3 provider from the canonical Azure DevOps feed:
 
 ```bash
-python3 tests/images/tailor/download.py universal artifacts/qemu_guest.vhdx \
-    --package-name qemu_guest_vhdx-3.0-stable
+az artifacts universal download --organization https://dev.azure.com/mariner-org/ \
+    --project 36d030d6-1d99-4ebd-878b-09af1f4f722f --scope project \
+    --feed AzureLinuxArtifacts --name qemu_guest_vhdx-3.0-stable \
+    --version '*' --path artifacts/base-inputs/qemu_guest
+cp -- artifacts/base-inputs/qemu_guest/*.vhdx artifacts/qemu_guest.vhdx
 ```
 
 These commands require Azure CLI authentication. Do not rename a different
