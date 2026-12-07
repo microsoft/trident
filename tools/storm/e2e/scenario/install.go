@@ -64,7 +64,7 @@ func (s *TridentE2EScenario) installOs(tc storm.TestCase) error {
 		WaitForProvisioning: true,
 		HostConfigFile:      tempHostConfigFilePath,
 		CertificateFile:     signingCert,
-		EnableSecureBoot:    s.args.SecureBoot,
+		EnableSecureBoot:    s.secureBootEnabled(),
 	}
 
 	timeoutCtx, cancel := context.WithTimeout(tc.Context(), time.Duration(s.args.VmWaitForLoginTimeout)*time.Second)
@@ -183,7 +183,7 @@ func (s *TridentE2EScenario) checkTridentViaSshAfterInstall(tc storm.TestCase) e
 // that cannot verify its own kernel, which surfaces much later as an
 // unexplained boot timeout.
 func (s *TridentE2EScenario) signingCertFile() (string, error) {
-	if !s.args.SecureBoot {
+	if !s.secureBootEnabled() {
 		return "", nil
 	}
 
