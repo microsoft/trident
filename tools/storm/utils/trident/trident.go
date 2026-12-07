@@ -18,6 +18,7 @@ const (
 	TRIDENT_BINARY      = "/usr/bin/trident"
 	DOCKER_COMMAND_BASE = "docker run --pull=never --rm --privileged " +
 		"-v /etc/trident:/etc/trident -v /var/lib/trident:/var/lib/trident " +
+		"-v /etc/machine-id:/etc/machine-id:ro -v /etc/hostname:/etc/hostname:ro " +
 		"-v /:/host -v /dev:/dev -v /run:/run -v /sys:/sys -v /var/log:/var/log " +
 		"-v /etc/pki:/etc/pki:ro --pid host --ipc host "
 	TRIDENT_CONTAINER = "trident/trident:latest"

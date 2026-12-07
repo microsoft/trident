@@ -527,6 +527,7 @@ functional-test-core: build-functional-test-cc generate-functional-test-manifest
 		${FUNCTIONAL_TEST_EXTRA_PARAMS} \
 		--keep-environment \
 		--test-dir $(FUNCTIONAL_TEST_DIR) \
+		--distro $(DISTRO) \
 		--build-output $(BUILD_OUTPUT)
 
 .PHONY: patch-functional-test
@@ -542,6 +543,7 @@ patch-functional-test: build-functional-test-cc generate-functional-test-manifes
 		${FUNCTIONAL_TEST_EXTRA_PARAMS} \
 		--keep-environment \
 		--test-dir $(FUNCTIONAL_TEST_DIR) \
+		--distro $(DISTRO) \
 		--build-output $(BUILD_OUTPUT) \
 		--reuse-environment
 
