@@ -6,13 +6,19 @@
 //! disk layer, decode XZ payloads when needed, and publish atomically. The returned hash and size
 //! describe the final disk image, not its compressed registry payload.
 
-use std::path::Path;
+use std::{
+    fs::{self, File as StdFile},
+    io::{Read, Write},
+    path::Path,
+};
 
 use oci_client::{manifest::OciDescriptor, secrets::RegistryAuth};
+use sha2::{Digest, Sha256};
 use tokio::{
     fs::File,
     io::{AsyncWriteExt, BufWriter},
 };
+use xz2::read::XzDecoder;
 
 use tailor_config::{Arch, BaseImageSource};
 use tailor_core::{BaseImageFetcher, FetchedBase, ResolveError};
@@ -20,6 +26,8 @@ use tailor_core::{BaseImageFetcher, FetchedBase, ResolveError};
 use crate::{azure_linux, oci};
 
 const TITLE_ANNOTATION: &str = "org.opencontainers.image.title";
+const DECODE_BUFFER_SIZE: usize = 64 * 1024;
+const XZ_MAGIC: [u8; 6] = *b"\xfd7zXZ\0";
 /// Disk-image extensions tailor recognises as a slot's payload layer (the rest of an Azure Linux image
 /// artifact is SPDX/signature metadata).
 const IMAGE_EXTENSIONS: [&str; 5] = ["vhdx", "vhd", "qcow2", "raw", "img"];
@@ -131,7 +139,20 @@ fn select_image_layer<'a>(layers: &'a [OciDescriptor], dest: &Path) -> Option<&'
             .cloned()
     };
     let has_ext = |layer: &OciDescriptor, ext: &str| {
-        title(layer).is_some_and(|t| t.trim_end_matches(".xz").ends_with(&format!(".{ext}")))
+        title(layer).is_some_and(|title| {
+            let path = Path::new(&title);
+            let image = if path
+                .extension()
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case("xz"))
+            {
+                Path::new(path.file_stem().unwrap_or_default())
+            } else {
+                path
+            };
+            image
+                .extension()
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(ext))
+        })
     };
 
     let by_ext = dest
@@ -158,6 +179,77 @@ fn registry_error(reference: &str, detail: String) -> ResolveError {
         reference: reference.to_owned(),
         detail,
     }
+}
+
+fn materialize_layer(
+    staged: tempfile::TempPath,
+    destination: &Path,
+    compressed: bool,
+    raw_hash: [u8; 32],
+) -> Result<([u8; 32], u64), ResolveError> {
+    let local_error = |source| ResolveError::LocalRead {
+        path: destination.to_path_buf(),
+        source,
+    };
+    if !compressed {
+        let size = fs::metadata(&staged).map_err(local_error)?.len();
+        staged
+            .persist(destination)
+            .map_err(|error| local_error(error.error))?;
+        return Ok((raw_hash, size));
+    }
+
+    let source = StdFile::open(&staged).map_err(local_error)?;
+    let mut decoder = XzDecoder::new(source);
+    let mut output =
+        tempfile::NamedTempFile::new_in(destination.parent().unwrap_or_else(|| Path::new(".")))
+            .map_err(local_error)?;
+    let mut hash = Sha256::new();
+    let mut size = 0_u64;
+    let mut buffer = vec![0_u8; DECODE_BUFFER_SIZE];
+    loop {
+        let count = decoder.read(&mut buffer).map_err(local_error)?;
+        if count == 0 {
+            break;
+        }
+        output.write_all(&buffer[..count]).map_err(local_error)?;
+        hash.update(&buffer[..count]);
+        size += u64::try_from(count).expect("invariant: buffer length fits u64");
+    }
+    output.flush().map_err(local_error)?;
+    output
+        .persist(destination)
+        .map_err(|error| local_error(error.error))?;
+    Ok((hash.finalize().into(), size))
+}
+
+fn layer_is_xz(layer: &OciDescriptor, path: &Path) -> Result<bool, ResolveError> {
+    if layer
+        .annotations
+        .as_ref()
+        .and_then(|annotations| annotations.get(TITLE_ANNOTATION))
+        .is_some_and(|title| {
+            Path::new(title)
+                .extension()
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case("xz"))
+        })
+        || layer.media_type.ends_with("+xz")
+        || layer.media_type == "application/x-xz"
+    {
+        return Ok(true);
+    }
+    let mut file = StdFile::open(path).map_err(|source| ResolveError::LocalRead {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut prefix = [0_u8; XZ_MAGIC.len()];
+    let count = file
+        .read(&mut prefix)
+        .map_err(|source| ResolveError::LocalRead {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    Ok(count == prefix.len() && prefix == XZ_MAGIC)
 }
 
 #[cfg(test)]
@@ -241,84 +333,11 @@ mod tests {
     }
 }
 
-fn materialize_layer(
-    staged: tempfile::TempPath,
-    destination: &Path,
-    compressed: bool,
-    raw_hash: [u8; 32],
-) -> Result<([u8; 32], u64), ResolveError> {
-    use std::io::{Read, Write};
-
-    use sha2::{Digest, Sha256};
-
-    let local_error = |source| ResolveError::LocalRead {
-        path: destination.to_path_buf(),
-        source,
-    };
-    if !compressed {
-        let size = std::fs::metadata(&staged).map_err(local_error)?.len();
-        staged
-            .persist(destination)
-            .map_err(|error| local_error(error.error))?;
-        return Ok((raw_hash, size));
-    }
-
-    let source = std::fs::File::open(&staged).map_err(local_error)?;
-    let mut decoder = xz2::read::XzDecoder::new(source);
-    let mut output =
-        tempfile::NamedTempFile::new_in(destination.parent().unwrap_or_else(|| Path::new(".")))
-            .map_err(local_error)?;
-    let mut hash = Sha256::new();
-    let mut size = 0_u64;
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let count = decoder.read(&mut buffer).map_err(local_error)?;
-        if count == 0 {
-            break;
-        }
-        output.write_all(&buffer[..count]).map_err(local_error)?;
-        hash.update(&buffer[..count]);
-        size += u64::try_from(count).expect("a buffer length fits u64");
-    }
-    output.flush().map_err(local_error)?;
-    output
-        .persist(destination)
-        .map_err(|error| local_error(error.error))?;
-    Ok((hash.finalize().into(), size))
-}
-
-fn layer_is_xz(layer: &OciDescriptor, path: &Path) -> Result<bool, ResolveError> {
-    use std::io::Read;
-
-    if layer
-        .annotations
-        .as_ref()
-        .and_then(|annotations| annotations.get(TITLE_ANNOTATION))
-        .is_some_and(|title| title.ends_with(".xz"))
-        || layer.media_type.ends_with("+xz")
-        || layer.media_type == "application/x-xz"
-    {
-        return Ok(true);
-    }
-    let mut file = std::fs::File::open(path).map_err(|source| ResolveError::LocalRead {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let mut prefix = [0_u8; 6];
-    let count = file
-        .read(&mut prefix)
-        .map_err(|source| ResolveError::LocalRead {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    Ok(count == prefix.len() && prefix == *b"\xfd7zXZ\0")
-}
-
 #[cfg(test)]
 mod materialization_tests {
     use super::*;
-    use sha2::{Digest, Sha256};
-    use std::{collections::BTreeMap, io::Write};
+
+    use std::collections::BTreeMap;
 
     #[test]
     fn image_selection_recognizes_compressed_disk_titles() {
@@ -332,15 +351,17 @@ mod materialization_tests {
                 title.to_owned(),
             )])),
         };
-        let layers = [
-            descriptor("metadata.spdx.json", 1000),
-            descriptor("disk.vhdx.xz", 10),
-        ];
-        let selected = select_image_layer(&layers, Path::new("disk.vhdx")).unwrap();
-        assert_eq!(
-            selected.annotations.as_ref().unwrap()[TITLE_ANNOTATION],
-            "disk.vhdx.xz"
-        );
+        for title in ["disk.vhdx.xz", "disk.VHDX.XZ"] {
+            let layers = [
+                descriptor("metadata.spdx.json", 1000),
+                descriptor(title, 10),
+            ];
+            let selected = select_image_layer(&layers, Path::new("disk.vhdx")).unwrap();
+            assert_eq!(
+                selected.annotations.as_ref().unwrap()[TITLE_ANNOTATION],
+                title
+            );
+        }
     }
 
     #[test]
@@ -358,8 +379,9 @@ mod materialization_tests {
             }
             let destination = root.path().join("base.vhdx");
             let expected: [u8; 32] = Sha256::digest(contents).into();
+            let raw_hash = Sha256::digest(fs::read(input.path()).unwrap()).into();
             let (hash, size) =
-                materialize_layer(input.into_temp_path(), &destination, compressed, expected)
+                materialize_layer(input.into_temp_path(), &destination, compressed, raw_hash)
                     .unwrap();
             assert_eq!(std::fs::read(destination).unwrap(), contents);
             assert_eq!(hash, expected);
@@ -369,13 +391,21 @@ mod materialization_tests {
 
     #[test]
     fn malformed_xz_preserves_the_existing_cache() {
-        let root = tempfile::tempdir().unwrap();
-        let destination = root.path().join("base.vhdx");
-        std::fs::write(&destination, b"cached image fixture").unwrap();
-        let mut input = tempfile::NamedTempFile::new_in(root.path()).unwrap();
-        input.write_all(b"not an xz stream").unwrap();
-        assert!(materialize_layer(input.into_temp_path(), &destination, true, [0; 32],).is_err());
-        assert_eq!(std::fs::read(destination).unwrap(), b"cached image fixture");
+        let mut encoder = xz2::write::XzEncoder::new(Vec::new(), 1);
+        encoder.write_all(b"disk image test fixture").unwrap();
+        let mut truncated = encoder.finish().unwrap();
+        truncated.truncate(truncated.len() - 8);
+        for payload in [b"not an xz stream".to_vec(), truncated] {
+            let root = tempfile::tempdir().unwrap();
+            let destination = root.path().join("base.vhdx");
+            fs::write(&destination, b"cached image fixture").unwrap();
+            let mut input = tempfile::NamedTempFile::new_in(root.path()).unwrap();
+            input.write_all(&payload).unwrap();
+            assert!(
+                materialize_layer(input.into_temp_path(), &destination, true, [0; 32]).is_err()
+            );
+            assert_eq!(fs::read(destination).unwrap(), b"cached image fixture");
+        }
     }
 
     #[test]
