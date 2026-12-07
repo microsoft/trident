@@ -101,7 +101,7 @@ python3 tests/images/tailor/acquire_azl4.py artifacts/azl4_minimal_os.vhdx --arc
 
 For ARM64, select `--arch arm64` and destination
 `artifacts/azl4_minimal_os_arm64.vhdx`. The helper validates and decompresses the
-public disk outside Tailor; see the [image workspace](../../../tests/images/tailor/README.md#azure-linux-4)
+public disk outside Tailor; see the [image workspace](https://github.com/microsoft/trident/blob/main/tests/images/tailor/README.md#azure-linux-4)
 for digest pins, pre-staged inputs and provenance.
 
 ### 5. Build the VM Image
