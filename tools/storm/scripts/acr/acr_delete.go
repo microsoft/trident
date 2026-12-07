@@ -10,6 +10,7 @@ import (
 
 // Define AcrDeleteScript
 type AcrDeleteScript struct {
+	Distro                string `default:"azl3" enum:"azl3,azl4" help:"Execution distro"`
 	Config                string `required:"" help:"Trident configuration's name (e.g., 'extensions')" enum:"misc,extensions"`
 	DeploymentEnvironment string `required:"" help:"Deployment environment (virtualMachine or bareMetal)" enum:"virtualMachine,bareMetal"`
 	AcrName               string `required:"" help:"Azure Container Registry name"`
@@ -25,7 +26,7 @@ func (s *AcrDeleteScript) Run() error {
 		return fmt.Errorf("failed to login to ACR: %w", err)
 	}
 
-	tagBase := generateTagBase(s.BuildId, s.Config, s.DeploymentEnvironment)
+	tagBase := generateTagBase(s.BuildId, s.Config, s.DeploymentEnvironment, s.Distro)
 	// Delete COSI images (for misc config)
 	s.deleteImagesWithTagBase(tagBase)
 

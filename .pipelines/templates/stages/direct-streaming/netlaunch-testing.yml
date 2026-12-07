@@ -1,4 +1,12 @@
 parameters:
+  - name: distro
+    displayName: Azure Linux distribution
+    type: string
+    default: azl3
+    values:
+      - azl3
+      - azl4
+
   - name: testingRun
     displayName: "Download prebuilt test artifacts"
     type: boolean
@@ -34,9 +42,6 @@ parameters:
       - azurelinux
     default: azurelinux
 
-  # Define whether to run tests using SecureBoot or not. This impacts both
-  # which tests run (many encryption-related tests only run with SecureBoot enabled) and
-  # how the test machines are configured.
   - name: testSecureBoot
     type: boolean
     default: true
@@ -52,9 +57,8 @@ stages:
               - BuildingTools_arm64
           - ${{ if eq(parameters.pipelineArchitecture, 'amd64') }}:
               - BuildingTools
-          - BuildInstallerForDirectStreaming_${{ parameters.targetArchitecture }}
+          - BuildInstallerForDirectStreaming_${{ parameters.targetArchitecture }}${{ iif(eq(parameters.distro, 'azl3'), '', '_azl4') }}
           - ${{ parameters.buildImageStage }}
-
     jobs:
       - job: DirectStreamingTesting_${{ replace( parameters.testImageName, '-', '_') }}
         displayName: Direct Streaming Deployment Testing for ${{ parameters.testImageName }}
@@ -67,21 +71,17 @@ stages:
           ${{ if eq(parameters.pipelineArchitecture, 'amd64') }}:
             name: trident-ubuntu-1es-pool-eastus2
             hostArchitecture: amd64
-
         variables:
           - name: installerISOName
-            value: trident-direct-streaming-installer-${{ parameters.targetArchitecture }}
+            value: trident-direct-streaming-installer${{ iif(eq(parameters.distro, 'azl3'), '', '-azl4') }}-${{ parameters.targetArchitecture }}
           - name: ob_outputDirectory
             value: /tmp/deployment_logs
           - name: ob_artifactBaseName
             value: ${{ replace(parameters.testImageName, '-', '_') }}_log_$(System.JobAttempt)
           - name: netlaunchPort
             value: 4000
-
         steps:
           - template: ../common_tasks/checkout_trident.yml
-
-          # Download all test images
           - template: ../testing_common/download-test-images.yml
             parameters:
               installerISO: $(installerISOName)
@@ -94,7 +94,6 @@ stages:
               ${{ if eq(parameters.pipelineArchitecture, 'amd64') }}:
                 goToolsArtifactName: go-tools
               tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
-
           - bash: |
               set -ex
               sudo apt update -y
@@ -107,9 +106,7 @@ stages:
               fi
             displayName: "Install pip and seabios"
             retryCountOnTaskFailure: 3
-
           - template: ../testing_vm/netlaunch-prep.yml
-
           - bash: |
               set -eux
 
@@ -134,7 +131,6 @@ stages:
               ./tools/virt-deploy create --mem $MEMORY_SIZE --disks $MAX_DISK_SIZE,32 $ARM_OVERRIDE_ARG
             workingDirectory: $(TRIDENT_SOURCE_DIR)
             displayName: "Creating virt-deploy VM"
-
           - bash: |
               set -euxo pipefail
               mkdir -p $(ob_outputDirectory)
@@ -156,11 +152,9 @@ stages:
                   --port ${{variables.netlaunchPort}} \
                   $SECURE_BOOT_ARG \
                   --timeout-in-seconds 2400
-
             workingDirectory: $(TRIDENT_SOURCE_DIR)
             displayName: "🚀 Deploy direct streaming ISO and validate stream-image for ${{ parameters.streamingImageScenario }} ${{ parameters.targetArchitecture }}"
             timeoutInMinutes: 40
-
           - bash: |
               set -eux
               ./bin/storm-trident script capture-screenshot \
@@ -169,7 +163,6 @@ stages:
             displayName: "📷 Capture screenshot: direct streaming"
             workingDirectory: $(TRIDENT_SOURCE_DIR)
             condition: succeededOrFailed()
-
           - template: ../testing_common/fix-output-directory-for-one-branch-step.yml
             parameters:
               outputDir: $(ob_outputDirectory)
