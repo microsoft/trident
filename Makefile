@@ -500,6 +500,7 @@ build-functional-test-cc: .cargo/config
 		cargo build --target-dir $(TRIDENT_COVERAGE_TARGET) --lib --tests --features functional-test --all
 
 artifacts/trident-functest.qcow2: bin/tailor FORCE
+	mkdir -p artifacts/rpm-overrides/azl3/amd64
 	bin/tailor -vv --manifest tests/images/tailor/tailor.yaml build trident-functest \
 		-s arch=amd64,distro=azl3 --output-dir artifacts
 	cp --reflink=auto artifacts/trident-functest_amd64_azl3_qcow2.qcow2 "$@"

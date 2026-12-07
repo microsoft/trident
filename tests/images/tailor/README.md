@@ -114,13 +114,14 @@ directory. Container-runtime and functional images do not require Trident RPMs.
 
 ```bash
 mkdir -p bin/RPMS/azl3/amd64 artifacts/rpm-overrides/azl3/amd64
-find bin/RPMS -maxdepth 1 -name '*.azl3.x86_64.rpm' \
+find bin/RPMS/x86_64 bin/RPMS/noarch -maxdepth 1 -type f -name '*.azl3.*.rpm' \
     -exec cp -- '{}' bin/RPMS/azl3/amd64/ \;
 ```
 
-Use `azl4` and/or `arm64` (`aarch64` RPM suffix) when appropriate. Keep any
-platform overrides and the genuine MSHV loader in the corresponding
-`artifacts/rpm-overrides/<distro>/<arch>` directory.
+Use `azl4` and/or `arm64` when appropriate. For ARM64, read `bin/RPMS/aarch64`
+instead of `bin/RPMS/x86_64`; include `bin/RPMS/noarch` for either architecture.
+Keep any platform overrides and the genuine MSHV loader in the corresponding
+`artifacts/rpm-overrides/<distro>/<arch>` directory, creating it even when empty.
 
 VM/ACL recipes need a public SSH key and its retained private counterpart:
 
