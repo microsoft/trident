@@ -1,0 +1,58 @@
+config:
+  os:
+    additionalFiles:
+      - destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+        source: ../common/files/10-live-ethernet-dhcp.network
+      - destination: /usr/local/bin/hostname
+        permissions: '755'
+        source: ../common/files/hostname-shim.sh
+      - destination: /usr/lib/systemd/system/systemd-networkd.service.d/10-live-dbus-ordering.conf
+        source: ../common/files/live-networkd-dbus.conf
+    packages:
+      install:
+        - dnf5
+        - dosfstools
+        - efibootmgr
+        - iproute
+        - iptables-nft
+        - lsof
+        - mdadm
+        - netplan
+        - dracut-live
+        - efivar
+        - netplan-default-backend-networkd
+        - policycoreutils
+        - selinux-policy
+        - audit
+        - systemd-networkd
+        - systemd-resolved
+        - ntfs-3g
+        - ntfsprogs
+        - openssh-server
+        - squashfs-tools
+        - tar
+        - tpm2-tools
+        - veritysetup
+        - vim
+        - selinux-policy-devel
+        - setools-console
+        - trident
+        - trident-selinux
+        - trident-install-service
+    services:
+      enable:
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-configure.service
+  previewFeatures:
+    - preview-distro-version
+  storage:
+    disks:
+      - maxSize: 4G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            size: 32M
+            type: esp
+          - id: rootfs
+            size: grow

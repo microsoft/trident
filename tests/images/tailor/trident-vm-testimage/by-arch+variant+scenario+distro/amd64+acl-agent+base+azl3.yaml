@@ -1,3 +1,31 @@
 rpmSources:
   - ../../../../bin/RPMS/azl3/amd64
   - ../../../../artifacts/rpm-overrides/azl3/amd64
+config:
+  os:
+    kernelCommandLine:
+      extraCommandLine:
+        - rd.debug
+        - loglevel=6
+        - log_buf_len=1M
+        - systemd.journald.forward_to_console=1
+        - rd.hostonly=0
+    packages:
+      install:
+        - dnf
+        - iptables
+      remove:
+        - grub2-efi-binary
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/offline-initialize.yaml
+        interpreter: /bin/bash
+      - arguments:
+          - uki
+        content:
+          $include: ../common/scripts/vm-prepare-verity-update-config.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/network-duid-link-layer.yaml
+        interpreter: /bin/bash
