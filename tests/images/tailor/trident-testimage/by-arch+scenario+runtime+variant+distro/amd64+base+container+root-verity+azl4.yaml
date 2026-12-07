@@ -6,7 +6,7 @@ config:
     additionalFiles:
       - destination: /usr/lib/systemd/system/trident-container.service
         source: ../common/files/verity-root-container.service
-      - destination: /usr/lib/systemd/network/10-live-ethernet-dhcp.network
+      - destination: /usr/lib/systemd/network/99-live-ethernet-dhcp.network
         source: ../common/files/10-live-ethernet-dhcp.network
     hostname: trident-container-verity-testimg
     kernelCommandLine:
