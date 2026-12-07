@@ -74,6 +74,7 @@ stages:
               - ${{ else }}:
                   - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_verity_testimage', 'TridentTestImg_trident_verity_testimage_azl4') }}
                   - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_installer', 'TridentTestImg_trident_azl4_installer') }}
+                  - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_split_installer', 'TridentTestImg_trident_split_installer_azl4') }}
                   - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_testimage', 'TridentTestImg_trident_azl4_testimage') }}
                   - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_usrverity_testimage', 'TridentTestImg_trident_usrverity_testimage_azl4') }}
     jobs:
