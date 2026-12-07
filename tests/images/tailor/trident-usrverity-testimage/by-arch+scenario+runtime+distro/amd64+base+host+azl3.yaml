@@ -3,15 +3,8 @@ rpmSources:
 config:
   os:
     additionalFiles:
-      - destination: /etc/sudoers.d/wheel
-        source: ../common/files/sudoers-wheel
-      - destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
-        source: ../common/files/dracut-nohostonly.conf
-      - destination: /etc/systemd/system/trident.service.d/override.conf
-        source: ../common/files/use-grpc-client-commit.conf
       - source: ../common/files/netplan-runtime-labels.cil
         destination: /usr/share/selinux/packages/netplan-runtime-labels.cil
-    hostname: trident-usrverity-testimg
     packages:
       install:
         - binutils
@@ -20,11 +13,6 @@ config:
         - audit
         - selinux-policy-devel
         - policycoreutils
-    services:
-      enable:
-        - sshd
-        - trident
-        - tridentd.socket
   scripts:
     postCustomization:
       - content:
