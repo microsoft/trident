@@ -14,6 +14,7 @@ func TestSigningCertFileRequiredOnlyForUki(t *testing.T) {
 
 	t.Run("uki with no flag fails", func(t *testing.T) {
 		s := &TridentE2EScenario{}
+		s.args.SecureBoot = true
 		s.configParams.IsUki = true
 		if _, err := s.signingCertFile(); err == nil {
 			t.Error("expected an error for a UKI config with no --signing-cert")
@@ -22,6 +23,7 @@ func TestSigningCertFileRequiredOnlyForUki(t *testing.T) {
 
 	t.Run("uki with unreadable file fails", func(t *testing.T) {
 		s := &TridentE2EScenario{}
+		s.args.SecureBoot = true
 		s.configParams.IsUki = true
 		s.args.CertFile = missing
 		if _, err := s.signingCertFile(); err == nil {
@@ -31,6 +33,7 @@ func TestSigningCertFileRequiredOnlyForUki(t *testing.T) {
 
 	t.Run("non-uki stays lenient", func(t *testing.T) {
 		s := &TridentE2EScenario{}
+		s.args.SecureBoot = true
 		s.args.CertFile = missing
 		got, err := s.signingCertFile()
 		if err != nil || got != "" {
@@ -47,6 +50,7 @@ func TestSigningCertRejectsNonRegularFiles(t *testing.T) {
 
 	t.Run("directory is not a certificate", func(t *testing.T) {
 		s := &TridentE2EScenario{}
+		s.args.SecureBoot = true
 		s.configParams.IsUki = true
 		s.args.CertFile = dir
 		if _, err := s.signingCertFile(); err == nil {
@@ -56,6 +60,7 @@ func TestSigningCertRejectsNonRegularFiles(t *testing.T) {
 
 	t.Run("non-uki ignores a directory rather than failing", func(t *testing.T) {
 		s := &TridentE2EScenario{}
+		s.args.SecureBoot = true
 		s.args.CertFile = dir
 		got, err := s.signingCertFile()
 		if err != nil || got != "" {
@@ -69,6 +74,7 @@ func TestSigningCertRejectsNonRegularFiles(t *testing.T) {
 			t.Fatalf("write: %v", err)
 		}
 		s := &TridentE2EScenario{}
+		s.args.SecureBoot = true
 		s.configParams.IsUki = true
 		s.args.CertFile = cert
 		got, err := s.signingCertFile()
@@ -76,4 +82,27 @@ func TestSigningCertRejectsNonRegularFiles(t *testing.T) {
 			t.Errorf("got (%q, %v), want the certificate path", got, err)
 		}
 	})
+}
+
+func TestSigningCertNotRequiredWithoutSecureBoot(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"no certificate", ""},
+		{"missing certificate", filepath.Join(dir, "absent.pem")},
+		{"directory", dir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &TridentE2EScenario{}
+			s.args.SecureBoot = false
+			s.configParams.IsUki = true
+			s.args.CertFile = tc.path
+			got, err := s.signingCertFile()
+			if err != nil || got != "" {
+				t.Fatalf("disabled Secure Boot certificate = (%q, %v), want no certificate", got, err)
+			}
+		})
+	}
 }
