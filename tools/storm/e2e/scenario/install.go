@@ -46,6 +46,11 @@ func (s *TridentE2EScenario) installOs(tc storm.TestCase) error {
 
 	log.Infof("Using host config:\n%s", string(hc))
 
+	signingCert := ""
+	if s.args.SecureBoot {
+		signingCert = s.args.CertFile
+	}
+
 	config := netlaunch.NetLaunchConfig{
 		NetCommonConfig: netlaunch.NetCommonConfig{
 			ListenPort:           defaultNetlaunchListenPort,
@@ -58,8 +63,8 @@ func (s *TridentE2EScenario) installOs(tc storm.TestCase) error {
 		IsoPath:             s.args.IsoPath,
 		WaitForProvisioning: true,
 		HostConfigFile:      tempHostConfigFilePath,
-		CertificateFile:     s.args.CertFile,
-		EnableSecureBoot:    true,
+		CertificateFile:     signingCert,
+		EnableSecureBoot:    s.args.SecureBoot,
 	}
 
 	timeoutCtx, cancel := context.WithTimeout(tc.Context(), time.Duration(s.args.VmWaitForLoginTimeout)*time.Second)

@@ -15,6 +15,10 @@ parameters:
     type: boolean
     default: false
 
+  - name: testSecureBoot
+    type: boolean
+    default: true
+
   - name: maxParallel
     type: string
     default: null
@@ -116,6 +120,7 @@ stages:
                   -o $(ob_outputDirectory) \
                   -- \
                   --pipeline-run \
+                  --secure-boot=${{ parameters.testSecureBoot }} \
                   --iso "./artifacts/iso/$(installerISOName).iso"
             displayName: "🧪 Run E2E Test"
             workingDirectory: $(TRIDENT_SOURCE_DIR)

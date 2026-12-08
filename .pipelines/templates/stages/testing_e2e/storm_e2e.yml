@@ -3,6 +3,10 @@ parameters:
     displayName: "Pipeline configuration type"
     type: string
 
+  - name: testSecureBoot
+    type: boolean
+    default: true
+
 stages:
   - stage: DefineTests_E2E
     displayName: Define all E2E test matrices
@@ -41,6 +45,7 @@ stages:
     parameters:
       hardwareType: "VM"
       runtimeType: "HOST"
+      testSecureBoot: ${{ parameters.testSecureBoot }}
 
   # - template: test_execution_template.yml
   #   parameters:
