@@ -50,6 +50,8 @@ func NewTridentClientFromNetworkConnection(conn net.Conn) (*TridentClient, error
 	return &TridentClient{
 		VersionServiceClient:   tridentpbv1.NewVersionServiceClient(grpcConn),
 		StreamingServiceClient: tridentpbv1.NewStreamingServiceClient(grpcConn),
+		UpdateServiceClient:    tridentpbv1.NewUpdateServiceClient(grpcConn),
+		InstallServiceClient:   tridentpbv1preview.NewInstallServiceClient(grpcConn),
 		grpcConn:               grpcConn,
 	}, nil
 }

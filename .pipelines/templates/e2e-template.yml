@@ -179,6 +179,25 @@ stages:
       clones: 1
       dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
+  - template: stages/build_image/build-image.yml
+    parameters:
+      imageName: trident-rcp-installer
+      downloadGoTools: true
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      clones: 1
+      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
+
+  - template: stages/build_image/build-image.yml
+    parameters:
+      imageName: trident-container-rcp-installer
+      runtimeEnv: container
+      downloadGoTools: true
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      clones: 1
+      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
+
   # Build Trident test image (regular)
   - template: stages/build_image/build-image.yml
     parameters:

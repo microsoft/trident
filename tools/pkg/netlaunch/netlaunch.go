@@ -22,11 +22,14 @@ import (
 	"tridenttools/pkg/isopatcher"
 	"tridenttools/pkg/netfinder"
 	"tridenttools/pkg/phonehome"
+	rcpagent "tridenttools/pkg/rcp/agent"
 	rcpclient "tridenttools/pkg/rcp/client"
 	"tridenttools/pkg/rcp/tlscerts"
 	"tridenttools/pkg/tridentgrpc"
 	stormutils "tridenttools/storm/utils"
 )
+
+const netlaunchShutdownTimeout = 5 * time.Second
 
 func isoHandler(iso []byte, isoLogFunc func(string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -152,12 +155,12 @@ func RunNetlaunch(ctx context.Context, config *NetLaunchConfig) error {
 		logstreamAddress := fmt.Sprintf("http://%s/logstream", announceAddress)
 
 		// Add phonehome & logstream config ONLY when NOT in gRPC RCP mode
+		if _, ok := trident["trident"]; !ok {
+			trident["trident"] = make(map[interface{}]interface{})
+		}
+		trident["trident"].(map[interface{}]interface{})["logstream"] = logstreamAddress
 		if !config.IsGrpcMode() {
-			if _, ok := trident["trident"]; !ok {
-				trident["trident"] = make(map[interface{}]interface{})
-			}
 			trident["trident"].(map[interface{}]interface{})["phonehome"] = fmt.Sprintf("http://%s/phonehome", announceAddress)
-			trident["trident"].(map[interface{}]interface{})["logstream"] = logstreamAddress
 		}
 
 		// Patch the ISO Host Configuration file unless this is a stream-image test, where
@@ -250,6 +253,14 @@ func RunNetlaunch(ctx context.Context, config *NetLaunchConfig) error {
 
 	// Start the HTTP server
 	go server.Serve(listen)
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), netlaunchShutdownTimeout)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			log.WithError(err).Warn("Closing netlaunch HTTP server after shutdown timeout")
+			server.Close()
+		}
+	}()
 	log.WithField("address", listen.Addr().String()).Info("Listening...")
 	iso_location := fmt.Sprintf("http://%s/provision.iso", announceAddress)
 
@@ -340,17 +351,14 @@ func RunNetlaunch(ctx context.Context, config *NetLaunchConfig) error {
 			installCtx, installCancel := context.WithTimeout(ctx, time.Minute*10)
 			defer installCancel()
 
-			func() {
-				// Defer termination of the phonehome listener
-				defer terminateFunc()
-				defer conn.Close()
-
-				err := doGrpcInstall(installCtx, conn, finalHostConfigurationYaml)
-				if err != nil {
-					log.WithError(err).Errorln("gRPC installation failed")
-					return
-				}
-			}()
+			defer conn.Close()
+			install := config.InstallHandler
+			if install == nil {
+				install = doGrpcInstall
+			}
+			if err := install(installCtx, conn, finalHostConfigurationYaml); err != nil {
+				return fmt.Errorf("gRPC installation failed: %w", err)
+			}
 		}
 	} else {
 		// Wait for something to happen
@@ -416,6 +424,37 @@ func injectRcpAgentConfig(
 	}
 	if err := registerNamedRcpFile(rcpAgentConfBuilder, "launcher", "/usr/bin/launcher", localRcpConf.LocalLauncherPath); err != nil {
 		return err
+	}
+	if localRcpConf.GrpcMode {
+		service := "tridentd.service"
+		if localRcpConf.ContainerImagePath != "" {
+			service = "trident-container-daemon.service"
+			info, err := os.Stat(localRcpConf.ContainerImagePath)
+			if err != nil {
+				return fmt.Errorf("read RCP container image: %w", err)
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("RCP container image is not a regular file")
+			}
+			urlPath := "/rcp-container-" + uuid.NewString()
+			mux.HandleFunc(urlPath, func(w http.ResponseWriter, r *http.Request) {
+				http.ServeFile(w, r, localRcpConf.ContainerImagePath)
+			})
+			rcpAgentConfBuilder.rcpConf.AdditionalFiles = append(rcpAgentConfBuilder.rcpConf.AdditionalFiles, rcpagent.RcpAdditionalFile{
+				DownloadUrl: "http://" + announceHttpAddress + urlPath,
+				Destination: "/var/lib/trident/trident-container.tar.gz",
+				Mode:        0644,
+			})
+		}
+		rcpAgentConfBuilder.rcpConf.ServerService = service
+		if localRcpConf.MemoryLimitBytes != 0 {
+			rcpAgentConfBuilder.registerRcpFile(newRcpAgentFileDownload(
+				"daemon-memory-limit",
+				"/etc/systemd/system/"+service+".d/memory.conf",
+				0644,
+				[]byte(fmt.Sprintf("[Service]\nMemoryMax=%d\n", localRcpConf.MemoryLimitBytes)),
+			))
+		}
 	}
 
 	for _, extraFile := range extraFiles {

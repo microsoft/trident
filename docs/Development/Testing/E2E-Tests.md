@@ -788,6 +788,19 @@ For example: `base_vm-host`, `combined_vm-container`.
 
 ### Running a Scenario
 
+Storm VM scenarios use the RCP-specific installer images:
+`trident-rcp-installer` for the host runtime and
+`trident-container-rcp-installer` for the container runtime.
+The guest runs `rcp-agent` and a Trident daemon; Storm sends the install RPC
+and checks its final status. Legacy installer ISOs are not interchangeable.
+Container runs also need `trident-container.tar.gz` in `--test-image-dir`.
+
+The `split` configuration uses separate stage/finalize RPCs. Storm retries only
+the intentional first-run hook failure in `rerun`; registry and transport errors
+fail immediately. The memory-constrained configuration starts the daemon with
+a 200 MiB service limit. Bare-metal and direct-streaming tests retain their
+existing image/service paths.
+
 ```bash
 bin/storm-trident run <scenario-name> -- <parameters>
 ```
@@ -855,7 +868,7 @@ and determines when each should run. The key components:
 
 - **Special config parameters**: Configurations can be customized with YAML keys
   defined in `TridentE2EHostConfigParams` (in `tools/storm/e2e/scenario/trident.go`),
-  such as `maxExpectedFailures` for configs that may have intermittent failures.
+  such as `maxExpectedFailures` for the intentional first-install failure in `rerun`.
 
 ### Matrix Generation in Pipelines
 

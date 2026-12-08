@@ -1,4 +1,8 @@
 parameters:
+  - name: rcpImages
+    type: boolean
+    default: false
+
   - name: hostImages
     type: boolean
     default: true
@@ -137,6 +141,28 @@ stages:
                   allowFailedBuilds: ${{ parameters.allowFailedBuilds }}
                   artifactName: $(ob_artifactBaseName)
                   targetPath: $(ob_outputDirectory)
+
+      - ${{ if parameters.rcpImages }}:
+          - ${{ each image in split('trident-rcp-installer,trident-container-rcp-installer', ',') }}:
+              - job: Rcp_${{ replace(image, '-', '_') }}
+                displayName: Download ${{ image }}
+                pool:
+                  type: linux
+                variables:
+                  ob_outputDirectory: /tmp/build
+                  ob_artifactBaseName: ${{ image }}
+                steps:
+                  - task: DownloadPipelineArtifact@2
+                    inputs:
+                      source: specific
+                      project: ECF
+                      definition: ${{ parameters.definition }}
+                      runVersion: ${{ parameters.runVersion }}
+                      branchName: "refs/heads/${{ parameters.branch }}"
+                      runId: ${{ parameters.tridentPipelineRunId }}
+                      allowFailedBuilds: ${{ parameters.allowFailedBuilds }}
+                      artifactName: ${{ image }}
+                      targetPath: $(ob_outputDirectory)
 
       # Container images:
       - ${{ if eq(parameters.containerImages, true) }}:

@@ -63,9 +63,20 @@ func StartReverseConnectProxy(
 			return ctx.Err()
 		}
 
-		// Try to establish connection to the client
-		clientConn, err := tls.Dial("tcp", clientAddress, &tlsConfig)
+		// Wait for the local daemon before consuming the one-shot remote listener.
+		serverConn, err := (&net.Dialer{}).DialContext(ctx, "unix", serverAddress)
 		if err != nil {
+			logrus.Debugf("Waiting for local RCP server: %v", err)
+			select {
+			case <-time.After(retryInterval):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			continue
+		}
+		clientConn, err := (&tls.Dialer{Config: &tlsConfig}).DialContext(ctx, "tcp", clientAddress)
+		if err != nil {
+			serverConn.Close()
 			var errno syscall.Errno
 
 			// Check if this is a connection refused error
@@ -96,7 +107,7 @@ func StartReverseConnectProxy(
 		// Handle the client connection, the function will block until the
 		// connection is closed or an error occurs and close the connection.
 		logrus.Infof("Client connected from '%s'", clientConn.RemoteAddr().String())
-		err = handleClientConnection(ctx, clientConn, serverAddress)
+		err = handleClientConnection(ctx, clientConn, serverConn)
 		if err != nil {
 			logrus.Errorf("Client connection error: %v", err)
 		}
@@ -107,14 +118,8 @@ func StartReverseConnectProxy(
 // the server and proxying data between the client and server connections.
 //
 // This function blocks until the connection is closed or an error occurs.
-func handleClientConnection(ctx context.Context, clientConn net.Conn, serverAddress string) error {
+func handleClientConnection(ctx context.Context, clientConn, serverConn net.Conn) error {
 	defer clientConn.Close()
-
-	logrus.Infof("Connecting to server at '%s'", serverAddress)
-	serverConn, err := net.Dial("unix", serverAddress)
-	if err != nil {
-		return fmt.Errorf("failed to connect to server at '%s': %w", serverAddress, err)
-	}
 	defer serverConn.Close()
 
 	// Both connections are established, start proxying data between them

@@ -1,6 +1,11 @@
 package netlaunch
 
-import "tridenttools/pkg/bmc"
+import (
+	"context"
+	"net"
+
+	"tridenttools/pkg/bmc"
+)
 
 type NetCommonConfig struct {
 	// Port to serve the HTTP server on.
@@ -31,6 +36,9 @@ type NetLaunchConfig struct {
 	// netlaunch will not configure the in-image rcp-agent service, and will
 	// default to legacy Host Config injection.
 	Rcp *RcpConfiguration `yaml:"rcp,omitempty"`
+
+	// When provided, the caller drives installation over the accepted RCP connection.
+	InstallHandler func(context.Context, net.Conn, string) error `yaml:"-" mapstructure:"-"`
 
 	// Configuration about how to launch hosts, VM or baremetal.
 	Netlaunch HostConnectionConfiguration `yaml:"netlaunch"`
@@ -91,6 +99,12 @@ type RcpConfiguration struct {
 	// Replace the execution for trident-install to use stream image instead of
 	// the default installation method.
 	UseStreamImage bool `yaml:"useStreamImage,omitempty"`
+
+	// Optional container tarball served to the guest before its daemon starts.
+	ContainerImagePath string `yaml:"containerImagePath,omitempty"`
+
+	// Optional memory limit applied before starting the guest daemon.
+	MemoryLimitBytes uint64 `yaml:"memoryLimitBytes,omitempty"`
 }
 
 type HostConnectionConfiguration struct {

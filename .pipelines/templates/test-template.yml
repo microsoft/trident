@@ -70,6 +70,7 @@ stages:
         parameters:
           definition: ${{ parameters.definition }}
           servicingImages: ${{ parameters.runServicingTests }}
+          rcpImages: ${{ parameters.runStormE2E }}
           hostImages: ${{ or(parameters.runDeploymentBMHost, parameters.runStormE2E) }}
           containerImages: ${{ or(parameters.runDeploymentBMContainer, parameters.runStormE2E) }}
           ${{ if eq(parameters.tridentPipelineRunId, 'latestFromBranch') }}:

@@ -77,6 +77,14 @@ func main() {
 		return
 	}
 
+	if config.ServerService != "" {
+		if err := cmd.Run("systemctl", "daemon-reload"); err != nil {
+			logrus.Fatalf("Failed to reload daemon configuration: %v", err)
+		}
+		if err := cmd.Run("systemctl", "start", config.ServerService); err != nil {
+			logrus.Fatalf("Failed to start RCP server service: %v", err)
+		}
+	}
 	logrus.Infof("Starting reverse-connect proxy with client address: '%s' and server address: '%s'", config.ClientAddress, config.ServerAddress)
 	if err := proxy.StartReverseConnectProxy(ctx, &config.RcpClientTls, config.ClientAddress, config.ServerAddress, time.Second); err != nil {
 		logrus.Fatalf("reverse-connect proxy error: %v", err)

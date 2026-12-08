@@ -35,7 +35,6 @@ health-checks-install:
 memory-constraint-combined:
   vm:
     host: ci
-  maxExpectedFailures: 1
   isUki: true
 misc:
   # Temporarily disabled until test guests can authenticate to the private maritimusdev ACR.
