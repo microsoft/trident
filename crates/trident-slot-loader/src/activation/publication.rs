@@ -20,21 +20,26 @@ const MAX_HANDOFF_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Tracks only links created by this invocation; matching pre-existing links are never rolled back.
 pub(super) struct LinkSet {
+    /// Complete set of selected native links.
     links: Vec<NativeLink>,
+    /// Indices of links created by this invocation.
     created: Vec<usize>,
 }
 
 impl LinkSet {
+    /// Rejects conflicts before any runtime mutation.
     pub(super) fn preflight(links: Vec<NativeLink>) -> Result<Self, Error> {
         for link in &links {
             inspect_link(link)?;
         }
+
         Ok(Self {
             links,
             created: Vec::new(),
         })
     }
 
+    /// Reuses exact links and creates missing links in plan order.
     pub(super) fn publish(&mut self) -> Result<(), Error> {
         for (index, link) in self.links.iter().enumerate() {
             if inspect_link(link)? {
@@ -45,6 +50,7 @@ impl LinkSet {
                 );
                 continue;
             }
+
             platform::create_directory(link.destination.parent().context("link has no parent")?)?;
             symlink(&link.target, &link.destination).with_context(|| {
                 format!(
@@ -53,6 +59,7 @@ impl LinkSet {
                     link.target.display()
                 )
             })?;
+
             self.created.push(index);
             debug!(
                 "event=link_created destination={} target={}",
@@ -60,6 +67,7 @@ impl LinkSet {
                 link.target.display()
             );
         }
+
         info!(
             "event=links_ready selected={} created={}",
             self.links.len(),
@@ -68,6 +76,7 @@ impl LinkSet {
         Ok(())
     }
 
+    /// Removes only links created by this invocation and left unchanged.
     pub(super) fn rollback(&mut self) -> Vec<Error> {
         let mut errors = Vec::new();
         while let Some(index) = self.created.pop() {
@@ -82,12 +91,15 @@ impl LinkSet {
                         link.destination.display()
                     );
                 }
+
                 Ok(())
             })();
+
             if let Err(error) = result {
                 errors.push(error);
             }
         }
+
         errors
     }
 }
@@ -111,9 +123,12 @@ fn inspect_link(link: &NativeLink) -> Result<bool, Error> {
     }
 }
 
+/// Atomic Bootengine handoff and its ownership boundary.
 #[derive(Debug)]
 pub(super) struct LowerdirOutput {
+    /// Published colon-separated lowerdir list.
     path: PathBuf,
+    /// Prefix proving that an existing handoff belongs to this loader.
     mount_root: PathBuf,
 }
 
@@ -125,8 +140,10 @@ impl LowerdirOutput {
         Ok(output)
     }
 
+    /// Accepts only absent or syntactically loader-owned existing output.
     fn check(&self) -> Result<(), Error> {
         platform::directory_exists(self.path.parent().context("output has no parent")?)?;
+
         match fs::symlink_metadata(&self.path) {
             Ok(metadata) => {
                 ensure!(
@@ -134,6 +151,7 @@ impl LowerdirOutput {
                     "non-regular lowerdir output {}",
                     self.path.display()
                 );
+
                 let existing = platform::read_bounded(&self.path, MAX_HANDOFF_BYTES)?;
                 decode(&existing, &self.mount_root).with_context(|| {
                     format!("refusing unowned lowerdir output {}", self.path.display())
@@ -142,6 +160,7 @@ impl LowerdirOutput {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error).context("inspecting lowerdir output"),
         }
+
         Ok(())
     }
 
@@ -149,6 +168,7 @@ impl LowerdirOutput {
     pub(super) fn publish(&self, lowerdirs: &[PathBuf]) -> Result<(), Error> {
         let value = encode(lowerdirs, &self.mount_root)?;
         self.check()?;
+
         if lowerdirs.is_empty() {
             let removed = platform::remove_regular(&self.path)?;
             info!(
@@ -157,6 +177,7 @@ impl LowerdirOutput {
             );
             return Ok(());
         }
+
         let parent = self.path.parent().context("output has no parent")?;
         platform::create_directory(parent)?;
         let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
@@ -175,29 +196,37 @@ impl LowerdirOutput {
     }
 }
 
+/// Encodes validated lowerdirs without exceeding the bounded handoff size.
 fn encode(lowerdirs: &[PathBuf], mount_root: &Path) -> Result<String, Error> {
     let value = lowerdirs
         .iter()
         .map(|path| validate_lowerdir(path, mount_root))
         .collect::<Result<Vec<_>, _>>()?
         .join(":");
+
     ensure!(
         value.len() as u64 <= MAX_HANDOFF_BYTES,
         "lowerdir handoff exceeds {MAX_HANDOFF_BYTES} bytes"
     );
+
     Ok(value)
 }
 
+/// Validates an existing handoff without requiring its mounts to remain present.
 fn decode(value: &str, mount_root: &Path) -> Result<(), Error> {
     ensure!(!value.is_empty(), "empty handoff files are not owned");
+
     for path in value.split(':') {
         validate_lowerdir(Path::new(path), mount_root)?;
     }
+
     Ok(())
 }
 
+/// Requires exactly `<mount-root>/<slot>/<image>/etc`.
 fn validate_lowerdir<'a>(path: &'a Path, mount_root: &Path) -> Result<&'a str, Error> {
     let value = path.to_str().context("non-UTF8 overlay lowerdir")?;
+
     ensure!(
         path.is_absolute()
             && !value
@@ -206,6 +235,7 @@ fn validate_lowerdir<'a>(path: &'a Path, mount_root: &Path) -> Result<&'a str, E
         "unsafe overlay lowerdir {}",
         path.display()
     );
+
     let mut components = path
         .strip_prefix(mount_root)
         .context("lowerdir is outside the loader mount root")?
@@ -214,19 +244,23 @@ fn validate_lowerdir<'a>(path: &'a Path, mount_root: &Path) -> Result<&'a str, E
         Some(Component::Normal(slot)) => slot,
         _ => return Err(anyhow!("lowerdir has no slot component")),
     };
+
     ensure!(
         matches!(slot.to_str(), Some("a" | "b")),
         "invalid lowerdir slot {slot:?}"
     );
+
     ensure!(
         matches!(components.next(), Some(Component::Normal(_))),
         "lowerdir has no image component"
     );
+
     ensure!(
         matches!(components.next(), Some(Component::Normal(name)) if name == OsStr::new(ETC_DIRECTORY))
             && components.next().is_none(),
         "lowerdir does not end at an image /etc directory"
     );
+
     Ok(value)
 }
 

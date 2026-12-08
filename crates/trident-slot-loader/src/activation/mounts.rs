@@ -19,11 +19,14 @@ type Fields = HashMap<String, String>;
 
 /// Every attempted mount is retained until handoff commit or reverse-order cleanup.
 pub(super) struct MountSet<'a, M: ImageMounter> {
+    /// Effect adapter used for mount and unmount operations.
     mounter: &'a M,
+    /// Fresh mountpoints in activation order.
     attempted: Vec<PathBuf>,
 }
 
 impl<'a, M: ImageMounter> MountSet<'a, M> {
+    /// Starts an empty mount transaction.
     pub(super) fn new(mounter: &'a M) -> Self {
         Self {
             mounter,
@@ -31,6 +34,7 @@ impl<'a, M: ImageMounter> MountSet<'a, M> {
         }
     }
 
+    /// Mounts and validates selected confexts in manifest order.
     pub(super) fn prepare(
         &mut self,
         images: &[OverlayImage],
@@ -39,8 +43,10 @@ impl<'a, M: ImageMounter> MountSet<'a, M> {
         if images.is_empty() {
             return Ok(Vec::new());
         }
+
         let host = host_release(host_root)?;
         let mut lowerdirs = Vec::with_capacity(images.len());
+
         for image in images {
             platform::create_directory(
                 image
@@ -52,6 +58,7 @@ impl<'a, M: ImageMounter> MountSet<'a, M> {
                 format!("creating fresh mountpoint {}", image.mountpoint.display())
             })?;
             self.attempted.push(image.mountpoint.clone());
+
             info!(
                 "event=mount_start image={:?} source={} target={}",
                 image.name,
@@ -61,8 +68,10 @@ impl<'a, M: ImageMounter> MountSet<'a, M> {
             self.mounter
                 .mount(&image.source, &image.mountpoint)
                 .with_context(|| format!("mounting confext {:?}", image.name))?;
+
             let lower = validate_confext(&image.mountpoint, &image.name, &host)
                 .with_context(|| format!("validating confext {:?}", image.name))?;
+
             info!(
                 "event=mount_ready image={:?} lowerdir={}",
                 image.name,
@@ -70,9 +79,11 @@ impl<'a, M: ImageMounter> MountSet<'a, M> {
             );
             lowerdirs.push(lower);
         }
+
         Ok(lowerdirs)
     }
 
+    /// Unmounts every attempted mountpoint in reverse order.
     pub(super) fn rollback(&mut self) -> Vec<Error> {
         let mut errors = Vec::new();
         while let Some(path) = self.attempted.pop() {
@@ -84,6 +95,7 @@ impl<'a, M: ImageMounter> MountSet<'a, M> {
                 errors.push(error);
                 continue;
             }
+
             if let Err(error) = fs::remove_dir(&path)
                 .with_context(|| format!("removing mountpoint {}", path.display()))
             {
@@ -92,13 +104,16 @@ impl<'a, M: ImageMounter> MountSet<'a, M> {
                 debug!("event=mount_removed target={}", path.display());
             }
         }
+
         errors
     }
 }
 
+/// Factory OS release fields used for confext compatibility checks.
 #[derive(Debug)]
 struct HostRelease(Fields);
 
+/// Resolves factory metadata inside the target OS, never the initrd.
 fn host_release(root: &Path) -> Result<HostRelease, Error> {
     let root = root.canonicalize().context("resolving target root")?;
     let path = root
@@ -109,42 +124,51 @@ fn host_release(root: &Path) -> Result<HostRelease, Error> {
         path.starts_with(root.join("usr")),
         "factory os-release escapes target /usr"
     );
+
     Ok(HostRelease(read_release(&path)?))
 }
 
+/// Validates the mounted `/etc` tree and returns its safe overlay lowerdir.
 fn validate_confext(mount: &Path, name: &str, host: &HostRelease) -> Result<PathBuf, Error> {
     let lower = mount
         .join("etc")
         .canonicalize()
         .context("resolving confext /etc")?;
     let mounted_root = mount.canonicalize()?;
+
     ensure!(
         lower.starts_with(&mounted_root),
         "confext /etc escapes its mount"
     );
     ensure!(lower.is_dir(), "confext has no /etc directory");
+
     let release = lower
         .join("extension-release.d")
         .join(format!("extension-release.{name}"));
     let release = release
         .canonicalize()
         .with_context(|| format!("resolving {}", release.display()))?;
+
     ensure!(
         release.starts_with(&mounted_root),
         "extension-release escapes its mount"
     );
+
     let fields = read_release(&release)?;
     compatible(&fields, &host.0)?;
     Ok(lower)
 }
 
+/// Reads one bounded extension-release file.
 fn read_release(path: &Path) -> Result<Fields, Error> {
     parse_release(&platform::read_bounded(path, MAX_RELEASE_BYTES)?)
         .with_context(|| format!("release metadata {}", path.display()))
 }
 
+/// Parses os-release syntax without evaluating shell expressions.
 fn parse_release(data: &str) -> Result<Fields, Error> {
     ensure!(!data.contains('\0'), "NUL in release metadata");
+
     let mut fields = Fields::new();
     for line in data
         .lines()
@@ -161,9 +185,11 @@ fn parse_release(data: &str) -> Result<Fields, Error> {
         );
         fields.insert(key.to_string(), unquote(value)?);
     }
+
     Ok(fields)
 }
 
+/// Decodes the quoting and escaping supported by os-release values.
 fn unquote(value: &str) -> Result<String, Error> {
     let (value, double_quoted) =
         if let Some(first) = value.chars().next().filter(|ch| matches!(ch, '\'' | '"')) {
@@ -183,14 +209,18 @@ fn unquote(value: &str) -> Result<String, Error> {
         } else {
             (value, false)
         };
+
     let mut output = String::new();
     let mut characters = value.chars();
+
     while let Some(character) = characters.next() {
         if character == '\\' {
             let escaped = characters.next().context("trailing release escape")?;
+
             if double_quoted && !matches!(escaped, '$' | '`' | '"' | '\\') {
                 output.push('\\');
             }
+
             output.push(escaped);
         } else {
             ensure!(
@@ -200,9 +230,11 @@ fn unquote(value: &str) -> Result<String, Error> {
             output.push(character);
         }
     }
+
     Ok(output)
 }
 
+/// Applies systemd confext identity, scope, architecture and version rules.
 fn compatible(extension: &Fields, host: &Fields) -> Result<(), Error> {
     let value = |key| {
         extension
@@ -210,6 +242,7 @@ fn compatible(extension: &Fields, host: &Fields) -> Result<(), Error> {
             .map(String::as_str)
             .filter(|value| !value.is_empty())
     };
+
     ensure!(value("CONFEXT_ID").is_some(), "missing CONFEXT_ID");
     ensure!(
         value("CONFEXT_SCOPE")
@@ -218,6 +251,7 @@ fn compatible(extension: &Fields, host: &Fields) -> Result<(), Error> {
             .any(|scope| scope == "system"),
         "confext does not allow system scope"
     );
+
     if let Some(architecture) = value("ARCHITECTURE").filter(|value| *value != "_any") {
         let native = match env::consts::ARCH {
             "x86_64" => "x86-64",
@@ -229,23 +263,28 @@ fn compatible(extension: &Fields, host: &Fields) -> Result<(), Error> {
             "confext architecture {architecture} differs from {native}"
         );
     }
+
     let host_id = host
         .get("ID")
         .filter(|value| !value.is_empty())
         .context("target OS has no ID")?;
+
     if value("ID") == Some("_any") {
         return Ok(());
     }
+
     ensure!(
         value("ID") == Some(host_id.as_str()),
         "confext OS ID mismatch: expected {host_id:?}, got {:?}",
         value("ID")
     );
+
     let host_value = |key| {
         host.get(key)
             .map(String::as_str)
             .filter(|value| !value.is_empty())
     };
+
     match (
         host_value("CONFEXT_LEVEL"),
         value("CONFEXT_LEVEL"),
@@ -262,6 +301,7 @@ fn compatible(extension: &Fields, host: &Fields) -> Result<(), Error> {
         ),
         _ => {}
     }
+
     Ok(())
 }
 

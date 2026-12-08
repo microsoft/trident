@@ -42,6 +42,7 @@ impl fmt::Display for ConfextMode {
     }
 }
 
+/// Slot selected by the bootloader kernel command line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Slot {
     A,
@@ -49,6 +50,7 @@ pub(super) enum Slot {
 }
 
 impl Slot {
+    /// Requires exactly one supported `acl.slot` value.
     pub(super) fn parse(cmdline: &str) -> Result<Self, Error> {
         let mut values = cmdline
             .split_ascii_whitespace()
@@ -58,6 +60,7 @@ impl Slot {
             Some("b") => Self::B,
             other => bail!("missing or invalid acl.slot: {other:?}"),
         };
+
         ensure!(values.next().is_none(), "duplicate acl.slot");
         Ok(slot)
     }
@@ -78,18 +81,24 @@ impl fmt::Display for Slot {
 
 /// Keeps initrd access paths distinct from the host paths stored in native symlinks.
 pub(super) struct Paths {
+    /// Root of the mounted target OS.
     sysroot: PathBuf,
+    /// Ephemeral initrd runtime root.
     runtime: PathBuf,
+    /// Store path as seen after switching root.
     host_store: PathBuf,
+    /// Store path as seen from the initrd.
     store: PathBuf,
 }
 
 impl Paths {
+    /// Builds the standard initrd path set with an optional store override.
     pub(super) fn from_environment() -> Result<Self, Error> {
         let store = env::var_os("TRIDEN_SLOT_STORE").unwrap_or_else(|| DEFAULT_STORE.into());
         Self::new(SYSROOT.into(), RUNTIME_ROOT.into(), store.into())
     }
 
+    /// Validates roots and derives the initrd view of the persistent store.
     pub(super) fn new(
         sysroot: PathBuf,
         runtime: PathBuf,
@@ -107,6 +116,7 @@ impl Paths {
                 path.display()
             );
         }
+
         let store = sysroot.join(host_store.strip_prefix("/")?);
         Ok(Self {
             sysroot,
@@ -132,27 +142,33 @@ impl Paths {
         &self.sysroot
     }
 
+    /// Returns the selected slot directory in the initrd store view.
     pub(super) fn slot_dir(&self, slot: Slot) -> PathBuf {
         self.store.join(slot.name())
     }
 
+    /// Owns all confext mountpoints created by the loader.
     pub(super) fn mount_root(&self) -> PathBuf {
         self.runtime.join("trident-slot-loader/etc")
     }
 
+    /// Returns the atomic Bootengine handoff path.
     pub(super) fn lowerdirs(&self) -> PathBuf {
         self.runtime.join("trident-slot-loader/etc-lowerdirs")
     }
 }
 
+/// Reads activation-only settings after recovery has been ruled out.
 pub(super) fn activation_from_environment() -> Result<ConfextMode, Error> {
     activation(&|name| env::var_os(name))
 }
 
+/// Reads the recovery toggle without parsing activation settings.
 pub(super) fn recovery_from_environment() -> Result<bool, Error> {
     recovery(&|name| env::var_os(name))
 }
 
+/// Reads the console log level before logger initialization.
 pub(super) fn log_level_from_environment() -> Result<LevelFilter, Error> {
     setting(
         &|name| env::var_os(name),
@@ -169,6 +185,7 @@ fn activation(environment: &impl Fn(&str) -> Option<OsString>) -> Result<Confext
         mode == "acl",
         "unsupported LOADER_MODE {mode:?}; expected acl"
     );
+
     ConfextMode::parse(&setting(environment, "CONFEXT_MODE", "overlay")?)
 }
 

@@ -15,32 +15,41 @@ const MAX_NAME_BYTES: usize = 251;
 /// Manifest order is retained: earlier confexts have higher overlay precedence.
 #[derive(Debug, Deserialize)]
 pub(super) struct Manifest {
+    /// Schema version understood by this loader.
     version: u64,
+    /// Native sysext images, in manifest order.
     #[serde(default)]
     pub(super) sysexts: Vec<Extension>,
+    /// Confext images, in overlay precedence order.
     #[serde(default)]
     pub(super) confexts: Vec<Extension>,
 }
 
+/// One selected image without storage or activation policy.
 #[derive(Debug, Deserialize)]
 pub(super) struct Extension {
+    /// Filename stem and extension-release suffix.
     pub(super) name: String,
 }
 
 impl Manifest {
+    /// Reads and validates a bounded manifest from a regular file.
     pub(super) fn read(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
         let data = platform::read_bounded(path, MAX_MANIFEST_BYTES)?;
         Self::parse(&data).with_context(|| format!("manifest {}", path.display()))
     }
 
+    /// Parses the supported schema while retaining unknown fields for forward compatibility.
     fn parse(data: &str) -> Result<Self, Error> {
         let manifest: Self = serde_json::from_str(data)?;
+
         ensure!(
             manifest.version == 1,
             "unsupported manifest version {}",
             manifest.version
         );
+
         for extensions in [&manifest.sysexts, &manifest.confexts] {
             let mut names = HashSet::new();
             for entry in extensions {
@@ -56,10 +65,12 @@ impl Manifest {
                 );
             }
         }
+
         Ok(manifest)
     }
 }
 
+/// Restricts names to one safe filename component.
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_NAME_BYTES

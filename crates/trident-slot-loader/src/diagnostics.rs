@@ -13,6 +13,7 @@ const ERROR_PRIORITY: u8 = 3;
 const INFO_PRIORITY: u8 = 6;
 const WARNING_PRIORITY: u8 = 4;
 
+/// Minimal console logger suitable before journald is available.
 struct Stderr;
 
 impl Log for Stderr {
@@ -21,22 +22,26 @@ impl Log for Stderr {
     }
 
     fn log(&self, record: &Record) {
+        // Logging must not panic while reporting an initrd failure.
         let _ = writeln!(io::stderr().lock(), "{}", format_record(record));
     }
 
     fn flush(&self) {}
 }
 
+/// Installs the process-wide console logger.
 pub(super) fn init(level: LevelFilter) -> Result<(), Error> {
     log::set_logger(&Stderr).map_err(|error| anyhow!("initializing logger: {error}"))?;
     log::set_max_level(level);
     Ok(())
 }
 
+/// Adds the journald priority prefix expected on the console.
 fn format_record(record: &Record) -> String {
     format_line(record.level(), &record.args().to_string())
 }
 
+/// Escapes line breaks so one event cannot forge another console record.
 fn format_line(level: Level, message: &str) -> String {
     let priority = match level {
         Level::Error => ERROR_PRIORITY,
@@ -44,6 +49,7 @@ fn format_line(level: Level, message: &str) -> String {
         Level::Info => INFO_PRIORITY,
         Level::Debug | Level::Trace => DEBUG_PRIORITY,
     };
+
     let message = message.replace('\r', "\\r").replace('\n', "\\n");
     format!("<{priority}>trident-slot-loader: {message}")
 }
@@ -71,12 +77,15 @@ pub(super) fn stage<T>(
 ) -> Result<T, Error> {
     let start = Instant::now();
     info!("event=stage_start stage={name}");
+
     let result = operation();
     let elapsed = start.elapsed().as_millis();
+
     match &result {
         Ok(_) => info!("event=stage_complete stage={name} elapsed_ms={elapsed}"),
         Err(_) => error!("event=stage_failed stage={name} elapsed_ms={elapsed}"),
     }
+
     result.with_context(|| format!("stage={name}"))
 }
 

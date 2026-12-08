@@ -34,9 +34,11 @@ pub(super) fn directory_exists(path: impl AsRef<Path>) -> Result<bool, Error> {
             }
         }
     }
+
     Ok(true)
 }
 
+/// Requires an existing path made only of real directories.
 pub(super) fn directory(path: impl AsRef<Path>) -> Result<(), Error> {
     let path = path.as_ref();
     ensure!(
@@ -47,9 +49,11 @@ pub(super) fn directory(path: impl AsRef<Path>) -> Result<(), Error> {
     Ok(())
 }
 
+/// Requires an existing regular file without following its final component.
 pub(super) fn regular_file(path: impl AsRef<Path>) -> Result<(), Error> {
     let path = path.as_ref();
     directory(path.parent().context("file has no parent")?)?;
+
     ensure!(
         fs::symlink_metadata(path)
             .with_context(|| format!("inspecting {}", path.display()))?
@@ -64,11 +68,13 @@ pub(super) fn regular_file(path: impl AsRef<Path>) -> Result<(), Error> {
 pub(super) fn read_bounded(path: impl AsRef<Path>, limit: u64) -> Result<String, Error> {
     let path = path.as_ref();
     directory(path.parent().context("input has no parent")?)?;
+
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
         .with_context(|| format!("opening {}", path.display()))?;
+
     ensure!(
         file.metadata()
             .with_context(|| format!("checking open input {}", path.display()))?
@@ -76,10 +82,12 @@ pub(super) fn read_bounded(path: impl AsRef<Path>, limit: u64) -> Result<String,
         "{} is not a regular file",
         path.display()
     );
+
     let mut data = String::new();
     file.take(limit + 1)
         .read_to_string(&mut data)
         .with_context(|| format!("reading {}", path.display()))?;
+
     ensure!(
         data.len() as u64 <= limit,
         "{} exceeds {limit} bytes",
@@ -88,6 +96,7 @@ pub(super) fn read_bounded(path: impl AsRef<Path>, limit: u64) -> Result<String,
     Ok(data)
 }
 
+/// Creates missing directories without traversing symlinked ancestors.
 pub(super) fn create_directory(path: impl AsRef<Path>) -> Result<(), Error> {
     let mut current = PathBuf::new();
     for component in path.as_ref().components() {
@@ -107,6 +116,7 @@ pub(super) fn create_directory(path: impl AsRef<Path>) -> Result<(), Error> {
             }
         }
     }
+
     Ok(())
 }
 
@@ -117,6 +127,7 @@ pub(super) fn remove_regular(path: impl AsRef<Path>) -> Result<bool, Error> {
     if !directory_exists(parent)? {
         return Ok(false);
     }
+
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
             ensure!(
@@ -132,6 +143,7 @@ pub(super) fn remove_regular(path: impl AsRef<Path>) -> Result<bool, Error> {
     }
 }
 
+/// Persists a directory entry update before activation succeeds.
 pub(super) fn sync_directory(path: impl AsRef<Path>) -> Result<(), Error> {
     let path = path.as_ref();
     File::open(path)?
@@ -139,17 +151,21 @@ pub(super) fn sync_directory(path: impl AsRef<Path>) -> Result<(), Error> {
         .with_context(|| format!("synchronizing {}", path.display()))
 }
 
+/// Read-only DDI mount effects used by activation.
 pub(super) trait ImageMounter {
     /// Failure may leave a partial mount; the caller must attempt cleanup before releasing its path.
     fn mount(&self, image: &Path, target: &Path) -> Result<(), Error>;
+    /// Releases one attempted mount.
     fn unmount(&self, target: &Path) -> Result<(), Error>;
 }
 
+/// Reboot effect used only by marker-gated recovery.
 pub(super) trait Rebooter {
     /// Requests a reset only; never modifies boot selection.
     fn reboot(&self) -> Result<(), Error>;
 }
 
+/// Real initrd mount and reboot effects.
 pub(super) struct System;
 
 impl ImageMounter for System {
@@ -183,19 +199,23 @@ impl Rebooter for System {
     }
 }
 
+/// Runs a helper with null stdin and streamed diagnostics.
 fn checked(command: &mut Command) -> Result<(), Error> {
     let start = Instant::now();
     debug!("event=helper_start command={command:?}");
+
     let status = command
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .status()
         .with_context(|| format!("executing {command:?}"))?;
+
     debug!(
         "event=helper_exit command={command:?} status={status} elapsed_ms={}",
         start.elapsed().as_millis()
     );
+
     ensure!(
         status.success(),
         "{command:?} returned {status}; helper diagnostics were written to stderr"

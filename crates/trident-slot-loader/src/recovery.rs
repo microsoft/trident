@@ -12,6 +12,7 @@ use crate::platform::{self, Rebooter};
 
 const PENDING: &str = "slot-loader.pending";
 
+/// Removes and persists the marker only after activation commits.
 pub(super) fn clear_pending(slot: &Path) -> Result<(), Error> {
     if platform::remove_regular(slot.join(PENDING))? {
         platform::sync_directory(slot)?;
@@ -19,9 +20,11 @@ pub(super) fn clear_pending(slot: &Path) -> Result<(), Error> {
     } else {
         info!("event=pending_absent slot_dir={}", slot.display());
     }
+
     Ok(())
 }
 
+/// Requests reboot only for an enabled recovery with a regular pending marker.
 pub(super) fn run(slot: &Path, enabled: bool, rebooter: &impl Rebooter) -> Result<(), Error> {
     info!(
         "event=recovery_check slot_dir={} enabled={enabled} failed_unit={:?} service_result={:?}",
@@ -33,6 +36,7 @@ pub(super) fn run(slot: &Path, enabled: bool, rebooter: &impl Rebooter) -> Resul
         info!("event=recovery_skipped reason=disabled");
         return Ok(());
     }
+
     let marker = slot.join(PENDING);
     match fs::symlink_metadata(&marker) {
         Ok(_) => platform::regular_file(&marker)?,
@@ -42,6 +46,7 @@ pub(super) fn run(slot: &Path, enabled: bool, rebooter: &impl Rebooter) -> Resul
         }
         Err(error) => return Err(error).context("inspecting recovery marker"),
     }
+
     warn!(
         "event=reboot_requested reason=pending_update_loader_failure marker={}",
         marker.display()

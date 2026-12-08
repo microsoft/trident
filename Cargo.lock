@@ -4325,6 +4325,7 @@ name = "trident-slot-loader"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "clap",
  "indoc",
  "libc",
  "log",
