@@ -55,7 +55,7 @@ impl LoaderPaths {
     /// Builds the standard initrd path set.
     ///
     /// `TRIDEN_SLOT_STORE` may override the host-visible store path. All path
-    /// validation remains identical to [`Paths::new`].
+    /// validation remains identical to [`LoaderPaths::new`].
     pub(super) fn from_environment() -> Result<Self, Error> {
         let store = env::var_os("TRIDEN_SLOT_STORE").unwrap_or_else(|| DEFAULT_STORE.into());
         Self::new(SYSROOT.into(), RUNTIME_ROOT.into(), store.into())
