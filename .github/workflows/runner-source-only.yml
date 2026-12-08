@@ -2,12 +2,12 @@ name: Immutable candidate source-only checks
 on:
   push:
     branches: [user/britel/runner-lifetime-control]
-    paths: [.github/workflows/runner-source-only.yml, scripts/runner-control/source_only.py, scripts/runner-control/qualify_source_cleanup.py]
+    paths: [.github/workflows/runner-source-only.yml, scripts/runner-control/source_only.py, scripts/runner-control/coverage_replay.py]
 permissions:
   contents: read
 jobs:
   source:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[owned-cleanup-2]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[coverage-replay-1]')
     concurrency:
       group: runner-lifetime-control
       cancel-in-progress: false
@@ -27,15 +27,15 @@ jobs:
           ref: ${{ env.SOURCE_CANDIDATE }}
           path: source
           persist-credentials: false
-      - name: Qualify only owned nested-directory cleanup
+      - name: Replay only original70 gate on frozen actual coverage
         run: >-
-          python3 diagnostics/scripts/runner-control/qualify_source_cleanup.py
+          python3 diagnostics/scripts/runner-control/coverage_replay.py
           --source "$GITHUB_WORKSPACE/source"
           --reports "$RUNNER_TEMP/trident-source-only-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Remove only owned isolated test tooling
         if: always()
         run: >-
-          python3 diagnostics/scripts/runner-control/qualify_source_cleanup.py
+          python3 diagnostics/scripts/runner-control/coverage_replay.py
           --source "$GITHUB_WORKSPACE/source"
           --reports "$RUNNER_TEMP/trident-source-only-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --cleanup-only
