@@ -10,7 +10,7 @@ use anyhow::{bail, Context, Error};
 use log::{error, info};
 
 use crate::{
-    config::{ConfextMode, Paths},
+    config::{ConfextMode, LoaderPaths},
     diagnostics,
     platform::{self, ImageMounter},
     recovery,
@@ -81,7 +81,7 @@ impl Kind {
 impl Plan {
     /// Validates every selected image and maps it to one activation backend.
     fn build(
-        paths: &Paths,
+        paths: &LoaderPaths,
         slot: Slot,
         manifest: &Manifest,
         mode: ConfextMode,
@@ -137,7 +137,7 @@ impl Plan {
 /// handoff commits, mounts and links remain live; marker cleanup failure is
 /// returned without tearing them down.
 pub(super) fn run(
-    paths: &Paths,
+    paths: &LoaderPaths,
     slot: Slot,
     mode: ConfextMode,
     mounter: &impl ImageMounter,
@@ -167,7 +167,7 @@ pub(super) fn run(
 }
 
 /// Applies a fully validated plan and rolls back until the handoff is committed.
-fn activate(paths: &Paths, plan: Plan, mounter: &impl ImageMounter) -> Result<(), Error> {
+fn activate(paths: &LoaderPaths, plan: Plan, mounter: &impl ImageMounter) -> Result<(), Error> {
     if plan.is_empty() {
         info!("event=activation_skipped reason=empty_manifest");
     }
@@ -337,9 +337,9 @@ mod tests {
         }
     }
 
-    fn setup() -> (TempDir, Paths) {
+    fn setup() -> (TempDir, LoaderPaths) {
         let temporary = tempfile::tempdir().unwrap();
-        let paths = Paths::new(
+        let paths = LoaderPaths::new(
             temporary.path().join("sysroot"),
             temporary.path().join("run"),
             "/var/lib/aclslot".into(),
@@ -362,7 +362,7 @@ mod tests {
         (temporary, paths)
     }
 
-    fn manifest(paths: &Paths, slot: Slot, json: &str) {
+    fn manifest(paths: &LoaderPaths, slot: Slot, json: &str) {
         fs::write(
             paths.store().join(slot.name()).join("slot-loader.json"),
             json,
@@ -370,7 +370,7 @@ mod tests {
         .unwrap();
     }
 
-    fn image(paths: &Paths, slot: Slot, kind: &str, name: &str) -> PathBuf {
+    fn image(paths: &LoaderPaths, slot: Slot, kind: &str, name: &str) -> PathBuf {
         let path = paths
             .store()
             .join(slot.name())

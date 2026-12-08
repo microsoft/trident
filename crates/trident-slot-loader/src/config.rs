@@ -40,7 +40,7 @@ impl ConfextMode {
 }
 
 /// Keeps initrd access paths distinct from the host paths stored in native symlinks.
-pub(super) struct Paths {
+pub(super) struct LoaderPaths {
     /// Root of the mounted target OS.
     sysroot: PathBuf,
     /// Ephemeral initrd runtime root.
@@ -51,7 +51,7 @@ pub(super) struct Paths {
     store: PathBuf,
 }
 
-impl Paths {
+impl LoaderPaths {
     /// Builds the standard initrd path set.
     ///
     /// `TRIDEN_SLOT_STORE` may override the host-visible store path. All path
@@ -237,11 +237,12 @@ mod tests {
 
     #[test]
     fn one_store_path_produces_distinct_initrd_and_host_views() {
-        let paths = Paths::new("/sysroot".into(), "/run".into(), DEFAULT_STORE.into()).unwrap();
+        let paths =
+            LoaderPaths::new("/sysroot".into(), "/run".into(), DEFAULT_STORE.into()).unwrap();
         assert_eq!(paths.store(), Path::new("/sysroot/var/lib/aclslot"));
         assert_eq!(paths.host_store(), Path::new(DEFAULT_STORE));
         for invalid in ["relative", "/", "/var/../etc"] {
-            assert!(Paths::new("/sysroot".into(), "/run".into(), invalid.into()).is_err());
+            assert!(LoaderPaths::new("/sysroot".into(), "/run".into(), invalid.into()).is_err());
         }
     }
 }

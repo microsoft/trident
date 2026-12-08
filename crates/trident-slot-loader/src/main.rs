@@ -13,6 +13,8 @@ mod platform;
 mod recovery;
 mod slot;
 
+use config::LoaderPaths;
+
 const CMDLINE_PATH: &str = "/proc/cmdline";
 const MAX_CMDLINE_BYTES: u64 = 64 * 1024;
 
@@ -36,7 +38,7 @@ fn run() -> Result<(), Error> {
     let command = cli::parse();
     let recover = command == cli::Command::Recover;
 
-    let paths = diagnostics::run_phase("configuration", config::Paths::from_environment)?;
+    let paths = diagnostics::run_phase("configuration", LoaderPaths::from_environment)?;
     info!(
         "event=command_start version={} recover={recover} store={} host_store={}",
         env!("CARGO_PKG_VERSION"),
