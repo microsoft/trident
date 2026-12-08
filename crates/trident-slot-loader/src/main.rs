@@ -36,34 +36,36 @@ fn run() -> Result<(), Error> {
     let command = cli::parse();
     let recover = command == cli::Command::Recover;
 
-    let paths = diagnostics::stage("configuration", config::Paths::from_environment)?;
+    let paths = diagnostics::run_phase("configuration", config::Paths::from_environment)?;
     info!(
         "event=command_start version={} recover={recover} store={} host_store={}",
         env!("CARGO_PKG_VERSION"),
         paths.store().display(),
         paths.host_store().display()
     );
-    if !diagnostics::stage("store_lookup", || platform::directory_exists(paths.store()))? {
+
+    if !diagnostics::run_phase("store_lookup", || platform::directory_exists(paths.store()))? {
         info!("event=loader_noop reason=store_absent");
         return Ok(());
     }
 
-    let slot = diagnostics::stage("slot_detection", || {
+    let slot = diagnostics::run_phase("slot_detection", || {
         slot::Slot::from_cmdline(&platform::read_bounded(CMDLINE_PATH, MAX_CMDLINE_BYTES)?)
     })?;
+
     let slot_dir = paths.slot_dir(slot);
     platform::directory(&slot_dir)?;
     info!("event=slot_selected slot={slot}");
 
     if recover {
         let enabled =
-            diagnostics::stage("recovery_configuration", config::recovery_from_environment)?;
+            diagnostics::run_phase("recovery_configuration", config::recovery_from_environment)?;
 
-        diagnostics::stage("recovery", || {
+        diagnostics::run_phase("recovery", || {
             recovery::run(&slot_dir, enabled, &platform::System)
         })
     } else {
-        let mode = diagnostics::stage(
+        let mode = diagnostics::run_phase(
             "activation_configuration",
             config::activation_from_environment,
         )?;
@@ -73,6 +75,7 @@ fn run() -> Result<(), Error> {
             paths.sysroot().display(),
             paths.runtime().display()
         );
+
         activation::run(&paths, slot, mode, &platform::System)
     }
 }

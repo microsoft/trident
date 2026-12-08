@@ -64,9 +64,11 @@ impl<'a, M: ImageMounter> MountSet<'a, M> {
                     .parent()
                     .context("mountpoint has no parent")?,
             )?;
+
             fs::create_dir(&image.mountpoint).with_context(|| {
                 format!("creating fresh mountpoint {}", image.mountpoint.display())
             })?;
+
             self.attempted.push(image.mountpoint.clone());
 
             info!(
@@ -75,6 +77,7 @@ impl<'a, M: ImageMounter> MountSet<'a, M> {
                 image.source.display(),
                 image.mountpoint.display()
             );
+
             self.mounter
                 .mount(&image.source, &image.mountpoint)
                 .with_context(|| format!("mounting confext {:?}", image.name))?;
@@ -87,6 +90,7 @@ impl<'a, M: ImageMounter> MountSet<'a, M> {
                 image.name,
                 lower.display()
             );
+
             lowerdirs.push(lower);
         }
 
@@ -133,6 +137,7 @@ fn host_release(root: &Path) -> Result<HostRelease, Error> {
         .join("usr/lib/os-release")
         .canonicalize()
         .context("resolving factory os-release")?;
+
     ensure!(
         path.starts_with(root.join("usr")),
         "factory os-release escapes target /usr"
@@ -147,17 +152,20 @@ fn validate_confext(mount: &Path, name: &str, host: &HostRelease) -> Result<Path
         .join("etc")
         .canonicalize()
         .context("resolving confext /etc")?;
+
     let mounted_root = mount.canonicalize()?;
 
     ensure!(
         lower.starts_with(&mounted_root),
         "confext /etc escapes its mount"
     );
+
     ensure!(lower.is_dir(), "confext has no /etc directory");
 
     let release = lower
         .join("extension-release.d")
         .join(format!("extension-release.{name}"));
+
     let release = release
         .canonicalize()
         .with_context(|| format!("resolving {}", release.display()))?;
@@ -196,6 +204,7 @@ fn parse_release(data: &str) -> Result<Fields, Error> {
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
             "invalid release key {key:?}"
         );
+
         fields.insert(key.to_string(), unquote(value)?);
     }
 
@@ -210,14 +219,17 @@ fn unquote(value: &str) -> Result<String, Error> {
                 value.len() >= 2 && value.ends_with(first),
                 "unterminated release value"
             );
+
             let inner = &value[1..value.len() - 1];
             if first == '\'' {
                 ensure!(
                     !inner.contains('\''),
                     "concatenated release strings are unsupported"
                 );
+
                 return Ok(inner.to_string());
             }
+
             (inner, true)
         } else {
             (value, false)
@@ -240,6 +252,7 @@ fn unquote(value: &str) -> Result<String, Error> {
                 character != '"' && (double_quoted || character != '\''),
                 "unexpected quote in release value"
             );
+
             output.push(character);
         }
     }
@@ -271,6 +284,7 @@ fn compatible(extension: &Fields, host: &Fields) -> Result<(), Error> {
             "aarch64" => "arm64",
             other => bail!("unsupported loader architecture {other}"),
         };
+
         ensure!(
             architecture == native,
             "confext architecture {architecture} differs from {native}"
@@ -337,6 +351,7 @@ mod tests {
             root.path().join("usr/lib/os-release"),
         )
         .unwrap();
+
         assert!(host_release(root.path())
             .unwrap_err()
             .to_string()
@@ -357,12 +372,14 @@ mod tests {
             "ID=_any\nCONFEXT_ID=defaults",
         )
         .unwrap();
+
         unix_fs::symlink(
             outside.path().join("release"),
             root.path()
                 .join("etc/extension-release.d/extension-release.defaults"),
         )
         .unwrap();
+
         validate_confext(root.path(), "defaults", &host).unwrap_err();
     }
 
@@ -387,6 +404,7 @@ mod tests {
             PRETTY_NAME="Vendor's OS"
         "#})
         .unwrap();
+
         assert_eq!(fields["ID"], "acl");
         assert_eq!(fields["QUOTED"], "a\"b");
         assert_eq!(fields["LITERAL"], "$(not-executed)");
@@ -405,6 +423,7 @@ mod tests {
         ] {
             compatible(&parse_release(release).unwrap(), &host).unwrap();
         }
+
         for release in [
             "ID=other\nVERSION_ID=3.0\nCONFEXT_ID=defaults",
             "ID=acl\nVERSION_ID=old\nCONFEXT_ID=defaults",

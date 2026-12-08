@@ -40,6 +40,7 @@ pub(super) fn run(slot: &Path, enabled: bool, rebooter: &impl Rebooter) -> Resul
         env::var_os("MONITOR_UNIT"),
         env::var_os("MONITOR_SERVICE_RESULT")
     );
+
     if !enabled {
         info!("event=recovery_skipped reason=disabled");
         return Ok(());
@@ -59,6 +60,7 @@ pub(super) fn run(slot: &Path, enabled: bool, rebooter: &impl Rebooter) -> Resul
         "event=reboot_requested reason=pending_update_loader_failure marker={}",
         marker.display()
     );
+
     rebooter
         .reboot()
         .context("requesting pending-update recovery reboot")

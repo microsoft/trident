@@ -52,6 +52,7 @@ pub(super) fn directory(path: impl AsRef<Path>) -> Result<(), Error> {
         "missing directory {}",
         path.display()
     );
+
     Ok(())
 }
 
@@ -70,6 +71,7 @@ pub(super) fn regular_file(path: impl AsRef<Path>) -> Result<(), Error> {
         "{} is not a regular file",
         path.display()
     );
+
     Ok(())
 }
 
@@ -106,6 +108,7 @@ pub(super) fn read_bounded(path: impl AsRef<Path>, limit: u64) -> Result<String,
         "{} exceeds {limit} bytes",
         path.display()
     );
+
     Ok(data)
 }
 
@@ -154,6 +157,7 @@ pub(super) fn remove_regular(path: impl AsRef<Path>) -> Result<bool, Error> {
                 "refusing to remove non-regular file {}",
                 path.display()
             );
+
             fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
             Ok(true)
         }
@@ -244,6 +248,7 @@ fn checked(command: &mut Command) -> Result<(), Error> {
         status.success(),
         "{command:?} returned {status}; helper diagnostics were written to stderr"
     );
+
     Ok(())
 }
 

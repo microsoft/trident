@@ -100,6 +100,7 @@ impl Plan {
                 let relative = PathBuf::from(slot.name())
                     .join(kind.store_directory())
                     .join(&filename);
+
                 let source = paths.store().join(&relative);
                 platform::regular_file(&source).with_context(|| {
                     format!("selected image slot={slot} path={}", source.display())
@@ -144,10 +145,11 @@ pub(super) fn run(
     let slot_dir = paths.slot_dir(slot);
     platform::directory(&slot_dir)?;
 
-    let manifest = diagnostics::stage("manifest", || {
+    let manifest = diagnostics::run_phase("manifest", || {
         Manifest::read(slot_dir.join("slot-loader.json"))
     })?;
-    let plan = diagnostics::stage("selection", || Plan::build(paths, slot, &manifest, mode))?;
+
+    let plan = diagnostics::run_phase("selection", || Plan::build(paths, slot, &manifest, mode))?;
 
     info!(
         "event=plan_ready slot={slot} confext_mode={mode} symlink_count={} mount_count={}",
@@ -159,7 +161,7 @@ pub(super) fn run(
 
     // Publication is already committed to /run. Marker failure still fails the unit, but must not
     // tear down published lowerdirs behind a consumer; root setup must require unit success.
-    diagnostics::stage("pending_marker", || recovery::clear_pending(&slot_dir))?;
+    diagnostics::run_phase("pending_marker", || recovery::clear_pending(&slot_dir))?;
     info!("event=loader_ready slot={slot} native_merge=not_performed");
     Ok(())
 }
@@ -170,12 +172,13 @@ fn activate(paths: &Paths, plan: Plan, mounter: &impl ImageMounter) -> Result<()
         info!("event=activation_skipped reason=empty_manifest");
     }
 
-    let (links, output) = diagnostics::stage("preflight", || {
+    let (links, output) = diagnostics::run_phase("preflight", || {
         Ok((
             LinkSet::preflight(plan.links)?,
             LowerdirOutput::preflight(paths.lowerdirs(), paths.mount_root())?,
         ))
     })?;
+
     let mut transaction = Transaction {
         links,
         mounts: MountSet::new(mounter),
@@ -183,13 +186,13 @@ fn activate(paths: &Paths, plan: Plan, mounter: &impl ImageMounter) -> Result<()
     };
 
     let result = (|| {
-        let lowerdirs = diagnostics::stage("confext_mounts", || {
+        let lowerdirs = diagnostics::run_phase("confext_mounts", || {
             transaction.mounts.prepare(&plan.mounts, paths.sysroot())
         })?;
 
-        diagnostics::stage("native_links", || transaction.links.publish())?;
+        diagnostics::run_phase("native_links", || transaction.links.publish())?;
 
-        diagnostics::stage("handoff", || output.publish(&lowerdirs))
+        diagnostics::run_phase("handoff", || output.publish(&lowerdirs))
     })();
 
     match result {
@@ -221,13 +224,14 @@ impl<M: ImageMounter> Transaction<'_, M> {
     fn rollback(&mut self) -> Result<(), Error> {
         self.armed = false;
 
-        diagnostics::stage("cleanup", || {
+        diagnostics::run_phase("cleanup", || {
             let errors: Vec<_> = self
                 .links
                 .rollback()
                 .into_iter()
                 .chain(self.mounts.rollback())
                 .collect();
+
             for error in &errors {
                 error!("event=cleanup_failed error={error:#}");
             }
@@ -303,15 +307,18 @@ mod tests {
             if self.fail_mount == Some(name) {
                 bail!("injected mount error");
             }
+
             let release = target.join("etc/extension-release.d");
             fs::create_dir_all(&release)?;
             fs::write(
                 release.join(format!("extension-release.{name}")),
                 fs::read(image)?,
             )?;
+
             if let Some(output) = &self.fail_output {
                 fs::create_dir_all(output)?;
             }
+
             Ok(())
         }
 
@@ -320,10 +327,12 @@ mod tests {
             if self.fail_unmount {
                 bail!("injected unmount error");
             }
+
             let etc = target.join("etc");
             if etc.exists() {
                 fs::remove_dir_all(etc)?;
             }
+
             Ok(())
         }
     }
@@ -336,17 +345,20 @@ mod tests {
             "/var/lib/aclslot".into(),
         )
         .unwrap();
+
         for slot in ["a", "b"] {
             for kind in ["sysexts", "confexts"] {
                 fs::create_dir_all(paths.store().join(slot).join(kind)).unwrap();
             }
         }
+
         fs::create_dir_all(paths.sysroot().join("usr/lib")).unwrap();
         fs::write(
             paths.sysroot().join("usr/lib/os-release"),
             "ID=acl\nVERSION_ID=3.0\n",
         )
         .unwrap();
+
         (temporary, paths)
     }
 
@@ -364,6 +376,7 @@ mod tests {
             .join(slot.name())
             .join(kind)
             .join(format!("{name}.raw"));
+
         fs::write(&path, "ID=acl\nVERSION_ID=3.0\nCONFEXT_ID=defaults\n").unwrap();
         path
     }
@@ -375,10 +388,12 @@ mod tests {
             fn mount(&self, _: &Path, _: &Path) -> Result<(), Error> {
                 panic!("native backend attempted a mount")
             }
+
             fn unmount(&self, _: &Path) -> Result<(), Error> {
                 panic!("native backend attempted an unmount")
             }
         }
+
         for slot in [Slot::A, Slot::B] {
             let (_temporary, paths) = setup();
             image(&paths, slot, "sysexts", "runtime");
@@ -391,12 +406,14 @@ mod tests {
                 slot,
                 r#"{"version":1,"sysexts":[{"name":"runtime"}],"confexts":[{"name":"defaults"}]}"#,
             );
+
             fs::create_dir_all(paths.lowerdirs().parent().unwrap()).unwrap();
             fs::write(
                 paths.lowerdirs(),
                 paths.mount_root().join("b/stale/etc").to_str().unwrap(),
             )
             .unwrap();
+
             run(&paths, slot, ConfextMode::Systemd, &NoMounts).unwrap();
             run(&paths, slot, ConfextMode::Systemd, &NoMounts).unwrap();
             for (native, kind, name) in [
@@ -413,11 +430,13 @@ mod tests {
                         .join(format!("{name}.raw"))
                 );
             }
+
             assert!(fs::symlink_metadata(paths.runtime().join("extensions/unlisted.raw")).is_err());
             assert_eq!(
                 fs::read_to_string(paths.runtime().join("extensions/operator.raw")).unwrap(),
                 "unrelated"
             );
+
             assert!(!paths.lowerdirs().exists());
         }
     }
@@ -432,6 +451,7 @@ mod tests {
                 Slot::A,
                 r#"{"version":1,"sysexts":[{"name":"runtime"}],"confexts":[{"name":"defaults"}]}"#,
             );
+
             image(&paths, Slot::A, "sysexts", "runtime");
             match failure {
                 "missing" => {}
@@ -451,6 +471,7 @@ mod tests {
                     }
                 }
             }
+
             run(&paths, Slot::A, ConfextMode::Overlay, &mounter).unwrap_err();
             assert!(mounter.mounted.borrow().is_empty());
         }
@@ -467,6 +488,7 @@ mod tests {
             Slot::A,
             r#"{"version":1,"confexts":[{"name":"z-high"},{"name":"a-low"}]}"#,
         );
+
         run(&paths, Slot::A, ConfextMode::Overlay, &mounter).unwrap();
         let prefix = paths.mount_root().join("a");
         assert_eq!(
@@ -477,6 +499,7 @@ mod tests {
                 prefix.join("a-low/etc").display()
             )
         );
+
         assert!(!paths.runtime().join("confexts").exists());
         assert_eq!(mounter.mounted.borrow().len(), 2);
         assert!(mounter.unmounted.borrow().is_empty());
@@ -498,6 +521,7 @@ mod tests {
                 Slot::A,
                 r#"{"version":1,"sysexts":[{"name":"runtime"}],"confexts":[{"name":"first"},{"name":"last"}]}"#,
             );
+
             let pending = paths.store().join("a/slot-loader.pending");
             fs::write(&pending, "").unwrap();
             match failure {
@@ -505,6 +529,7 @@ mod tests {
                 "compatibility" => fs::write(last, "ID=wrong\nCONFEXT_ID=defaults").unwrap(),
                 _ => mounter.fail_output = Some(paths.lowerdirs()),
             }
+
             run(&paths, Slot::A, ConfextMode::Overlay, &mounter).unwrap_err();
             assert!(fs::symlink_metadata(paths.runtime().join("extensions/runtime.raw")).is_err());
             assert!(!paths.lowerdirs().is_file());
@@ -520,6 +545,7 @@ mod tests {
                     .unwrap(),
                 "last"
             );
+
             for mount in mounter.mounted.borrow().iter() {
                 assert!(!mount.exists());
             }
@@ -537,6 +563,7 @@ mod tests {
             Slot::A,
             r#"{"version":1,"confexts":[{"name":"first"},{"name":"last"}]}"#,
         );
+
         mounter.fail_mount = Some("last");
         mounter.fail_unmount = true;
         let error = run(&paths, Slot::A, ConfextMode::Overlay, &mounter).unwrap_err();
@@ -545,6 +572,7 @@ mod tests {
             chain.contains("injected mount error") && chain.contains("injected unmount error"),
             "{chain}"
         );
+
         assert_eq!(mounter.unmounted.borrow().len(), 2);
         assert!(!paths.lowerdirs().exists());
     }
@@ -560,10 +588,12 @@ mod tests {
             Slot::A,
             r#"{"version":1,"confexts":[{"name":"first"},{"name":"last"}]}"#,
         );
+
         mounter.panic_mount = Some("last");
         let result = panic::catch_unwind(AssertUnwindSafe(|| {
             run(&paths, Slot::A, ConfextMode::Overlay, &mounter).unwrap();
         }));
+
         assert!(result.is_err());
         assert_eq!(mounter.unmounted.borrow().len(), 2);
         assert!(!paths.lowerdirs().exists());
@@ -595,6 +625,7 @@ mod tests {
             paths.mount_root().join("b/old/etc").to_str().unwrap(),
         )
         .unwrap();
+
         run(&paths, Slot::A, ConfextMode::Systemd, &mounter).unwrap();
         assert!(!paths.lowerdirs().exists());
         assert!(mounter.mounted.borrow().is_empty());
@@ -610,11 +641,13 @@ mod tests {
             Slot::A,
             r#"{"version":1,"sysexts":[{"name":"runtime"}]}"#,
         );
+
         unix_fs::symlink(
             "slot-loader.json",
             paths.store().join("a/slot-loader.pending"),
         )
         .unwrap();
+
         run(&paths, Slot::A, ConfextMode::Overlay, &mounter).unwrap_err();
         assert!(fs::read_link(paths.runtime().join("extensions/runtime.raw")).is_ok());
         assert!(mounter.unmounted.borrow().is_empty());

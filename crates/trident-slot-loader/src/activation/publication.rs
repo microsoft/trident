@@ -55,6 +55,7 @@ impl LinkSet {
                     link.destination.display(),
                     link.target.display()
                 );
+
                 continue;
             }
 
@@ -80,6 +81,7 @@ impl LinkSet {
             self.links.len(),
             self.created.len()
         );
+
         Ok(())
     }
 
@@ -96,6 +98,7 @@ impl LinkSet {
                     fs::remove_file(&link.destination).with_context(|| {
                         format!("removing created link {}", link.destination.display())
                     })?;
+
                     debug!(
                         "event=link_removed destination={}",
                         link.destination.display()
@@ -124,6 +127,7 @@ fn inspect_link(link: &NativeLink) -> Result<bool, Error> {
                 "conflicting activation path {}",
                 link.destination.display()
             );
+
             Ok(true)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -192,6 +196,7 @@ impl LowerdirOutput {
                 "event=lowerdirs_absent path={} stale_removed={removed}",
                 self.path.display()
             );
+
             return Ok(());
         }
 
@@ -201,14 +206,17 @@ impl LowerdirOutput {
         temporary
             .write_all(value.as_bytes())
             .context("writing lowerdir handoff")?;
+
         temporary
             .persist(&self.path)
             .with_context(|| format!("publishing {}", self.path.display()))?;
+
         info!(
             "event=lowerdirs_published path={} count={}",
             self.path.display(),
             lowerdirs.len()
         );
+
         Ok(())
     }
 }
@@ -257,6 +265,7 @@ fn validate_lowerdir<'a>(path: &'a Path, mount_root: &Path) -> Result<&'a str, E
         .strip_prefix(mount_root)
         .context("lowerdir is outside the loader mount root")?
         .components();
+
     let slot = match components.next() {
         Some(Component::Normal(slot)) => slot,
         _ => return Err(anyhow!("lowerdir has no slot component")),
@@ -303,6 +312,7 @@ mod tests {
             link(root.path(), "replaced"),
         ])
         .unwrap();
+
         links.publish().unwrap();
         fs::remove_file(root.path().join("replaced.raw")).unwrap();
         fs::write(root.path().join("replaced.raw"), "other writer").unwrap();
@@ -338,6 +348,7 @@ mod tests {
                 previous.to_str().unwrap()
             );
         }
+
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
         let high = mount_root.join("a/high/etc");
         let low = mount_root.join("a/low/etc");

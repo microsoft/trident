@@ -1,4 +1,4 @@
-//! Console-first diagnostics with journald priority prefixes and monotonic stage timing.
+//! Console-first diagnostics with journald priority prefixes and monotonic phase timing.
 
 use std::{
     io::{self, Write},
@@ -84,22 +84,22 @@ pub(super) fn report_failure(error: &Error) {
 /// A start record is emitted before invoking `operation`, so a stuck phase is
 /// visible even if systemd times out the unit. Success and failure preserve the
 /// operation result while adding the phase name to errors.
-pub(super) fn stage<T>(
+pub(super) fn run_phase<T>(
     name: &str,
     operation: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
     let start = Instant::now();
-    info!("event=stage_start stage={name}");
+    info!("event=phase_start phase={name}");
 
     let result = operation();
     let elapsed = start.elapsed().as_millis();
 
     match &result {
-        Ok(_) => info!("event=stage_complete stage={name} elapsed_ms={elapsed}"),
-        Err(_) => error!("event=stage_failed stage={name} elapsed_ms={elapsed}"),
+        Ok(_) => info!("event=phase_complete phase={name} elapsed_ms={elapsed}"),
+        Err(_) => error!("event=phase_failed phase={name} elapsed_ms={elapsed}"),
     }
 
-    result.with_context(|| format!("stage={name}"))
+    result.with_context(|| format!("phase={name}"))
 }
 
 #[cfg(test)]
@@ -112,6 +112,7 @@ mod tests {
             .level(Level::Error)
             .args(format_args!("event=failure\nforged"))
             .build();
+
         assert_eq!(
             format_record(&record),
             "<3>trident-slot-loader: event=failure\\nforged"
@@ -119,11 +120,12 @@ mod tests {
     }
 
     #[test]
-    fn failing_stages_preserve_the_original_error_and_add_the_phase() {
-        let error = stage("mount", || -> Result<(), Error> {
+    fn failing_phases_preserve_the_original_error_and_add_the_phase() {
+        let error = run_phase("mount", || -> Result<(), Error> {
             Err(anyhow!("image read failed"))
         })
         .unwrap_err();
-        assert_eq!(format!("{error:#}"), "stage=mount: image read failed");
+
+        assert_eq!(format!("{error:#}"), "phase=mount: image read failed");
     }
 }

@@ -221,6 +221,7 @@ mod tests {
             ("CONFEXT_MODE", "systemd"),
             ("REBOOT_ON_UPDATE_LOADER_ERROR", "false"),
         ]);
+
         let environment = |name: &str| values.get(name).map(OsString::from);
         assert_eq!(activation(&environment).unwrap(), ConfextMode::Systemd);
         assert!(!recovery(&environment).unwrap());

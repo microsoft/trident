@@ -20,6 +20,7 @@ impl Slot {
         let mut values = cmdline
             .split_ascii_whitespace()
             .filter_map(|word| word.strip_prefix("acl.slot="));
+
         let value = values.next();
         let slot = value
             .and_then(|value| value.parse().ok())

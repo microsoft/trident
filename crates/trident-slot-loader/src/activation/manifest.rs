@@ -63,6 +63,7 @@ impl Manifest {
                     "invalid image name {:?}",
                     entry.name
                 );
+
                 ensure!(
                     names.insert(&entry.name),
                     "duplicate image name {:?}",
@@ -113,6 +114,7 @@ mod tests {
         ] {
             Manifest::parse(invalid).unwrap_err();
         }
+
         for invalid in [
             "",
             ".",
