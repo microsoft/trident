@@ -143,6 +143,7 @@ steps:
         cp -- "$build_output/$slug.ca_cert.pem" "$OUTPUT_DIRECTORY/ca_cert.pem"
       fi
     env:
+      TMPDIR: $(Agent.TempDirectory)
       OUTPUT_DIRECTORY: ${{ parameters.outputDirectory }}
       IMAGE_NAME: ${{ parameters.imageName }}
       TAILOR_IMAGE: ${{ parameters.tailorImage }}
