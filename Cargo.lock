@@ -2363,12 +2363,14 @@ dependencies = [
  "anyhow",
  "indoc",
  "inventory",
+ "linux-kernel-cmdline",
  "log",
  "nix",
  "osutils",
  "pytest",
  "pytest_gen",
  "serde",
+ "shell-words",
  "tempfile",
  "trident_api",
 ]
@@ -3386,6 +3388,12 @@ dependencies = [
  "libc",
  "windows-sys 0.59.0",
 ]
+
+[[package]]
+name = "shell-words"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc6fe69c597f9c37bfeeeeeb33da3530379845f10be461a66d16d03eca2ded77"
 
 [[package]]
 name = "shlex"
