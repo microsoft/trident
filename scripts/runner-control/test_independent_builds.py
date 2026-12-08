@@ -2,9 +2,11 @@ import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 import independent_builds as runner
 
@@ -181,6 +183,202 @@ class IndependentBuilds(unittest.TestCase):
                     runner.remove_output_link(source, saved)
             self.assertTrue((source / "bin").is_symlink())
             self.assertTrue((root / "preserved-output").is_dir())
+
+    def test_protoc_checksum_failure_never_extracts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "Makefile").write_text(
+                f"PROTOC_VERSION := {runner.PROTOC_VERSION}\n"
+                f"PROTOC_SHA256_x86_64 := {runner.PROTOC_SHA256}\n"
+            )
+            setup = {}
+            with patch.object(
+                runner.common, "tooling_root", return_value=root
+            ), patch.object(
+                runner.urllib.request, "urlopen", return_value=io.BytesIO(b"bad")
+            ), patch.object(
+                runner, "PROTOC_BYTES", 3
+            ), patch.object(
+                runner.zipfile, "ZipFile"
+            ) as extract:
+                runner.provision_protoc(root, root, {}, setup)
+            self.assertFalse(setup["ready"])
+            self.assertIn("checksum mismatch", setup["blocked"])
+            extract.assert_not_called()
+
+    def test_protoc_rejects_archive_escape_before_extraction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "Makefile").write_text(
+                f"PROTOC_VERSION := {runner.PROTOC_VERSION}\n"
+                f"PROTOC_SHA256_x86_64 := {runner.PROTOC_SHA256}\n"
+            )
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, "w") as archive:
+                archive.writestr("../escaped", "must not extract")
+            payload = data.getvalue()
+            setup = {}
+            with patch.object(
+                runner.common, "tooling_root", return_value=root
+            ), patch.object(
+                runner.urllib.request, "urlopen", return_value=io.BytesIO(payload)
+            ), patch.object(
+                runner, "PROTOC_BYTES", len(payload)
+            ), patch.object(
+                runner.common, "digest", return_value=runner.PROTOC_SHA256
+            ):
+                runner.provision_protoc(root, root, {}, setup)
+            self.assertFalse(setup["ready"])
+            self.assertIn("Unexpected member", setup["blocked"])
+            self.assertFalse((root.parent / "escaped").exists())
+
+    def test_cargo_only_runs_both_checks_after_first_failure_without_go_setup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / "source"
+            source.mkdir()
+            tooling = root / "tooling"
+            tooling.mkdir()
+            for name in (
+                "Makefile",
+                "Cargo.toml",
+                "Cargo.lock",
+                ".cargo/config.toml",
+                "scripts/cloud-agent/configure-cargo.sh",
+                "scripts/cloud-agent/setup.sh",
+                "tools/installer/go.mod",
+                "tools/installer/go.sum",
+            ):
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(
+                    f"go {runner.GO_VERSION}\n" if name.endswith("go.mod") else ""
+                )
+            reports = root / "trident-source-only-123-1"
+            calls = []
+
+            def provision(source, reports, env, result, tool_versions):
+                result["isolatedTooling"] = {"ready": True}
+                return dict(env)
+
+            def run(source, reports, name, command, env):
+                calls.append(name)
+                return {
+                    "status": "FAIL" if name == "cargo-locked" else "PASS",
+                    "exitCode": 9 if name == "cargo-locked" else 0,
+                }
+
+            def protoc(source, reports, env, setup):
+                setup["ready"] = True
+                setup["probe"] = {"status": "PASS"}
+
+            with patch.dict(
+                os.environ,
+                RUNNER_TEMP=str(root),
+                GITHUB_RUN_ID="123",
+                GITHUB_RUN_ATTEMPT="1",
+                GITHUB_SHA="control",
+                SOURCE_CANDIDATE=runner.common.CANDIDATE,
+            ), patch.object(
+                sys,
+                "argv",
+                [
+                    "runner",
+                    "--source",
+                    str(source),
+                    "--reports",
+                    str(reports),
+                    "--cargo-only",
+                ],
+            ), patch.object(
+                runner.shutil, "which", return_value="existing"
+            ), patch.object(
+                runner.common,
+                "capture",
+                side_effect=lambda source, *args: (
+                    runner.common.CANDIDATE if args[-1] == "HEAD" else ""
+                ),
+            ), patch.object(
+                runner,
+                "native_prerequisites",
+                return_value={
+                    "cc": {"status": "PASS"},
+                    "protoc": {"status": "BLOCKED"},
+                },
+            ), patch.object(
+                runner.common, "provision_tools", side_effect=provision
+            ), patch.object(
+                runner.common, "tooling_root", return_value=tooling
+            ), patch.object(
+                runner, "provision_protoc", side_effect=protoc
+            ), patch.object(
+                runner, "native_link_probe", return_value={"status": "PASS"}
+            ), patch.object(
+                runner.common, "run", side_effect=run
+            ), patch.object(
+                runner.common, "security_state", return_value={}
+            ), patch.object(
+                runner.common,
+                "cleanup_tooling",
+                return_value="Run-owned tooling removed",
+            ), patch.object(
+                runner, "provision_go"
+            ) as go, patch.object(
+                runner, "link_outputs"
+            ) as link:
+                with self.assertRaises(SystemExit) as exited:
+                    runner.main()
+            self.assertEqual(exited.exception.code, 1)
+            self.assertEqual(
+                calls, ["public-cargo-config", "cargo-locked", "cargo-all-features"]
+            )
+            go.assert_not_called()
+            link.assert_not_called()
+            saved = json.loads((reports / "summary.json").read_text())
+            self.assertEqual(saved["totals"], {"FAIL": 1, "PASS": 1})
+            self.assertEqual(len(saved["checks"]), 2)
+
+    @unittest.skipUnless(hasattr(os, "getuid"), "Linux ownership contract")
+    def test_go_cache_cleanup_scrubs_external_cache_and_retains_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "gomod").mkdir()
+            binary = root / "go"
+            binary.write_bytes(b"fixture")
+            result = {
+                "goTooling": {
+                    "ready": True,
+                    "executable": str(binary),
+                    "binarySha256": runner.common.digest(binary),
+                }
+            }
+            seen = []
+
+            def run(source, reports, name, command, env):
+                seen.append(env)
+                return {"status": "FAIL", "exitCode": 1}
+
+            with patch.dict(
+                os.environ, GOMODCACHE="external", GOENV="external"
+            ), patch.object(runner.common, "run", side_effect=run):
+                with self.assertRaisesRegex(RuntimeError, "cache cleanup failed"):
+                    runner.clean_go_cache(root, root, result, lambda: None)
+            self.assertEqual(seen[0]["GOMODCACHE"], str(root / "gomod"))
+            self.assertEqual(seen[0]["GOENV"], "off")
+            self.assertEqual(result["goCacheCleanup"]["status"], "FAIL")
+
+    @unittest.skipUnless(hasattr(os, "getuid"), "Linux ownership contract")
+    def test_go_cache_symlink_is_rejected_before_running_go(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            outside = root / "preserved"
+            outside.mkdir()
+            (root / "gomod").symlink_to(outside, target_is_directory=True)
+            with patch.object(runner.common, "run") as run:
+                with self.assertRaisesRegex(RuntimeError, "unexpected job-owned"):
+                    runner.clean_go_cache(root, root, {}, lambda: None)
+            run.assert_not_called()
+            self.assertTrue(outside.is_dir())
 
 
 if __name__ == "__main__":

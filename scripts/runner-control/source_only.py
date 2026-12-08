@@ -106,7 +106,7 @@ def tooling_root():
     )
 
 
-def cleanup_tooling(reports):
+def cleanup_tooling(reports, prepare=None):
     root = tooling_root()
     if not root.exists() and not root.is_symlink():
         return "Run-owned tooling absent"
@@ -150,6 +150,8 @@ def cleanup_tooling(reports):
             raise RuntimeError(
                 "Refusing cleanup without matching control ownership marker"
             )
+        if prepare is not None:
+            prepare(root)
         for path in root.iterdir():
             if path == marker:
                 continue

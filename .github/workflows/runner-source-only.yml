@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   source:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[independent-builds-1]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[cargo-checks-1]')
     concurrency:
       group: runner-lifetime-control
       cancel-in-progress: false
@@ -27,11 +27,12 @@ jobs:
           ref: ${{ env.SOURCE_CANDIDATE }}
           path: source
           persist-credentials: false
-      - name: Run four independent candidate build commands
+      - name: Run two independent candidate Cargo checks
         run: >-
           python3 diagnostics/scripts/runner-control/independent_builds.py
           --source "$GITHUB_WORKSPACE/source"
           --reports "$RUNNER_TEMP/trident-source-only-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --cargo-only
       - name: Remove only owned isolated test tooling
         if: always()
         run: >-
