@@ -49,31 +49,6 @@ OS. This operation relabels all of the files in the new OS (what will become the
 [target OS](../Reference/Glossary.md#target-os)) according to the labels
 specified at `/etc/selinux/targeted/contexts/files/file_contexts`.
 
-## Building the Trident Policy
-
-Policy builds require the explicit m4 definition `trident_azl_major=3` or
-`trident_azl_major=4`. Native SELinux policy-family markers and unrelated
-interfaces do not select the target.
-
-RPM builds derive the target from native `%{azl}` or `%{azurelinux}` macros.
-Host MOS recipes supply the matching major as a script argument; container
-MOS recipes do not compile the host policy. Normal builds need no new input.
-These consumers own the selector and reject a preexisting definition in
-`M4PARAM` instead of silently overriding it.
-
-For a direct build, use matching native SELinux development headers and pass
-the definition through the environment:
-
-```sh
-cd packaging/selinux-policy-trident
-M4PARAM="${M4PARAM:+$M4PARAM }-D trident_azl_major=3" \
-    make -B -f /usr/share/selinux/devel/Makefile trident.pp
-```
-
-Environment `M4PARAM` preserves the Makefile's native MLS/MCS flags. Do not
-replace it with a make command-line assignment. `-B` prevents reuse of a module
-built with another selector; missing or unsupported targets fail compilation.
-
 ## Configuring SELinux for the Target OS
 
 Trident allows users to configure the state of SELinux in the [target

@@ -11,6 +11,10 @@
 
 %global selinuxtype targeted
 
+# Select the SELinux policy's AZL3/AZL4 compatibility rules from the native
+# RPM target macros, not from the installed policy headers. Accept either
+# %%{azl} or %%{azurelinux}; if both exist, they must agree. Prefer %%{azl}
+# when available, and fail rather than guess for missing/unsupported targets.
 %if "%{?azl}" != "" && "%{?azurelinux}" != "" && "%{?azl}" != "%{?azurelinux}"
 %{error:Conflicting native Azure Linux target macros: azl=%{?azl}, azurelinux=%{?azurelinux}}
 %endif
@@ -315,6 +319,11 @@ EOF
 %endif
 
 %build
+# M4PARAM is the SELinux devel Makefile's existing m4-argument variable.
+# Preserve its incoming flags, but reject a preselected target: this spec
+# owns trident_azl_major and derives it from the RPM target macros above.
+# Pass M4PARAM via the environment below so make can append its MLS/MCS flags;
+# force rebuilding (-B) to avoid reusing a module built for another target.
 case "${M4PARAM-}" in
     *trident_azl_major*)
         echo "M4PARAM must not predefine the Trident-owned target selector" >&2
