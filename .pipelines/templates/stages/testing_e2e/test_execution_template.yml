@@ -15,6 +15,10 @@ parameters:
     type: boolean
     default: false
 
+  - name: testSecureBoot
+    type: boolean
+    default: true
+
   - name: maxParallel
     type: string
     default: null
@@ -181,6 +185,7 @@ stages:
                   -j "$(ob_outputDirectory)/storm-e2e.junit.xml" \
                   -- \
                   --pipeline-run \
+                  --secure-boot=${{ parameters.testSecureBoot }} \
                   --iso "./artifacts/iso/$(installerISOName).iso" \
                   --signing-cert "$(System.ArtifactsDirectory)/usrverity-testimage/ca_cert.pem" \
                   --sysext-acr "$(ACR_NAME)" \
