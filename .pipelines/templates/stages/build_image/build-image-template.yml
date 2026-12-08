@@ -169,3 +169,6 @@ steps:
           --clones ${{ parameters.clones }}
     displayName: "Build ${{ parameters.imageName }}"
     workingDirectory: ${{ parameters.tridentSourceDirectory }}
+    env:
+      # Keep per-clone RPM staging off the space-constrained /tmp filesystem.
+      TMPDIR: $(Agent.TempDirectory)
