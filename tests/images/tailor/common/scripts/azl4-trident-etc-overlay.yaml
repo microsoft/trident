@@ -45,7 +45,7 @@
               die "Overlay directories missing"
           fi
           mount -t overlay overlay \
-              -o "lowerdir=$NEWROOT/$lower,upperdir=$scratch/$upper,workdir=$scratch/$work" \
+              -o "ro,lowerdir=$NEWROOT/$lower,upperdir=$scratch/$upper,workdir=$scratch/$work" \
               "$NEWROOT/$lower" || die "Cannot mount early Trident overlay"
           index=$((index + 1))
       done
