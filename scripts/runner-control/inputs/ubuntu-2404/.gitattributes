@@ -1,0 +1,4 @@
+# Frozen signed metadata must retain exact upstream bytes.
+SHA256SUMS -text -diff
+SHA256SUMS.gpg -text -diff
+key.asc -text -diff

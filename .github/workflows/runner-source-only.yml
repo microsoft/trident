@@ -2,12 +2,12 @@ name: Immutable candidate source-only checks
 on:
   push:
     branches: [user/britel/runner-lifetime-control]
-    paths: [.github/workflows/runner-source-only.yml, scripts/runner-control/source_only.py, scripts/runner-control/coverage_replay.py]
+    paths: [.github/workflows/runner-source-only.yml, scripts/runner-control/source_only.py, scripts/runner-control/ubuntu_input.py]
 permissions:
   contents: read
 jobs:
   source:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[coverage-replay-1]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[ubuntu-input-1]')
     concurrency:
       group: runner-lifetime-control
       cancel-in-progress: false
@@ -27,23 +27,25 @@ jobs:
           ref: ${{ env.SOURCE_CANDIDATE }}
           path: source
           persist-credentials: false
-      - name: Replay only original70 gate on frozen actual coverage
+      - name: Prepare only reviewed public Ubuntu2404 amd64 COSI input
         run: >-
-          python3 diagnostics/scripts/runner-control/coverage_replay.py
+          python3 diagnostics/scripts/runner-control/ubuntu_input.py
           --source "$GITHUB_WORKSPACE/source"
-          --reports "$RUNNER_TEMP/trident-source-only-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-      - name: Remove only owned isolated test tooling
+          --reports "$RUNNER_TEMP/trident-ubuntu-input-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --execute-reviewed-image-preparation
+      - name: Remove only identity-bound owned containers and tooling
         if: always()
         run: >-
-          python3 diagnostics/scripts/runner-control/coverage_replay.py
+          python3 diagnostics/scripts/runner-control/ubuntu_input.py
           --source "$GITHUB_WORKSPACE/source"
-          --reports "$RUNNER_TEMP/trident-source-only-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --reports "$RUNNER_TEMP/trident-ubuntu-input-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --execute-reviewed-image-preparation
           --cleanup-only
       - name: Retain command outcomes and prerequisite failures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: trident-source-only-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/trident-source-only-${{ github.run_id }}-${{ github.run_attempt }}/
+          name: trident-ubuntu-input-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trident-ubuntu-input-${{ github.run_id }}-${{ github.run_attempt }}/
           if-no-files-found: error
           retention-days: 14
