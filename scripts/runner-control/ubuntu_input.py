@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -23,12 +24,115 @@ IMAGE_NAME = "ubuntu-24.04-server-cloudimg-amd64.img"
 IMAGE_BYTES = 621284352
 IMAGE_SHA256 = "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94"
 MIC = "mcr.microsoft.com/azurelinux/imagecustomizer@sha256:7837afd05c03eb09f430be62104354f53f2d193097b16889c9b72633c7f6f09e"
+MIC_AMD64_ID = "sha256:ce08d73c9a68fde0f212496b09fe1a07bb8b9bf3134fdc363981ac9c87fafecc"
+QEMU_SHA256 = "f20ecd1772fbda0a1f0614494249e9230f3c4e397f82d0eef62dc2ff7dc12576"
+QEMU_KINDS = (
+    "qemu-version",
+    "qemu-help",
+    "qemu-hash",
+    "qemu-source-info",
+    "qemu-convert",
+    "qemu-output-info",
+)
 SIGNER = "D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81"
 OUTPUT = "ubuntu-direct-streaming-testimage-2404-amd64.cosi"
 LABEL = "com.microsoft.trident.owned-ubuntu-input"
 MAX_OUTPUT = 4 * 1024**3
 MIN_DOCKER_FREE = 8 * 1024**3
 INPUTS = Path(__file__).parent / "inputs" / "ubuntu-2404"
+
+
+def qemu_arguments(kind, ledger):
+    if kind not in QEMU_KINDS or not re.fullmatch(
+        r"[1-9][0-9]*:[0-9]+", ledger["qemuUser"]
+    ):
+        raise RuntimeError("QEMU requires an explicit kind and actual nonroot user")
+    argv = [
+        "docker",
+        "create",
+        "--network",
+        "none",
+        "--ipc",
+        "private",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--user",
+        ledger["qemuUser"],
+        "--entrypoint",
+        "/usr/bin/sha256sum" if kind == "qemu-hash" else "/usr/bin/qemu-img",
+        "--label",
+        f"{LABEL}={ledger['owner']}",
+    ]
+    for path, target, writable in qemu_mounts(kind, ledger):
+        argv += [
+            "--mount",
+            f"type=bind,source={path},target={target},bind-propagation=rprivate"
+            + ("" if writable else ",readonly"),
+        ]
+    commands = {
+        "qemu-version": ["--version"],
+        "qemu-help": ["--help"],
+        "qemu-hash": ["/usr/bin/qemu-img"],
+        "qemu-source-info": ["info", "--output=json", "/input/image.qcow2"],
+        "qemu-convert": [
+            "convert",
+            "-O",
+            "vhdx",
+            "/input/image.qcow2",
+            "/output/ubuntu_2404_amd64.vhdx",
+        ],
+        "qemu-output-info": ["info", "--output=json", "/input/image.vhdx"],
+    }
+    return argv + [MIC] + commands[kind]
+
+
+def qemu_mounts(kind, ledger):
+    if kind == "qemu-source-info":
+        return [(ledger["qemuInput"], "/input/image.qcow2", False)]
+    if kind == "qemu-convert":
+        if Path(ledger["qemuInput"]).is_relative_to(Path(ledger["qemuOutput"])):
+            raise RuntimeError("Read-only QEMU input overlaps writable output mount")
+        return [
+            (ledger["qemuInput"], "/input/image.qcow2", False),
+            (ledger["qemuOutput"], "/output", True),
+        ]
+    if kind == "qemu-output-info":
+        return [(ledger["vhdx"], "/input/image.vhdx", False)]
+    return []
+
+
+def owned_mount_identity(path, root, directory):
+    if (
+        path.resolve(strict=True) != path
+        or not path.is_relative_to(root)
+        or path == root
+    ):
+        raise RuntimeError("QEMU mount must be an exact canonical owned child")
+    root_metadata = root.lstat()
+    current = path
+    while True:
+        metadata = current.lstat()
+        if (
+            metadata.st_uid != os.getuid()
+            or metadata.st_dev != root_metadata.st_dev
+            or stat.S_ISLNK(metadata.st_mode)
+            or (current != path and not stat.S_ISDIR(metadata.st_mode))
+        ):
+            raise RuntimeError("QEMU mount ownership, device or parent differs")
+        if current == root:
+            break
+        current = current.parent
+    metadata = path.lstat()
+    if not (
+        stat.S_ISDIR(metadata.st_mode) if directory else stat.S_ISREG(metadata.st_mode)
+    ):
+        raise RuntimeError("QEMU mount type differs")
+    if not directory and metadata.st_nlink != 1:
+        raise RuntimeError("QEMU input has another hard link")
+    return list(common.cleanup_identity(metadata))
 
 
 def save(path, value):
@@ -74,28 +178,37 @@ def conversion_arguments(vhdx, owner):
 
 
 def validate_container(value, ledger, container):
+    kind = ledger["kinds"][container]
+    qemu = kind in QEMU_KINDS
     if not re.fullmatch("[0-9a-f]{64}", container) or value["Id"] != container:
         raise RuntimeError("Container ID is not the exact created identity")
     if value["Config"]["Labels"].get(LABEL) != ledger["owner"]:
         raise RuntimeError("Container owner label differs")
-    if value["Config"]["Image"] != MIC or value["Image"] != ledger["imageId"]:
+    if (
+        value["Config"]["Image"] != MIC
+        or value["Image"] != ledger["imageId"]
+        or value["Image"] != MIC_AMD64_ID
+    ):
         raise RuntimeError("Container image identity differs")
     if value["HostConfig"]["NetworkMode"] != "none":
         raise RuntimeError("Unexpected container network scope")
     if value["Config"]["Cmd"] != ledger["commands"][container]:
         raise RuntimeError("Container command differs")
-    if ledger["kinds"][container] not in ("help", "convert"):
+    if kind not in ("help", "convert") + QEMU_KINDS:
         raise RuntimeError("Unknown owned container kind")
-    if (
-        value["Config"]["User"] != ledger["imageUser"]
-        or value["Config"]["Entrypoint"] != ledger["entrypoint"]
+    if value["Config"]["User"] != (
+        ledger["qemuUser"] if qemu else ledger["imageUser"]
+    ) or value["Config"]["Entrypoint"] != (
+        ["/usr/bin/sha256sum" if kind == "qemu-hash" else "/usr/bin/qemu-img"]
+        if qemu
+        else ledger["entrypoint"]
     ):
         raise RuntimeError("Container user or entrypoint differs from the pinned image")
-    if value["HostConfig"]["ReadonlyRootfs"] != (ledger["kinds"][container] == "help"):
+    if value["HostConfig"]["ReadonlyRootfs"] != (kind != "convert"):
         raise RuntimeError("Unexpected container root filesystem write scope")
     if (
         value["HostConfig"].get("PidMode")
-        or value["HostConfig"].get("IpcMode") == "host"
+        or value["HostConfig"].get("IpcMode") != "private"
     ):
         raise RuntimeError("Unexpected host process or IPC namespace")
     mounts = sorted(
@@ -103,14 +216,28 @@ def validate_container(value, ledger, container):
         for item in value["Mounts"]
     )
     expected = []
-    if ledger["kinds"][container] == "convert":
+    if kind == "convert":
         expected = sorted(
             [
                 (ledger["vhdx"], "/inputs/ubuntu_2404_amd64.vhdx", False, "rprivate"),
                 ("/dev", "/dev", True, "rprivate"),
             ]
         )
-    if mounts != expected or value["HostConfig"]["Privileged"] != bool(expected):
+    elif qemu:
+        expected = sorted(
+            (path, target, writable, "rprivate")
+            for path, target, writable in qemu_mounts(kind, ledger)
+        )
+        host = value["HostConfig"]
+        if (
+            host.get("CapDrop") != ["ALL"]
+            or host.get("CapAdd")
+            or host.get("SecurityOpt") != ["no-new-privileges"]
+            or host.get("Devices")
+            or host.get("DeviceRequests")
+        ):
+            raise RuntimeError("Unexpected QEMU capability, security or device scope")
+    if mounts != expected or value["HostConfig"]["Privileged"] != (kind == "convert"):
         raise RuntimeError("Unexpected container mount or privilege scope")
 
 
@@ -308,9 +435,13 @@ def main():
                         "status": "PASS" if process.returncode == 0 else "FAIL",
                     }
                 )
-            except subprocess.TimeoutExpired as error:
+            except (OSError, subprocess.TimeoutExpired) as error:
                 record.update(
-                    {"status": "FAIL", "error": repr(error), "timedOut": True}
+                    {
+                        "status": "FAIL",
+                        "error": repr(error),
+                        "timedOut": isinstance(error, subprocess.TimeoutExpired),
+                    }
                 )
         record.update(
             {
@@ -340,7 +471,19 @@ def main():
             )
         )[0]
         validate_container(value, ledger, container)
+        if ledger["kinds"][container] in QEMU_KINDS:
+            if (
+                mount_identities(ledger["kinds"][container])
+                != ledger["mountIdentities"][container]
+            ):
+                raise RuntimeError("Owned QEMU mount identity changed")
         return value
+
+    def mount_identities(kind):
+        return {
+            path: owned_mount_identity(Path(path), root, writable)
+            for path, target, writable in qemu_mounts(kind, ledger)
+        }
 
     def host_devices(name):
         loops = json.loads(
@@ -363,34 +506,70 @@ def main():
 
     def create(kind, argv):
         # The unique label is durable before create, covering an interrupted ID receipt.
-        ledger["pending"] = {"kind": kind, "argv": argv}
+        identities = mount_identities(kind) if kind in QEMU_KINDS else {}
+        ledger["pending"] = {"kind": kind, "argv": argv, "mountIdentities": identities}
         persist()
         container = command(f"create-{kind}", argv).strip()
-        if not re.fullmatch("[0-9a-f]{64}", container):
+        if not re.fullmatch("[0-9a-f]{64}", container) or container in ledger["ids"]:
             raise RuntimeError("Docker create did not return one full container ID")
         ledger["ids"].append(container)
         ledger["commands"][container] = argv[argv.index(MIC) + 1 :]
         ledger["kinds"][container] = kind
+        ledger.setdefault("mountIdentities", {})[container] = identities
         ledger.pop("pending")
         persist()
         inspect(container)
         return container
 
+    def qemu(kind):
+        container = create(kind, qemu_arguments(kind, ledger))
+        output = command(f"{kind}-start", ["docker", "start", "-a", container])
+        value = inspect(container)
+        if value["State"]["Running"] or value["State"]["ExitCode"] != 0:
+            raise RuntimeError(f"{kind} did not exit successfully")
+        return output
+
+    def probe(name, argv, parse=lambda text: text):
+        prerequisites = result.setdefault("nativePrerequisites", {})
+        try:
+            if shutil.which(argv[0]) is None:
+                raise RuntimeError(f"Existing executable absent:{argv[0]}")
+            text = command(name, argv, required=False)
+            record = list(result["commands"].values())[-1]
+            if record["status"] != "PASS":
+                raise RuntimeError(
+                    f"{name} could not execute: {record.get('error', record.get('exitCode'))}"
+                )
+            value = parse(text)
+            prerequisites[name] = {"status": "PASS"}
+            return value
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            IndexError,
+            RuntimeError,
+        ) as error:
+            prerequisites[name] = {"status": "BLOCKED", "error": repr(error)}
+        finally:
+            persist()
+
     persist()
     try:
         if args.cleanup_only:
             return
-        required = ("bash", "docker", "qemu-img", "gpg", "losetup", "findmnt")
+        required = ("bash", "docker", "gpg", "losetup", "findmnt")
         missing = [name for name in required if shutil.which(name) is None]
-        if missing:
-            blocked(
-                f"Existing tools absent: {missing}; no installation or daemon changes"
-            )
+        result["nativeToolPaths"] = {name: shutil.which(name) for name in required}
+        result["missingNativeTools"] = missing
         result["hostArchitecture"] = os.uname().machine
-        if result["hostArchitecture"] != "x86_64":
-            blocked("Existing native host is not x86_64")
+        result["hostUidGid"] = [os.getuid(), os.getgid()]
+        ledger["qemuUser"] = f"{os.getuid()}:{os.getgid()}"
         result["toolSha256"] = {
-            name: common.digest(Path(shutil.which(name))) for name in required
+            name: common.digest(Path(shutil.which(name)))
+            for name in required
+            if shutil.which(name) is not None
         }
         result["recipeFiles"] = {
             name: common.digest(source / name)
@@ -406,38 +585,86 @@ def main():
             "Output and scratch in disposable Docker writable layer, bounded copy into owned reports",
             "Supported public source preparation, not official ADO20260309 image cohort",
         ]
+        private = reports / "native-preflight"
+        private.mkdir(mode=0o700)
+        env.update(
+            HOME=str(private),
+            TMPDIR=str(private),
+            DOCKER_HOST="unix:///var/run/docker.sock",
+            DOCKER_CONFIG=str(private / "docker-config"),
+        )
+        for tool in required:
+            probe(f"{tool}-version", [tool, "--version"])
+        probe(
+            "docker-version-server",
+            ["docker", "version", "--format", "{{json .}}"],
+            json.loads,
+        )
+        context = probe("docker-context", ["docker", "context", "inspect"], json.loads)
+        info = probe(
+            "docker-info", ["docker", "info", "--format", "{{json .}}"], json.loads
+        )
+        loops = probe(
+            "native-loops",
+            ["losetup", "--json", "--list", "--output", "NAME,BACK-FILE,RO,AUTOCLEAR"],
+            json.loads,
+        )
+        mounts = probe(
+            "native-mounts",
+            ["findmnt", "--json", "--output", "TARGET,SOURCE,FSTYPE,OPTIONS"],
+            json.loads,
+        )
+        problems = [f"missing executable:{name}" for name in missing]
+        problems += [
+            name
+            for name, value in result["nativePrerequisites"].items()
+            if value["status"] != "PASS"
+        ]
+        if result["hostArchitecture"] != "x86_64" or os.getuid() == 0:
+            problems.append("Native Linux x86_64/nonzero job UID contract differs")
+        try:
+            if (
+                context[0]["Endpoints"]["docker"]["Host"]
+                != "unix:///var/run/docker.sock"
+            ):
+                problems.append("Docker endpoint is not existing local Unix socket")
+            if info["OSType"] != "linux" or info["Architecture"] not in (
+                "x86_64",
+                "amd64",
+            ):
+                problems.append("Docker daemon is not Linux amd64")
+            if any(
+                "rootless" in option or "userns" in option
+                for option in info.get("SecurityOptions", [])
+            ):
+                problems.append(
+                    "Docker UID mapping is not the reviewed host-UID contract"
+                )
+            result["dockerFreeBytes"] = shutil.disk_usage(
+                Path(info["DockerRootDir"])
+            ).free
+            if result["dockerFreeBytes"] < MIN_DOCKER_FREE:
+                problems.append("Docker filesystem has less than8GiB free")
+        except (OSError, TypeError, KeyError, IndexError) as error:
+            problems.append(
+                f"Existing Docker metadata/filesystem unavailable:{error!r}"
+            )
+        result["nativePrerequisiteProblems"] = problems
+        if problems:
+            blocked(
+                f"All read-only native probes retained; required prerequisites blocked:{problems}"
+            )
+        result["beforeDevices"] = {"loops": loops, "mounts": mounts}
         if not common.allocate_tooling(
             reports, env, result.setdefault("allocation", {})
         ):
-            blocked("Qualified owned DATA allocation blocked")
+            blocked(
+                "Qualified owned DATA allocation blocked; native inventory retained"
+            )
         env = common.isolated_environment(root, env)
         env.update(
             DOCKER_HOST="unix:///var/run/docker.sock",
             DOCKER_CONFIG=str(root / "docker-config"),
-        )
-        endpoint = json.loads(
-            command("docker-context", ["docker", "context", "inspect"])
-        )[0]["Endpoints"]["docker"]["Host"]
-        if endpoint != "unix:///var/run/docker.sock":
-            raise RuntimeError("Only the existing local Docker daemon is eligible")
-        info = json.loads(
-            command("docker-info", ["docker", "info", "--format", "{{json .}}"])
-        )
-        docker_root = Path(info["DockerRootDir"])
-        result["dockerFreeBytes"] = shutil.disk_usage(docker_root).free
-        if info["OSType"] != "linux" or info["Architecture"] not in ("x86_64", "amd64"):
-            blocked("Existing Docker daemon is not Linux amd64")
-        if result["dockerFreeBytes"] < MIN_DOCKER_FREE:
-            blocked(
-                "Existing Docker filesystem has less than 8GiB free; no relocation or resizing"
-            )
-        result["versions"] = command(
-            "versions",
-            [
-                "bash",
-                "-c",
-                "set -eu; docker version; qemu-img --version; gpg --version; losetup --version",
-            ],
         )
         metadata = {
             "SHA256SUMS": "0449a33b78dddb301a3ce2b80398984bc3e1f7880e27b86a31e58bdcbd3d3816",
@@ -480,7 +707,7 @@ def main():
             raise RuntimeError("Signed image entry differs")
         vhdx = root / "work" / "ubuntu_2404_amd64.vhdx"
         ledger["vhdx"] = str(vhdx)
-        result["beforeDevices"] = host_devices("before")
+        ledger["qemuOutput"] = str(root / "work")
         result["phase"] = "container-tool"
         existing = command(
             "image-before",
@@ -502,6 +729,7 @@ def main():
         )[0]
         if (
             MIC not in image_info["RepoDigests"]
+            or image_info["Id"] != MIC_AMD64_ID
             or image_info["Architecture"] != "amd64"
             or image_info["Os"] != "linux"
         ):
@@ -513,6 +741,27 @@ def main():
             raise RuntimeError(
                 "Pinned image declares unexpected anonymous host-backed volumes"
             )
+        result["qemuProvenance"] = {
+            "imageIndex": MIC,
+            "amd64Manifest": "sha256:395e4c1391aa0ad8a238c8e145383f9ee5e518e115984711d83e4f72c989d234",
+            "config": MIC_AMD64_ID,
+            "package": "qemu-img-10.1.0-2.azl3.x86_64",
+            "elfSha256": QEMU_SHA256,
+            "elfBytes": 2408104,
+            "rpmDatabaseSha256": "7b1579d71b9bb64d9ffe18de344fcd72b8e2c10847a0754ce2ccc09b2316bfd8",
+            "evidence": "Exact registry layers and final RPM file digest verified read-only; runtime probes below",
+        }
+        version = qemu("qemu-version")
+        qemu_help = qemu("qemu-help")
+        binary_hash = qemu("qemu-hash")
+        if not re.match(r"^qemu-img version 10\.1\.0(?:\s|\()", version):
+            raise RuntimeError("Pinned QEMU version differs")
+        if not {"qcow2", "vhdx"}.issubset(qemu_help.split()):
+            raise RuntimeError("Pinned QEMU lacks required formats")
+        if binary_hash.split() != [QEMU_SHA256, "/usr/bin/qemu-img"]:
+            raise RuntimeError("Pinned QEMU executable bytes differ inside container")
+        result["qemuProvenance"]["actualVersion"] = version
+        result["qemuProvenance"]["actualBinarySha256"] = binary_hash.split()[0]
         helper = create(
             "help",
             [
@@ -548,32 +797,28 @@ def main():
             )
         result["nativePreflight"] = "PASS"
         persist()
-        image = root / "work" / IMAGE_NAME
+        input_directory = root / "image-input"
+        input_directory.mkdir(mode=0o700)
+        image = input_directory / IMAGE_NAME
+        ledger["qemuInput"] = str(image)
         result["phase"] = "download"
         result["download"] = download_image(image)
         result["phase"] = "qemu-conversion"
-        image_info = json.loads(
-            command(
-                "qemu-source-info", ["qemu-img", "info", "--output=json", str(image)]
-            )
-        )
+        image_info = json.loads(qemu("qemu-source-info"))
         if (
             image_info["format"] != "qcow2"
             or image_info["virtual-size"] != 3758096384
             or image_info.get("backing-filename")
         ):
             raise RuntimeError("Pinned QCOW image geometry or backing contract differs")
-        command(
-            "qemu-convert", ["qemu-img", "convert", "-O", "vhdx", str(image), str(vhdx)]
-        )
+        qemu("qemu-convert")
         result["vhdx"] = {
             "path": str(vhdx),
             "bytes": vhdx.stat().st_size,
             "sha256": common.digest(vhdx),
+            "identity": owned_mount_identity(vhdx, root, False),
         }
-        converted_info = json.loads(
-            command("qemu-vhdx-info", ["qemu-img", "info", "--output=json", str(vhdx)])
-        )
+        converted_info = json.loads(qemu("qemu-output-info"))
         if (
             converted_info["format"] != "vhdx"
             or converted_info["virtual-size"] != image_info["virtual-size"]
@@ -649,6 +894,9 @@ def main():
                             ledger["pending"]["argv"].index(MIC) + 1 :
                         ]
                         ledger["kinds"][container] = ledger["pending"]["kind"]
+                        ledger.setdefault("mountIdentities", {})[container] = ledger[
+                            "pending"
+                        ].get("mountIdentities", {})
                         inspect(container)
                         ledger["ids"].append(container)
                     ledger.pop("pending")

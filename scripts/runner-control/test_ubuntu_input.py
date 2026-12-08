@@ -17,7 +17,7 @@ class UbuntuInputTests(unittest.TestCase):
         container = "a" * 64
         ledger = {
             "owner": "1-1-owned",
-            "imageId": "sha256:" + "b" * 64,
+            "imageId": runner.MIC_AMD64_ID,
             "imageUser": "",
             "entrypoint": ["/usr/bin/imagecustomizer"],
             "vhdx": "/owned/input.vhdx",
@@ -102,6 +102,96 @@ class UbuntuInputTests(unittest.TestCase):
         data.seek(0)
         return data
 
+    def test_qemu_scope_rejects_uid_entrypoint_capability_and_mount_replacements(self):
+        for kind in runner.QEMU_KINDS:
+            container, ledger, value = self.fixture()
+            ledger.update(
+                qemuUser="1000:1000",
+                qemuInput="/owned/input/image.qcow2",
+                qemuOutput="/owned/output",
+            )
+            ledger["kinds"][container] = kind
+            argv = runner.qemu_arguments(kind, ledger)
+            ledger["commands"][container] = argv[argv.index(runner.MIC) + 1 :]
+            value["Config"].update(
+                User=ledger["qemuUser"],
+                Entrypoint=[
+                    "/usr/bin/sha256sum" if kind == "qemu-hash" else "/usr/bin/qemu-img"
+                ],
+                Cmd=ledger["commands"][container],
+            )
+            value["HostConfig"].update(
+                ReadonlyRootfs=True,
+                Privileged=False,
+                CapDrop=["ALL"],
+                SecurityOpt=["no-new-privileges"],
+            )
+            value["Mounts"] = [
+                {
+                    "Source": path,
+                    "Destination": target,
+                    "RW": writable,
+                    "Propagation": "rprivate",
+                }
+                for path, target, writable in runner.qemu_mounts(kind, ledger)
+            ]
+            runner.validate_container(value, ledger, container)
+            mutations = [
+                lambda x: x["Config"].update(User="0:0"),
+                lambda x: x["Config"].update(Entrypoint=ledger["entrypoint"]),
+                lambda x: x["HostConfig"].update(Privileged=True),
+                lambda x: x["HostConfig"].update(CapDrop=[]),
+                lambda x: x["HostConfig"].update(CapAdd=["SYS_ADMIN"]),
+                lambda x: x["HostConfig"].update(SecurityOpt=[]),
+                lambda x: x["HostConfig"].update(Devices=[{"PathOnHost": "/dev/sda"}]),
+                lambda x: x["HostConfig"].update(IpcMode="shareable"),
+            ]
+            if value["Mounts"]:
+                mutations.append(lambda x: x["Mounts"][0].update(RW=True))
+            for mutate in mutations:
+                changed = copy.deepcopy(value)
+                mutate(changed)
+                with self.subTest(kind=kind, mutation=changed), self.assertRaises(
+                    RuntimeError
+                ):
+                    runner.validate_container(changed, ledger, container)
+        ledger["qemuUser"] = "0:0"
+        with self.assertRaises(RuntimeError):
+            runner.qemu_arguments("qemu-version", ledger)
+        ledger.update(qemuUser="1000:1000", qemuInput="/owned/output/input.qcow2")
+        with self.assertRaises(RuntimeError):
+            runner.qemu_arguments("qemu-convert", ledger)
+
+    def test_qemu_mount_identity_rejects_symlink_hardlink_foreign_uid_and_replacement(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            inputs = root / "input"
+            inputs.mkdir(mode=0o700)
+            path = inputs / "image"
+            path.write_bytes(b"fixture")
+            original = runner.owned_mount_identity(path, root, False)
+            path.rename(inputs / "previous")
+            path.write_bytes(b"replacement")
+            self.assertNotEqual(
+                original, runner.owned_mount_identity(path, root, False)
+            )
+            with patch.object(
+                runner.os, "getuid", return_value=os.getuid() + 1
+            ), self.assertRaises(RuntimeError):
+                runner.owned_mount_identity(path, root, False)
+            with self.assertRaises(RuntimeError):
+                runner.owned_mount_identity(path, root, True)
+            link = inputs / "link"
+            link.symlink_to(path)
+            with self.assertRaises(RuntimeError):
+                runner.owned_mount_identity(link, root, False)
+            hardlink = inputs / "hardlink"
+            os.link(path, hardlink)
+            with self.assertRaises(RuntimeError):
+                runner.owned_mount_identity(path, root, False)
+
     def test_copy_only_one_exact_regular_cosi(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name) / runner.OUTPUT
@@ -166,7 +256,7 @@ class UbuntuInputTests(unittest.TestCase):
                 [
                     "runner",
                     "--source",
-                    str(root),
+                    str(Path(__file__).resolve().parents[2]),
                     "--reports",
                     str(reports),
                     "--execute-reviewed-image-preparation",
@@ -189,7 +279,7 @@ class UbuntuInputTests(unittest.TestCase):
                 json.loads((reports / "summary.json").read_text())["status"], "BLOCKED"
             )
 
-    def test_successful_allocation_uses_private_allowlist_and_reaches_docker_probe(
+    def test_aggregate_preflight_uses_private_allowlist_without_early_exit(
         self,
     ):
         calls = []
@@ -210,8 +300,8 @@ class UbuntuInputTests(unittest.TestCase):
             def process(argv, **kwargs):
                 calls.append(argv)
                 env = kwargs["env"]
-                self.assertEqual(env["HOME"], str(owned / "home"))
-                self.assertEqual(env["TMPDIR"], str(owned / "tmp"))
+                self.assertEqual(env["HOME"], str(reports / "native-preflight"))
+                self.assertEqual(env["TMPDIR"], str(reports / "native-preflight"))
                 self.assertEqual(env["DOCKER_HOST"], "unix:///var/run/docker.sock")
                 self.assertNotIn("GH_TOKEN", env)
                 self.assertNotIn("BASH_ENV", env)
@@ -229,6 +319,13 @@ class UbuntuInputTests(unittest.TestCase):
                         "OSType": "linux",
                         "Architecture": "arm64",
                     }
+                elif argv[:2] == ["docker", "version"] or argv[0] in (
+                    "losetup",
+                    "findmnt",
+                ):
+                    output = {}
+                elif argv[-1] == "--version":
+                    output = ""
                 else:
                     self.fail(f"Unexpected operation before prerequisite block: {argv}")
                 kwargs["stdout"].write(json.dumps(output))
@@ -257,7 +354,7 @@ class UbuntuInputTests(unittest.TestCase):
                 runner.shutil, "which", return_value=str(tool)
             ), patch.object(
                 runner.common, "allocate_tooling", side_effect=allocate
-            ), patch.object(
+            ) as allocation, patch.object(
                 runner.common, "tooling_root", return_value=owned
             ), patch.object(
                 runner.common, "cleanup_tooling", return_value="fixture absent"
@@ -267,14 +364,19 @@ class UbuntuInputTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as error:
                     runner.main()
             self.assertEqual(error.exception.code, 2)
-            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(calls), 10)
+            allocation.assert_not_called()
             result = json.loads((reports / "summary.json").read_text())
             self.assertEqual(result["status"], "BLOCKED")
             self.assertIn("not Linux amd64", result["reason"])
 
     def test_pinned_cli_preflight_precedes_download_and_rejects_missing_flag(self):
         complete = "baremetal-image --log-level --build-dir --image-file --output-image-format --output-image-file"
-        for help_text in (complete, complete.replace("--output-image-file", "")):
+        for help_text in (
+            complete,
+            complete.replace("--output-image-file", ""),
+            "qemu-failure",
+        ):
             with self.subTest(help=help_text), tempfile.TemporaryDirectory() as name:
                 root = Path(name)
                 owned = root / "owned"
@@ -282,7 +384,7 @@ class UbuntuInputTests(unittest.TestCase):
                 tool = root / "fixture-tool"
                 tool.write_text("not executed")
                 container, fixture_ledger, value = self.fixture()
-                calls, removed = [], []
+                calls, removed, created = [], [], []
 
                 def allocate(*args):
                     owned.mkdir(mode=0o700)
@@ -318,7 +420,7 @@ class UbuntuInputTests(unittest.TestCase):
                                     "RepoDigests": [runner.MIC],
                                     "Architecture": "amd64",
                                     "Os": "linux",
-                                    "Id": fixture_ledger["imageId"],
+                                    "Id": runner.MIC_AMD64_ID,
                                     "Config": {
                                         "User": "",
                                         "Entrypoint": fixture_ledger["entrypoint"],
@@ -327,27 +429,62 @@ class UbuntuInputTests(unittest.TestCase):
                             ]
                         )
                     elif argv[:2] == ["docker", "create"]:
-                        output = container
+                        created.append(f"{len(created) + 1:064x}")
+                        output = created[-1]
                     elif argv[:2] == ["docker", "inspect"]:
                         ledger = json.loads((reports / "containers.json").read_text())
                         current = copy.deepcopy(value)
+                        selected = argv[-1]
+                        kind = ledger["kinds"][selected]
+                        is_qemu = kind in runner.QEMU_KINDS
+                        current["Id"] = selected
+                        current["Image"] = runner.MIC_AMD64_ID
                         current["Config"]["Labels"][runner.LABEL] = ledger["owner"]
-                        current["Config"]["Cmd"] = ["convert", "--help"]
+                        current["Config"]["Cmd"] = ledger["commands"][selected]
+                        current["Config"]["User"] = (
+                            ledger["qemuUser"] if is_qemu else ""
+                        )
+                        if is_qemu:
+                            current["Config"]["Entrypoint"] = [
+                                (
+                                    "/usr/bin/sha256sum"
+                                    if kind == "qemu-hash"
+                                    else "/usr/bin/qemu-img"
+                                )
+                            ]
                         current["HostConfig"].update(
                             ReadonlyRootfs=True, Privileged=False
                         )
+                        if is_qemu:
+                            current["HostConfig"].update(
+                                CapDrop=["ALL"], SecurityOpt=["no-new-privileges"]
+                            )
                         current["Mounts"] = []
                         output = json.dumps([current])
                     elif argv[:2] == ["docker", "start"]:
-                        output = help_text
+                        ledger = json.loads((reports / "containers.json").read_text())
+                        kind = ledger["kinds"][argv[-1]]
+                        if kind == "qemu-version" and help_text == "qemu-failure":
+                            kwargs["stdout"].write("explicit fixture nonzero")
+                            return SimpleNamespace(returncode=1)
+                        output = {
+                            "help": help_text,
+                            "qemu-version": "qemu-img version 10.1.0\n",
+                            "qemu-help": "Supported formats: qcow2 vhdx\n",
+                            "qemu-hash": f"{runner.QEMU_SHA256}  /usr/bin/qemu-img\n",
+                        }[kind]
                     elif argv[:3] == ["docker", "ps", "-a"]:
-                        output = "" if removed else container
+                        output = "\n".join(x for x in created if x not in removed)
                     elif argv[:2] == ["docker", "rm"]:
-                        removed.append(container)
+                        removed.append(argv[-1])
+                    elif argv[:2] == ["docker", "version"]:
+                        output = "{}"
                     elif argv[0] in ("losetup", "findmnt"):
                         output = "{}"
                     elif argv[0] == "gpg" and "--verify" in argv:
                         output = f"[GNUPG:] VALIDSIG {runner.SIGNER} fixture"
+                    elif argv[-1] == "--version":
+                        output = ""
                     elif argv[0] not in ("bash", "gpg") and argv[:3] not in (
                         ["docker", "image", "ls"],
                         ["docker", "pull", "--platform"],
@@ -357,7 +494,8 @@ class UbuntuInputTests(unittest.TestCase):
                     return SimpleNamespace(returncode=0)
 
                 def download(path):
-                    self.assertIn(["docker", "start", "-a", container], calls)
+                    self.assertEqual(len(created), 4)
+                    self.assertIn(["docker", "start", "-a", created[-1]], calls)
                     raise RuntimeError("fixture stops before image download")
 
                 env = {
@@ -395,12 +533,14 @@ class UbuntuInputTests(unittest.TestCase):
                     runner.subprocess, "run", side_effect=process
                 ), patch.object(
                     runner, "download_image", side_effect=download
-                ) as image_download:
+                ) as image_download, patch.object(
+                    runner.os, "getuid", return_value=1000
+                ):
                     with self.assertRaises(RuntimeError):
                         runner.main()
                 result = json.loads((reports / "summary.json").read_text())
                 self.assertEqual(result["status"], "BLOCKED")
-                self.assertEqual(removed, [container])
+                self.assertEqual(removed, list(reversed(created)))
                 if help_text == complete:
                     image_download.assert_called_once()
                     self.assertEqual(result["nativePreflight"], "PASS")
@@ -409,11 +549,35 @@ class UbuntuInputTests(unittest.TestCase):
                     self.assertNotIn("nativePreflight", result)
 
     def test_interrupted_container_receipt_recovers_only_exact_owned_id(self):
+        self.recover_receipt(False)
+
+    def test_interrupted_qemu_receipt_recovers_nonroot_identity_before_cleanup(self):
+        self.recover_receipt(True)
+
+    def recover_receipt(self, qemu):
         container, ledger, value = self.fixture()
+        kind = "qemu-version" if qemu else "convert"
+        if qemu:
+            ledger["qemuUser"] = "1000:1000"
+            value["Config"].update(
+                User="1000:1000", Entrypoint=["/usr/bin/qemu-img"], Cmd=["--version"]
+            )
+            value["HostConfig"].update(
+                ReadonlyRootfs=True,
+                Privileged=False,
+                CapDrop=["ALL"],
+                SecurityOpt=["no-new-privileges"],
+            )
+            value["Mounts"] = []
         ledger["ids"] = []
         ledger["pending"] = {
-            "kind": "convert",
-            "argv": runner.conversion_arguments(ledger["vhdx"], ledger["owner"]),
+            "kind": kind,
+            "argv": (
+                runner.qemu_arguments(kind, ledger)
+                if qemu
+                else runner.conversion_arguments(ledger["vhdx"], ledger["owner"])
+            ),
+            "mountIdentities": {},
         }
         ledger["commands"] = {}
         ledger["kinds"] = {}
