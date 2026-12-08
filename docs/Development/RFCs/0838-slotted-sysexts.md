@@ -251,6 +251,18 @@ factory/operator extensions.
 Any build-time initialization must finish before publishing the image. The
 loader must not invoke initialization to repair a missing manifest.
 
+##### Online initialization of prebuilt extensions
+
+In `managed`/`acl` mode, `online-initialize` must automatically adopt prebuilt
+extensions declared by the managed store's per-slot manifests. Validate the
+declared images and record their kind, ID, raw-DDI SHA-384 and slot path in the
+persisted Host Configuration for subsequent servicing.
+
+Adoption is limited to the managed store, not native discovery directories or
+unrelated factory/operator extensions. Image construction must publish valid
+manifests before first boot; online initialization neither activates the images
+nor repairs an incomplete store. An absent store has no extensions to adopt.
+
 #### AgentBaker and the AKS stack
 
 The intended AKS workflow is for AgentBaker to repackage the entire AKS stack as
