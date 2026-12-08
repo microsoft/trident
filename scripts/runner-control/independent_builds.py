@@ -1,4 +1,4 @@
-"""Four fixed candidate build checks; no packaging, guests or source repairs."""
+"""Fixed candidate source checks; no packaging, guests or source repairs."""
 
 # Fresh admission after the non-retryable GitHub Actions startup outage.
 import argparse
@@ -6,6 +6,7 @@ from collections import Counter
 import ctypes
 import ctypes.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -17,6 +18,7 @@ import tarfile
 import urllib.error
 import urllib.request
 import zipfile
+from xml.etree import ElementTree
 
 import source_only as common
 
@@ -35,6 +37,27 @@ COMMANDS = {
     "liveinstaller": ["make", "bin/liveinstaller"],
     "attended-simulator": ["make", "bin/attendedinstaller-simulator"],
 }
+CONFIG_DISCOVERY = (
+    "grep -R '^storage:' . --include '*.yaml' -l | "
+    "grep -E -v '\\./(target|dev|azure-linux-image-tools|crates/docbuilder|tests/images|tests/azl-installer)'"
+)
+COVERAGE_GATE = """set -eu
+MEASURED_COVERAGE="$(jq '.data[0].totals.lines.percent' target/coverage.json)"
+BASELINE=70
+if (( $(echo "$MEASURED_COVERAGE < $BASELINE" | bc -l) )); then
+    echo "Code coverage ($MEASURED_COVERAGE) is below baseline ($BASELINE)"
+    exit 1
+else
+    echo "Code coverage ($MEASURED_COVERAGE) meets or exceeds baseline ($BASELINE)"
+fi
+"""
+PROFILE_COMMANDS = {
+    "validate-configs": ["make", "validate-configs"],
+    "coverage-llvm": ["make", "coverage-llvm"],
+    "coverage-gate": ["bash", "-c", COVERAGE_GATE],
+}
+PROFILE_TOOLS = {"cargo-nextest": "0.9.97", "cargo-llvm-cov": "0.6.16"}
+OUTPUT_TARGETS = {"bin": "installer-binaries", "target": "build/checks"}
 
 
 def build_environment(root, env):
@@ -322,16 +345,19 @@ def clean_go_cache(root, reports, result, save):
         raise RuntimeError("Job-owned Go module cache cleanup failed")
 
 
-def link_outputs(source, root):
-    link = source / "bin"
+def link_outputs(source, root, kind="bin"):
+    if kind not in OUTPUT_TARGETS:
+        raise RuntimeError("Unknown owned output kind")
+    link = source / kind
     if link.exists() or link.is_symlink():
-        raise RuntimeError("Refusing existing candidate bin output path")
-    output = root / "installer-binaries"
+        raise RuntimeError(f"Refusing existing candidate {kind} output path")
+    output = root / OUTPUT_TARGETS[kind]
     output.mkdir(mode=0o700)
     link.symlink_to(output, target_is_directory=True)
     metadata = link.lstat()
     target, parent = output.stat(), root.stat()
     return {
+        "kind": kind,
         "path": str(link),
         "target": str(output),
         "linkTarget": os.readlink(link),
@@ -344,7 +370,7 @@ def link_outputs(source, root):
 
 def validate_output_target(saved):
     root = common.tooling_root()
-    output = root / "installer-binaries"
+    output = root / OUTPUT_TARGETS[saved.get("kind", "bin")]
     parent, target = root.lstat(), output.lstat()
     if (
         saved["target"] != str(output)
@@ -365,8 +391,9 @@ def remove_output_link(source, saved):
     if not saved:
         return
     link = Path(saved["path"])
-    if link != source / "bin":
-        raise RuntimeError("Refusing output link outside exact candidate bin path")
+    kind = saved.get("kind", "bin")
+    if kind not in OUTPUT_TARGETS or link != source / kind:
+        raise RuntimeError("Refusing output link outside exact candidate output path")
     if not link.exists() and not link.is_symlink():
         return
     metadata = link.lstat()
@@ -384,6 +411,7 @@ def remove_output_link(source, saved):
 def cleanup(source, reports, result, save):
     try:
         remove_output_link(source, result.get("outputLink"))
+        remove_output_link(source, result.get("targetLink"))
         result["toolingCleanup"] = common.cleanup_tooling(
             reports, prepare=lambda root: clean_go_cache(root, reports, result, save)
         )
@@ -420,12 +448,410 @@ def execute_checks(
         save()
 
 
+def blocked(command, reason):
+    return {"status": "BLOCKED", "command": command, "reason": reason}
+
+
+def profile_preflight(source, reports, env):
+    probes = native_prerequisites(source, reports, env)
+    for name in (
+        "make",
+        "bash",
+        "find",
+        "findmnt",
+        "git",
+        "python3",
+        "grep",
+        "whereis",
+        "jq",
+        "bc",
+        "rustup",
+    ):
+        path = shutil.which(name)
+        probes[name] = (
+            {"status": "PASS", "executable": path}
+            if path
+            else {"status": "BLOCKED", "reason": f"Existing {name} absent"}
+        )
+    header = Path("/usr/include/openssl/ssl.h")
+    probes["static-openssl-header"] = (
+        {"status": "PASS", "path": str(header), "sha256": common.digest(header)}
+        if header.is_file()
+        else {
+            "status": "BLOCKED",
+            "reason": "Existing /usr/include/openssl/ssl.h absent",
+        }
+    )
+    if probes["whereis"]["status"] == "PASS":
+        probes["static-openssl-location"] = common.run(
+            source, reports, "static-openssl-location", ["whereis", "libssl.a"], env
+        )
+        output = (
+            (reports / "static-openssl-location.log").read_text().strip().split(" ")
+        )
+        archive = Path(output[1]) if len(output) > 1 and output[1] else None
+        probes["static-openssl-archive"] = (
+            {"status": "PASS", "path": str(archive), "sha256": common.digest(archive)}
+            if archive is not None and archive.is_file()
+            else {
+                "status": "BLOCKED",
+                "reason": "Makefile whereis/cut expression did not resolve existing libssl.a",
+            }
+        )
+    else:
+        probes["static-openssl-archive"] = {
+            "status": "BLOCKED",
+            "reason": "Existing whereis absent",
+        }
+    return probes
+
+
+def retain_profile_outputs(source, reports, result):
+    saved = result.get("targetLink")
+    if not saved:
+        return
+    validate_output_target(saved)
+    root = Path(saved["target"])
+    retained = reports / "profile-output"
+    retained.mkdir()
+    files = {}
+    for relative in (
+        "lcov.info",
+        "coverage.json",
+        "nextest/ci/trident_unit_tests.xml",
+        "llvm-cov-target/nextest/ci/trident_unit_tests.xml",
+    ):
+        path = root / relative
+        if path.is_file():
+            if path.is_symlink() or not path.resolve().is_relative_to(root):
+                raise RuntimeError("Profile report escaped owned output")
+            copy = retained / relative
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, copy)
+            files[relative] = {
+                "sha256": common.digest(path),
+                "bytes": path.stat().st_size,
+                "originalPath": str(source / "target" / relative),
+                "artifact": str(copy.relative_to(reports)),
+            }
+    result["profileReports"] = files
+    expected = "nextest/ci/trident_unit_tests.xml"
+    result["junitPublicationContract"] = {
+        "expected": str(source / "target" / expected),
+        "present": expected in files,
+        "status": "PASS" if expected in files else "FAIL",
+        "note": "Original path presence, not a copied-file publication claim.",
+    }
+    if expected in files:
+        document = ElementTree.parse(root / expected)
+        cases = document.findall(".//testcase")
+        result["junitCounts"] = {
+            "testcases": len(cases),
+            "failures": sum(case.find("failure") is not None for case in cases),
+            "errors": sum(case.find("error") is not None for case in cases),
+            "skipped": sum(case.find("skipped") is not None for case in cases),
+        }
+    if result["checks"]["coverage-llvm"]["status"] == "BLOCKED":
+        result["junitPublicationContract"]["status"] = "BLOCKED"
+    manifest = {"binaries": {}, "profiles": {}}
+    profiles = []
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        if path.is_symlink() or not path.resolve().is_relative_to(root):
+            raise RuntimeError("Profile artifact escaped owned output")
+        relative = str(path.relative_to(root))
+        if path.suffix in (".profraw", ".profdata"):
+            manifest["profiles"][relative] = common.digest(path)
+            profiles.append(path)
+        else:
+            with path.open("rb") as stream:
+                elf = stream.read(4) == b"\x7fELF"
+            if elf:
+                manifest["binaries"][relative] = common.digest(path)
+    (reports / "profile-hashes.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    result["profileHashes"] = {
+        "artifact": "profile-hashes.json",
+        "sha256": common.digest(reports / "profile-hashes.json"),
+        "binaryCount": len(manifest["binaries"]),
+        "profileCount": len(profiles),
+    }
+    if profiles:
+        with tarfile.open(reports / "raw-profiles.tar.gz", "w:gz") as archive:
+            for path in profiles:
+                archive.add(path, arcname=str(path.relative_to(root)), recursive=False)
+        result["rawProfiles"] = {
+            "artifact": "raw-profiles.tar.gz",
+            "sha256": common.digest(reports / "raw-profiles.tar.gz"),
+        }
+
+
+def execute_source_profiles(source, reports, result, env, save):
+    probes = result["nativePrerequisites"] = profile_preflight(source, reports, env)
+    save()
+    shared = (
+        "cc",
+        "clang",
+        "ar",
+        "ld",
+        "pkg-config",
+        "libclang",
+        "make",
+        "bash",
+        "find",
+        "findmnt",
+        "git",
+        "python3",
+        "grep",
+        "rustup",
+    )
+    missing = [name for name in shared if probes[name]["status"] != "PASS"]
+    shared_reason = (
+        "Existing native prerequisites absent: " + ", ".join(missing)
+        if missing
+        else None
+    )
+    config_missing = [
+        name
+        for name in ("static-openssl-header", "static-openssl-archive")
+        if probes[name]["status"] != "PASS"
+    ]
+    config_reason = shared_reason or (
+        "Existing static OpenSSL prerequisites absent: " + ", ".join(config_missing)
+        if config_missing
+        else None
+    )
+    coverage_reason = shared_reason or (
+        "Existing jq absent; exact make coverage-llvm requires jq"
+        if probes["jq"]["status"] != "PASS"
+        else None
+    )
+    if not shared_reason:
+        result["configDiscovery"] = common.run(
+            source,
+            reports,
+            "config-discovery",
+            ["bash", "-o", "pipefail", "-c", CONFIG_DISCOVERY],
+            env,
+        )
+        if result["configDiscovery"]["status"] == "PASS":
+            result["configFiles"] = (
+                (reports / "config-discovery.log").read_text().splitlines()
+            )
+            result["configFileSha256"] = {
+                name: common.digest(source / name) for name in result["configFiles"]
+            }
+        else:
+            config_reason = "Exact Makefile configuration discovery failed"
+    save()
+    if config_reason and coverage_reason:
+        for name, command in PROFILE_COMMANDS.items():
+            result["checks"][name] = blocked(
+                command,
+                config_reason if name == "validate-configs" else coverage_reason,
+            )
+        save()
+        return
+    if any(
+        (parent / ".cargo" / name).exists()
+        for parent in source.parents
+        for name in ("config", "config.toml")
+    ):
+        shared_reason = "Unexpected ancestor Cargo configuration"
+        rust_env = env
+    else:
+        rust_env = common.provision_tools(
+            source,
+            reports,
+            env,
+            result,
+            tool_versions=PROFILE_TOOLS if coverage_reason is None else {},
+        )
+        setup = result["isolatedTooling"]
+        if not setup["ready"]:
+            shared_reason = setup["blocked"]
+        else:
+            root = common.tooling_root()
+            rust_env = build_environment(root, rust_env)
+            result["protocTooling"] = {"existingProbe": probes["protoc"]}
+            provision_protoc(source, reports, rust_env, result["protocTooling"])
+            probes["openssl-link"] = native_link_probe(reports, rust_env)
+            if not result["protocTooling"]["ready"]:
+                shared_reason = result["protocTooling"]["blocked"]
+            elif probes["openssl-link"]["status"] != "PASS":
+                shared_reason = (
+                    "Existing native OpenSSL headers/libraries could not link"
+                )
+            else:
+                probes["protoc"] = result["protocTooling"]["probe"]
+            rust_env["TRIDENT_CARGO_FEED_MODE"] = "public"
+            result["publicCargoConfig"] = common.run(
+                source,
+                reports,
+                "public-cargo-config",
+                ["bash", "scripts/cloud-agent/configure-cargo.sh"],
+                rust_env,
+            )
+            if result["publicCargoConfig"]["status"] != "PASS":
+                shared_reason = "Public job-local Cargo configuration failed"
+    config_reason = config_reason or shared_reason
+    coverage_reason = coverage_reason or shared_reason
+    if shared_reason is None:
+        result["targetLink"] = link_outputs(
+            source, common.tooling_root(), kind="target"
+        )
+        result["profileEnvironment"] = {
+            name: rust_env[name]
+            for name in (
+                "CARGO_TARGET_DIR",
+                "CARGO_BUILD_JOBS",
+                "CARGO_INCREMENTAL",
+                "CARGO_PROFILE_RELEASE_OPT_LEVEL",
+                "RUSTUP_TOOLCHAIN",
+                "PROTOC",
+                "PROTOC_INCLUDE",
+            )
+        }
+        result["profileParity"] = {
+            "rust": "upstream1.93.1, NOT official ADO ms-prod-1.93",
+            "coverage": "unit-only >=70, NOT combined functional/unit >=78",
+            "nextestStore": "default workspace-relative target/nextest/ci",
+            "outputBinding": "ignored target link into verified owned DATA; default llvm-cov layout",
+            "testThreads": 2,
+            "exclusions": "No ACL test lane selected; exact host-release Make prerequisite builds trident-acl-agent.",
+        }
+    save()
+    result["checks"]["validate-configs"] = (
+        blocked(PROFILE_COMMANDS["validate-configs"], config_reason)
+        if config_reason
+        else common.run(
+            source,
+            reports,
+            "validate-configs",
+            PROFILE_COMMANDS["validate-configs"],
+            rust_env,
+        )
+    )
+    if not config_reason:
+        attempted = [
+            line.removeprefix("Validating ")
+            for line in (reports / "validate-configs.log").read_text().splitlines()
+            if line.startswith("Validating ")
+        ]
+        result["configAttempts"] = attempted
+        result["configScanContract"] = {
+            "status": "PASS" if attempted == result["configFiles"] else "FAIL",
+            "expectedCount": len(result["configFiles"]),
+            "attemptedCount": len(attempted),
+        }
+    save()
+    if coverage_reason is None:
+        failed = [
+            tool
+            for tool in PROFILE_TOOLS
+            if result["isolatedTooling"]["setup"][tool]["status"] != "PASS"
+        ]
+        if failed:
+            coverage_reason = (
+                "Pinned job-local coverage tool setup failed: " + ", ".join(failed)
+            )
+        else:
+            rustup = shutil.which("rustup")
+            result["llvmComponent"] = common.run(
+                common.tooling_root() / "work",
+                reports,
+                "install-llvm-component",
+                [
+                    rustup,
+                    "component",
+                    "add",
+                    "llvm-tools-preview",
+                    "--toolchain",
+                    common.TOOLCHAIN,
+                ],
+                rust_env,
+            )
+            if result["llvmComponent"]["status"] != "PASS":
+                coverage_reason = "Matching isolated llvm-tools-preview setup failed"
+            result["coverageToolVersions"] = {
+                tool: common.run(
+                    common.tooling_root() / "work",
+                    reports,
+                    tool + "-version",
+                    ["cargo", tool.removeprefix("cargo-"), "--version"],
+                    rust_env,
+                )
+                for tool in PROFILE_TOOLS
+            }
+            if any(
+                probe["status"] != "PASS"
+                for probe in result["coverageToolVersions"].values()
+            ):
+                coverage_reason = "Pinned coverage tool version probe failed"
+            for tool, version in PROFILE_TOOLS.items():
+                actual = (reports / (tool + "-version.log")).read_text().strip().split()
+                if len(actual) < 2 or actual[1] != version:
+                    coverage_reason = "Pinned coverage tool reported unexpected version"
+    coverage_env = dict(rust_env, NEXTEST_TEST_THREADS="2")
+    result["checks"]["coverage-llvm"] = (
+        blocked(PROFILE_COMMANDS["coverage-llvm"], coverage_reason)
+        if coverage_reason
+        else common.run(
+            source,
+            reports,
+            "coverage-llvm",
+            PROFILE_COMMANDS["coverage-llvm"],
+            coverage_env,
+        )
+    )
+    save()
+    coverage = source / "target" / "coverage.json"
+    gate_reason = (
+        "Existing bc absent; exact ADO comparison not substituted"
+        if probes["bc"]["status"] != "PASS"
+        else coverage_reason
+    )
+    if not gate_reason and not coverage.is_file():
+        gate_reason = "Unit coverage JSON unavailable after exact command"
+    if not gate_reason:
+        try:
+            value = json.loads(coverage.read_text())["data"][0]["totals"]["lines"][
+                "percent"
+            ]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (float, int))
+                or not math.isfinite(value)
+                or not 0 <= value <= 100
+            ):
+                raise ValueError("Invalid unit line percentage")
+            result["unitLineCoverage"] = value
+        except (ValueError, KeyError, IndexError, TypeError) as error:
+            gate_reason = f"Unit coverage JSON contract failed: {error}"
+    result["checks"]["coverage-gate"] = (
+        blocked(PROFILE_COMMANDS["coverage-gate"], gate_reason)
+        if gate_reason
+        else common.run(
+            source,
+            reports,
+            "coverage-gate",
+            PROFILE_COMMANDS["coverage-gate"],
+            coverage_env,
+        )
+    )
+    save()
+    retain_profile_outputs(source, reports, result)
+    save()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--cleanup-only", action="store_true")
-    parser.add_argument("--cargo-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cargo-only", action="store_true")
+    mode.add_argument("--source-profiles", action="store_true")
     args = parser.parse_args()
     source = args.source.resolve(strict=True)
     reports = args.reports
@@ -442,14 +868,22 @@ def main():
             "candidate": common.CANDIDATE,
             "control": os.environ["GITHUB_SHA"],
             "scope": (
-                "two-independent-cargo-checks-only"
-                if args.cargo_only
-                else "four-independent-build-commands-only"
+                "host-release-config-and-unit-coverage"
+                if args.source_profiles
+                else (
+                    "two-independent-cargo-checks-only"
+                    if args.cargo_only
+                    else "four-independent-build-commands-only"
+                )
             ),
             "checks": {
                 name: {"status": "NOT-RUN", "command": command}
-                for name, command in COMMANDS.items()
-                if not args.cargo_only or name.startswith("cargo")
+                for name, command in (
+                    PROFILE_COMMANDS if args.source_profiles else COMMANDS
+                ).items()
+                if args.source_profiles
+                or not args.cargo_only
+                or name.startswith("cargo")
             },
             "historicalLimits": "478937 original directory disposal UNVERIFIED/post-state missing; CI729 remains4PASS1FAIL724NOT-RUN0SKIP; ACL excluded.",
             "newRuntimeResources": 0,
@@ -486,6 +920,14 @@ def main():
         "tools/installer/go.mod",
         "tools/installer/go.sum",
     ]
+    if args.source_profiles:
+        inputs.extend(
+            (
+                ".config/nextest.toml",
+                ".pipelines/templates/stages/trident_rpms/unit-test.yml",
+                ".pipelines/templates/stages/validate_makefile/dev-build.yml",
+            )
+        )
     result["inputSha256"] = {name: common.digest(source / name) for name in inputs}
     result["ignoredCargoConfigBefore"] = {
         name: {
@@ -539,7 +981,9 @@ def main():
             for name in ("make", "bash", "find", "findmnt")
             if not shutil.which(name)
         ]
-        if missing:
+        if args.source_profiles:
+            execute_source_profiles(source, reports, result, env, save)
+        elif missing:
             rust_reason = go_reason = "Existing required commands absent: " + ", ".join(
                 missing
             )
@@ -633,17 +1077,18 @@ def main():
                         )
                     }
                     save()
-        execute_checks(
-            source,
-            reports,
-            result,
-            rust_env,
-            go_env,
-            rust_reason,
-            go_reason,
-            save,
-            cargo_only=args.cargo_only,
-        )
+        if not args.source_profiles:
+            execute_checks(
+                source,
+                reports,
+                result,
+                rust_env,
+                go_env,
+                rust_reason,
+                go_reason,
+                save,
+                cargo_only=args.cargo_only,
+            )
         root = common.tooling_root()
         if result.get("outputLink"):
             validate_output_target(result["outputLink"])
@@ -685,7 +1130,12 @@ def main():
     print(json.dumps(result, indent=2))
     raise SystemExit(
         0
-        if result["totals"] == {"PASS": 2 if args.cargo_only else 4}
+        if result["totals"]
+        == {"PASS": 3 if args.source_profiles else 2 if args.cargo_only else 4}
+        and all(
+            result.get(name, {}).get("status", "PASS") == "PASS"
+            for name in ("configScanContract", "junitPublicationContract")
+        )
         and all(
             result[name]
             for name in ("sourceUnchanged", "securityUnchanged", "globalUnchanged")
