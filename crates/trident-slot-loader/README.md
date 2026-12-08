@@ -6,19 +6,15 @@ RPM does not enable it or rebuild an initrd.
 
 ## Architecture
 
-The binary has no public library API. Modules separate decisions from effects:
+The binary has no public library API and only a few top-level concepts:
 
 | Module | Responsibility |
 | --- | --- |
-| `main` | CLI dispatch and the absent-store fast path. |
-| `config` | Typed environment parsing and initrd/host path derivation; no filesystem access. |
-| `manifest`, `selection` | Validate input and construct an explicit link/mount plan; no runtime changes. |
-| `symlinks` | Native sysext/confext links only. Never invokes a mount helper. |
-| `mounts`, `release` | Read-only confext mounts, metadata compatibility and retained mount lifetime. |
-| `outputs` | Validate and atomically publish Bootengine's lowerdir file. Never mounts images. |
-| `loader` | Sequence the transaction and roll back its own resources on failure. |
-| `recovery` | Pending-marker lifecycle and reboot gating, independent of manifest parsing. |
-| `filesystem`, `tools` | Bounded/no-follow file operations and narrow mount/reboot adapters. |
+| `main` | CLI dispatch, absent-store fast path and activation/recovery selection. |
+| `config` | Typed settings, slot identity and initrd/host path derivation. |
+| `activation` | Plan, preflight and transact mounts, links and handoff publication. Private `manifest`, `mounts` and `publication` modules isolate their invariants. |
+| `recovery` | Pending-marker lifecycle and reboot gating, independent of activation settings and manifest parsing. |
+| `platform` | Bounded no-follow filesystem operations and narrow mount/reboot adapters. |
 | `diagnostics` | Leveled console records and monotonic phase timing. |
 
 `systemd` confext mode creates a link-only plan. `overlay` creates confext
@@ -53,13 +49,13 @@ names fail. Manifest order determines confext lowerdir precedence.
 
 Recovery reads only its own setting and store paths. Broken activation
 configuration or a malformed manifest cannot prevent it from checking a
-pending update. Unknown modes, invalid Booleans and non-UTF8 mode/Boolean values fail
-explicitly rather than selecting another backend.
+pending update. Unknown modes, invalid Booleans and non-UTF8 mode/Boolean
+values fail explicitly rather than selecting another backend.
 
 Sysext links go into `/run/extensions`. The `systemd` confext backend uses
-`/run/confexts`; it does not prepare Bootengine lowerdirs. Existing unrelated
-entries are preserved; conflicting destinations fail. The same correct links
-can be reused when the loader is invoked again.
+`/run/confexts`; it does not mount images. Existing unrelated entries are
+preserved; conflicting destinations fail. The same correct links can be reused
+when the loader is invoked again.
 
 The `overlay` backend invokes systemd 255's `systemd-dissect` to mount DDIs
 read-only, checks confext release metadata against the booted OS's factory
@@ -71,11 +67,12 @@ Mounts currently remain in the shared initrd namespace. Do not add
 ## Publication and failure boundaries
 
 1. Validate the complete manifest and selected image paths.
-2. Preflight native destinations and the lowerdir output before mounting.
+2. Preflight native destinations and verify any existing lowerdir handoff is
+   loader-owned before mounting.
 3. Mount and validate all overlay confexts in manifest order.
 4. Publish native links without replacing unrelated entries.
-5. Atomically publish the lowerdir list, or remove a stale owned list for
-   link-only activation. This commits the runtime handoff.
+5. Atomically publish the lowerdir list, or remove a stale owned list when no
+   confext lowerdirs are selected. This commits the runtime handoff.
 6. Remove and synchronize the pending marker.
 
 Before handoff commit, errors and Rust unwinding trigger reverse-order cleanup.
@@ -86,13 +83,15 @@ Link creation is per-file, not an atomic multi-link operation: required service
 ordering must keep consumers from running until the loader succeeds.
 
 Manifest reads are limited to 1 MiB and release files to 64 KiB. Manifest
-symlinks are rejected; opened inputs must be regular files, so FIFOs cannot block reads.
-Confext lowerdirs and release files must resolve inside their mounted image.
-Factory release metadata must resolve inside the booted OS, not the initrd.
+symlinks are rejected; opened inputs must be regular files, so FIFOs cannot
+block reads. Confext lowerdirs and release files must resolve inside their
+mounted image. Factory release metadata must resolve inside the booted OS, not
+the initrd.
 
-On success, including an empty manifest, the loader removes and synchronizes
-`slot-loader.pending`. The independent `--recover` path never parses the
-manifest, changes boot entries or re-arms a failed slot.
+On success, including an empty manifest, the loader removes an owned stale
+handoff, then removes and synchronizes `slot-loader.pending`. The independent
+`--recover` path never parses the manifest, changes boot entries or re-arms a
+failed slot.
 Marker cleanup failure still fails the unit after runtime handoff commit.
 SIGKILL, process abort and a hung kernel cannot run Rust cleanup.
 
@@ -117,7 +116,7 @@ Initrd logs still require platform journal persistence to survive reboot.
 ## Integration boundary
 
 The binary deliberately avoids the servicing engine, datastore and `osutils`
-dependency graph. Its small private tool wrapper is an initrd-specific
+dependency graph. Its small private platform adapter is an initrd-specific
 exception to the usual shared subprocess-wrapper placement.
 
 The following are not enabled or proven by this draft:
@@ -137,7 +136,7 @@ checks reject symlinks but are not an adversarial concurrent-write sandbox.
 Native systemd performs sysext/confext compatibility checks for link-only
 activation. Loader success is preparation success, not proof that native merges
 or the rest of the boot succeeded. The recovery hook does not cover Bootengine
-failure after loader success, nor a hung kernel.
+or native-merge failure after loader success, nor a hung kernel.
 
 ## Validation
 

@@ -1,4 +1,4 @@
-//! Versioned boot input, independent of the servicing database and runtime publication.
+//! Versioned boot input, independent of servicing state and runtime publication.
 //!
 //! Serde rejects duplicate known keys. Unknown fields deliberately remain forward-compatible.
 
@@ -7,7 +7,7 @@ use std::{collections::HashSet, path::Path};
 use anyhow::{ensure, Context, Error};
 use serde::Deserialize;
 
-use crate::filesystem;
+use crate::platform;
 
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_NAME_BYTES: usize = 251;
@@ -30,7 +30,7 @@ pub(super) struct Extension {
 impl Manifest {
     pub(super) fn read(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
-        let data = filesystem::read_bounded(path, MAX_MANIFEST_BYTES)?;
+        let data = platform::read_bounded(path, MAX_MANIFEST_BYTES)?;
         Self::parse(&data).with_context(|| format!("manifest {}", path.display()))
     }
 

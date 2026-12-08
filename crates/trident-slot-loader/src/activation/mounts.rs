@@ -1,21 +1,105 @@
-//! Confext metadata compatibility. No image mounting, publication or shell evaluation occurs here.
+//! Read-only confext mounts, compatibility validation and mount lifetime.
 
 use std::{
     collections::HashMap,
+    env, fs,
     path::{Path, PathBuf},
 };
 
 use anyhow::{bail, ensure, Context, Error};
+use log::{debug, info};
 
-use crate::filesystem;
+use crate::platform::{self, ImageMounter};
 
+use super::OverlayImage;
+
+const DEFAULT_CONFEXT_SCOPE: &str = "system portable";
 const MAX_RELEASE_BYTES: u64 = 64 * 1024;
 type Fields = HashMap<String, String>;
 
-/// Factory metadata from the booted OS, never the initrd's own os-release.
-pub(super) struct HostRelease(Fields);
+/// Every attempted mount is retained until handoff commit or reverse-order cleanup.
+pub(super) struct MountSet<'a, M: ImageMounter> {
+    mounter: &'a M,
+    attempted: Vec<PathBuf>,
+}
 
-pub(super) fn host(root: &Path) -> Result<HostRelease, Error> {
+impl<'a, M: ImageMounter> MountSet<'a, M> {
+    pub(super) fn new(mounter: &'a M) -> Self {
+        Self {
+            mounter,
+            attempted: Vec::new(),
+        }
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        images: &[OverlayImage],
+        host_root: &Path,
+    ) -> Result<Vec<PathBuf>, Error> {
+        if images.is_empty() {
+            return Ok(Vec::new());
+        }
+        let host = host_release(host_root)?;
+        let mut lowerdirs = Vec::with_capacity(images.len());
+        for image in images {
+            platform::create_directory(
+                image
+                    .mountpoint
+                    .parent()
+                    .context("mountpoint has no parent")?,
+            )?;
+            fs::create_dir(&image.mountpoint).with_context(|| {
+                format!("creating fresh mountpoint {}", image.mountpoint.display())
+            })?;
+            self.attempted.push(image.mountpoint.clone());
+            info!(
+                "event=mount_start image={:?} source={} target={}",
+                image.name,
+                image.source.display(),
+                image.mountpoint.display()
+            );
+            self.mounter
+                .mount(&image.source, &image.mountpoint)
+                .with_context(|| format!("mounting confext {:?}", image.name))?;
+            let lower = validate_confext(&image.mountpoint, &image.name, &host)
+                .with_context(|| format!("validating confext {:?}", image.name))?;
+            info!(
+                "event=mount_ready image={:?} lowerdir={}",
+                image.name,
+                lower.display()
+            );
+            lowerdirs.push(lower);
+        }
+        Ok(lowerdirs)
+    }
+
+    pub(super) fn rollback(&mut self) -> Vec<Error> {
+        let mut errors = Vec::new();
+        while let Some(path) = self.attempted.pop() {
+            if let Err(error) = self
+                .mounter
+                .unmount(&path)
+                .with_context(|| format!("unmounting {}", path.display()))
+            {
+                errors.push(error);
+                continue;
+            }
+            if let Err(error) = fs::remove_dir(&path)
+                .with_context(|| format!("removing mountpoint {}", path.display()))
+            {
+                errors.push(error);
+            } else {
+                debug!("event=mount_removed target={}", path.display());
+            }
+        }
+        errors
+    }
+}
+
+#[derive(Debug)]
+struct HostRelease(Fields);
+
+fn host_release(root: &Path) -> Result<HostRelease, Error> {
     let root = root.canonicalize().context("resolving target root")?;
     let path = root
         .join("usr/lib/os-release")
@@ -25,14 +109,10 @@ pub(super) fn host(root: &Path) -> Result<HostRelease, Error> {
         path.starts_with(root.join("usr")),
         "factory os-release escapes target /usr"
     );
-    Ok(HostRelease(read(&path)?))
+    Ok(HostRelease(read_release(&path)?))
 }
 
-pub(super) fn validate_confext(
-    mount: &Path,
-    name: &str,
-    host: &HostRelease,
-) -> Result<PathBuf, Error> {
+fn validate_confext(mount: &Path, name: &str, host: &HostRelease) -> Result<PathBuf, Error> {
     let lower = mount
         .join("etc")
         .canonicalize()
@@ -53,17 +133,17 @@ pub(super) fn validate_confext(
         release.starts_with(&mounted_root),
         "extension-release escapes its mount"
     );
-    let fields = read(&release)?;
+    let fields = read_release(&release)?;
     compatible(&fields, &host.0)?;
     Ok(lower)
 }
 
-fn read(path: &Path) -> Result<Fields, Error> {
-    parse(&filesystem::read_bounded(path, MAX_RELEASE_BYTES)?)
+fn read_release(path: &Path) -> Result<Fields, Error> {
+    parse_release(&platform::read_bounded(path, MAX_RELEASE_BYTES)?)
         .with_context(|| format!("release metadata {}", path.display()))
 }
 
-fn parse(data: &str) -> Result<Fields, Error> {
+fn parse_release(data: &str) -> Result<Fields, Error> {
     ensure!(!data.contains('\0'), "NUL in release metadata");
     let mut fields = Fields::new();
     for line in data
@@ -133,13 +213,13 @@ fn compatible(extension: &Fields, host: &Fields) -> Result<(), Error> {
     ensure!(value("CONFEXT_ID").is_some(), "missing CONFEXT_ID");
     ensure!(
         value("CONFEXT_SCOPE")
-            .unwrap_or("system portable")
+            .unwrap_or(DEFAULT_CONFEXT_SCOPE)
             .split_ascii_whitespace()
             .any(|scope| scope == "system"),
         "confext does not allow system scope"
     );
     if let Some(architecture) = value("ARCHITECTURE").filter(|value| *value != "_any") {
-        let native = match std::env::consts::ARCH {
+        let native = match env::consts::ARCH {
             "x86_64" => "x86-64",
             "aarch64" => "arm64",
             other => bail!("unsupported loader architecture {other}"),
@@ -175,13 +255,11 @@ fn compatible(extension: &Fields, host: &Fields) -> Result<(), Error> {
             expected == actual,
             "CONFEXT_LEVEL mismatch: expected {expected:?}, got {actual:?}"
         ),
-        (_, _, Some(version)) => {
-            ensure!(
-                value("VERSION_ID") == Some(version),
-                "VERSION_ID mismatch: expected {version:?}, got {:?}",
-                value("VERSION_ID")
-            )
-        }
+        (_, _, Some(version)) => ensure!(
+            value("VERSION_ID") == Some(version),
+            "VERSION_ID mismatch: expected {version:?}, got {:?}",
+            value("VERSION_ID")
+        ),
         _ => {}
     }
     Ok(())
@@ -192,6 +270,8 @@ mod tests {
     use super::*;
 
     use std::{fs, os::unix::fs::symlink};
+
+    use indoc::indoc;
 
     #[test]
     fn factory_metadata_cannot_resolve_to_the_initrd_or_another_root() {
@@ -204,9 +284,8 @@ mod tests {
             root.path().join("usr/lib/os-release"),
         )
         .unwrap();
-        assert!(host(root.path())
-            .err()
-            .unwrap()
+        assert!(host_release(root.path())
+            .unwrap_err()
             .to_string()
             .contains("escapes"));
     }
@@ -215,7 +294,7 @@ mod tests {
     fn confext_lowerdirs_and_release_metadata_cannot_escape_the_image_mount() {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        let host = HostRelease(parse("ID=acl\nVERSION_ID=3.0").unwrap());
+        let host = HostRelease(parse_release("ID=acl\nVERSION_ID=3.0").unwrap());
         symlink(outside.path(), root.path().join("etc")).unwrap();
         validate_confext(root.path(), "defaults", &host).unwrap_err();
         fs::remove_file(root.path().join("etc")).unwrap();
@@ -239,13 +318,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("release");
         fs::write(&path, "x".repeat(MAX_RELEASE_BYTES as usize + 1)).unwrap();
-        read(&path).unwrap_err();
-        parse("ID=acl\0garbage").unwrap_err();
+        read_release(&path).unwrap_err();
+        parse_release("ID=acl\0garbage").unwrap_err();
     }
 
     #[test]
     fn release_values_are_data_not_shell() {
-        let fields = parse(indoc::indoc! {r#"
+        let fields = parse_release(indoc! {r#"
             # Comment
             ID=old
             ID="acl"
@@ -259,19 +338,19 @@ mod tests {
         assert_eq!(fields["QUOTED"], "a\"b");
         assert_eq!(fields["LITERAL"], "$(not-executed)");
         assert_eq!(fields["PRETTY_NAME"], "Vendor's OS");
-        parse("ID=\"unfinished").unwrap_err();
-        parse("ID='a'\"b\"").unwrap_err();
+        parse_release("ID=\"unfinished").unwrap_err();
+        parse_release("ID='a'\"b\"").unwrap_err();
     }
 
     #[test]
     fn compatibility_accepts_any_or_matching_version_or_level() {
-        let host = parse("ID=acl\nVERSION_ID=3.0\nCONFEXT_LEVEL=7").unwrap();
+        let host = parse_release("ID=acl\nVERSION_ID=3.0\nCONFEXT_LEVEL=7").unwrap();
         for release in [
             "ID=_any\nCONFEXT_ID=defaults",
             "ID=acl\nVERSION_ID=3.0\nCONFEXT_ID=defaults",
             "ID=acl\nVERSION_ID=other\nCONFEXT_LEVEL=7\nCONFEXT_ID=defaults",
         ] {
-            compatible(&parse(release).unwrap(), &host).unwrap();
+            compatible(&parse_release(release).unwrap(), &host).unwrap();
         }
         for release in [
             "ID=other\nVERSION_ID=3.0\nCONFEXT_ID=defaults",
@@ -281,7 +360,7 @@ mod tests {
             "ID=_any\nCONFEXT_ID=defaults\nARCHITECTURE=wrong",
             "ID=_any",
         ] {
-            compatible(&parse(release).unwrap(), &host).unwrap_err();
+            compatible(&parse_release(release).unwrap(), &host).unwrap_err();
         }
     }
 }

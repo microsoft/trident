@@ -7,7 +7,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use anyhow::{bail, ensure, Error};
+use anyhow::{anyhow, bail, ensure, Error};
 use log::LevelFilter;
 
 const DEFAULT_STORE: &str = "/var/lib/aclslot";
@@ -39,6 +39,40 @@ impl fmt::Display for ConfextMode {
             Self::Overlay => "overlay",
             Self::Systemd => "systemd",
         })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Slot {
+    A,
+    B,
+}
+
+impl Slot {
+    pub(super) fn parse(cmdline: &str) -> Result<Self, Error> {
+        let mut values = cmdline
+            .split_ascii_whitespace()
+            .filter_map(|word| word.strip_prefix("acl.slot="));
+        let slot = match values.next() {
+            Some("a") => Self::A,
+            Some("b") => Self::B,
+            other => bail!("missing or invalid acl.slot: {other:?}"),
+        };
+        ensure!(values.next().is_none(), "duplicate acl.slot");
+        Ok(slot)
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::A => "a",
+            Self::B => "b",
+        }
+    }
+}
+
+impl fmt::Display for Slot {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
     }
 }
 
@@ -98,6 +132,14 @@ impl Paths {
         &self.sysroot
     }
 
+    pub(super) fn slot_dir(&self, slot: Slot) -> PathBuf {
+        self.store.join(slot.name())
+    }
+
+    pub(super) fn mount_root(&self) -> PathBuf {
+        self.runtime.join("trident-slot-loader/etc")
+    }
+
     pub(super) fn lowerdirs(&self) -> PathBuf {
         self.runtime.join("trident-slot-loader/etc-lowerdirs")
     }
@@ -118,7 +160,7 @@ pub(super) fn log_level_from_environment() -> Result<LevelFilter, Error> {
         "info",
     )?
     .parse()
-    .map_err(|error| anyhow::anyhow!("invalid TRIDENT_SLOT_LOADER_LOG_LEVEL: {error}"))
+    .map_err(|error| anyhow!("invalid TRIDENT_SLOT_LOADER_LOG_LEVEL: {error}"))
 }
 
 fn activation(environment: &impl Fn(&str) -> Option<OsString>) -> Result<ConfextMode, Error> {
@@ -148,7 +190,7 @@ fn setting(
         |value| {
             value
                 .into_string()
-                .map_err(|value| anyhow::anyhow!("{name} is not UTF-8: {value:?}"))
+                .map_err(|value| anyhow!("{name} is not UTF-8: {value:?}"))
         },
     )
 }
@@ -187,6 +229,21 @@ mod tests {
         assert_eq!(paths.host_store(), Path::new(DEFAULT_STORE));
         for invalid in ["relative", "/", "/var/../etc"] {
             assert!(Paths::new("/sysroot".into(), "/run".into(), invalid.into()).is_err());
+        }
+    }
+
+    #[test]
+    fn slot_is_explicit_and_unambiguous() {
+        assert_eq!(Slot::parse("quiet acl.slot=a").unwrap(), Slot::A);
+        assert_eq!(Slot::parse("acl.slot=b console=tty0").unwrap(), Slot::B);
+        for invalid in [
+            "",
+            "acl.slot=A",
+            "acl.slot=c",
+            "acl.slot=a acl.slot=a",
+            "acl.slot=a acl.slot=b",
+        ] {
+            Slot::parse(invalid).unwrap_err();
         }
     }
 }

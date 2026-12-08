@@ -1,9 +1,17 @@
 //! Console-first diagnostics with journald priority prefixes and monotonic stage timing.
 
-use std::time::Instant;
+use std::{
+    io::{self, Write},
+    time::Instant,
+};
 
-use anyhow::{Context, Error};
-use log::{error, info, Level, LevelFilter, Log, Metadata, Record};
+use anyhow::{anyhow, Context, Error};
+use log::{error, info, log_enabled, Level, LevelFilter, Log, Metadata, Record};
+
+const DEBUG_PRIORITY: u8 = 7;
+const ERROR_PRIORITY: u8 = 3;
+const INFO_PRIORITY: u8 = 6;
+const WARNING_PRIORITY: u8 = 4;
 
 struct Stderr;
 
@@ -13,14 +21,14 @@ impl Log for Stderr {
     }
 
     fn log(&self, record: &Record) {
-        eprintln!("{}", format_record(record));
+        let _ = writeln!(io::stderr().lock(), "{}", format_record(record));
     }
 
     fn flush(&self) {}
 }
 
 pub(super) fn init(level: LevelFilter) -> Result<(), Error> {
-    log::set_logger(&Stderr).map_err(|error| anyhow::anyhow!("initializing logger: {error}"))?;
+    log::set_logger(&Stderr).map_err(|error| anyhow!("initializing logger: {error}"))?;
     log::set_max_level(level);
     Ok(())
 }
@@ -31,10 +39,10 @@ fn format_record(record: &Record) -> String {
 
 fn format_line(level: Level, message: &str) -> String {
     let priority = match level {
-        Level::Error => 3,
-        Level::Warn => 4,
-        Level::Info => 6,
-        Level::Debug | Level::Trace => 7,
+        Level::Error => ERROR_PRIORITY,
+        Level::Warn => WARNING_PRIORITY,
+        Level::Info => INFO_PRIORITY,
+        Level::Debug | Level::Trace => DEBUG_PRIORITY,
     };
     let message = message.replace('\r', "\\r").replace('\n', "\\n");
     format!("<{priority}>trident-slot-loader: {message}")
@@ -42,10 +50,11 @@ fn format_line(level: Level, message: &str) -> String {
 
 /// Fatal errors remain visible, including when logger setup failed or logging was disabled.
 pub(super) fn report_failure(error: &Error) {
-    if log::log_enabled!(Level::Error) {
+    if log_enabled!(Level::Error) {
         error!("event=command_failed error={error:#}");
     } else {
-        eprintln!(
+        let _ = writeln!(
+            io::stderr().lock(),
             "{}",
             format_line(
                 Level::Error,
@@ -90,7 +99,7 @@ mod tests {
     #[test]
     fn failing_stages_preserve_the_original_error_and_add_the_phase() {
         let error = stage("mount", || -> Result<(), Error> {
-            anyhow::bail!("image read failed")
+            Err(anyhow!("image read failed"))
         })
         .unwrap_err();
         assert_eq!(format!("{error:#}"), "stage=mount: image read failed");

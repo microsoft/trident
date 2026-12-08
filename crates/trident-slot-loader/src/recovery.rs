@@ -8,13 +8,13 @@ use std::{env, fs, io, path::Path};
 use anyhow::{Context, Error};
 use log::{info, warn};
 
-use crate::{filesystem, tools::Rebooter};
+use crate::platform::{self, Rebooter};
 
 const PENDING: &str = "slot-loader.pending";
 
 pub(super) fn clear_pending(slot: &Path) -> Result<(), Error> {
-    if filesystem::remove_regular(slot.join(PENDING))? {
-        filesystem::sync_directory(slot)?;
+    if platform::remove_regular(slot.join(PENDING))? {
+        platform::sync_directory(slot)?;
         info!("event=pending_cleared slot_dir={}", slot.display());
     } else {
         info!("event=pending_absent slot_dir={}", slot.display());
@@ -35,7 +35,7 @@ pub(super) fn run(slot: &Path, enabled: bool, rebooter: &impl Rebooter) -> Resul
     }
     let marker = slot.join(PENDING);
     match fs::symlink_metadata(&marker) {
-        Ok(_) => filesystem::regular_file(&marker)?,
+        Ok(_) => platform::regular_file(&marker)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             info!("event=recovery_skipped reason=no_pending_marker");
             return Ok(());

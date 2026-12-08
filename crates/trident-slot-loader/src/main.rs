@@ -5,18 +5,11 @@ use std::{env, process::ExitCode};
 use anyhow::{bail, Error};
 use log::info;
 
+mod activation;
 mod config;
 mod diagnostics;
-mod filesystem;
-mod loader;
-mod manifest;
-mod mounts;
-mod outputs;
+mod platform;
 mod recovery;
-mod release;
-mod selection;
-mod symlinks;
-mod tools;
 
 const CMDLINE_PATH: &str = "/proc/cmdline";
 const MAX_CMDLINE_BYTES: u64 = 64 * 1024;
@@ -56,23 +49,21 @@ fn run() -> Result<(), Error> {
         paths.store().display(),
         paths.host_store().display()
     );
-    if !diagnostics::stage("store_lookup", || {
-        filesystem::directory_exists(paths.store())
-    })? {
+    if !diagnostics::stage("store_lookup", || platform::directory_exists(paths.store()))? {
         info!("event=loader_noop reason=store_absent");
         return Ok(());
     }
     let slot = diagnostics::stage("slot_detection", || {
-        selection::Slot::parse(&filesystem::read_bounded(CMDLINE_PATH, MAX_CMDLINE_BYTES)?)
+        config::Slot::parse(&platform::read_bounded(CMDLINE_PATH, MAX_CMDLINE_BYTES)?)
     })?;
-    let slot_dir = paths.store().join(slot.name());
-    filesystem::directory(&slot_dir)?;
+    let slot_dir = paths.slot_dir(slot);
+    platform::directory(&slot_dir)?;
     info!("event=slot_selected slot={slot}");
     if recover {
         let enabled =
             diagnostics::stage("recovery_configuration", config::recovery_from_environment)?;
         diagnostics::stage("recovery", || {
-            recovery::run(&slot_dir, enabled, &tools::System)
+            recovery::run(&slot_dir, enabled, &platform::System)
         })
     } else {
         let mode = diagnostics::stage(
@@ -84,6 +75,6 @@ fn run() -> Result<(), Error> {
             paths.sysroot().display(),
             paths.runtime().display()
         );
-        loader::run(&paths, slot, mode, &tools::System)
+        activation::run(&paths, slot, mode, &platform::System)
     }
 }
