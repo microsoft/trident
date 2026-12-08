@@ -1,4 +1,8 @@
 //! Environment parsing and path derivation. This module performs no filesystem I/O.
+//!
+//! These settings are independent systemd environment variables, not a serialized
+//! document. Explicit parsing preserves non-UTF8 errors and keeps recovery independent
+//! from activation settings. Serde is reserved for the versioned JSON manifest.
 
 use std::{
     env,
@@ -24,6 +28,7 @@ pub(super) enum ConfextMode {
 }
 
 impl ConfextMode {
+    /// Parses one explicit confext backend without fallback.
     fn parse(value: &str) -> Result<Self, Error> {
         match value {
             "overlay" => Ok(Self::Overlay),
@@ -34,6 +39,7 @@ impl ConfextMode {
 }
 
 impl fmt::Display for ConfextMode {
+    /// Formats the environment value accepted by [`ConfextMode::parse`].
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Overlay => "overlay",
@@ -50,7 +56,10 @@ pub(super) enum Slot {
 }
 
 impl Slot {
-    /// Requires exactly one supported `acl.slot` value.
+    /// Selects one slot from a complete kernel command line.
+    ///
+    /// Exactly one `acl.slot=a|b` argument is required. Missing, unsupported,
+    /// or duplicate values fail rather than choosing a fallback slot.
     pub(super) fn parse(cmdline: &str) -> Result<Self, Error> {
         let mut values = cmdline
             .split_ascii_whitespace()
@@ -65,6 +74,9 @@ impl Slot {
         Ok(slot)
     }
 
+    /// Returns the stable directory component used by the slot store.
+    ///
+    /// The value is already validated and is safe to append to owned paths.
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::A => "a",
@@ -74,6 +86,7 @@ impl Slot {
 }
 
 impl fmt::Display for Slot {
+    /// Formats the stable lowercase slot name.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.name())
     }
@@ -92,13 +105,19 @@ pub(super) struct Paths {
 }
 
 impl Paths {
-    /// Builds the standard initrd path set with an optional store override.
+    /// Builds the standard initrd path set.
+    ///
+    /// `TRIDEN_SLOT_STORE` may override the host-visible store path. All path
+    /// validation remains identical to [`Paths::new`].
     pub(super) fn from_environment() -> Result<Self, Error> {
         let store = env::var_os("TRIDEN_SLOT_STORE").unwrap_or_else(|| DEFAULT_STORE.into());
         Self::new(SYSROOT.into(), RUNTIME_ROOT.into(), store.into())
     }
 
     /// Validates roots and derives the initrd view of the persistent store.
+    ///
+    /// Every input must be an absolute, non-root path containing only normal
+    /// components. This function derives paths only and performs no I/O.
     pub(super) fn new(
         sysroot: PathBuf,
         runtime: PathBuf,
@@ -126,49 +145,75 @@ impl Paths {
         })
     }
 
+    /// Returns the persistent store path as visible from the initrd.
+    ///
+    /// Use this path for reads and marker updates before switching root.
     pub(super) fn store(&self) -> &Path {
         &self.store
     }
 
+    /// Returns the same persistent store path as visible after switching root.
+    ///
+    /// Use this form only for native symlink targets, not initrd file access.
     pub(super) fn host_store(&self) -> &Path {
         &self.host_store
     }
 
+    /// Returns the ephemeral runtime root used for links and handoff state.
+    ///
+    /// Callers must preserve unrelated entries beneath this shared root.
     pub(super) fn runtime(&self) -> &Path {
         &self.runtime
     }
 
+    /// Returns the mounted target OS root.
+    ///
+    /// The path is validated but its mount and contents remain caller requirements.
     pub(super) fn sysroot(&self) -> &Path {
         &self.sysroot
     }
 
     /// Returns the selected slot directory in the initrd store view.
+    ///
+    /// The path is derived only; callers must separately require the directory.
     pub(super) fn slot_dir(&self, slot: Slot) -> PathBuf {
         self.store.join(slot.name())
     }
 
-    /// Owns all confext mountpoints created by the loader.
+    /// Returns the root reserved for loader-owned confext mountpoints.
+    ///
+    /// Activation may create descendants but must not publish paths outside it.
     pub(super) fn mount_root(&self) -> PathBuf {
         self.runtime.join("trident-slot-loader/etc")
     }
 
     /// Returns the atomic Bootengine handoff path.
+    ///
+    /// Only syntactically loader-owned content may be replaced or removed.
     pub(super) fn lowerdirs(&self) -> PathBuf {
         self.runtime.join("trident-slot-loader/etc-lowerdirs")
     }
 }
 
-/// Reads activation-only settings after recovery has been ruled out.
+/// Reads and validates activation-only environment settings.
+///
+/// Call this only for the activation workflow. Invalid values fail explicitly;
+/// they never select a different backend.
 pub(super) fn activation_from_environment() -> Result<ConfextMode, Error> {
     activation(&|name| env::var_os(name))
 }
 
-/// Reads the recovery toggle without parsing activation settings.
+/// Reads and validates the recovery toggle.
+///
+/// This deliberately ignores all activation settings so malformed activation
+/// configuration cannot suppress marker-gated recovery.
 pub(super) fn recovery_from_environment() -> Result<bool, Error> {
     recovery(&|name| env::var_os(name))
 }
 
 /// Reads the console log level before logger initialization.
+///
+/// Missing values default to `info`; non-UTF8 or unknown levels fail startup.
 pub(super) fn log_level_from_environment() -> Result<LevelFilter, Error> {
     setting(
         &|name| env::var_os(name),
@@ -179,6 +224,7 @@ pub(super) fn log_level_from_environment() -> Result<LevelFilter, Error> {
     .map_err(|error| anyhow!("invalid TRIDENT_SLOT_LOADER_LOG_LEVEL: {error}"))
 }
 
+/// Parses activation settings from an injectable environment reader.
 fn activation(environment: &impl Fn(&str) -> Option<OsString>) -> Result<ConfextMode, Error> {
     let mode = setting(environment, "LOADER_MODE", "acl")?;
     ensure!(
@@ -189,6 +235,7 @@ fn activation(environment: &impl Fn(&str) -> Option<OsString>) -> Result<Confext
     ConfextMode::parse(&setting(environment, "CONFEXT_MODE", "overlay")?)
 }
 
+/// Parses the recovery toggle from an injectable environment reader.
 fn recovery(environment: &impl Fn(&str) -> Option<OsString>) -> Result<bool, Error> {
     match setting(environment, "REBOOT_ON_UPDATE_LOADER_ERROR", "true")?.as_str() {
         "true" => Ok(true),
@@ -197,6 +244,7 @@ fn recovery(environment: &impl Fn(&str) -> Option<OsString>) -> Result<bool, Err
     }
 }
 
+/// Reads one UTF-8 setting or returns its explicit default.
 fn setting(
     environment: &impl Fn(&str) -> Option<OsString>,
     name: &str,

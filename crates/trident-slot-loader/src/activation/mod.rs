@@ -60,6 +60,7 @@ enum Kind {
 }
 
 impl Kind {
+    /// Returns the persistent slot subdirectory for this image kind.
     fn store_directory(self) -> &'static str {
         match self {
             Self::Sysext => "sysexts",
@@ -67,6 +68,7 @@ impl Kind {
         }
     }
 
+    /// Returns the systemd runtime directory for native activation.
     fn native_directory(self) -> &'static str {
         match self {
             Self::Sysext => "extensions",
@@ -120,12 +122,18 @@ impl Plan {
         Ok(plan)
     }
 
+    /// Returns whether activation has no links or mounts to publish.
     fn is_empty(&self) -> bool {
         self.links.is_empty() && self.mounts.is_empty()
     }
 }
 
-/// Loads the selected manifest, commits activation, then clears its pending marker.
+/// Prepares the selected slot for the remainder of initrd boot.
+///
+/// The slot directory and every selected image must already exist. On failure
+/// before handoff, resources created by this invocation are rolled back. After
+/// handoff commits, mounts and links remain live; marker cleanup failure is
+/// returned without tearing them down.
 pub(super) fn run(
     paths: &Paths,
     slot: Slot,
@@ -240,6 +248,7 @@ impl<M: ImageMounter> Transaction<'_, M> {
 }
 
 impl<M: ImageMounter> Drop for Transaction<'_, M> {
+    /// Rolls back an uncommitted transaction during unwinding or early return.
     fn drop(&mut self) {
         if self.armed {
             if let Err(error) = self.rollback() {

@@ -53,6 +53,11 @@ configuration or a malformed manifest cannot prevent it from checking a
 pending update. Unknown modes, invalid Booleans and non-UTF8 mode/Boolean
 values fail explicitly rather than selecting another backend.
 
+Serde decodes the versioned JSON manifest. Environment settings are parsed
+explicitly because they are independent systemd variables and may be non-UTF8.
+Extension release metadata is also explicit because `os-release` syntax is not
+a Serde data format.
+
 Sysext links go into `/run/extensions`. The `systemd` confext backend uses
 `/run/confexts`; it does not mount images. Existing unrelated entries are
 preserved; conflicting destinations fail. The same correct links can be reused

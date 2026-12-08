@@ -1,6 +1,8 @@
 //! Versioned boot input, independent of servicing state and runtime publication.
 //!
-//! Serde rejects duplicate known keys. Unknown fields deliberately remain forward-compatible.
+//! This is the only structured configuration document, so Serde owns its JSON
+//! decoding and duplicate-field handling. Unknown fields deliberately remain
+//! forward-compatible.
 
 use std::{collections::HashSet, path::Path};
 
@@ -33,7 +35,10 @@ pub(super) struct Extension {
 }
 
 impl Manifest {
-    /// Reads and validates a bounded manifest from a regular file.
+    /// Reads and validates one slot manifest.
+    ///
+    /// The input must be a regular, non-symlink file no larger than
+    /// [`MAX_MANIFEST_BYTES`]. Successful parsing performs no runtime mutation.
     pub(super) fn read(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
         let data = platform::read_bounded(path, MAX_MANIFEST_BYTES)?;

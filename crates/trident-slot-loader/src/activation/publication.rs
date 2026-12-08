@@ -28,7 +28,10 @@ pub(super) struct LinkSet {
 }
 
 impl LinkSet {
-    /// Rejects conflicts before any runtime mutation.
+    /// Rejects link conflicts before any runtime mutation.
+    ///
+    /// Missing destinations and exact pre-existing links are accepted.
+    /// Unrelated files, directories, or links to another target fail.
     pub(super) fn preflight(links: Vec<NativeLink>) -> Result<Self, Error> {
         for link in &links {
             inspect_link(link)?;
@@ -41,6 +44,9 @@ impl LinkSet {
     }
 
     /// Reuses exact links and creates missing links in plan order.
+    ///
+    /// Only newly created links become rollback-owned. If publication fails,
+    /// callers must invoke [`LinkSet::rollback`] before releasing the plan.
     pub(super) fn publish(&mut self) -> Result<(), Error> {
         for (index, link) in self.links.iter().enumerate() {
             if inspect_link(link)? {
@@ -78,6 +84,9 @@ impl LinkSet {
     }
 
     /// Removes only links created by this invocation and left unchanged.
+    ///
+    /// Exact pre-existing links are never removed. Cleanup continues after
+    /// conflicts or I/O errors and returns every failure.
     pub(super) fn rollback(&mut self) -> Vec<Error> {
         let mut errors = Vec::new();
         while let Some(index) = self.created.pop() {
@@ -134,7 +143,10 @@ pub(super) struct LowerdirOutput {
 }
 
 impl LowerdirOutput {
-    /// Validates existing state before the activation transaction changes runtime state.
+    /// Validates existing state before activation mutates runtime state.
+    ///
+    /// Existing output must be a regular file containing only paths beneath
+    /// `mount_root`. Validation does not require the referenced mounts to exist.
     pub(super) fn preflight(path: PathBuf, mount_root: PathBuf) -> Result<Self, Error> {
         let output = Self { path, mount_root };
         output.check()?;
@@ -165,7 +177,11 @@ impl LowerdirOutput {
         Ok(())
     }
 
-    /// Atomic rename is the handoff; /run is ephemeral and needs no persistent-storage fsync.
+    /// Publishes the complete Bootengine handoff.
+    ///
+    /// Non-empty output is replaced with one atomic rename. Empty output removes
+    /// only a validated loader-owned stale file. `/run` is ephemeral, so no
+    /// persistent-storage directory sync is required.
     pub(super) fn publish(&self, lowerdirs: &[PathBuf]) -> Result<(), Error> {
         let value = encode(lowerdirs, &self.mount_root)?;
         self.check()?;

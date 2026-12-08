@@ -12,7 +12,10 @@ use crate::platform::{self, Rebooter};
 
 const PENDING: &str = "slot-loader.pending";
 
-/// Removes and persists the marker only after activation commits.
+/// Removes and persists the selected slot's pending marker.
+///
+/// Callers must invoke this only after runtime handoff commits. Absence is
+/// successful; non-regular entries fail and are never removed.
 pub(super) fn clear_pending(slot: &Path) -> Result<(), Error> {
     if platform::remove_regular(slot.join(PENDING))? {
         platform::sync_directory(slot)?;
@@ -24,7 +27,12 @@ pub(super) fn clear_pending(slot: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// Requests reboot only for an enabled recovery with a regular pending marker.
+/// Evaluates marker-gated recovery for the selected boot slot.
+///
+/// Disabled recovery and an absent marker are successful no-ops. A present
+/// marker must be regular before one nonblocking reboot request is issued.
+/// This function never parses activation settings, changes boot selection,
+/// clears the marker, or retries activation.
 pub(super) fn run(slot: &Path, enabled: bool, rebooter: &impl Rebooter) -> Result<(), Error> {
     info!(
         "event=recovery_check slot_dir={} enabled={enabled} failed_unit={:?} service_result={:?}",

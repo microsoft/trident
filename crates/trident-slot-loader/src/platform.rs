@@ -18,7 +18,10 @@ use log::debug;
 const SYSTEMD_DISSECT: &str = "/usr/bin/systemd-dissect";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
 
-/// An absent ancestor is absence, but a dangling symlink or non-directory is an error.
+/// Checks whether a path exists as a chain of real directories.
+///
+/// A missing component returns `Ok(false)`. Symlinks, non-directories, dangling
+/// links, and metadata errors fail instead of being treated as absence.
 pub(super) fn directory_exists(path: impl AsRef<Path>) -> Result<bool, Error> {
     let mut current = PathBuf::new();
     for component in path.as_ref().components() {
@@ -40,6 +43,8 @@ pub(super) fn directory_exists(path: impl AsRef<Path>) -> Result<bool, Error> {
 }
 
 /// Requires an existing path made only of real directories.
+///
+/// This is equivalent to [`directory_exists`] with absence promoted to an error.
 pub(super) fn directory(path: impl AsRef<Path>) -> Result<(), Error> {
     let path = path.as_ref();
     ensure!(
@@ -51,6 +56,9 @@ pub(super) fn directory(path: impl AsRef<Path>) -> Result<(), Error> {
 }
 
 /// Requires an existing regular file without following its final component.
+///
+/// Every ancestor must be a real directory. The final path may not be a
+/// symlink, directory, FIFO, device, or socket.
 pub(super) fn regular_file(path: impl AsRef<Path>) -> Result<(), Error> {
     let path = path.as_ref();
     directory(path.parent().context("file has no parent")?)?;
@@ -65,7 +73,11 @@ pub(super) fn regular_file(path: impl AsRef<Path>) -> Result<(), Error> {
     Ok(())
 }
 
-/// The descriptor is checked after opening; a substituted FIFO cannot block the reader.
+/// Reads one bounded UTF-8 regular file without following its final component.
+///
+/// The descriptor is opened nonblocking and checked after opening, so a
+/// substituted FIFO cannot block the reader. Inputs larger than `limit` or
+/// containing invalid UTF-8 fail.
 pub(super) fn read_bounded(path: impl AsRef<Path>, limit: u64) -> Result<String, Error> {
     let path = path.as_ref();
     directory(path.parent().context("input has no parent")?)?;
@@ -98,6 +110,9 @@ pub(super) fn read_bounded(path: impl AsRef<Path>, limit: u64) -> Result<String,
 }
 
 /// Creates missing directories without traversing symlinked ancestors.
+///
+/// Existing components must be real directories. Creation stops at the first
+/// conflict and never replaces an existing entry.
 pub(super) fn create_directory(path: impl AsRef<Path>) -> Result<(), Error> {
     let mut current = PathBuf::new();
     for component in path.as_ref().components() {
@@ -121,7 +136,10 @@ pub(super) fn create_directory(path: impl AsRef<Path>) -> Result<(), Error> {
     Ok(())
 }
 
-/// Missing files are harmless; existing symlinks, directories and special files are not ours to unlink.
+/// Removes one regular file owned by the caller.
+///
+/// Missing files or ancestors return `Ok(false)`. Symlinks, directories, and
+/// special files fail and are never unlinked.
 pub(super) fn remove_regular(path: impl AsRef<Path>) -> Result<bool, Error> {
     let path = path.as_ref();
     let parent = path.parent().context("file has no parent")?;
@@ -144,7 +162,9 @@ pub(super) fn remove_regular(path: impl AsRef<Path>) -> Result<bool, Error> {
     }
 }
 
-/// Persists a directory entry update before activation succeeds.
+/// Persists prior directory-entry changes before activation succeeds.
+///
+/// The directory must already exist and be openable for synchronization.
 pub(super) fn sync_directory(path: impl AsRef<Path>) -> Result<(), Error> {
     let path = path.as_ref();
     File::open(path)?
@@ -170,6 +190,7 @@ pub(super) trait Rebooter {
 pub(super) struct System;
 
 impl ImageMounter for System {
+    /// Mounts one DDI read-only without fsck or growth.
     fn mount(&self, image: &Path, target: &Path) -> Result<(), Error> {
         checked(
             Command::new(SYSTEMD_DISSECT)
@@ -185,6 +206,7 @@ impl ImageMounter for System {
         )
     }
 
+    /// Unmounts one DDI through the same helper.
     fn unmount(&self, target: &Path) -> Result<(), Error> {
         checked(
             Command::new(SYSTEMD_DISSECT)
@@ -195,6 +217,7 @@ impl ImageMounter for System {
 }
 
 impl Rebooter for System {
+    /// Asks systemd to start a nonblocking reboot.
     fn reboot(&self) -> Result<(), Error> {
         checked(Command::new(SYSTEMCTL).args(["--no-block", "reboot"]))
     }

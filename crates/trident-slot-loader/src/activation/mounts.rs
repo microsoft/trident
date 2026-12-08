@@ -1,4 +1,7 @@
 //! Read-only confext mounts, compatibility validation and mount lifetime.
+//!
+//! Extension release files use `os-release` shell-like syntax rather than a
+//! Serde data format. Parsing is explicit and never evaluates shell expressions.
 
 use std::{
     collections::HashMap,
@@ -27,6 +30,9 @@ pub(super) struct MountSet<'a, M: ImageMounter> {
 
 impl<'a, M: ImageMounter> MountSet<'a, M> {
     /// Starts an empty mount transaction.
+    ///
+    /// The adapter is borrowed for the transaction lifetime; no effects occur
+    /// until [`MountSet::prepare`] is called.
     pub(super) fn new(mounter: &'a M) -> Self {
         Self {
             mounter,
@@ -35,6 +41,10 @@ impl<'a, M: ImageMounter> MountSet<'a, M> {
     }
 
     /// Mounts and validates selected confexts in manifest order.
+    ///
+    /// Every attempted mountpoint is recorded before invoking the adapter so a
+    /// partial mount can be cleaned up. On success, returned lowerdirs retain
+    /// manifest precedence and remain mounted until commit or rollback.
     pub(super) fn prepare(
         &mut self,
         images: &[OverlayImage],
@@ -84,6 +94,9 @@ impl<'a, M: ImageMounter> MountSet<'a, M> {
     }
 
     /// Unmounts every attempted mountpoint in reverse order.
+    ///
+    /// Cleanup continues after individual failures and returns every error.
+    /// Failed unmounts retain their mountpoint for diagnosis.
     pub(super) fn rollback(&mut self) -> Vec<Error> {
         let mut errors = Vec::new();
         while let Some(path) = self.attempted.pop() {

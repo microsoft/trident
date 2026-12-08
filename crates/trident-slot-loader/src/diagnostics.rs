@@ -17,19 +17,25 @@ const WARNING_PRIORITY: u8 = 4;
 struct Stderr;
 
 impl Log for Stderr {
+    /// Applies the process-wide maximum log level.
     fn enabled(&self, metadata: &Metadata) -> bool {
         metadata.level() <= log::max_level()
     }
 
+    /// Writes one escaped priority-prefixed record without panicking on I/O failure.
     fn log(&self, record: &Record) {
         // Logging must not panic while reporting an initrd failure.
         let _ = writeln!(io::stderr().lock(), "{}", format_record(record));
     }
 
+    /// Performs no flush because each record writes directly to locked stderr.
     fn flush(&self) {}
 }
 
 /// Installs the process-wide console logger.
+///
+/// This must be called once before workflow logging. Repeated initialization
+/// fails instead of replacing another process logger.
 pub(super) fn init(level: LevelFilter) -> Result<(), Error> {
     log::set_logger(&Stderr).map_err(|error| anyhow!("initializing logger: {error}"))?;
     log::set_max_level(level);
@@ -54,7 +60,10 @@ fn format_line(level: Level, message: &str) -> String {
     format!("<{priority}>trident-slot-loader: {message}")
 }
 
-/// Fatal errors remain visible, including when logger setup failed or logging was disabled.
+/// Reports one fatal workflow error.
+///
+/// The configured logger is preferred. If logger setup failed or error logging
+/// is disabled, the same escaped record is written directly to stderr.
 pub(super) fn report_failure(error: &Error) {
     if log_enabled!(Level::Error) {
         error!("event=command_failed error={error:#}");
@@ -70,7 +79,11 @@ pub(super) fn report_failure(error: &Error) {
     }
 }
 
-/// Start records identify a stuck phase even when the unit times out before a completion record.
+/// Runs one named phase with timing and error context.
+///
+/// A start record is emitted before invoking `operation`, so a stuck phase is
+/// visible even if systemd times out the unit. Success and failure preserve the
+/// operation result while adding the phase name to errors.
 pub(super) fn stage<T>(
     name: &str,
     operation: impl FnOnce() -> Result<T, Error>,

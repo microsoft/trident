@@ -25,6 +25,9 @@ struct Args {
 }
 
 /// Parses the process arguments and returns the selected workflow.
+///
+/// Activation is the default. Clap prints help, version, or parse errors and
+/// exits before this function returns.
 pub(super) fn parse() -> Command {
     if Args::parse().recover {
         Command::Recover
