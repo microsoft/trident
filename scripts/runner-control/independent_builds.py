@@ -1,5 +1,6 @@
 """Four fixed candidate build checks; no packaging, guests or source repairs."""
 
+# Fresh admission after the non-retryable GitHub Actions startup outage.
 import argparse
 from collections import Counter
 import ctypes
