@@ -1,8 +1,10 @@
 import copy
+from contextlib import ExitStack
 import io
 import json
 import os
 from pathlib import Path
+import stat
 import tarfile
 import tempfile
 from types import SimpleNamespace
@@ -364,7 +366,7 @@ class UbuntuInputTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as error:
                     runner.main()
             self.assertEqual(error.exception.code, 2)
-            self.assertEqual(len(calls), 10)
+            self.assertEqual(len(calls), 11)
             allocation.assert_not_called()
             result = json.loads((reports / "summary.json").read_text())
             self.assertEqual(result["status"], "BLOCKED")
@@ -372,10 +374,12 @@ class UbuntuInputTests(unittest.TestCase):
 
     def test_pinned_cli_preflight_precedes_download_and_rejects_missing_flag(self):
         complete = "baremetal-image --log-level --build-dir --image-file --output-image-format --output-image-file"
+        real_allocate = runner.common.allocate_tooling
         for help_text in (
             complete,
             complete.replace("--output-image-file", ""),
             "qemu-failure",
+            "real-allocation-contract",
         ):
             with self.subTest(help=help_text), tempfile.TemporaryDirectory() as name:
                 root = Path(name)
@@ -387,6 +391,22 @@ class UbuntuInputTests(unittest.TestCase):
                 calls, removed, created = [], [], []
 
                 def allocate(*args):
+                    if help_text == "real-allocation-contract":
+                        data = root / "data"
+                        data.mkdir(mode=0o700)
+                        with patch.object(
+                            runner.common, "DATA_DISK", data
+                        ), patch.object(
+                            Path, "is_mount", return_value=True
+                        ), patch.object(
+                            runner.common,
+                            "run",
+                            return_value={
+                                "status": "BLOCKED",
+                                "error": "explicit fixture mount-probe failure",
+                            },
+                        ):
+                            return real_allocate(*args)
                     owned.mkdir(mode=0o700)
                     return True
 
@@ -536,7 +556,7 @@ class UbuntuInputTests(unittest.TestCase):
                 ) as image_download, patch.object(
                     runner.os, "getuid", return_value=1000
                 ):
-                    with self.assertRaises(RuntimeError):
+                    with self.assertRaises((RuntimeError, SystemExit)):
                         runner.main()
                 result = json.loads((reports / "summary.json").read_text())
                 self.assertEqual(result["status"], "BLOCKED")
@@ -547,6 +567,12 @@ class UbuntuInputTests(unittest.TestCase):
                 else:
                     image_download.assert_not_called()
                     self.assertNotIn("nativePreflight", result)
+                if help_text == "real-allocation-contract":
+                    self.assertEqual(
+                        result["allocation"]["setup"]["dataMount"]["status"], "BLOCKED"
+                    )
+                    self.assertNotIn("error", result)
+                    self.assertEqual(created, [])
 
     def test_interrupted_container_receipt_recovers_only_exact_owned_id(self):
         self.recover_receipt(False)
@@ -642,6 +668,326 @@ class UbuntuInputTests(unittest.TestCase):
                 [x for x in commands if x[:2] == ["docker", "rm"]],
                 [["docker", "rm", container]],
             )
+
+    def test_complete_driver_uses_real_common_allocation_isolation_and_cleanup(self):
+        # Only the mounted-device metadata and external tools are synthetic.
+        # Real private files, allocator, contexts, serialization and traversal run.
+        for conversion_failure in (False, True):
+            with self.subTest(
+                failure=conversion_failure
+            ), tempfile.TemporaryDirectory() as name:
+                temporary = Path(name)
+                data = temporary / "data"
+                data.mkdir(mode=0o700)
+                device = temporary / "fixture-block-device"
+                device.touch()
+                executable = temporary / "external-tool-fixture"
+                executable.write_bytes(b"fixture external executable")
+                reports = temporary / "trident-ubuntu-input-1-1"
+                owned = data / "trident-source-tools-1-1"
+                real_stat, real_lstat, real_fstat = Path.stat, Path.lstat, os.fstat
+                metadata = data.stat()
+                descriptor = os.open(data, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    mount_id = runner.common.cleanup_mount_id(descriptor)
+                finally:
+                    os.close(descriptor)
+
+                def changed(value, **fields):
+                    return SimpleNamespace(
+                        **{
+                            key: fields.get(key, getattr(value, key))
+                            for key in dir(value)
+                            if key.startswith("st_")
+                        }
+                    )
+
+                def path_stat(path, *args, **kwargs):
+                    value = real_stat(path, *args, **kwargs)
+                    if path == data:
+                        return changed(value, st_uid=0)
+                    if path == Path("/"):
+                        return changed(value, st_dev=metadata.st_dev + 1)
+                    if path == device:
+                        return changed(
+                            value, st_mode=stat.S_IFBLK | 0o600, st_rdev=metadata.st_dev
+                        )
+                    return value
+
+                def descriptor_stat(fd):
+                    value = real_fstat(fd)
+                    if (value.st_dev, value.st_ino) == (
+                        metadata.st_dev,
+                        metadata.st_ino,
+                    ):
+                        return changed(value, st_uid=0)
+                    return value
+
+                def path_lstat(path):
+                    value = real_lstat(path)
+                    return changed(value, st_uid=0) if path == data else value
+
+                filesystem = {
+                    "target": str(data),
+                    "source": str(device),
+                    "fstype": "ext4",
+                    "options": "rw",
+                    "maj:min": f"{os.major(metadata.st_dev)}:{os.minor(metadata.st_dev)}",
+                    "id": mount_id,
+                }
+                created, removed, calls = [], [], []
+                container, fixture_ledger, fixture_value = self.fixture()
+                cosi = self.archive(
+                    [("metadata.json", tarfile.REGTYPE, b'{"version":"1"}')]
+                ).getvalue()
+                copied = self.archive(
+                    [(runner.OUTPUT, tarfile.REGTYPE, cosi)]
+                ).getvalue()
+
+                def process(argv, **kwargs):
+                    calls.append(argv)
+                    if argv[0] == "git":
+                        text = runner.common.CANDIDATE if argv[1] == "rev-parse" else ""
+                        return SimpleNamespace(returncode=0, stdout=text)
+                    output = ""
+                    if argv[:3] == ["docker", "context", "inspect"]:
+                        output = json.dumps(
+                            [
+                                {
+                                    "Endpoints": {
+                                        "docker": {
+                                            "Host": "unix:///var/run/docker.sock"
+                                        }
+                                    }
+                                }
+                            ]
+                        )
+                    elif argv[:2] == ["docker", "info"]:
+                        output = json.dumps(
+                            {
+                                "DockerRootDir": str(temporary),
+                                "OSType": "linux",
+                                "Architecture": "amd64",
+                            }
+                        )
+                    elif argv[:2] == ["docker", "version"] or argv[0] in (
+                        "losetup",
+                        "findmnt",
+                    ):
+                        output = "{}"
+                    elif argv[:3] == ["docker", "image", "inspect"]:
+                        output = json.dumps(
+                            [
+                                {
+                                    "RepoDigests": [runner.MIC],
+                                    "Architecture": "amd64",
+                                    "Os": "linux",
+                                    "Id": runner.MIC_AMD64_ID,
+                                    "Config": {
+                                        "User": "",
+                                        "Entrypoint": fixture_ledger["entrypoint"],
+                                    },
+                                }
+                            ]
+                        )
+                    elif argv[:2] == ["docker", "create"]:
+                        created.append(f"{len(created) + 1:064x}")
+                        output = created[-1]
+                    elif argv[:2] == ["docker", "inspect"]:
+                        ledger = json.loads((reports / "containers.json").read_text())
+                        selected = argv[-1]
+                        kind = ledger["kinds"][selected]
+                        qemu = kind in runner.QEMU_KINDS
+                        value = copy.deepcopy(fixture_value)
+                        value.update(Id=selected, Image=runner.MIC_AMD64_ID)
+                        value["Config"].update(
+                            User=ledger["qemuUser"] if qemu else "",
+                            Entrypoint=(
+                                [
+                                    (
+                                        "/usr/bin/sha256sum"
+                                        if kind == "qemu-hash"
+                                        else "/usr/bin/qemu-img"
+                                    )
+                                ]
+                                if qemu
+                                else fixture_ledger["entrypoint"]
+                            ),
+                            Cmd=ledger["commands"][selected],
+                            Labels={runner.LABEL: ledger["owner"]},
+                        )
+                        value["HostConfig"].update(
+                            ReadonlyRootfs=kind != "convert",
+                            Privileged=kind == "convert",
+                        )
+                        if qemu:
+                            value["HostConfig"].update(
+                                CapDrop=["ALL"], SecurityOpt=["no-new-privileges"]
+                            )
+                            value["Mounts"] = [
+                                {
+                                    "Source": path,
+                                    "Destination": target,
+                                    "RW": writable,
+                                    "Propagation": "rprivate",
+                                }
+                                for path, target, writable in runner.qemu_mounts(
+                                    kind, ledger
+                                )
+                            ]
+                        elif kind == "help":
+                            value["Mounts"] = []
+                        else:
+                            value["Mounts"][0]["Source"] = ledger["vhdx"]
+                            value["State"]["ExitCode"] = 7 if conversion_failure else 0
+                        output = json.dumps([value])
+                    elif argv[:2] == ["docker", "start"]:
+                        ledger = json.loads((reports / "containers.json").read_text())
+                        kind = ledger["kinds"][argv[-1]]
+                        if kind == "qemu-convert":
+                            Path(ledger["vhdx"]).write_bytes(b"fixture VHDX")
+                        output = {
+                            "help": "baremetal-image --log-level --build-dir --image-file --output-image-format --output-image-file",
+                            "qemu-version": "qemu-img version 10.1.0\n",
+                            "qemu-help": "Supported formats: qcow2 vhdx\n",
+                            "qemu-hash": f"{runner.QEMU_SHA256}  /usr/bin/qemu-img\n",
+                            "qemu-source-info": json.dumps(
+                                {"format": "qcow2", "virtual-size": 3758096384}
+                            ),
+                            "qemu-output-info": json.dumps(
+                                {"format": "vhdx", "virtual-size": 3758096384}
+                            ),
+                        }.get(kind, "")
+                    elif argv[:3] == ["docker", "ps", "-a"]:
+                        output = "\n".join(x for x in created if x not in removed)
+                    elif argv[:2] == ["docker", "rm"]:
+                        removed.append(argv[-1])
+                    elif argv[0] == "gpg" and "--verify" in argv:
+                        output = f"[GNUPG:] VALIDSIG {runner.SIGNER} fixture"
+                    elif (
+                        argv[-1] == "--version"
+                        or argv[0] == "gpg"
+                        or argv[:3]
+                        in (["docker", "image", "ls"], ["docker", "pull", "--platform"])
+                    ):
+                        pass
+                    else:
+                        self.fail(f"Unexpected external operation: {argv}")
+                    kwargs["stdout"].write(output)
+                    return SimpleNamespace(returncode=0)
+
+                class ExternalProcess:
+                    returncode = 0
+
+                    def __init__(self, argv, **kwargs):
+                        if argv[0] == "findmnt" and "--mountpoint" in argv:
+                            kwargs["stdout"].write(
+                                json.dumps({"filesystems": [filesystem]})
+                            )
+                        elif argv[:2] == ["docker", "cp"]:
+                            self.stdout = io.BytesIO(copied)
+                        else:
+                            raise AssertionError(f"Unexpected external Popen:{argv}")
+
+                    def wait(self, timeout=None):
+                        return self.returncode
+
+                    def poll(self):
+                        return self.returncode
+
+                    def kill(self):
+                        raise AssertionError("Fixture process must not need killing")
+
+                def download(path):
+                    path.write_bytes(b"fixture QCOW")
+                    return {"bytes": runner.IMAGE_BYTES, "sha256": runner.IMAGE_SHA256}
+
+                env = {
+                    "RUNNER_TEMP": str(temporary),
+                    "GITHUB_RUN_ID": "1",
+                    "GITHUB_RUN_ATTEMPT": "1",
+                    "GITHUB_SHA": "a" * 40,
+                }
+                argv = [
+                    "runner",
+                    "--source",
+                    str(Path(__file__).resolve().parents[2]),
+                    "--reports",
+                    str(reports),
+                    "--execute-reviewed-image-preparation",
+                ]
+                real_is_mount = Path.is_mount
+                with ExitStack() as stack:
+                    stack.enter_context(patch.dict(os.environ, env))
+                    stack.enter_context(patch("sys.argv", argv))
+                    stack.enter_context(patch.object(runner.common, "DATA_DISK", data))
+                    stack.enter_context(patch.object(Path, "stat", path_stat))
+                    stack.enter_context(patch.object(Path, "lstat", path_lstat))
+                    stack.enter_context(
+                        patch.object(
+                            Path,
+                            "is_mount",
+                            lambda path: path == data or real_is_mount(path),
+                        )
+                    )
+                    stack.enter_context(patch.object(os, "fstat", descriptor_stat))
+                    stack.enter_context(
+                        patch.object(
+                            runner.shutil,
+                            "disk_usage",
+                            return_value=SimpleNamespace(free=64 * 1024**3),
+                        )
+                    )
+                    stack.enter_context(
+                        patch.object(
+                            runner.shutil, "which", return_value=str(executable)
+                        )
+                    )
+                    stack.enter_context(
+                        patch.object(runner.subprocess, "run", side_effect=process)
+                    )
+                    stack.enter_context(
+                        patch.object(runner.subprocess, "Popen", ExternalProcess)
+                    )
+                    stack.enter_context(
+                        patch.object(runner, "download_image", side_effect=download)
+                    )
+                    if conversion_failure:
+                        with self.assertRaisesRegex(
+                            RuntimeError, "Conversion did not exit successfully"
+                        ):
+                            runner.main()
+                    else:
+                        runner.main()
+                    first = json.loads((reports / "summary.json").read_text())
+                    self.assertEqual(
+                        first["status"], "FAIL" if conversion_failure else "PASS"
+                    )
+                    self.assertEqual(
+                        first["allocation"]["setup"]["dataMount"]["status"], "PASS"
+                    )
+                    self.assertEqual(
+                        first["cleanup"],
+                        "Run-owned tooling removed after retaining logs and hashes",
+                    )
+                    self.assertFalse(owned.exists())
+                    self.assertEqual(len(created), 8)
+                    self.assertEqual(removed, list(reversed(created)))
+                    with patch("sys.argv", argv + ["--cleanup-only"]):
+                        runner.main()
+                    saved = json.loads((reports / "summary.json").read_text())
+                    self.assertEqual(saved["status"], first["status"])
+                    self.assertEqual(saved["alwaysCleanup"], "Run-owned tooling absent")
+                    for phase in (
+                        "cleanupPostState",
+                        "cleanupAfterState",
+                        "alwaysCleanupPostState",
+                        "alwaysCleanupAfterState",
+                    ):
+                        self.assertTrue(saved[phase + "Verified"])
+                        self.assertEqual(saved[phase], saved["before"])
+                    if not conversion_failure:
+                        self.assertEqual(saved["output"]["metadata"], {"version": "1"})
 
 
 if __name__ == "__main__":

@@ -559,7 +559,7 @@ def main():
     try:
         if args.cleanup_only:
             return
-        required = ("bash", "docker", "gpg", "losetup", "findmnt")
+        required = ("bash", "docker", "gpg", "losetup", "findmnt", "sudo")
         missing = [name for name in required if shutil.which(name) is None]
         result["nativeToolPaths"] = {name: shutil.which(name) for name in required}
         result["missingNativeTools"] = missing
@@ -656,7 +656,7 @@ def main():
             )
         result["beforeDevices"] = {"loops": loops, "mounts": mounts}
         if not common.allocate_tooling(
-            reports, env, result.setdefault("allocation", {})
+            reports, env, result.setdefault("allocation", {"setup": {}})
         ):
             blocked(
                 "Qualified owned DATA allocation blocked; native inventory retained"
