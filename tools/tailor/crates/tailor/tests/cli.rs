@@ -706,7 +706,7 @@ fn job_matrices_fall_back_when_optional_filters_are_invalid() {
         for format in ["ado", "github"] {
             let output = tailor()
                 .current_dir(workspace.path())
-                .args(["matrix", "--format", format])
+                .args(["matrix", "--format", format, "--max-jobs", "1"])
                 .assert()
                 .success()
                 .get_output()
@@ -750,15 +750,15 @@ fn github_e2e_fixture_has_exact_default_and_packed_schedules() {
         let matrix: JsonValue = serde_json::from_slice(&output).unwrap();
         let rows = matrix["include"].as_array().unwrap();
         let expected_groups = if cap.is_some() {
-            BTreeSet::from([BTreeSet::from([
-                "appliance".to_owned(),
-                "base-os".to_owned(),
-                "derived".to_owned(),
-            ])])
+            BTreeSet::from([expected_cells.clone()])
         } else {
             BTreeSet::from([
-                BTreeSet::from(["appliance".to_owned()]),
-                BTreeSet::from(["base-os".to_owned(), "derived".to_owned()]),
+                BTreeSet::from(["appliance_min_amd64_raw".to_owned()]),
+                BTreeSet::from(["appliance_net_amd64_cosi".to_owned()]),
+                BTreeSet::from([
+                    "base-os_amd64_raw".to_owned(),
+                    "derived_amd64_cosi".to_owned(),
+                ]),
             ])
         };
         assert_eq!(rows.len(), expected_groups.len());
@@ -767,11 +767,11 @@ fn github_e2e_fixture_has_exact_default_and_packed_schedules() {
         for row in rows {
             let plan = work_order_plan_in(&workspace, row["TAILOR_WORK_ORDER"].as_str().unwrap());
             let cells = plan["cells"].as_array().unwrap();
-            let images: BTreeSet<String> = cells
+            let slugs: BTreeSet<String> = cells
                 .iter()
-                .map(|cell| cell["image"].as_str().unwrap().to_owned())
+                .map(|cell| cell["slug"].as_str().unwrap().to_owned())
                 .collect();
-            groups.insert(images);
+            groups.insert(slugs);
             for cell in cells {
                 let slug = cell["slug"].as_str().unwrap();
                 assert!(scheduled.insert(slug.to_owned()), "duplicate cell: {slug}");
@@ -779,6 +779,61 @@ fn github_e2e_fixture_has_exact_default_and_packed_schedules() {
         }
         assert_eq!(scheduled, expected_cells);
         assert_eq!(groups, expected_groups);
+    }
+}
+
+#[test]
+fn job_matrices_split_coordinates_but_not_formats() {
+    let workspace = TempDir::new().unwrap();
+    fs::write(
+        workspace.path().join("image.yaml"),
+        "name: gizmo\nbase: {path: ./not-read.img}\nmatrix: {size: [small, large]}\n\
+         outputs: [{format: cosi}, {format: vhd}]\nconfig: {}\n",
+    )
+    .unwrap();
+    let coordinates = BTreeSet::from(["small", "large"].map(|size| {
+        BTreeSet::from(["cosi", "vhd"].map(|format| format!("gizmo_{size}_amd64_{format}")))
+    }));
+    let all: BTreeSet<_> = coordinates.iter().flatten().cloned().collect();
+    for format in ["ado", "github"] {
+        for cap in [None, Some("1"), Some("4")] {
+            let mut command = tailor();
+            command
+                .current_dir(workspace.path())
+                .args(["matrix", "--format", format]);
+            if let Some(cap) = cap {
+                command.args(["--max-jobs", cap]);
+            }
+            let output = command.assert().success().get_output().stdout.clone();
+            let matrix: JsonValue = serde_json::from_slice(&output).unwrap();
+            let jobs: Vec<_> = if format == "ado" {
+                matrix.as_object().unwrap().values().collect()
+            } else {
+                matrix["include"].as_array().unwrap().iter().collect()
+            };
+            let mut actual = BTreeSet::new();
+            let mut scheduled = BTreeSet::new();
+            for variables in jobs {
+                let plan = work_order_plan_in(
+                    workspace.path(),
+                    variables["TAILOR_WORK_ORDER"].as_str().unwrap(),
+                );
+                let mut slugs = BTreeSet::new();
+                for cell in plan["cells"].as_array().unwrap() {
+                    let slug = cell["slug"].as_str().unwrap().to_owned();
+                    assert!(scheduled.insert(slug.clone()), "duplicate cell: {slug}");
+                    slugs.insert(slug);
+                }
+                assert!(actual.insert(slugs));
+            }
+            assert_eq!(scheduled, all);
+            let expected = if cap == Some("1") {
+                BTreeSet::from([all.clone()])
+            } else {
+                coordinates.clone()
+            };
+            assert_eq!(actual, expected);
+        }
     }
 }
 

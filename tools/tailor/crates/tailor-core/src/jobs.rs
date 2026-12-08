@@ -1,4 +1,4 @@
-//! Indivisible effective image components and bounded, verified work-order encodings.
+//! Dependency-safe coordinate groups and bounded, verified work-order encodings.
 
 use std::{
     cmp::Reverse,
@@ -82,7 +82,7 @@ pub fn work_order_jobs(
     let mut jobs = Vec::new();
     for component in packed {
         let images: Vec<String> = component.images.iter().cloned().collect();
-        let key = job_key(&images)?;
+        let key = job_key(&images, &component.scheduled)?;
         check_key(&key, &mut used)?;
         let work_order = encode(&component, &cells_by_slug, members)?;
         jobs.push(WorkOrderJob {
@@ -102,60 +102,58 @@ fn components(plan: &BuildSchedule) -> Result<Vec<Component>, CoreError> {
         .iter()
         .map(|cell| (cell.slug.as_ref(), cell.target.name()))
         .collect();
-    let mut graph: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut by_image: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut by_image: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut coordinates = BTreeMap::new();
     for cell in plan.cells() {
-        graph.entry(cell.target.name().to_owned()).or_default();
-        by_image
-            .entry(cell.target.name().to_owned())
-            .or_default()
-            .insert(cell.slug.to_string());
+        let slug = cell.slug.as_ref();
+        graph.entry(slug).or_default();
+        by_image.entry(cell.target.name()).or_default().push(slug);
+        // Formats at one coordinate may write the same manifest or other sidecar files.
+        if let Some(previous) =
+            coordinates.insert((cell.target.name(), &cell.axes, cell.arch), slug)
+        {
+            connect(&mut graph, previous, slug)?;
+        }
     }
     for edge in plan.edges() {
-        let (from, to) = match edge {
+        match edge {
             DependencyEdge::Base { from_cell, to_cell }
             | DependencyEdge::Input {
                 from_cell, to_cell, ..
-            } => (
-                *cell_images
-                    .get(from_cell.as_str())
-                    .ok_or_else(|| invalid("edge names an unscheduled producer cell"))?,
-                *cell_images
-                    .get(to_cell.as_str())
-                    .ok_or_else(|| invalid("edge names an unscheduled consumer cell"))?,
-            ),
+            } => connect(&mut graph, from_cell, to_cell)?,
             DependencyEdge::DependsOn {
                 from_image,
                 to_image,
-            } => (from_image.as_str(), to_image.as_str()),
-        };
-        if !graph.contains_key(from) || !graph.contains_key(to) {
-            return Err(invalid("edge names an unscheduled image"));
+            } => {
+                let from = by_image
+                    .get(from_image.as_str())
+                    .ok_or_else(|| invalid("edge names an unscheduled image"))?;
+                let to = by_image
+                    .get(to_image.as_str())
+                    .ok_or_else(|| invalid("edge names an unscheduled image"))?;
+                // An image-wide barrier joins all cells without a quadratic edge product.
+                for slug in from.iter().chain(to) {
+                    connect(&mut graph, from[0], slug)?;
+                }
+            }
         }
-        graph
-            .entry(from.to_owned())
-            .or_default()
-            .insert(to.to_owned());
-        graph
-            .entry(to.to_owned())
-            .or_default()
-            .insert(from.to_owned());
     }
-    let mut unseen: BTreeSet<String> = graph.keys().cloned().collect();
+    let mut unseen: BTreeSet<&str> = graph.keys().copied().collect();
     let mut output = Vec::new();
-    while let Some(first) = unseen.first().cloned() {
-        let mut images = BTreeSet::new();
+    while let Some(first) = unseen.first().copied() {
+        let mut scheduled = BTreeSet::new();
         let mut stack = vec![first];
-        while let Some(name) = stack.pop() {
-            if !unseen.remove(&name) {
+        while let Some(slug) = stack.pop() {
+            if !unseen.remove(slug) {
                 continue;
             }
-            stack.extend(graph.get(&name).into_iter().flatten().cloned());
-            images.insert(name);
+            stack.extend(graph.get(slug).into_iter().flatten().copied());
+            scheduled.insert(slug.to_owned());
         }
-        let scheduled: BTreeSet<String> = images
+        let images = scheduled
             .iter()
-            .flat_map(|image| by_image.get(image).into_iter().flatten().cloned())
+            .map(|slug| cell_images[slug.as_str()].to_owned())
             .collect();
         let requested = scheduled.intersection(plan.requested()).cloned().collect();
         output.push(Component {
@@ -165,6 +163,20 @@ fn components(plan: &BuildSchedule) -> Result<Vec<Component>, CoreError> {
         });
     }
     Ok(output)
+}
+
+fn connect<'a>(
+    graph: &mut BTreeMap<&'a str, BTreeSet<&'a str>>,
+    from: &'a str,
+    to: &'a str,
+) -> Result<(), CoreError> {
+    for (source, target) in [(from, to), (to, from)] {
+        graph
+            .get_mut(source)
+            .ok_or_else(|| invalid("edge names an unscheduled cell"))?
+            .insert(target);
+    }
+    Ok(())
 }
 
 fn pack(mut components: Vec<Component>, cap: Option<NonZeroUsize>) -> Vec<Component> {
@@ -177,6 +189,7 @@ fn pack(mut components: Vec<Component>, cap: Option<NonZeroUsize>) -> Vec<Compon
             .len()
             .cmp(&a.scheduled.len())
             .then_with(|| a.images.cmp(&b.images))
+            .then_with(|| a.scheduled.cmp(&b.scheduled))
     });
     let mut jobs: Vec<Component> = (0..count).map(|_| Component::default()).collect();
     let mut loads: BinaryHeap<Reverse<(usize, usize)>> =
@@ -213,9 +226,8 @@ pub(super) fn truncate(value: &str, max: usize) -> String {
     value.chars().take(max).collect()
 }
 
-fn job_key(images: &[String]) -> Result<String, CoreError> {
-    // JSON is an unambiguous encoding of the complete sorted image list, unlike joining with '_'.
-    let digest = Sha256::digest(serialize(images)?.as_bytes());
+fn job_key(images: &[String], scheduled: &BTreeSet<String>) -> Result<String, CoreError> {
+    let digest = Sha256::digest(serialize(&(images, scheduled))?.as_bytes());
     let suffix = &hex::encode(digest)[..JOB_HASH_LEN];
     let prefix = sanitize_leg_key(&images.join("_"));
     let prefix = truncate(&prefix, MAX_LEG_KEY_LEN - JOB_HASH_LEN - 1);
@@ -556,18 +568,26 @@ mod tests {
     }
 
     fn weighted(workspace: &WorkOrderWorkspace, name: &str, count: usize) -> Arc<Target> {
-        let values = (0..count)
-            .map(|index| format!("v{index}"))
+        let formats = [
+            "cosi",
+            "vhd",
+            "vhd-fixed",
+            "vhdx",
+            "qcow2",
+            "raw",
+            "iso",
+            "pxe-dir",
+        ];
+        let outputs = formats[..count]
+            .iter()
+            .map(|format| format!("{{format: {format}}}"))
             .collect::<Vec<_>>()
             .join(", ");
-        workspace.target(
-            name,
-            &format!("{PATH_BASE}\nmatrix: {{variant: [{values}]}}"),
-        )
+        workspace.target(name, &format!("{PATH_BASE}\noutputs: [{outputs}]"))
     }
 
     #[test]
-    fn shared_producer_and_all_cells_of_an_image_are_indivisible() {
+    fn paired_cells_and_shared_producers_do_not_join_unrelated_coordinates() {
         let workspace = WorkOrderWorkspace::new();
         let base = workspace.target(
             "base",
@@ -583,21 +603,112 @@ mod tests {
         let independent = workspace.target("independent", PATH_BASE);
         let members = [base, left, right, independent];
         let plan = selected(
-            "cells: [left_amd64_cosi, right_arm64_cosi, independent_amd64_cosi]",
+            "cells: [left_amd64_cosi, right_amd64_cosi, left_arm64_cosi, independent_amd64_cosi]",
             &members,
         );
         let jobs = work_order_jobs(&plan, &members, None).unwrap();
-        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs.len(), 3);
         let shared = jobs
             .iter()
-            .find(|job| job.images().contains(&"base".to_owned()))
+            .find(|job| job.images().contains(&"right".to_owned()))
             .unwrap();
         assert_eq!(shared.images(), ["base", "left", "right"]);
-        assert_eq!(shared.cell_count(), 4);
+        assert_eq!(shared.cell_count(), 3);
         round_trip(&jobs, &plan, &members);
         let packed = work_order_jobs(&plan, &members, NonZeroUsize::new(1)).unwrap();
         assert_eq!(packed.len(), 1);
         round_trip(&packed, &plan, &members);
+    }
+
+    #[test]
+    fn independent_coordinates_keep_their_formats_and_dependency_chains_together() {
+        let workspace = WorkOrderWorkspace::new();
+        let system = workspace.target(
+            "system",
+            &format!(
+                "{PATH_BASE}\nmatrix: {{variant: [standard, eval], machine: [qemu, hyperv]}}\n\
+                 outputs: [{{format: cosi}}, {{format: vhd-fixed}}]"
+            ),
+        );
+        let installer = workspace.target(
+            "installer",
+            &format!(
+                "{PATH_BASE}\nmatrix: {{machine: [qemu, hyperv]}}\n\
+                 outputs: [{{format: iso}}, {{format: pxe-tar}}]\n\
+                 inputs: [{{name: payload, image: system, output: cosi, cell: {{variant: standard}}}}]"
+            ),
+        );
+        let members = [system, installer];
+        let plan = selected("images: [system, installer]", &members);
+        assert_eq!(plan.cells().len(), 12);
+        for cap in [None, NonZeroUsize::new(4), NonZeroUsize::new(99)] {
+            let jobs = work_order_jobs(&plan, &members, cap).unwrap();
+            let mut counts: Vec<_> = jobs.iter().map(WorkOrderJob::cell_count).collect();
+            counts.sort_unstable();
+            assert_eq!(counts, [2, 2, 4, 4]);
+            round_trip(&jobs, &plan, &members);
+            for job in &jobs {
+                let roots = schedule::select_work_order(job.work_order(), &members).unwrap();
+                let actual = schedule::schedule(&roots, &members).unwrap();
+                let machines: BTreeSet<_> = actual
+                    .cells()
+                    .iter()
+                    .map(|cell| cell.axes["machine"].as_str())
+                    .collect();
+                assert_eq!(machines.len(), 1);
+                let variants: BTreeSet<_> = actual
+                    .cells()
+                    .iter()
+                    .filter(|cell| cell.target.name() == "system")
+                    .map(|cell| cell.axes["variant"].as_str())
+                    .collect();
+                assert_eq!(variants.len(), 1);
+            }
+        }
+        let packed = work_order_jobs(&plan, &members, NonZeroUsize::new(2)).unwrap();
+        assert_eq!(packed.len(), 2);
+        assert!(packed.iter().all(|job| job.cell_count() == 6));
+        round_trip(&packed, &plan, &members);
+        let mut reversed = members.clone();
+        reversed.reverse();
+        let reversed_plan = selected("images: [installer, system]", &reversed);
+        let repeated = work_order_jobs(&reversed_plan, &reversed, NonZeroUsize::new(2)).unwrap();
+        assert_eq!(
+            packed
+                .iter()
+                .map(|job| (job.key(), serialize(job.work_order()).unwrap()))
+                .collect::<Vec<_>>(),
+            repeated
+                .iter()
+                .map(|job| (job.key(), serialize(job.work_order()).unwrap()))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn depends_on_joins_all_scheduled_coordinates_of_both_images() {
+        let workspace = WorkOrderWorkspace::new();
+        let members = [
+            workspace.target(
+                "prepare",
+                &format!("{PATH_BASE}\nmatrix: {{part: [one, two]}}"),
+            ),
+            workspace.target(
+                "consumer",
+                &format!("{PATH_BASE}\nmatrix: {{variant: [small, large]}}\ndependsOn: [prepare]"),
+            ),
+            workspace.target("independent", PATH_BASE),
+        ];
+        let plan = selected("images: [consumer, independent]", &members);
+        let jobs = work_order_jobs(&plan, &members, None).unwrap();
+        assert_eq!(jobs.len(), 2);
+        let barrier = jobs
+            .iter()
+            .find(|job| job.images().contains(&"prepare".to_owned()))
+            .unwrap();
+        assert_eq!(barrier.images(), ["consumer", "prepare"]);
+        assert_eq!(barrier.cell_count(), 4);
+        round_trip(&jobs, &plan, &members);
     }
 
     #[test]
@@ -614,17 +725,18 @@ mod tests {
             round_trip(&jobs, &plan, &members);
         }
         let jobs = work_order_jobs(&plan, &members, NonZeroUsize::new(3)).unwrap();
+        let mut layout: Vec<_> = jobs
+            .iter()
+            .map(|job| (job.images().to_vec(), job.cell_count()))
+            .collect();
+        layout.sort();
         assert_eq!(
-            jobs.iter()
-                .map(|job| job.images().to_vec())
-                .collect::<Vec<_>>(),
-            [vec!["a"], vec!["b", "e"], vec!["c", "d"]]
-        );
-        assert_eq!(
-            jobs.iter()
-                .map(WorkOrderJob::cell_count)
-                .collect::<Vec<_>>(),
-            [8, 11, 11]
+            layout,
+            [
+                (vec!["a".to_owned()], 8),
+                (vec!["b".to_owned(), "e".to_owned()], 11),
+                (vec!["c".to_owned(), "d".to_owned()], 11)
+            ]
         );
         round_trip(&jobs, &plan, &members);
         let mut reverse = members.clone();
@@ -646,13 +758,9 @@ mod tests {
             .collect();
         let equal_plan = selected("images: [i, h, g, f]", &ties);
         let tied_jobs = work_order_jobs(&equal_plan, &ties, NonZeroUsize::new(2)).unwrap();
-        assert_eq!(
-            tied_jobs
-                .iter()
-                .map(|job| job.images().to_vec())
-                .collect::<Vec<_>>(),
-            [vec!["f", "h"], vec!["g", "i"]]
-        );
+        let mut layout: Vec<_> = tied_jobs.iter().map(|job| job.images().to_vec()).collect();
+        layout.sort();
+        assert_eq!(layout, [vec!["f", "h"], vec!["g", "i"]]);
         round_trip(&tied_jobs, &equal_plan, &ties);
     }
 
@@ -664,8 +772,9 @@ mod tests {
             "{PATH_BASE}\nmatrix: {{variant: [one, two, three, four], arch: [amd64, arm64]}}\noutputs: [{{format: cosi}}, {{format: vhd}}]"
         ));
         let members = [image];
+        let cap = NonZeroUsize::new(1);
         let plan = selected(&format!("images: [{name}]"), &members);
-        let jobs = work_order_jobs(&plan, &members, None).unwrap();
+        let jobs = work_order_jobs(&plan, &members, cap).unwrap();
         let encoded = serialize(jobs[0].work_order()).unwrap();
         assert!(encoded.contains("\"images\""));
         assert!(!encoded.contains("\"select\""));
@@ -674,7 +783,7 @@ mod tests {
             &format!("images: [{name}]\nselect: {{arch: [amd64]}}"),
             &members,
         );
-        let jobs = work_order_jobs(&filtered, &members, None).unwrap();
+        let jobs = work_order_jobs(&filtered, &members, cap).unwrap();
         assert!(
             serialize(jobs[0].work_order())
                 .unwrap()
@@ -693,7 +802,7 @@ mod tests {
             &format!("images: [{name}]\nselect: {{arch: [amd64]}}\nslugs: [{name}_one_arm64_cosi]"),
             &members,
         );
-        let jobs = work_order_jobs(&additive, &members, None).unwrap();
+        let jobs = work_order_jobs(&additive, &members, cap).unwrap();
         assert!(
             serialize(jobs[0].work_order())
                 .unwrap()
@@ -723,14 +832,19 @@ mod tests {
 
     #[test]
     fn names_are_ascii_bounded_unambiguous_and_collisions_are_errors() {
-        let first = job_key(&["a-b".to_owned()]).unwrap();
-        let second = job_key(&["a.b".to_owned()]).unwrap();
+        let scheduled = BTreeSet::from(["cell".to_owned()]);
+        let first = job_key(&["a-b".to_owned()], &scheduled).unwrap();
+        let second = job_key(&["a.b".to_owned()], &scheduled).unwrap();
         assert_ne!(first, second);
         assert_ne!(
-            job_key(&["a_b".to_owned(), "c".to_owned()]).unwrap(),
-            job_key(&["a".to_owned(), "b_c".to_owned()]).unwrap()
+            job_key(&["a_b".to_owned(), "c".to_owned()], &scheduled).unwrap(),
+            job_key(&["a".to_owned(), "b_c".to_owned()], &scheduled).unwrap()
         );
-        let long = job_key(&[format!("9_{}", "名".repeat(130))]).unwrap();
+        assert_ne!(
+            first,
+            job_key(&["a-b".to_owned()], &BTreeSet::from(["other".to_owned()])).unwrap()
+        );
+        let long = job_key(&[format!("9_{}", "名".repeat(130))], &scheduled).unwrap();
         assert!(long.len() <= MAX_LEG_KEY_LEN);
         assert!(long.starts_with(|c: char| c.is_ascii_alphabetic()));
         assert!(long.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));

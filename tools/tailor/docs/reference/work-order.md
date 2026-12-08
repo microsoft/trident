@@ -87,13 +87,18 @@ become consumer fingerprint inputs.
 
 ## Job grouping
 
-Job output keeps each group of interdependent images in the same job. These groups are the
-**weakly connected components** of the effective image-dependency graph: scheduled images are
-vertices, and base, input and `dependsOn` relationships connect them, ignoring edge direction.
-Dependency relationships form a directed acyclic graph, not necessarily a tree.
+Independent coordinates of an image can run in separate jobs. All scheduled output formats at
+the same image, axis values and architecture stay together because they may share sidecar files.
+Paired base/input dependencies connect their producer and consumer groups; a shared producer is
+built only once. Image-wide `dependsOn` barriers keep all scheduled cells of both images together.
 
-All scheduled cells of an image stay together. For example, `base-os` and `derived` share a job
-when `derived` depends on `base-os`; an unrelated `appliance` image forms a separate group.
-`--max-jobs` can combine independent groups into fewer jobs, but never splits a group.
+Groups are the **weakly connected components** of those relationships, ignoring edge direction.
+For example, `base-os` and `derived` can form separate amd64 and arm64 groups when their only
+dependency is paired by architecture. `--max-jobs` packs independent groups into fewer jobs,
+largest-first by scheduled-cell count, but never splits a group.
+
+Job keys include the scheduled cell identities; do not treat them as image names or stable
+across selection changes. Isolate each job's checkout and writable paths. Auxiliary output paths
+must be distinct across groups; Tailor does not discover arbitrary files written by IC or scripts.
 
 See [Build work orders](../how-to/build-work-orders.md) and the [CLI reference](cli.md).
