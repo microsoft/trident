@@ -4,12 +4,13 @@ use std::{
     ffi::OsStr,
     fs,
     io::{self, Write},
-    os::unix::fs::symlink,
+    os::unix::fs as unix_fs,
     path::{Component, Path, PathBuf},
 };
 
 use anyhow::{anyhow, ensure, Context, Error};
 use log::{debug, info};
+use tempfile::NamedTempFile;
 
 use crate::platform;
 
@@ -52,7 +53,7 @@ impl LinkSet {
             }
 
             platform::create_directory(link.destination.parent().context("link has no parent")?)?;
-            symlink(&link.target, &link.destination).with_context(|| {
+            unix_fs::symlink(&link.target, &link.destination).with_context(|| {
                 format!(
                     "linking {} -> {}",
                     link.destination.display(),
@@ -180,7 +181,7 @@ impl LowerdirOutput {
 
         let parent = self.path.parent().context("output has no parent")?;
         platform::create_directory(parent)?;
-        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+        let mut temporary = NamedTempFile::new_in(parent)?;
         temporary
             .write_all(value.as_bytes())
             .context("writing lowerdir handoff")?;
@@ -268,8 +269,6 @@ fn validate_lowerdir<'a>(path: &'a Path, mount_root: &Path) -> Result<&'a str, E
 mod tests {
     use super::*;
 
-    use std::os::unix::fs::symlink;
-
     fn link(root: &Path, name: &str) -> NativeLink {
         NativeLink {
             destination: root.join(format!("{name}.raw")),
@@ -281,7 +280,7 @@ mod tests {
     fn rollback_removes_only_new_links_and_preserves_a_replaced_destination() {
         let root = tempfile::tempdir().unwrap();
         let existing = link(root.path(), "existing");
-        symlink(&existing.target, &existing.destination).unwrap();
+        unix_fs::symlink(&existing.target, &existing.destination).unwrap();
         let mut links = LinkSet::preflight(vec![
             existing,
             link(root.path(), "new"),
@@ -339,7 +338,7 @@ mod tests {
         let path = root.path().join("lowerdirs");
         let victim = root.path().join("victim");
         fs::write(&victim, "keep").unwrap();
-        symlink(&victim, &path).unwrap();
+        unix_fs::symlink(&victim, &path).unwrap();
         LowerdirOutput::preflight(path.clone(), root.path().join("mounts")).unwrap_err();
         assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
         fs::remove_file(&path).unwrap();

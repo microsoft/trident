@@ -309,7 +309,7 @@ fn compatible(extension: &Fields, host: &Fields) -> Result<(), Error> {
 mod tests {
     use super::*;
 
-    use std::{fs, os::unix::fs::symlink};
+    use std::{fs, os::unix::fs as unix_fs};
 
     use indoc::indoc;
 
@@ -319,7 +319,7 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join("usr/lib")).unwrap();
         fs::write(outside.path().join("os-release"), "ID=wrong").unwrap();
-        symlink(
+        unix_fs::symlink(
             outside.path().join("os-release"),
             root.path().join("usr/lib/os-release"),
         )
@@ -335,7 +335,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         let host = HostRelease(parse_release("ID=acl\nVERSION_ID=3.0").unwrap());
-        symlink(outside.path(), root.path().join("etc")).unwrap();
+        unix_fs::symlink(outside.path(), root.path().join("etc")).unwrap();
         validate_confext(root.path(), "defaults", &host).unwrap_err();
         fs::remove_file(root.path().join("etc")).unwrap();
         fs::create_dir_all(root.path().join("etc/extension-release.d")).unwrap();
@@ -344,7 +344,7 @@ mod tests {
             "ID=_any\nCONFEXT_ID=defaults",
         )
         .unwrap();
-        symlink(
+        unix_fs::symlink(
             outside.path().join("release"),
             root.path()
                 .join("etc/extension-release.d/extension-release.defaults"),

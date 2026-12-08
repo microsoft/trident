@@ -12,6 +12,7 @@ use std::{
 };
 
 use anyhow::{ensure, Context, Error};
+use libc::{self, O_NOFOLLOW, O_NONBLOCK};
 use log::debug;
 
 const SYSTEMD_DISSECT: &str = "/usr/bin/systemd-dissect";
@@ -71,7 +72,7 @@ pub(super) fn read_bounded(path: impl AsRef<Path>, limit: u64) -> Result<String,
 
     let file = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(O_NOFOLLOW | O_NONBLOCK)
         .open(path)
         .with_context(|| format!("opening {}", path.display()))?;
 
@@ -227,13 +228,13 @@ fn checked(command: &mut Command) -> Result<(), Error> {
 mod tests {
     use super::*;
 
-    use std::{ffi::CString, os::unix::fs::symlink};
+    use std::{ffi::CString, os::unix::fs as unix_fs};
 
     #[test]
     fn missing_directories_are_distinguished_from_symlinked_ancestors() {
         let root = tempfile::tempdir().unwrap();
         assert!(!directory_exists(root.path().join("absent")).unwrap());
-        symlink("absent", root.path().join("alias")).unwrap();
+        unix_fs::symlink("absent", root.path().join("alias")).unwrap();
         directory_exists(root.path().join("alias/nested")).unwrap_err();
         create_directory(root.path().join("alias/nested")).unwrap_err();
         assert!(!root.path().join("absent").exists());
@@ -246,7 +247,7 @@ mod tests {
         fs::write(&file, "1234").unwrap();
         assert_eq!(read_bounded(&file, 4).unwrap(), "1234");
         read_bounded(&file, 3).unwrap_err();
-        symlink(&file, root.path().join("alias")).unwrap();
+        unix_fs::symlink(&file, root.path().join("alias")).unwrap();
         read_bounded(root.path().join("alias"), 4).unwrap_err();
         let fifo = CString::new(root.path().join("fifo").as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: the C string is valid for this call and mkfifo retains no pointer.

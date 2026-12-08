@@ -60,7 +60,7 @@ pub(super) fn run(slot: &Path, enabled: bool, rebooter: &impl Rebooter) -> Resul
 mod tests {
     use super::*;
 
-    use std::{cell::Cell, os::unix::fs::symlink};
+    use std::{cell::Cell, os::unix::fs as unix_fs};
 
     struct MockRebooter(Cell<usize>);
 
@@ -86,7 +86,7 @@ mod tests {
         assert_eq!(rebooter.0.get(), 1);
         assert!(slot.join(PENDING).exists());
         fs::remove_file(slot.join(PENDING)).unwrap();
-        symlink("slot-loader.json", slot.join(PENDING)).unwrap();
+        unix_fs::symlink("slot-loader.json", slot.join(PENDING)).unwrap();
         run(slot, true, &rebooter).unwrap_err();
         assert_eq!(rebooter.0.get(), 1);
     }

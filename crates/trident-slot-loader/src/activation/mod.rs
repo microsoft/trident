@@ -256,12 +256,12 @@ mod tests {
     use std::{
         cell::RefCell,
         fs,
-        os::unix::fs::symlink,
+        os::unix::fs as unix_fs,
         panic::{self, AssertUnwindSafe},
         path::{Path, PathBuf},
     };
 
-    use tempfile::{tempdir, TempDir};
+    use tempfile::TempDir;
 
     struct MockMounter {
         mounted: RefCell<Vec<PathBuf>>,
@@ -319,7 +319,7 @@ mod tests {
     }
 
     fn setup() -> (TempDir, Paths) {
-        let temporary = tempdir().unwrap();
+        let temporary = tempfile::tempdir().unwrap();
         let paths = Paths::new(
             temporary.path().join("sysroot"),
             temporary.path().join("run"),
@@ -425,7 +425,7 @@ mod tests {
             image(&paths, Slot::A, "sysexts", "runtime");
             match failure {
                 "missing" => {}
-                "symlink" => symlink(
+                "symlink" => unix_fs::symlink(
                     "../sysexts/runtime.raw",
                     paths.store().join("a/confexts/defaults.raw"),
                 )
@@ -600,7 +600,7 @@ mod tests {
             Slot::A,
             r#"{"version":1,"sysexts":[{"name":"runtime"}]}"#,
         );
-        symlink(
+        unix_fs::symlink(
             "slot-loader.json",
             paths.store().join("a/slot-loader.pending"),
         )
