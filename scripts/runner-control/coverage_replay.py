@@ -1,11 +1,13 @@
 """Replay the original coverage gate on frozen actual data, not a profile rerun."""
 
 import argparse
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import time
@@ -22,7 +24,7 @@ BC_MAX_EXPANDED_BYTES = 16 * 1024 * 1024
 FROZEN_SHA256 = "c8a6f70cb668eea3a938bf5f63682b913450993106aec4cc00d8ea859999951f"
 FROZEN_BYTES = 127828
 TEMPLATE = ".pipelines/templates/stages/trident_rpms/unit-test.yml"
-TEMPLATE_SHA256 = "fe63d818b98159deb5353d78d1e577097c2afb64b2f994e8fe367f3fe65d9075"
+TEMPLATE_SHA256 = "6f199247a6713e32d89c392869a2c81b824724cc3a70c5e734d0ed7e71e44b9b"
 GENERATED_PAIRS = (
     ("bc/bc.y", "bc/bc.c"),
     ("bc/scan.l", "bc/scan.c"),
@@ -47,11 +49,19 @@ REQUIRED = (
 
 def original_gate(source, replay):
     template = source / TEMPLATE
-    if common.digest(template) != TEMPLATE_SHA256:
-        raise RuntimeError("Original coverage template hash changed")
+    canonical = subprocess.check_output(
+        ["git", "-C", str(source), "cat-file", "blob", f"{common.CANDIDATE}:{TEMPLATE}"]
+    )
+    if hashlib.sha256(canonical).hexdigest() != TEMPLATE_SHA256:
+        raise RuntimeError("Original committed coverage template hash changed")
+    working = template.read_bytes()
+    if working not in (canonical, canonical.replace(b"\n", b"\r\n")):
+        raise RuntimeError(
+            "Working template differs from the exact committed LF or CRLF bytes"
+        )
     prefix = "  - bash: |\n"
     suffix = "    displayName: Assert code coverage is above baseline\n"
-    text = template.read_text()
+    text = canonical.decode("utf-8")
     if text.count(prefix) != 1 or text.count(suffix) != 1:
         raise RuntimeError("Original gate block is ambiguous")
     block = text.split(prefix, 1)[1].split(suffix, 1)[0]
@@ -63,7 +73,25 @@ def original_gate(source, replay):
     bound = bound.replace("${{ parameters.unitTestCoverageBaseline }}", "70")
     if "${{" in bound:
         raise RuntimeError("Unbound original gate parameter")
-    return original, bound
+    return (
+        original,
+        bound,
+        {
+            "source": TEMPLATE,
+            "candidate": common.CANDIDATE,
+            "sha256": TEMPLATE_SHA256,
+            "workingSha256": hashlib.sha256(working).hexdigest(),
+            "workingLineEndings": "LF" if working == canonical else "CRLF",
+            "canonicalCommand": [
+                "git",
+                "-C",
+                str(source),
+                "cat-file",
+                "blob",
+                f"{common.CANDIDATE}:{TEMPLATE}",
+            ],
+        },
+    )
 
 
 def extract_bc(archive, root):
@@ -303,13 +331,12 @@ def execute(source, reports, result, save):
     (replay / "target").mkdir(parents=True)
     staged = replay / "target/coverage.json"
     shutil.copyfile(frozen, staged)
-    original, bound = original_gate(source, replay)
+    original, bound, provenance = original_gate(source, replay)
     (reports / "original-gate.sh").write_text(original)
     script = reports / "replay-gate.sh"
     script.write_text(bound)
     result["template"] = {
-        "source": TEMPLATE,
-        "sha256": TEMPLATE_SHA256,
+        **provenance,
         "originalScriptSha256": common.digest(reports / "original-gate.sh"),
         "boundScriptSha256": common.digest(script),
         "directoryParameter": str(replay),

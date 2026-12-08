@@ -2,6 +2,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ import coverage_replay as replay
 class CoverageReplayTests(unittest.TestCase):
     def test_original_gate_retains_full_body_and_only_binds_parameters(self):
         source = Path(__file__).resolve().parents[2]
-        original, bound = replay.original_gate(source, Path("/private/frozen"))
+        original, bound, _ = replay.original_gate(source, Path("/private/frozen"))
         template = (source / replay.TEMPLATE).read_text()
         rebuilt = (
             "\n".join("      " + line if line else "" for line in original.splitlines())
@@ -36,8 +37,57 @@ class CoverageReplayTests(unittest.TestCase):
             path = root / replay.TEMPLATE
             path.parent.mkdir(parents=True)
             path.write_text("changed original gate")
-            with self.assertRaisesRegex(RuntimeError, "template hash"):
+            with patch.object(
+                replay.subprocess,
+                "check_output",
+                return_value=b"changed committed body",
+            ), self.assertRaisesRegex(RuntimeError, "template hash"):
                 replay.original_gate(root, root / "frozen")
+
+    def test_exact_lf_and_crlf_checkout_cannot_change_canonical_gate_or_pin(self):
+        source = Path(__file__).resolve().parents[2]
+        canonical = subprocess.check_output(
+            [
+                "git",
+                "-C",
+                str(source),
+                "cat-file",
+                "blob",
+                f"{replay.common.CANDIDATE}:{replay.TEMPLATE}",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            path = root / replay.TEMPLATE
+            path.parent.mkdir(parents=True)
+            outputs = []
+            with patch.object(
+                replay.subprocess, "check_output", return_value=canonical
+            ):
+                for content in (canonical, canonical.replace(b"\n", b"\r\n")):
+                    path.write_bytes(content)
+                    outputs.append(replay.original_gate(root, root / "frozen"))
+                path.write_bytes(canonical.replace(b"BASELINE=", b"CHANGED="))
+                with self.assertRaisesRegex(RuntimeError, "Working template differs"):
+                    replay.original_gate(root, root / "frozen")
+            self.assertEqual(outputs[0][:2], outputs[1][:2])
+            self.assertEqual(outputs[0][2]["sha256"], outputs[1][2]["sha256"])
+            self.assertNotEqual(
+                outputs[0][2]["workingSha256"], outputs[1][2]["workingSha256"]
+            )
+            with patch.object(
+                replay.subprocess,
+                "check_output",
+                return_value=canonical.replace(b"\n", b"\r\n"),
+            ), self.assertRaisesRegex(RuntimeError, "committed coverage template hash"):
+                replay.original_gate(root, root / "frozen")
+
+    def test_incorrect_candidate_object_rejects(self):
+        source = Path(__file__).resolve().parents[2]
+        with patch.object(replay.common, "CANDIDATE", "0" * 40), self.assertRaises(
+            subprocess.CalledProcessError
+        ):
+            replay.original_gate(source, Path("/private/frozen"))
 
     def archive(self, root, extra=None, generated_newer=True):
         archive = root / "source.tar.gz"
