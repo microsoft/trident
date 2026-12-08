@@ -7,19 +7,20 @@
 use std::{
     env,
     ffi::OsString,
-    fmt,
     path::{Component, Path, PathBuf},
 };
 
 use anyhow::{anyhow, bail, ensure, Error};
 use log::LevelFilter;
+use strum_macros::{Display, EnumString, IntoStaticStr};
 
 const DEFAULT_STORE: &str = "/var/lib/aclslot";
 const SYSROOT: &str = "/sysroot";
 const RUNTIME_ROOT: &str = "/run";
 
 /// Confext activation belongs either to our writable-overlay preparation or to systemd, never both.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Display, EnumString)]
+#[strum(serialize_all = "lowercase")]
 pub(super) enum ConfextMode {
     /// Retain read-only mounts and publish their /etc directories for Bootengine.
     Overlay,
@@ -30,26 +31,15 @@ pub(super) enum ConfextMode {
 impl ConfextMode {
     /// Parses one explicit confext backend without fallback.
     fn parse(value: &str) -> Result<Self, Error> {
-        match value {
-            "overlay" => Ok(Self::Overlay),
-            "systemd" => Ok(Self::Systemd),
-            _ => bail!("unsupported CONFEXT_MODE {value:?}; expected overlay or systemd"),
-        }
-    }
-}
-
-impl fmt::Display for ConfextMode {
-    /// Formats the environment value accepted by [`ConfextMode::parse`].
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Overlay => "overlay",
-            Self::Systemd => "systemd",
-        })
+        value
+            .parse()
+            .map_err(|_| anyhow!("unsupported CONFEXT_MODE {value:?}; expected overlay or systemd"))
     }
 }
 
 /// Slot selected by the bootloader kernel command line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Display, EnumString, IntoStaticStr)]
+#[strum(serialize_all = "lowercase")]
 pub(super) enum Slot {
     A,
     B,
@@ -64,11 +54,10 @@ impl Slot {
         let mut values = cmdline
             .split_ascii_whitespace()
             .filter_map(|word| word.strip_prefix("acl.slot="));
-        let slot = match values.next() {
-            Some("a") => Self::A,
-            Some("b") => Self::B,
-            other => bail!("missing or invalid acl.slot: {other:?}"),
-        };
+        let value = values.next();
+        let slot = value
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(|| anyhow!("missing or invalid acl.slot: {value:?}"))?;
 
         ensure!(values.next().is_none(), "duplicate acl.slot");
         Ok(slot)
@@ -78,17 +67,7 @@ impl Slot {
     ///
     /// The value is already validated and is safe to append to owned paths.
     pub(super) fn name(self) -> &'static str {
-        match self {
-            Self::A => "a",
-            Self::B => "b",
-        }
-    }
-}
-
-impl fmt::Display for Slot {
-    /// Formats the stable lowercase slot name.
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.name())
+        self.into()
     }
 }
 
