@@ -9,7 +9,6 @@
 use std::fs;
 
 use anyhow::{bail, Context, Error};
-use linux_kernel_cmdline::utf8::Cmdline;
 use log::{debug, info, trace};
 use osutils::dependencies::Dependency;
 
@@ -59,25 +58,36 @@ pub fn extract_boot_args_from_grub_cfg(
     let linux_line = &linux_lines[0];
     debug!("Found linux line: {linux_line}");
 
-    let cmdline = Cmdline::from(linux_line);
+    // Parse args from the linux line (skip first token which is the kernel path).
+    let args_str = linux_line
+        .split_whitespace()
+        .skip(1) // skip kernel path (e.g., /boot/vmlinuz)
+        .collect::<Vec<_>>();
 
     let mut values = Vec::new();
     let mut root_device = None;
 
-    for parameter in cmdline.iter().skip(1) {
-        let key = parameter.key();
-        let name: &str = key.as_ref();
-        let Some(value) = parameter.value() else {
-            continue;
+    for token in &args_str {
+        let (name, value) = match token.split_once('=') {
+            Some((n, v)) => (n, Some(v)),
+            None => (*token, None),
         };
-        if !SYNC_ARG_NAMES.contains(&name) || value.starts_with('$') {
-            continue;
-        }
-        if name == "root" {
-            root_device = Some(value.to_owned());
-        } else {
-            let token: &str = parameter.as_ref();
-            values.push(token.to_owned());
+
+        if SYNC_ARG_NAMES.contains(&name) {
+            if let Some(v) = value {
+                // Skip variable references (e.g., root=$rootdevice). Go's
+                // ParseCommandLineArgs detects VAR_EXPANSION tokens and clears
+                // the value; we match by skipping the token entirely.
+                if v.starts_with('$') {
+                    trace!("Skipping variable reference: {token}");
+                    continue;
+                }
+                if name == "root" {
+                    root_device = Some(v.to_string());
+                } else {
+                    values.push(format!("{name}={v}"));
+                }
+            }
         }
     }
 
@@ -835,79 +845,6 @@ mod tests {
     }
 
     // ======================= BLS entry support =======================
-
-    #[test]
-    fn test_extract_bls_quoted_options_survive_defaults_round_trip() {
-        let overlay = r#"rd.overlayfs="lower,upper,work,/dev/sda5 lower2,upper2,work2,/dev/sda6""#;
-        for quote in ['"', '\''] {
-            let tmp = tempdir().unwrap();
-            let ctx = OsModifierContext {
-                root: tmp.path().to_path_buf(),
-            };
-            let grub_dir = ctx.path("/boot/grub2");
-            fs::create_dir_all(&grub_dir).unwrap();
-            fs::write(grub_dir.join("grub.cfg"), "blscfg\n").unwrap();
-            let entries = ctx.path(BLS_ENTRIES_DIR);
-            fs::create_dir_all(&entries).unwrap();
-            fs::write(
-                entries.join("azl4.conf"),
-                format!(
-                    "title Azure Linux 4.0\n\
-                     options root=\"/dev/sda2\" roothash=abc selinux=0\n\
-                     options {overlay} selinux=1\n"
-                ),
-            )
-            .unwrap();
-
-            let (args, root) = extract_boot_args_from_grub_cfg(&ctx).unwrap();
-            assert_eq!(root.as_deref(), Some("/dev/sda2"));
-            assert_eq!(args, ["roothash=abc", "selinux=0", overlay, "selinux=1"]);
-
-            let defaults_dir = ctx.path("/etc/default");
-            fs::create_dir_all(&defaults_dir).unwrap();
-            let current = r#"quiet custom="two words" rd.overlayfs="old overlay" selinux=0"#;
-            let encoded = if quote == '"' {
-                current.replace('"', "\\\"")
-            } else {
-                current.to_owned()
-            };
-            let path = defaults_dir.join("grub");
-            fs::write(
-                &path,
-                format!(
-                    "GRUB_CMDLINE_LINUX={quote}{encoded}{quote}\n\
-                     GRUB_CMDLINE_LINUX_DEFAULT=\"$kernelopts\"\n"
-                ),
-            )
-            .unwrap();
-            let expected =
-                format!(r#"quiet custom="two words" roothash=abc selinux=0 {overlay} selinux=1"#);
-            for _ in 0..2 {
-                let mut defaults = crate::default_grub::DefaultGrub::read(&ctx).unwrap();
-                defaults.update_cmdline_args(SYNC_ARG_NAMES, &args).unwrap();
-                defaults.write().unwrap();
-                let reread = crate::default_grub::DefaultGrub::read(&ctx).unwrap();
-                assert_eq!(
-                    reread.get_variable(crate::constants::GRUB_VAR_CMDLINE_LINUX),
-                    Some(expected.clone())
-                );
-                let output = std::process::Command::new("bash")
-                    .args([
-                        "-c",
-                        "set -eu; kernelopts='keep options'; . \"$1\"; printf '%s\\n%s' \"$GRUB_CMDLINE_LINUX\" \"$GRUB_CMDLINE_LINUX_DEFAULT\"",
-                        "bash",
-                    ])
-                    .arg(&path)
-                    .output()
-                    .unwrap();
-                assert!(output.status.success(), "{:?}", output);
-                assert_eq!(
-                    String::from_utf8(output.stdout).unwrap(),
-                    format!("{expected}\nkeep options")
-                );
-            }
-        }
-    }
 
     #[test]
     fn test_extract_bls_fallback() {

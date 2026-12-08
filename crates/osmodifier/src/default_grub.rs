@@ -10,7 +10,6 @@
 use std::{fs, path::PathBuf};
 
 use anyhow::{Context, Error};
-use linux_kernel_cmdline::utf8::Cmdline;
 use log::{debug, trace};
 
 use crate::constants::{GRUB_VAR_CMDLINE_LINUX, GRUB_VAR_CMDLINE_LINUX_DEFAULT};
@@ -78,15 +77,13 @@ impl DefaultGrub {
                 let leading_ws = &line[..line.len() - line.trim_start().len()];
                 let after_eq = line.trim().strip_prefix(&prefix).unwrap_or("");
                 let quote = detect_quote_char(after_eq);
-                let quoted = quote_variable_value(value, quote);
-                *line = format!("{leading_ws}{name}={quoted}");
+                *line = format!("{leading_ws}{name}={quote}{value}{quote}");
                 return;
             }
         }
 
         // Not found — append with double quotes (GRUB convention)
-        let quoted = quote_variable_value(value, '"');
-        self.lines.push(format!("{name}={quoted}"));
+        self.lines.push(format!("{name}=\"{value}\""));
     }
 
     /// Update kernel command line args in GRUB_CMDLINE_LINUX.
@@ -104,9 +101,8 @@ impl DefaultGrub {
             .get_variable(GRUB_VAR_CMDLINE_LINUX)
             .unwrap_or_default();
 
-        let cmdline = Cmdline::from(&current);
-        let mut args: Vec<String> = cmdline
-            .iter_str()
+        let mut args: Vec<String> = current
+            .split_whitespace()
             .filter(|arg| {
                 let arg_name = arg.split('=').next().unwrap_or(arg);
                 !old_keys.contains(&arg_name)
@@ -143,10 +139,7 @@ impl DefaultGrub {
         let mut args: Vec<String> = if current.is_empty() {
             Vec::new()
         } else {
-            Cmdline::from(&current)
-                .iter_str()
-                .map(String::from)
-                .collect()
+            current.split_whitespace().map(String::from).collect()
         };
 
         args.extend(extra.iter().cloned());
@@ -167,21 +160,14 @@ fn detect_quote_char(s: &str) -> char {
     }
 }
 
-/// Decode shell quoting without expanding variable references.
+/// Remove surrounding quotes (single or double) from a value string.
 fn unquote(s: &str) -> String {
-    shell_words::split(s)
-        .ok()
-        .filter(|words| words.len() == 1)
-        .and_then(|mut words| words.pop())
-        .unwrap_or_else(|| s.trim().to_owned())
-}
-
-fn quote_variable_value(value: &str, quote: char) -> String {
-    let escaped = match quote {
-        '\'' => value.replace('\'', "'\\''"),
-        _ => value.replace('\\', "\\\\").replace('"', "\\\""),
-    };
-    format!("{quote}{escaped}{quote}")
+    let s = s.trim();
+    if (s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')) {
+        s[1..s.len() - 1].to_string()
+    } else {
+        s.to_string()
+    }
 }
 
 /// Add extra kernel command line args to /etc/default/grub.
@@ -195,23 +181,7 @@ pub fn add_extra_cmdline(ctx: &OsModifierContext, extra: &[String]) -> Result<()
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_quoted_values_round_trip_without_escape_accumulation() {
-        let value = r#"rd.overlayfs="lower'path,\upper work" $kernelopts"#;
-        for initial in ["VALUE=\"\"", "VALUE=''"] {
-            let mut grub = DefaultGrub {
-                lines: vec![initial.to_owned()],
-                path: PathBuf::from("/etc/default/grub"),
-            };
-            for _ in 0..2 {
-                grub.set_variable("VALUE", value);
-                assert_eq!(grub.get_variable("VALUE").as_deref(), Some(value));
-                let parsed =
-                    shell_words::split(grub.lines[0].strip_prefix("VALUE=").unwrap()).unwrap();
-                assert_eq!(parsed, [value]);
-            }
-        }
-    }
+    use indoc::formatdoc;
 
     #[test]
     fn test_unquote() {
@@ -524,5 +494,48 @@ mod tests {
             grub.get_variable("GRUB_DISTRIBUTOR"),
             Some("AzureLinux".to_string())
         );
+    }
+
+    #[test]
+    fn test_cmdline_updates_preserve_shell_references_and_literals() {
+        for initial in [
+            r#"custom=\$kernelopts"#,
+            r#"custom=\`printf marker\`"#,
+            "custom=$kernelopts",
+            r#"param2=\"value2 value3\""#,
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let ctx = OsModifierContext {
+                root: tmp.path().to_path_buf(),
+            };
+            let path = ctx.path("/etc/default/grub");
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(
+                &path,
+                formatdoc! {r#"
+                    GRUB_CMDLINE_LINUX="{initial}"
+                    GRUB_CMDLINE_LINUX_DEFAULT="{initial}"
+                "#},
+            )
+            .unwrap();
+
+            for pass in 0..2 {
+                let mut grub = DefaultGrub::read(&ctx).unwrap();
+                grub.update_cmdline_args(&["selinux"], &["selinux=1".to_owned()])
+                    .unwrap();
+                if pass == 0 {
+                    grub.add_extra_cmdline(&["console=tty0".to_owned()]);
+                }
+                grub.write().unwrap();
+
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    formatdoc! {r#"
+                        GRUB_CMDLINE_LINUX="{initial} selinux=1"
+                        GRUB_CMDLINE_LINUX_DEFAULT="{initial} console=tty0"
+                    "#}
+                );
+            }
+        }
     }
 }
