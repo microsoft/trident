@@ -11,6 +11,7 @@ mod config;
 mod diagnostics;
 mod platform;
 mod recovery;
+mod slot;
 
 const CMDLINE_PATH: &str = "/proc/cmdline";
 const MAX_CMDLINE_BYTES: u64 = 64 * 1024;
@@ -48,7 +49,7 @@ fn run() -> Result<(), Error> {
     }
 
     let slot = diagnostics::stage("slot_detection", || {
-        config::Slot::parse(&platform::read_bounded(CMDLINE_PATH, MAX_CMDLINE_BYTES)?)
+        slot::Slot::from_cmdline(&platform::read_bounded(CMDLINE_PATH, MAX_CMDLINE_BYTES)?)
     })?;
     let slot_dir = paths.slot_dir(slot);
     platform::directory(&slot_dir)?;

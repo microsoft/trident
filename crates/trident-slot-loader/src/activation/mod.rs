@@ -10,10 +10,11 @@ use anyhow::{bail, Context, Error};
 use log::{error, info};
 
 use crate::{
-    config::{ConfextMode, Paths, Slot},
+    config::{ConfextMode, Paths},
     diagnostics,
     platform::{self, ImageMounter},
     recovery,
+    slot::Slot,
 };
 
 mod manifest;

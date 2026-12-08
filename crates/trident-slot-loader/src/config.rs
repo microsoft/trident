@@ -12,7 +12,9 @@ use std::{
 
 use anyhow::{anyhow, bail, ensure, Error};
 use log::LevelFilter;
-use strum_macros::{Display, EnumString, IntoStaticStr};
+use strum_macros::{Display, EnumString};
+
+use crate::slot::Slot;
 
 const DEFAULT_STORE: &str = "/var/lib/aclslot";
 const SYSROOT: &str = "/sysroot";
@@ -34,40 +36,6 @@ impl ConfextMode {
         value
             .parse()
             .map_err(|_| anyhow!("unsupported CONFEXT_MODE {value:?}; expected overlay or systemd"))
-    }
-}
-
-/// Slot selected by the bootloader kernel command line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Display, EnumString, IntoStaticStr)]
-#[strum(serialize_all = "lowercase")]
-pub(super) enum Slot {
-    A,
-    B,
-}
-
-impl Slot {
-    /// Selects one slot from a complete kernel command line.
-    ///
-    /// Exactly one `acl.slot=a|b` argument is required. Missing, unsupported,
-    /// or duplicate values fail rather than choosing a fallback slot.
-    pub(super) fn parse(cmdline: &str) -> Result<Self, Error> {
-        let mut values = cmdline
-            .split_ascii_whitespace()
-            .filter_map(|word| word.strip_prefix("acl.slot="));
-        let value = values.next();
-        let slot = value
-            .and_then(|value| value.parse().ok())
-            .ok_or_else(|| anyhow!("missing or invalid acl.slot: {value:?}"))?;
-
-        ensure!(values.next().is_none(), "duplicate acl.slot");
-        Ok(slot)
-    }
-
-    /// Returns the stable directory component used by the slot store.
-    ///
-    /// The value is already validated and is safe to append to owned paths.
-    pub(super) fn name(self) -> &'static str {
-        self.into()
     }
 }
 
@@ -273,21 +241,6 @@ mod tests {
         assert_eq!(paths.host_store(), Path::new(DEFAULT_STORE));
         for invalid in ["relative", "/", "/var/../etc"] {
             assert!(Paths::new("/sysroot".into(), "/run".into(), invalid.into()).is_err());
-        }
-    }
-
-    #[test]
-    fn slot_is_explicit_and_unambiguous() {
-        assert_eq!(Slot::parse("quiet acl.slot=a").unwrap(), Slot::A);
-        assert_eq!(Slot::parse("acl.slot=b console=tty0").unwrap(), Slot::B);
-        for invalid in [
-            "",
-            "acl.slot=A",
-            "acl.slot=c",
-            "acl.slot=a acl.slot=a",
-            "acl.slot=a acl.slot=b",
-        ] {
-            Slot::parse(invalid).unwrap_err();
         }
     }
 }
