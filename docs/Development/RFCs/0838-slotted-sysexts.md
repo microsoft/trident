@@ -347,6 +347,9 @@ ACL packaging supplies these settings in an initrd-readable loader env file:
 | `TRIDEN_SLOT_STORE` | Absolute store path under the real root, used for symlink targets. Prefix `/sysroot` for initrd access. | `/var/lib/trident/slots` |
 | `REBOOT_ON_UPDATE_LOADER_ERROR` | Reboot after a loader error on a [pending update boot](#update-boot-failure-recovery); `false` leaves the failed boot stopped for inspection. The failure handler reads this independently. | `true` |
 
+For the purpose and lifetime of `slot-loader.pending`, see
+[Update-boot failure recovery](#update-boot-failure-recovery).
+
 ##### Slot Loader Manifest
 
 The [JSON Schema](./0838-slotted-sysexts/0838-slot-loader-manifest.schema.json)
