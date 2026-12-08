@@ -474,7 +474,7 @@ build-functional-test: .cargo/config
 	cargo build --tests --features functional-test --all
 
 FUNCTIONAL_TEST_DIR := /tmp/trident-test
-FUNCTIONAL_TEST_IMAGE ?= artifacts/trident-functest$(if $(filter azl4,$(DISTRO)),-azl4).qcow2
+FUNCTIONAL_TEST_IMAGE ?= artifacts/trident-functest.qcow2
 FUNCTIONAL_TEST_JUNIT_XML := target/trident_functional_tests.xml
 TRIDENT_COVERAGE_TARGET := target/coverage
 BUILD_OUTPUT := $(shell mktemp)
@@ -505,11 +505,6 @@ artifacts/trident-functest.qcow2: bin/tailor FORCE
 		-s arch=amd64,distro=azl3 --output-dir artifacts
 	cp --reflink=auto artifacts/trident-functest_amd64_azl3_qcow2.qcow2 "$@"
 
-artifacts/trident-functest-azl4.qcow2: bin/tailor FORCE
-	bin/tailor -vv --manifest tests/images/tailor/tailor.yaml build trident-functest \
-		-s arch=amd64,distro=azl4 --output-dir artifacts
-	cp --reflink=auto artifacts/trident-functest_amd64_azl4_qcow2.qcow2 "$@"
-
 .PHONY: functional-test
 functional-test: $(FUNCTIONAL_TEST_IMAGE)
 	$(MAKE) functional-test-core
@@ -521,7 +516,6 @@ functional-test-core: build-functional-test-cc generate-functional-test-manifest
 	@test -s "$(FUNCTIONAL_TEST_IMAGE)" || { echo "Stage the functional test image at $(FUNCTIONAL_TEST_IMAGE) before running functional-test-core." >&2; exit 1; }
 	python3 -u -m \
 		pytest --color=yes \
-		--distro=$(DISTRO) \
 		--log-level=INFO \
 		--force-upload \
 		tests/functional_tests/test_setup.py \
@@ -539,7 +533,6 @@ functional-test-core: build-functional-test-cc generate-functional-test-manifest
 patch-functional-test: build-functional-test-cc generate-functional-test-manifest
 	python3 -u -m \
 		pytest --color=yes \
-		--distro=$(DISTRO) \
 		--log-level=INFO \
 		--force-upload \
 		tests/functional_tests/$(FILTER) \
