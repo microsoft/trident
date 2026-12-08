@@ -91,6 +91,7 @@ stages:
           - stage: BuildImagesQemuGrub${{ parameters.stageSuffix }}
             displayName: Build Base and Update Images for QEMU GRUB
             dependsOn:
+              - BuildingTools
               - PrepareSSHKeys
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
