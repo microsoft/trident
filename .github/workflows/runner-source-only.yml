@@ -2,12 +2,12 @@ name: Immutable candidate source-only checks
 on:
   push:
     branches: [user/britel/runner-lifetime-control]
-    paths: [.github/workflows/runner-source-only.yml, scripts/runner-control/source_only.py, scripts/runner-control/independent_builds.py]
+    paths: [.github/workflows/runner-source-only.yml, scripts/runner-control/source_only.py, scripts/runner-control/qualify_source_cleanup.py]
 permissions:
   contents: read
 jobs:
   source:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[source-profiles-1]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[owned-cleanup-2]')
     concurrency:
       group: runner-lifetime-control
       cancel-in-progress: false
@@ -27,16 +27,15 @@ jobs:
           ref: ${{ env.SOURCE_CANDIDATE }}
           path: source
           persist-credentials: false
-      - name: Run host-release configuration scan and unit-only coverage
+      - name: Qualify only owned nested-directory cleanup
         run: >-
-          python3 diagnostics/scripts/runner-control/independent_builds.py
+          python3 diagnostics/scripts/runner-control/qualify_source_cleanup.py
           --source "$GITHUB_WORKSPACE/source"
           --reports "$RUNNER_TEMP/trident-source-only-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          --source-profiles
       - name: Remove only owned isolated test tooling
         if: always()
         run: >-
-          python3 diagnostics/scripts/runner-control/independent_builds.py
+          python3 diagnostics/scripts/runner-control/qualify_source_cleanup.py
           --source "$GITHUB_WORKSPACE/source"
           --reports "$RUNNER_TEMP/trident-source-only-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --cleanup-only

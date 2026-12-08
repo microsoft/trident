@@ -10,7 +10,9 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import stat
 import subprocess
+import time
 
 CANDIDATE = "2b1873e351324f4f99584cd0718f7a600de787a8"
 TOOLCHAIN = "1.93.1"
@@ -106,6 +108,225 @@ def tooling_root():
     )
 
 
+def cleanup_mount_id(descriptor):
+    fields = Path(f"/proc/self/fdinfo/{descriptor}").read_text().splitlines()
+    values = [int(line.split()[1]) for line in fields if line.startswith("mnt_id:")]
+    if len(values) != 1:
+        raise RuntimeError("Cannot verify descriptor mount identity")
+    return values[0]
+
+
+def cleanup_identity(metadata):
+    return (
+        metadata.st_dev,
+        metadata.st_ino,
+        metadata.st_uid,
+        metadata.st_gid,
+        metadata.st_mode,
+    )
+
+
+def remove_owned_contents(root, reports, allocation):
+    """Keep the marker until descriptor-bound removal proof is durable."""
+    audit = reports / f"cleanup-traversal-{time.time_ns()}.jsonl"
+    counts = {"directories": 0, "files": 0, "symlinks": 0, "permissionChanges": 0}
+    flags = os.O_NOFOLLOW | os.O_CLOEXEC
+    parent_fd = root_fd = None
+    with audit.open("x") as journal:
+
+        def record(event, **details):
+            journal.write(json.dumps({"event": event, **details}) + "\n")
+            journal.flush()
+            os.fsync(journal.fileno())
+
+        try:
+            parent_fd = os.open(DATA_DISK, os.O_RDONLY | os.O_DIRECTORY | flags)
+            parent = os.fstat(parent_fd)
+            root_fd = os.open(
+                root.name, os.O_RDONLY | os.O_DIRECTORY | flags, dir_fd=parent_fd
+            )
+            original_root = os.fstat(root_fd)
+            mount_id = cleanup_mount_id(root_fd)
+            marker = "owner-control-sha"
+            original_marker = os.stat(marker, dir_fd=root_fd, follow_symlinks=False)
+            ancestors = []
+            if (
+                root.parent != DATA_DISK
+                or (original_root.st_dev, original_root.st_ino, original_root.st_uid)
+                != (allocation["device"], allocation["inode"], allocation["owner"])
+                or original_root.st_uid != os.getuid()
+                or stat.S_IMODE(original_root.st_mode) != 0o700
+                or (
+                    parent.st_dev,
+                    parent.st_ino,
+                    parent.st_uid,
+                    parent.st_gid,
+                    parent.st_mode,
+                )
+                != (
+                    allocation["mountDevice"],
+                    allocation["mountInode"],
+                    allocation["mountOwner"],
+                    allocation["mountGroup"],
+                    allocation["mountMode"],
+                )
+                or mount_id != int(allocation["mount"]["id"])
+                or cleanup_mount_id(parent_fd) != mount_id
+                or not stat.S_ISREG(original_marker.st_mode)
+                or original_marker.st_uid != original_root.st_uid
+                or original_marker.st_dev != original_root.st_dev
+            ):
+                raise RuntimeError("Refusing unbound cleanup traversal")
+
+            def guard_root():
+                if (
+                    cleanup_identity(os.fstat(parent_fd)) != cleanup_identity(parent)
+                    or cleanup_identity(DATA_DISK.lstat()) != cleanup_identity(parent)
+                    or cleanup_identity(os.fstat(root_fd))
+                    != cleanup_identity(original_root)
+                    or cleanup_identity(
+                        os.stat(root.name, dir_fd=parent_fd, follow_symlinks=False)
+                    )
+                    != cleanup_identity(original_root)
+                    or cleanup_identity(
+                        os.stat(marker, dir_fd=root_fd, follow_symlinks=False)
+                    )
+                    != cleanup_identity(original_marker)
+                ):
+                    raise RuntimeError("Cleanup root/parent/marker identity changed")
+                for descriptor, name, expected in ancestors:
+                    if cleanup_identity(
+                        os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+                    ) != cleanup_identity(expected):
+                        raise RuntimeError(f"Cleanup ancestor identity changed: {name}")
+
+            def bound(parent_descriptor, name, expected):
+                guard_root()
+                current = os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
+                if (
+                    cleanup_identity(current) != cleanup_identity(expected)
+                    or current.st_uid != original_root.st_uid
+                    or current.st_dev != original_root.st_dev
+                ):
+                    raise RuntimeError(
+                        f"Cleanup node identity/ownership changed: {name}"
+                    )
+
+            def remove(parent_descriptor, name, expected, relative):
+                bound(parent_descriptor, name, expected)
+                if not any(
+                    test(expected.st_mode)
+                    for test in (stat.S_ISDIR, stat.S_ISREG, stat.S_ISLNK)
+                ):
+                    raise RuntimeError(f"Refusing special cleanup node: {relative}")
+                path_fd = os.open(name, os.O_PATH | flags, dir_fd=parent_descriptor)
+                try:
+                    if (
+                        cleanup_identity(os.fstat(path_fd))
+                        != cleanup_identity(expected)
+                        or cleanup_mount_id(path_fd) != mount_id
+                    ):
+                        raise RuntimeError(
+                            f"Cleanup node identity/mount changed: {relative}"
+                        )
+                    if stat.S_ISDIR(expected.st_mode):
+                        # Opening readably before chmod refuses inaccessible/ambiguous nodes.
+                        descriptor = os.open(
+                            name,
+                            os.O_RDONLY | os.O_DIRECTORY | flags,
+                            dir_fd=parent_descriptor,
+                        )
+                        try:
+                            if (
+                                cleanup_identity(os.fstat(descriptor))
+                                != cleanup_identity(expected)
+                                or cleanup_mount_id(descriptor) != mount_id
+                            ):
+                                raise RuntimeError(
+                                    f"Cleanup directory identity/mount changed: {relative}"
+                                )
+                            bound(parent_descriptor, name, expected)
+                            mode = (
+                                stat.S_IMODE(expected.st_mode)
+                                | stat.S_IWUSR
+                                | stat.S_IXUSR
+                            )
+                            if mode != stat.S_IMODE(expected.st_mode):
+                                record(
+                                    "owner-directory-access",
+                                    path=str(relative),
+                                    identity=list(cleanup_identity(expected)),
+                                    mountId=mount_id,
+                                    mode=oct(mode),
+                                )
+                                os.fchmod(descriptor, mode)
+                                expected = os.fstat(descriptor)
+                                bound(parent_descriptor, name, expected)
+                                counts["permissionChanges"] += 1
+                            ancestors.append((parent_descriptor, name, expected))
+                            try:
+                                entries = [
+                                    (
+                                        child,
+                                        os.stat(
+                                            child,
+                                            dir_fd=descriptor,
+                                            follow_symlinks=False,
+                                        ),
+                                    )
+                                    for child in os.listdir(descriptor)
+                                ]
+                                for child, metadata in entries:
+                                    bound(parent_descriptor, name, expected)
+                                    remove(
+                                        descriptor, child, metadata, relative / child
+                                    )
+                                bound(parent_descriptor, name, expected)
+                                os.rmdir(name, dir_fd=parent_descriptor)
+                                counts["directories"] += 1
+                            finally:
+                                ancestors.pop()
+                        finally:
+                            os.close(descriptor)
+                    else:
+                        bound(parent_descriptor, name, expected)
+                        os.unlink(name, dir_fd=parent_descriptor)
+                        counts[
+                            "symlinks" if stat.S_ISLNK(expected.st_mode) else "files"
+                        ] += 1
+                finally:
+                    os.close(path_fd)
+
+            guard_root()
+            record(
+                "start",
+                root=str(root),
+                identity=list(cleanup_identity(original_root)),
+                mountId=mount_id,
+            )
+            entries = [
+                (name, os.stat(name, dir_fd=root_fd, follow_symlinks=False))
+                for name in os.listdir(root_fd)
+                if name != marker
+            ]
+            for name, metadata in entries:
+                remove(root_fd, name, metadata, Path(name))
+            guard_root()
+            if os.listdir(root_fd) != [marker]:
+                raise RuntimeError("Unexpected concurrent cleanup root contents")
+            record("contents-removed-marker-retained", **counts)
+            os.unlink(marker, dir_fd=root_fd)
+            record("complete", **counts)
+        except (OSError, RuntimeError) as error:
+            record("error", error=str(error), errorType=type(error).__name__, **counts)
+            raise
+        finally:
+            if root_fd is not None:
+                os.close(root_fd)
+            if parent_fd is not None:
+                os.close(parent_fd)
+
+
 def cleanup_tooling(reports, prepare=None):
     root = tooling_root()
     if not root.exists() and not root.is_symlink():
@@ -152,14 +373,7 @@ def cleanup_tooling(reports, prepare=None):
             )
         if prepare is not None:
             prepare(root)
-        for path in root.iterdir():
-            if path == marker:
-                continue
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path)
-            else:
-                path.unlink()
-        marker.unlink()
+        remove_owned_contents(root, reports, allocation)
     current = root.lstat()
     if root.is_symlink() or (current.st_dev, current.st_ino, current.st_uid) != (
         allocation["device"],
