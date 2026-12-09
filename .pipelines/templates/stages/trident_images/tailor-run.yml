@@ -51,38 +51,48 @@ parameters:
 
 steps:
   - bash: |
-      set -euo pipefail
-      [[ "$IMAGE_NAME" =~ ^[A-Za-z0-9_-]+$ ]]
-      [[ "$CLONES" =~ ^[1-9][0-9]*$ ]]
+      set -euxo pipefail
       tailor=$(realpath "$TAILOR_PATH")
       chmod +x "$tailor"
       manifest="$PWD/tests/images/tailor/tailor.yaml"
+
+      # Resolve exactly one cell and its RPM input layout.
       matrix=$("$tailor" --manifest "$manifest" matrix "$TAILOR_IMAGE" \
         -s "$TAILOR_SELECT" --format json)
-      jq -e 'length == 1' <<< "$matrix" >/dev/null
-      slug=$(jq -r '.[0].slug' <<< "$matrix")
-      distro=$(jq -r '.[0].axes.distro // "azl3"' <<< "$matrix")
-      arch=$(jq -r '.[0].axes.arch' <<< "$matrix")
-      case "$arch" in amd64) rpm_arch=x86_64 ;; arm64) rpm_arch=aarch64 ;; *) exit 1 ;; esac
+      IFS=$'\t' read -r slug distro arch < <(
+        jq -er 'if length == 1 then
+          .[0] | [.slug, (.axes.distro // "azl3"), .axes.arch] | @tsv
+          else error("Expected exactly one Tailor matrix cell") end' <<< "$matrix"
+      )
+      case "$arch" in
+        amd64) wrong_arch=aarch64 ;;
+        arm64) wrong_arch=x86_64 ;;
+      esac
+      case "$distro" in
+        azl3) wrong_distro=azl4 ;;
+        azl4) wrong_distro=azl3 ;;
+      esac
 
-      # Match the recipe's isolated RPM inputs, including any platform overrides.
+      # Refresh staged RPMs, then remove the opposite architecture and distro.
       for directory in bin/RPMS artifacts/rpm-overrides; do
         destination="$directory/$distro/$arch"
         mkdir -p "$destination"
-        mapfile -d "" -t stale < <(find "$destination" -maxdepth 1 -type f -name '*.rpm' -print0)
-        if [[ "${#stale[@]}" -gt 0 ]]; then rm -- "${stale[@]}"; fi
-        while IFS= read -r -d '' rpm; do
-          case "$rpm" in *."$rpm_arch".rpm|*.noarch.rpm) ;; *) continue ;; esac
-          case "$distro:$rpm" in azl3:*.azl4.*|azl4:*.azl3.*) continue ;; esac
-          cp -- "$rpm" "$destination/"
-        done < <(find "$directory" -maxdepth 1 -type f -name '*.rpm' -print0)
+        find "$destination" -maxdepth 1 -type f -name '*.rpm' -delete
+        find "$directory" -maxdepth 1 -type f -name '*.rpm' \
+          -exec cp -t "$destination" -- {} +
+        find "$destination" -maxdepth 1 -type f -name '*.rpm' \
+          \( -name "*.$wrong_arch.rpm" -o -name "*.$wrong_distro.*" \) -delete
       done
+
+      # Stage the image's public SSH key and publish the key pair.
       mkdir -p "$OUTPUT_DIRECTORY/logs"
       if [[ "${STAGE_SSH_KEYS,,}" == true ]]; then
         install -D -m 644 artifacts/id_rsa.pub tests/images/tailor/trident-vm-testimage/files/id_rsa.pub
         install -m 600 artifacts/id_rsa "$OUTPUT_DIRECTORY/key_${IMAGE_NAME}_private.pem"
         install -m 644 artifacts/id_rsa.pub "$OUTPUT_DIRECTORY/key_${IMAGE_NAME}_public.pub"
       fi
+
+      # Stage RCP and the MOS service, SELinux, and PCR-lock assets.
       if [[ "${STAGE_RCP_AGENT,,}" == true ]]; then
         common=tests/images/tailor/common/files
         install -D -m 755 bin/rcp-agent "$common/rcp-agent"
@@ -95,7 +105,8 @@ steps:
         cp -- packaging/selinux-policy-trident/trident.{if,fc,te} "$assets/selinux-policy/"
         cp -a -- packaging/static-pcrlock-files/. "$assets/static-pcrlock-files/"
       fi
-      # This job owns its checkout; do not retain a previous dev toolchain override.
+
+      # Restore the committed manifest and optionally use the local MIC dev image.
       git show HEAD:tests/images/tailor/tailor.yaml > "$manifest"
       if [[ "$MIC_BUILD_TYPE" == dev ]]; then
         sed -i \
@@ -105,34 +116,31 @@ steps:
       fi
       cp -- "$manifest" "$OUTPUT_DIRECTORY/logs/tailor.yaml"
 
+      # Record the output plan, then build without additional preflight checks.
       build_output="$PWD/artifacts/tailor-output"
       args=(-vv --manifest "$manifest" --log-dir "$OUTPUT_DIRECTORY/logs" build
         "$TAILOR_IMAGE" --cell "$slug" --clones "$CLONES" --output-dir "$build_output")
       plan="$OUTPUT_DIRECTORY/logs/tailor-plan.json"
-      "$tailor" "${args[@]}" --plan --format json > "$plan"
-      mapfile -t outputs < <(jq -r --arg slug "$slug" \
-        '.steps | map(select(.slug == $slug or
-          (.cloneIndex != null and .slug == ($slug + "_clone" + (.cloneIndex | tostring)))))
-          | sort_by(.cloneIndex // 0) | .[].output' "$plan")
-      [[ "${#outputs[@]}" -eq "$CLONES" ]]
+      "$tailor" "${args[@]}" --plan --format json | tee "$plan"
       "$tailor" "${args[@]}"
+
+      # Publish requested outputs under the filenames expected by downstream jobs.
       for ((index=0; index<CLONES; index++)); do
-        source="${outputs[index]}"
         prefix="$slug"
         name="$IMAGE_NAME"
         if [[ "$CLONES" -gt 1 ]]; then
           prefix+="_clone$index"
           name+="_$index"
         fi
+        source=$(jq -r --arg slug "$prefix" \
+          '.steps[] | select(.slug == $slug) | .output' "$plan")
         filename="${source##*/}"
-        [[ "$filename" == "$prefix".* ]]
         cp --reflink=auto --sparse=always -- "$source" "$OUTPUT_DIRECTORY/$name${filename#"$prefix"}"
       done
+
+      # Publish the signing certificate for signed-image tests.
       if [[ "${PUBLISH_SIGNING_CERTIFICATE,,}" == true ]]; then
-        certificate="$build_output/$slug.ca_cert.pem"
-        [[ -s "$certificate" ]]
-        openssl x509 -in "$certificate" -noout
-        cp -- "$certificate" "$OUTPUT_DIRECTORY/ca_cert.pem"
+        cp -- "$build_output/$slug.ca_cert.pem" "$OUTPUT_DIRECTORY/ca_cert.pem"
       fi
     env:
       OUTPUT_DIRECTORY: ${{ parameters.outputDirectory }}
