@@ -427,14 +427,6 @@ Specifically:
   do; a new `trident_api` item that performs I/O). They are not blocking
   when they only continue an existing local pattern.
 
-## Commit, push, and clean up
-
-Commit and push each meaningful unit of your own work immediately. Unpushed work
-is not preserved; never end a session with unpushed commits. Stage only owned
-paths, preserve concurrent edits, and honor explicit review-first instructions.
-Remove your own disposable worktrees and scratch after verifying they are no
-longer needed; never remove another session's held resources.
-
 ## Pull request descriptions
 
 These rules apply to agents writing code:
