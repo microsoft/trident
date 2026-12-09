@@ -5,7 +5,7 @@ use std::fs;
 use anyhow::{anyhow, ensure, Context, Error};
 use strum_macros::{Display, EnumString, IntoStaticStr};
 
-const CMDLINE_PATH: &str = "/proc/cmdline";
+use crate::constants::{config::ACL_SLOT_PREFIX, paths::CMDLINE_PATH};
 
 /// Slot selected by the bootloader kernel command line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Display, EnumString, IntoStaticStr)]
@@ -31,7 +31,7 @@ impl ActiveSlot {
     fn from_cmdline_contents(cmdline: &str) -> Result<Self, Error> {
         let mut values = cmdline
             .split_ascii_whitespace()
-            .filter_map(|word| word.strip_prefix("acl.slot="));
+            .filter_map(|word| word.strip_prefix(ACL_SLOT_PREFIX));
 
         let value = values.next();
         let slot = value

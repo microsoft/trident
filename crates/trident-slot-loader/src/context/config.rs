@@ -10,11 +10,13 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use anyhow::{anyhow, bail, ensure, Error};
+use anyhow::{anyhow, ensure, Error};
 use log::LevelFilter;
 use strum_macros::{Display, EnumString};
 
 use crate::constants::{
+    config::LOADER_MODE_ACL,
+    defaults::{LOG_LEVEL, REBOOT_ON_UPDATE_LOADER_ERROR as DEFAULT_REBOOT_ON_UPDATE_LOADER_ERROR},
     environment::{
         CONFEXT_MODE, LOADER_MODE, REBOOT_ON_UPDATE_LOADER_ERROR, TRIDENT_SLOT_LOADER_LOG_LEVEL,
         TRIDEN_SLOT_STORE,
@@ -146,7 +148,7 @@ pub(crate) fn log_level_from_environment() -> Result<LevelFilter, Error> {
     setting(
         &|name| env::var_os(name),
         TRIDENT_SLOT_LOADER_LOG_LEVEL,
-        "info",
+        LOG_LEVEL,
     )?
     .parse()
     .map_err(|error| anyhow!("invalid {TRIDENT_SLOT_LOADER_LOG_LEVEL}: {error}"))
@@ -154,10 +156,10 @@ pub(crate) fn log_level_from_environment() -> Result<LevelFilter, Error> {
 
 /// Parses activation settings from an injectable environment reader.
 fn activation(environment: &impl Fn(&str) -> Option<OsString>) -> Result<ConfextMode, Error> {
-    let mode = setting(environment, LOADER_MODE, "acl")?;
+    let mode = setting(environment, LOADER_MODE, LOADER_MODE_ACL)?;
     ensure!(
-        mode == "acl",
-        "unsupported {LOADER_MODE} {mode:?}; expected acl"
+        mode == LOADER_MODE_ACL,
+        "unsupported {LOADER_MODE} {mode:?}; expected {LOADER_MODE_ACL}"
     );
 
     ConfextMode::parse(&setting(environment, CONFEXT_MODE, "overlay")?)
@@ -165,20 +167,22 @@ fn activation(environment: &impl Fn(&str) -> Option<OsString>) -> Result<Confext
 
 /// Parses the recovery toggle from an injectable environment reader.
 fn recovery(environment: &impl Fn(&str) -> Option<OsString>) -> Result<bool, Error> {
-    match setting(environment, REBOOT_ON_UPDATE_LOADER_ERROR, "true")?.as_str() {
-        "true" => Ok(true),
-        "false" => Ok(false),
-        other => {
-            bail!("invalid {REBOOT_ON_UPDATE_LOADER_ERROR} {other:?}; expected true or false")
-        }
-    }
+    let value = setting(
+        environment,
+        REBOOT_ON_UPDATE_LOADER_ERROR,
+        DEFAULT_REBOOT_ON_UPDATE_LOADER_ERROR,
+    )?;
+
+    value.parse().map_err(|_| {
+        anyhow!("invalid {REBOOT_ON_UPDATE_LOADER_ERROR} {value:?}; expected a Boolean")
+    })
 }
 
 /// Reads one UTF-8 setting or returns its explicit default.
 fn setting(
     environment: &impl Fn(&str) -> Option<OsString>,
     name: &str,
-    default: &str,
+    default: impl ToString,
 ) -> Result<String, Error> {
     environment(name).map_or_else(
         || Ok(default.to_string()),
