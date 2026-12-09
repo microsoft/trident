@@ -50,12 +50,12 @@ pub fn write_golden(
     Ok(path)
 }
 
-/// One fully rendered matrix cell, ready for execution or golden snapshotting.
+/// One rendered axis tuple; resolve its output-specific slug with [`Self::config_for_slug`].
 #[derive(Debug, Clone)]
 pub struct RenderedCell {
     /// The cell's axis coordinate (matrix-declared order).
     pub tuple: AxisTuple,
-    /// The merged, interpolated Image Customizer config (the `config:` tree).
+    /// The merged IC config, with `${slug}` deferred until architecture and format are known.
     pub ic_config: Value,
     /// The single resolved base image source.
     pub base: BaseSource,
@@ -72,6 +72,15 @@ pub struct RenderedCell {
     /// The `(axis, value)` coordinates that a `-s` selector must pin to keep this cell despite `skip`
     /// (the predicate of the fragment that set `skip: true`); empty when not skipped.
     pub skip_pins: Vec<(String, String)>,
+}
+
+impl RenderedCell {
+    pub fn config_for_slug(&self, slug: impl AsRef<str>) -> Value {
+        let slug = slug.as_ref();
+        let mut config = self.ic_config.clone();
+        interpolate::resolve_slug(&mut config, slug);
+        config
+    }
 }
 
 /// Render every cell of an image. `$include` paths resolve relative to `image_dir`.
@@ -272,7 +281,13 @@ fn resolve_base(
             slug: slug(image, tuple),
         });
     };
-    interpolate::interpolate_tree(&mut base, context)?;
+    // A base determines the architecture and dependencies needed to compute the slug.
+    let context = context
+        .iter()
+        .filter(|(_, value)| !value.contains(interpolate::SLUG_EXPRESSION))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    interpolate::interpolate_tree(&mut base, &context)?;
     ensure_single_base_kind(&base, image, tuple)?;
     deserialize_field(base, image, tuple, BASE_FIELD)
 }
@@ -480,6 +495,26 @@ mod tests {
             .iter()
             .filter_map(Value::as_str)
             .collect()
+    }
+
+    #[test]
+    fn slug_and_params_using_it_cannot_select_a_base() {
+        let tmp = TempDir::new().unwrap();
+        for path in ["${slug}", "${basePath}"] {
+            write(
+                tmp.path(),
+                "image.yaml",
+                &format!(
+                    "name: gizmo\nbase: {{path: '{path}'}}\nparams:\n  basePath: '${{slug}}.img'\nconfig: {{}}"
+                ),
+            );
+            let image = load_image(tmp.path().join("image.yaml")).unwrap();
+            let error = render_image(&image, tmp.path()).unwrap_err();
+            assert!(
+                matches!(error, ConfigError::UndefinedVar { .. }),
+                "got {error:?}"
+            );
+        }
     }
 
     #[test]
