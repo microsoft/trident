@@ -1036,7 +1036,6 @@ mod functional_test {
         mdadm::create(&raid_path, &RaidLevel::Raid1, devices.clone()).unwrap();
         udevadm::wait(&raid_path).unwrap();
         raid::verify_raid_creation(&raid_path, devices.clone());
-        raid::wait_for_sync(&raid_path);
 
         // Add block device path of RAID array to Host Status.
         host_status

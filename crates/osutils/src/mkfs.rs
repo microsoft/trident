@@ -85,7 +85,6 @@ mod functional_test {
         // run() on a zeroed block device should format it with the
         // specified filesystem. It should be mountable and writable.
         super::run(Path::new(TEST_DISK_DEVICE_PATH), MkfsFileSystemType::Ext4).unwrap();
-        repart::refresh_device_metadata(TEST_DISK_DEVICE_PATH).unwrap();
         assert_eq!(
             Dependency::Lsblk
                 .cmd()
@@ -117,7 +116,6 @@ mod functional_test {
         // should format it with the new filesystem and clear the device
         // contents.
         super::run(Path::new(TEST_DISK_DEVICE_PATH), MkfsFileSystemType::Ext3).unwrap();
-        repart::refresh_device_metadata(TEST_DISK_DEVICE_PATH).unwrap();
         assert_eq!(
             Dependency::Lsblk
                 .cmd()

@@ -741,7 +741,6 @@ mod functional_test {
         // Create RAID array
         mdadm::create(&raid_path, &RaidLevel::Raid1, devices.clone()).unwrap();
         raid::verify_raid_creation(&raid_path, devices);
-        raid::wait_for_sync(&raid_path);
 
         // Fail the device in the RAID array
         mdadm::fail(raid_path.clone(), PathBuf::from(DEVICE_TWO)).unwrap();
@@ -764,7 +763,6 @@ mod functional_test {
         // Create RAID array
         mdadm::create(&raid_path, &RaidLevel::Raid1, devices.clone()).unwrap();
         raid::verify_raid_creation(&raid_path, devices);
-        raid::wait_for_sync(&raid_path);
 
         // Fail the device in the RAID array
         mdadm::fail(raid_path.clone(), PathBuf::from(DEVICE_TWO)).unwrap();

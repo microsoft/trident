@@ -160,7 +160,6 @@ mod functional_test {
 
         // mkswap() on a zeroed block device should prepare it as a swap volume.
         mkswap(Path::new(TEST_DISK_DEVICE_PATH)).unwrap();
-        repart::refresh_device_metadata(TEST_DISK_DEVICE_PATH).unwrap();
 
         // Ensure that the device is now a swap volume.
         assert_eq!(
@@ -193,7 +192,6 @@ mod functional_test {
         // run() on a formatted block device with a different filesystem
         // should reformat it as a swap.
         mkfs::run(Path::new(TEST_DISK_DEVICE_PATH), MkfsFileSystemType::Ext3).unwrap();
-        repart::refresh_device_metadata(TEST_DISK_DEVICE_PATH).unwrap();
         assert_eq!(
             lsblk::get(TEST_DISK_DEVICE_PATH).unwrap().fstype,
             Some("ext3".into()),
@@ -201,7 +199,6 @@ mod functional_test {
         );
 
         mkswap(Path::new(TEST_DISK_DEVICE_PATH)).unwrap();
-        repart::refresh_device_metadata(TEST_DISK_DEVICE_PATH).unwrap();
         assert_eq!(
             lsblk::get(TEST_DISK_DEVICE_PATH).unwrap().fstype,
             Some("swap".into()),

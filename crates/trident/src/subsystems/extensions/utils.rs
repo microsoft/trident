@@ -503,7 +503,6 @@ mod functional_tests {
         );
 
         detach_device_and_unmount(device.clone(), mount_path).unwrap();
-        osutils::udevadm::settle().unwrap();
 
         // Verify the filesystem is no longer mounted
         let mountinfo_after = fs::read_to_string("/proc/mounts").unwrap();
@@ -538,7 +537,6 @@ mod functional_tests {
         // Attempt to attach and mount - should fail
         let result = attach_device_and_mount(image_path, mount_path);
         assert!(result.is_err(), "Should fail to mount invalid filesystem");
-        osutils::udevadm::settle().unwrap();
 
         // Verify no loop devices are left attached
         let losetup_output = Dependency::Losetup
