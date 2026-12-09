@@ -186,24 +186,13 @@ stages:
               - template: ../common_tasks/checkout_trident.yml
               - template: ../common_tasks/avoid-pypi-usage.yml
               - template: ../common_tasks/rustup.yml
+              - template: ../common_tasks/cargo-auth.yml
+                parameters:
+                  cargoConfigPath: $(TRIDENT_SOURCE_DIR)/.cargo/config.toml
               - bash: |
                   set -euo pipefail
-                  source_dir="$PWD"
-                  scratch_dir="$(mktemp -d "$AGENT_TEMPDIRECTORY/tailor.XXXXXX")"
-                  trap 'rm -rf "$scratch_dir"' EXIT
-                  mkdir -p "$scratch_dir/workspace"
-                  tar --exclude=target -C tools/tailor -cf - . |
-                    tar -C "$scratch_dir/workspace" -xf -
-                  (
-                    # Neither Trident nor RustInstaller's Cargo config applies to Tailor.
-                    export CARGO_HOME="$scratch_dir/cargo-home"
-                    export PATH="$RUST_BIN_PATH:$PATH"
-                    export GIT_DIR="$(git rev-parse --absolute-git-dir)"
-                    export GIT_WORK_TREE="$source_dir"
-                    cd "$scratch_dir/workspace"
-                    cargo build --locked --release --bin tailor \
-                      --target-dir "$source_dir/artifacts/tailor-build"
-                  )
+                  cargo build --manifest-path tools/tailor/Cargo.toml --locked --release \
+                    --bin tailor --target-dir artifacts/tailor-build
                   mkdir -p "$(ob_outputDirectory)"
                   install -m 755 artifacts/tailor-build/release/tailor "$(ob_outputDirectory)/tailor"
                 workingDirectory: $(TRIDENT_SOURCE_DIR)
