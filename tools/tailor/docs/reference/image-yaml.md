@@ -49,37 +49,6 @@ workspace image, the workspace root). `extraDependencies` tracks IC-referenced s
 incremental builds; `rpmSources` accepts RPM directories or `.repo` files and is passed as
 `--rpm-source`. Neither changes the IC config.
 
-### Unique build identifiers with `${slug}`
-
-Use **`${slug}` as the preferred identifier for a particular image build** and for unique
-auxiliary output filenames. It is the full cell slug from `tailor matrix`: image name, axis
-values, resolved architecture and output format, for example `gizmo_small_arm64_cosi`.
-Different formats get different slugs even when their other axes match.
-
-`${slug}` expands in `config:` string values, directly or through `params`:
-
-```yaml
-params:
-  manifestPath: "../../artifacts/${slug}.spdx.json"
-config:
-  previewFeatures: [package-manifest]
-  os:
-    packages:
-      manifest:
-        mode: create
-  output:
-    packageManifest:
-      path: "${manifestPath}"
-```
-
-The package-manifest fields require a supporting IC version. This produces separate manifest
-paths for COSI and VHD builds instead of both writing the same filename.
-
-`slug` is reserved: do not declare an axis or parameter with that name. It is unavailable in
-`base:` because base resolution precedes the final slug. Mapping keys are not interpolated.
-The slug has no artifact extension, compression suffix, clone suffix or run identifier;
-isolate concurrent/repeated builds separately.
-
 ## Tools dir
 
 Use `toolsDir:` when the image needs an external package-manager userspace for IC operations. The

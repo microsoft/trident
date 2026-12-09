@@ -3,7 +3,8 @@
 //! `meta/docs/2026-06-22-image-definitions.md` §8: `params` are a convenience for interpolating axis values into
 //! scalars and naming a derived constant. There is exactly one construct — `${name}` substitution
 //! into a string — and it only ever produces values, never structure. A name resolves to a matrix
-//! axis value, another parameter (resolved here with cycle detection), or the deferred cell slug.
+//! axis value or to another parameter (which may itself interpolate, resolved here with cycle
+//! detection).
 
 use std::collections::BTreeMap;
 
@@ -14,15 +15,13 @@ use crate::error::ConfigError;
 
 const OPEN: &str = "${";
 const CLOSE: char = '}';
-const SLUG_NAME: &str = "slug";
-pub(crate) const SLUG_EXPRESSION: &str = "${slug}";
 
 /// Interpolation names under this namespace are **deferred**: `interpolate` leaves `${inputs.<name>}`
 /// verbatim (rather than erroring on an undefined var) so a later workspace-aware pass can resolve
 /// them to producer artifact paths (`meta/docs/2026-09-09-inter-image-dependencies.md` §2.1).
 const DEFERRED_NAMESPACE: &str = "inputs.";
 
-/// Matrix axes, resolved parameters, and the deferred cell slug.
+/// A flat lookup of every interpolation name: matrix axis values plus fully-resolved parameters.
 pub(crate) type Context = BTreeMap<String, String>;
 
 /// Resolve `params` (raw strings that may reference axes or other params) against the cell's `axes`,
@@ -31,20 +30,7 @@ pub(crate) fn build_context(
     axes: &BTreeMap<String, String>,
     params: &IndexMap<String, String>,
 ) -> Result<Context, ConfigError> {
-    for (field, reserved) in [
-        ("matrix", axes.contains_key(SLUG_NAME)),
-        ("params", params.contains_key(SLUG_NAME)),
-    ] {
-        if reserved {
-            return Err(ConfigError::ReservedVar {
-                name: SLUG_NAME.to_owned(),
-                field,
-            });
-        }
-    }
     let mut resolved = axes.clone();
-    // The full slug depends on architecture resolution and output fan-out in tailor-core.
-    resolved.insert(SLUG_NAME.to_owned(), SLUG_EXPRESSION.to_owned());
     let mut stack = Vec::new();
     for name in params.keys() {
         resolve_param(name, params, &mut resolved, &mut stack)?;
@@ -71,25 +57,6 @@ pub(crate) fn interpolate_tree(value: &mut Value, context: &Context) -> Result<(
         _ => {}
     }
     Ok(())
-}
-
-pub(crate) fn resolve_slug(value: &mut Value, slug: &str) {
-    match value {
-        Value::String(text) if text.contains(SLUG_EXPRESSION) => {
-            *text = text.replace(SLUG_EXPRESSION, slug);
-        }
-        Value::Sequence(items) => {
-            for item in items {
-                resolve_slug(item, slug);
-            }
-        }
-        Value::Mapping(map) => {
-            for (_, item) in map {
-                resolve_slug(item, slug);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn resolve_param(
@@ -226,46 +193,6 @@ mod tests {
         interpolate_tree(&mut value, &ctx).unwrap();
         assert_eq!(value["source"].as_str(), Some("${inputs.payload}"));
         assert_eq!(value["platform"].as_str(), Some("linux/amd64"));
-    }
-
-    #[test]
-    fn resolves_slug_after_params_without_reinterpreting_other_substituted_values() {
-        let ctx = build_context(
-            &axes(&[("label", "${literal}")]),
-            &params(&[("manifest", "${slug}.spdx.json"), ("alias", "${manifest}")]),
-        )
-        .unwrap();
-        let mut value: Value = serde_yaml_ng::from_str(
-            "'${slug}': ['${alias}', '${label}', '${inputs.payload}', '${slug}/${slug}']",
-        )
-        .unwrap();
-        interpolate_tree(&mut value, &ctx).unwrap();
-        assert_eq!(value["${slug}"][0].as_str(), Some("${slug}.spdx.json"));
-        resolve_slug(&mut value, "gizmo_small_arm64_cosi");
-        assert_eq!(
-            value["${slug}"][0].as_str(),
-            Some("gizmo_small_arm64_cosi.spdx.json")
-        );
-        assert_eq!(value["${slug}"][1].as_str(), Some("${literal}"));
-        assert_eq!(value["${slug}"][2].as_str(), Some("${inputs.payload}"));
-        assert_eq!(
-            value["${slug}"][3].as_str(),
-            Some("gizmo_small_arm64_cosi/gizmo_small_arm64_cosi")
-        );
-    }
-
-    #[test]
-    fn slug_is_reserved_in_axes_and_params() {
-        for (axes, params, expected) in [
-            (axes(&[("slug", "custom")]), params(&[]), "matrix"),
-            (axes(&[]), params(&[("slug", "custom")]), "params"),
-        ] {
-            let error = build_context(&axes, &params).unwrap_err();
-            assert!(
-                matches!(error, ConfigError::ReservedVar { ref name, field } if name == "slug" && field == expected),
-                "got {error:?}"
-            );
-        }
     }
 
     #[test]

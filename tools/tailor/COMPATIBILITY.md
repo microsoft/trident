@@ -36,8 +36,6 @@ on them as a library API.
   migration path.
 - [Work orders](docs/reference/work-order.md) have their own `schemaVersion`;
   it remains `1` independently of the Tailor release version.
-- As of 1.4, `slug` is reserved for the built-in cell identifier. Existing axes or
-  parameters named `slug` must be renamed.
 
 ### Machine-readable output
 

@@ -50,11 +50,6 @@ gizmo_lite_amd64_cosi
 
 Axis values cannot contain `_`, because `_` separates slug components.
 
-Use **`${slug}` as the preferred unique identifier for an image build** in `config:` values,
-especially auxiliary filenames. It includes the output format, so different formats do not
-reuse the same name. The name `slug` is reserved and cannot be an axis or parameter.
-See [Slug interpolation](../reference/image-yaml.md#unique-build-identifiers-with-slug).
-
 ## Fragments
 
 Fragments are per-axis deltas:

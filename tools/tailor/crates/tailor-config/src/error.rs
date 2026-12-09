@@ -122,9 +122,6 @@ pub enum ConfigError {
     #[error("undefined interpolation variable `${{{name}}}` (in `{at}`)")]
     UndefinedVar { name: String, at: String },
 
-    #[error("`{name}` is a built-in interpolation variable and cannot be declared in `{field}`")]
-    ReservedVar { name: String, field: &'static str },
-
     #[error("unterminated `${{` interpolation in `{text}`")]
     UnterminatedInterpolation { text: String },
 
