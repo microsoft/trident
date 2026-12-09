@@ -14,7 +14,7 @@ use anyhow::{anyhow, bail, ensure, Error};
 use log::LevelFilter;
 use strum_macros::{Display, EnumString};
 
-use crate::slot::Slot;
+use crate::slot::ActiveSlot;
 
 const DEFAULT_STORE: &str = "/var/lib/aclslot";
 const SYSROOT: &str = "/sysroot";
@@ -123,7 +123,7 @@ impl LoaderPaths {
     /// Returns the selected slot directory in the initrd store view.
     ///
     /// The path is derived only; callers must separately require the directory.
-    pub(super) fn slot_dir(&self, slot: Slot) -> PathBuf {
+    pub(super) fn slot_dir(&self, slot: ActiveSlot) -> PathBuf {
         self.store.join(slot.name())
     }
 

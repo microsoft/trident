@@ -1,8 +1,8 @@
 //! Initrd entry point: configure diagnostics, select a command and delegate its workflow.
 
-use std::{fs, process::ExitCode};
+use std::process::ExitCode;
 
-use anyhow::{Context, Error};
+use anyhow::Error;
 use log::info;
 
 mod activation;
@@ -14,9 +14,7 @@ mod recovery;
 mod slot;
 
 use config::LoaderPaths;
-use slot::Slot;
-
-const CMDLINE_PATH: &str = "/proc/cmdline";
+use slot::ActiveSlot;
 
 /// Initializes diagnostics and converts the selected workflow result into a process status.
 fn main() -> ExitCode {
@@ -51,11 +49,7 @@ fn run() -> Result<(), Error> {
         return Ok(());
     }
 
-    let slot = diagnostics::run_phase("slot_detection", || {
-        let cmdline = fs::read_to_string(CMDLINE_PATH).context("reading kernel command line")?;
-
-        Slot::from_cmdline(&cmdline)
-    })?;
+    let slot = diagnostics::run_phase("slot_detection", ActiveSlot::from_cmdline)?;
 
     let slot_dir = paths.slot_dir(slot);
     platform::directory(&slot_dir)?;

@@ -1,22 +1,34 @@
 //! Boot slot identity and kernel-command-line selection.
 
-use anyhow::{anyhow, ensure, Error};
+use std::fs;
+
+use anyhow::{anyhow, ensure, Context, Error};
 use strum_macros::{Display, EnumString, IntoStaticStr};
+
+const CMDLINE_PATH: &str = "/proc/cmdline";
 
 /// Slot selected by the bootloader kernel command line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Display, EnumString, IntoStaticStr)]
 #[strum(serialize_all = "lowercase")]
-pub(super) enum Slot {
+pub(super) enum ActiveSlot {
     A,
     B,
 }
 
-impl Slot {
-    /// Selects one slot from a complete kernel command line.
+impl ActiveSlot {
+    /// Reads the kernel command line and selects the active slot.
     ///
-    /// Exactly one `acl.slot=a|b` argument is required. Missing, unsupported,
-    /// or duplicate values fail rather than choosing a fallback slot.
-    pub(super) fn from_cmdline(cmdline: &str) -> Result<Self, Error> {
+    /// `/proc/cmdline` must be readable UTF-8 containing exactly one
+    /// `acl.slot=a|b` argument. Missing, unsupported, or duplicate values fail
+    /// rather than choosing a fallback slot.
+    pub(super) fn from_cmdline() -> Result<Self, Error> {
+        let cmdline = fs::read_to_string(CMDLINE_PATH).context("reading kernel command line")?;
+
+        Self::from_cmdline_contents(&cmdline)
+    }
+
+    /// Selects one active slot from complete kernel-command-line contents.
+    fn from_cmdline_contents(cmdline: &str) -> Result<Self, Error> {
         let mut values = cmdline
             .split_ascii_whitespace()
             .filter_map(|word| word.strip_prefix("acl.slot="));
@@ -44,10 +56,13 @@ mod tests {
 
     #[test]
     fn slot_is_explicit_and_unambiguous() {
-        assert_eq!(Slot::from_cmdline("quiet acl.slot=a").unwrap(), Slot::A);
         assert_eq!(
-            Slot::from_cmdline("acl.slot=b console=tty0").unwrap(),
-            Slot::B
+            ActiveSlot::from_cmdline_contents("quiet acl.slot=a").unwrap(),
+            ActiveSlot::A
+        );
+        assert_eq!(
+            ActiveSlot::from_cmdline_contents("acl.slot=b console=tty0").unwrap(),
+            ActiveSlot::B
         );
 
         for invalid in [
@@ -57,7 +72,7 @@ mod tests {
             "acl.slot=a acl.slot=a",
             "acl.slot=a acl.slot=b",
         ] {
-            Slot::from_cmdline(invalid).unwrap_err();
+            ActiveSlot::from_cmdline_contents(invalid).unwrap_err();
         }
     }
 }

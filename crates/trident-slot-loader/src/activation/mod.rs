@@ -14,7 +14,7 @@ use crate::{
     diagnostics,
     platform::{self, ImageMounter},
     recovery,
-    slot::Slot,
+    slot::ActiveSlot,
 };
 
 mod manifest;
@@ -82,7 +82,7 @@ impl Plan {
     /// Validates every selected image and maps it to one activation backend.
     fn build(
         paths: &LoaderPaths,
-        slot: Slot,
+        slot: ActiveSlot,
         manifest: &Manifest,
         mode: ConfextMode,
     ) -> Result<Self, Error> {
@@ -138,7 +138,7 @@ impl Plan {
 /// returned without tearing them down.
 pub(super) fn run(
     paths: &LoaderPaths,
-    slot: Slot,
+    slot: ActiveSlot,
     mode: ConfextMode,
     mounter: &impl ImageMounter,
 ) -> Result<(), Error> {
@@ -362,7 +362,7 @@ mod tests {
         (temporary, paths)
     }
 
-    fn manifest(paths: &LoaderPaths, slot: Slot, json: &str) {
+    fn manifest(paths: &LoaderPaths, slot: ActiveSlot, json: &str) {
         fs::write(
             paths.store().join(slot.name()).join("slot-loader.json"),
             json,
@@ -370,7 +370,7 @@ mod tests {
         .unwrap();
     }
 
-    fn image(paths: &LoaderPaths, slot: Slot, kind: &str, name: &str) -> PathBuf {
+    fn image(paths: &LoaderPaths, slot: ActiveSlot, kind: &str, name: &str) -> PathBuf {
         let path = paths
             .store()
             .join(slot.name())
@@ -394,7 +394,7 @@ mod tests {
             }
         }
 
-        for slot in [Slot::A, Slot::B] {
+        for slot in [ActiveSlot::A, ActiveSlot::B] {
             let (_temporary, paths) = setup();
             image(&paths, slot, "sysexts", "runtime");
             image(&paths, slot, "sysexts", "unlisted");
@@ -448,11 +448,11 @@ mod tests {
             let mounter = MockMounter::new();
             manifest(
                 &paths,
-                Slot::A,
+                ActiveSlot::A,
                 r#"{"version":1,"sysexts":[{"name":"runtime"}],"confexts":[{"name":"defaults"}]}"#,
             );
 
-            image(&paths, Slot::A, "sysexts", "runtime");
+            image(&paths, ActiveSlot::A, "sysexts", "runtime");
             match failure {
                 "missing" => {}
                 "symlink" => unix_fs::symlink(
@@ -461,7 +461,7 @@ mod tests {
                 )
                 .unwrap(),
                 _ => {
-                    image(&paths, Slot::A, "confexts", "defaults");
+                    image(&paths, ActiveSlot::A, "confexts", "defaults");
                     if failure == "collision" {
                         fs::create_dir_all(paths.runtime().join("extensions")).unwrap();
                         fs::write(paths.runtime().join("extensions/runtime.raw"), "unrelated")
@@ -472,7 +472,7 @@ mod tests {
                 }
             }
 
-            run(&paths, Slot::A, ConfextMode::Overlay, &mounter).unwrap_err();
+            run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap_err();
             assert!(mounter.mounted.borrow().is_empty());
         }
     }
@@ -481,15 +481,15 @@ mod tests {
     fn overlay_publishes_manifest_order_after_validation() {
         let (_temporary, paths) = setup();
         let mounter = MockMounter::new();
-        image(&paths, Slot::A, "confexts", "z-high");
-        image(&paths, Slot::A, "confexts", "a-low");
+        image(&paths, ActiveSlot::A, "confexts", "z-high");
+        image(&paths, ActiveSlot::A, "confexts", "a-low");
         manifest(
             &paths,
-            Slot::A,
+            ActiveSlot::A,
             r#"{"version":1,"confexts":[{"name":"z-high"},{"name":"a-low"}]}"#,
         );
 
-        run(&paths, Slot::A, ConfextMode::Overlay, &mounter).unwrap();
+        run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap();
         let prefix = paths.mount_root().join("a");
         assert_eq!(
             fs::read_to_string(paths.lowerdirs()).unwrap(),
@@ -513,12 +513,12 @@ mod tests {
         for failure in ["mount", "compatibility", "publication"] {
             let (_temporary, paths) = setup();
             let mut mounter = MockMounter::new();
-            image(&paths, Slot::A, "sysexts", "runtime");
-            image(&paths, Slot::A, "confexts", "first");
-            let last = image(&paths, Slot::A, "confexts", "last");
+            image(&paths, ActiveSlot::A, "sysexts", "runtime");
+            image(&paths, ActiveSlot::A, "confexts", "first");
+            let last = image(&paths, ActiveSlot::A, "confexts", "last");
             manifest(
                 &paths,
-                Slot::A,
+                ActiveSlot::A,
                 r#"{"version":1,"sysexts":[{"name":"runtime"}],"confexts":[{"name":"first"},{"name":"last"}]}"#,
             );
 
@@ -530,7 +530,7 @@ mod tests {
                 _ => mounter.fail_output = Some(paths.lowerdirs()),
             }
 
-            run(&paths, Slot::A, ConfextMode::Overlay, &mounter).unwrap_err();
+            run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap_err();
             assert!(fs::symlink_metadata(paths.runtime().join("extensions/runtime.raw")).is_err());
             assert!(!paths.lowerdirs().is_file());
             assert!(pending.is_file());
@@ -556,17 +556,17 @@ mod tests {
     fn incomplete_cleanup_is_reported_without_hiding_the_activation_error() {
         let (_temporary, paths) = setup();
         let mut mounter = MockMounter::new();
-        image(&paths, Slot::A, "confexts", "first");
-        image(&paths, Slot::A, "confexts", "last");
+        image(&paths, ActiveSlot::A, "confexts", "first");
+        image(&paths, ActiveSlot::A, "confexts", "last");
         manifest(
             &paths,
-            Slot::A,
+            ActiveSlot::A,
             r#"{"version":1,"confexts":[{"name":"first"},{"name":"last"}]}"#,
         );
 
         mounter.fail_mount = Some("last");
         mounter.fail_unmount = true;
-        let error = run(&paths, Slot::A, ConfextMode::Overlay, &mounter).unwrap_err();
+        let error = run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap_err();
         let chain = format!("{error:#}");
         assert!(
             chain.contains("injected mount error") && chain.contains("injected unmount error"),
@@ -581,17 +581,17 @@ mod tests {
     fn unwinding_also_cleans_attempted_mounts_without_publishing_a_handoff() {
         let (_temporary, paths) = setup();
         let mut mounter = MockMounter::new();
-        image(&paths, Slot::A, "confexts", "first");
-        image(&paths, Slot::A, "confexts", "last");
+        image(&paths, ActiveSlot::A, "confexts", "first");
+        image(&paths, ActiveSlot::A, "confexts", "last");
         manifest(
             &paths,
-            Slot::A,
+            ActiveSlot::A,
             r#"{"version":1,"confexts":[{"name":"first"},{"name":"last"}]}"#,
         );
 
         mounter.panic_mount = Some("last");
         let result = panic::catch_unwind(AssertUnwindSafe(|| {
-            run(&paths, Slot::A, ConfextMode::Overlay, &mounter).unwrap();
+            run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap();
         }));
 
         assert!(result.is_err());
@@ -606,10 +606,10 @@ mod tests {
     fn empty_manifest_is_a_runtime_noop_but_clears_its_pending_marker() {
         let (_temporary, paths) = setup();
         let mounter = MockMounter::new();
-        manifest(&paths, Slot::A, r#"{"version":1}"#);
+        manifest(&paths, ActiveSlot::A, r#"{"version":1}"#);
         let pending = paths.store().join("a/slot-loader.pending");
         fs::write(&pending, "").unwrap();
-        run(&paths, Slot::A, ConfextMode::Overlay, &mounter).unwrap();
+        run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap();
         assert!(!paths.runtime().exists());
         assert!(!pending.exists());
     }
@@ -618,7 +618,7 @@ mod tests {
     fn link_only_empty_manifest_removes_an_owned_stale_handoff() {
         let (_temporary, paths) = setup();
         let mounter = MockMounter::new();
-        manifest(&paths, Slot::A, r#"{"version":1}"#);
+        manifest(&paths, ActiveSlot::A, r#"{"version":1}"#);
         fs::create_dir_all(paths.lowerdirs().parent().unwrap()).unwrap();
         fs::write(
             paths.lowerdirs(),
@@ -626,7 +626,7 @@ mod tests {
         )
         .unwrap();
 
-        run(&paths, Slot::A, ConfextMode::Systemd, &mounter).unwrap();
+        run(&paths, ActiveSlot::A, ConfextMode::Systemd, &mounter).unwrap();
         assert!(!paths.lowerdirs().exists());
         assert!(mounter.mounted.borrow().is_empty());
     }
@@ -635,10 +635,10 @@ mod tests {
     fn marker_cleanup_failure_does_not_tear_down_committed_resources() {
         let (_temporary, paths) = setup();
         let mounter = MockMounter::new();
-        image(&paths, Slot::A, "sysexts", "runtime");
+        image(&paths, ActiveSlot::A, "sysexts", "runtime");
         manifest(
             &paths,
-            Slot::A,
+            ActiveSlot::A,
             r#"{"version":1,"sysexts":[{"name":"runtime"}]}"#,
         );
 
@@ -648,7 +648,7 @@ mod tests {
         )
         .unwrap();
 
-        run(&paths, Slot::A, ConfextMode::Overlay, &mounter).unwrap_err();
+        run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap_err();
         assert!(fs::read_link(paths.runtime().join("extensions/runtime.raw")).is_ok());
         assert!(mounter.unmounted.borrow().is_empty());
     }
