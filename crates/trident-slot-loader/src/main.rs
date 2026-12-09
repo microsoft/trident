@@ -7,18 +7,16 @@ use log::info;
 
 mod activation;
 mod cli;
-mod config;
+mod context;
 mod diagnostics;
 mod platform;
 mod recovery;
-mod slot;
 
-use config::LoaderPaths;
-use slot::ActiveSlot;
+use context::{LoaderContext, LoaderPaths};
 
 /// Initializes diagnostics and converts the selected workflow result into a process status.
 fn main() -> ExitCode {
-    let result = config::log_level_from_environment()
+    let result = context::log_level_from_environment()
         .and_then(diagnostics::init)
         .and_then(|_| run());
 
@@ -49,31 +47,30 @@ fn run() -> Result<(), Error> {
         return Ok(());
     }
 
-    let slot = diagnostics::run_phase("slot_detection", ActiveSlot::from_cmdline)?;
-
-    let slot_dir = paths.slot_dir(slot);
-    platform::directory(&slot_dir)?;
-    info!("event=slot_selected slot={slot}");
+    let context = diagnostics::run_phase("slot_detection", || LoaderContext::from_cmdline(paths))?;
+    platform::directory(context.slot_dir())?;
+    info!("event=slot_selected slot={}", context.active_slot());
 
     if recover {
         let enabled =
-            diagnostics::run_phase("recovery_configuration", config::recovery_from_environment)?;
+            diagnostics::run_phase("recovery_configuration", context::recovery_from_environment)?;
 
         diagnostics::run_phase("recovery", || {
-            recovery::run(&slot_dir, enabled, &platform::System)
+            recovery::run(&context, enabled, &platform::System)
         })
     } else {
         let mode = diagnostics::run_phase(
             "activation_configuration",
-            config::activation_from_environment,
+            context::activation_from_environment,
         )?;
 
         info!(
-            "event=configuration_ready slot={slot} confext_mode={mode} sysroot={} runtime={}",
-            paths.sysroot().display(),
-            paths.runtime().display()
+            "event=configuration_ready slot={} confext_mode={mode} sysroot={} runtime={}",
+            context.active_slot(),
+            context.sysroot().display(),
+            context.runtime().display()
         );
 
-        activation::run(&paths, slot, mode)
+        activation::run(&context, mode)
     }
 }

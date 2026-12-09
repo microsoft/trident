@@ -14,8 +14,6 @@ use anyhow::{anyhow, bail, ensure, Error};
 use log::LevelFilter;
 use strum_macros::{Display, EnumString};
 
-use crate::slot::ActiveSlot;
-
 const DEFAULT_STORE: &str = "/var/lib/aclslot";
 const SYSROOT: &str = "/sysroot";
 const RUNTIME_ROOT: &str = "/run";
@@ -23,7 +21,7 @@ const RUNTIME_ROOT: &str = "/run";
 /// Confext activation belongs either to our writable-overlay preparation or to systemd, never both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Display, EnumString)]
 #[strum(serialize_all = "lowercase")]
-pub(super) enum ConfextMode {
+pub(crate) enum ConfextMode {
     /// Retain read-only mounts and publish their /etc directories for Bootengine.
     Overlay,
     /// Publish native confext links; the loader must not mount these images.
@@ -40,7 +38,7 @@ impl ConfextMode {
 }
 
 /// Keeps initrd access paths distinct from the host paths stored in native symlinks.
-pub(super) struct LoaderPaths {
+pub(crate) struct LoaderPaths {
     /// Root of the mounted target OS.
     sysroot: PathBuf,
     /// Ephemeral initrd runtime root.
@@ -56,7 +54,7 @@ impl LoaderPaths {
     ///
     /// `TRIDEN_SLOT_STORE` may override the host-visible store path. All path
     /// validation remains identical to [`LoaderPaths::new`].
-    pub(super) fn from_environment() -> Result<Self, Error> {
+    pub(crate) fn from_environment() -> Result<Self, Error> {
         let store = env::var_os("TRIDEN_SLOT_STORE").unwrap_or_else(|| DEFAULT_STORE.into());
         Self::new(SYSROOT.into(), RUNTIME_ROOT.into(), store.into())
     }
@@ -65,7 +63,7 @@ impl LoaderPaths {
     ///
     /// Every input must be an absolute, non-root path containing only normal
     /// components. This function derives paths only and performs no I/O.
-    pub(super) fn new(
+    pub(crate) fn new(
         sysroot: PathBuf,
         runtime: PathBuf,
         host_store: PathBuf,
@@ -95,50 +93,29 @@ impl LoaderPaths {
     /// Returns the persistent store path as visible from the initrd.
     ///
     /// Use this path for reads and marker updates before switching root.
-    pub(super) fn store(&self) -> &Path {
+    pub(crate) fn store(&self) -> &Path {
         &self.store
     }
 
     /// Returns the same persistent store path as visible after switching root.
     ///
     /// Use this form only for native symlink targets, not initrd file access.
-    pub(super) fn host_store(&self) -> &Path {
+    pub(crate) fn host_store(&self) -> &Path {
         &self.host_store
     }
 
     /// Returns the ephemeral runtime root used for links and handoff state.
     ///
     /// Callers must preserve unrelated entries beneath this shared root.
-    pub(super) fn runtime(&self) -> &Path {
+    pub(crate) fn runtime(&self) -> &Path {
         &self.runtime
     }
 
     /// Returns the mounted target OS root.
     ///
     /// The path is validated but its mount and contents remain caller requirements.
-    pub(super) fn sysroot(&self) -> &Path {
+    pub(crate) fn sysroot(&self) -> &Path {
         &self.sysroot
-    }
-
-    /// Returns the selected slot directory in the initrd store view.
-    ///
-    /// The path is derived only; callers must separately require the directory.
-    pub(super) fn slot_dir(&self, slot: ActiveSlot) -> PathBuf {
-        self.store.join(slot.name())
-    }
-
-    /// Returns the root reserved for loader-owned confext mountpoints.
-    ///
-    /// Activation may create descendants but must not publish paths outside it.
-    pub(super) fn mount_root(&self) -> PathBuf {
-        self.runtime.join("trident-slot-loader/etc")
-    }
-
-    /// Returns the atomic Bootengine handoff path.
-    ///
-    /// Only syntactically loader-owned content may be replaced or removed.
-    pub(super) fn lowerdirs(&self) -> PathBuf {
-        self.runtime.join("trident-slot-loader/etc-lowerdirs")
     }
 }
 
@@ -146,7 +123,7 @@ impl LoaderPaths {
 ///
 /// Call this only for the activation workflow. Invalid values fail explicitly;
 /// they never select a different backend.
-pub(super) fn activation_from_environment() -> Result<ConfextMode, Error> {
+pub(crate) fn activation_from_environment() -> Result<ConfextMode, Error> {
     activation(&|name| env::var_os(name))
 }
 
@@ -154,14 +131,14 @@ pub(super) fn activation_from_environment() -> Result<ConfextMode, Error> {
 ///
 /// This deliberately ignores all activation settings so malformed activation
 /// configuration cannot suppress marker-gated recovery.
-pub(super) fn recovery_from_environment() -> Result<bool, Error> {
+pub(crate) fn recovery_from_environment() -> Result<bool, Error> {
     recovery(&|name| env::var_os(name))
 }
 
 /// Reads the console log level before logger initialization.
 ///
 /// Missing values default to `info`; non-UTF8 or unknown levels fail startup.
-pub(super) fn log_level_from_environment() -> Result<LevelFilter, Error> {
+pub(crate) fn log_level_from_environment() -> Result<LevelFilter, Error> {
     setting(
         &|name| env::var_os(name),
         "TRIDENT_SLOT_LOADER_LOG_LEVEL",

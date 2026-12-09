@@ -8,7 +8,10 @@ use std::{env, fs, io, path::Path};
 use anyhow::{Context, Error};
 use log::{info, warn};
 
-use crate::platform::{self, Rebooter};
+use crate::{
+    context::LoaderContext,
+    platform::{self, Rebooter},
+};
 
 const PENDING: &str = "slot-loader.pending";
 
@@ -16,9 +19,11 @@ const PENDING: &str = "slot-loader.pending";
 ///
 /// Callers must invoke this only after runtime handoff commits. Absence is
 /// successful; non-regular entries fail and are never removed.
-pub(super) fn clear_pending(slot: &Path) -> Result<(), Error> {
+pub(super) fn clear_pending(context: &LoaderContext) -> Result<(), Error> {
+    let slot = context.slot_dir();
+
     if platform::remove_regular(slot.join(PENDING))? {
-        platform::sync_directory(slot)?;
+        platform::sync_directory(&slot)?;
         info!("event=pending_cleared slot_dir={}", slot.display());
     } else {
         info!("event=pending_absent slot_dir={}", slot.display());
@@ -33,7 +38,16 @@ pub(super) fn clear_pending(slot: &Path) -> Result<(), Error> {
 /// marker must be regular before one nonblocking reboot request is issued.
 /// This function never parses activation settings, changes boot selection,
 /// clears the marker, or retries activation.
-pub(super) fn run(slot: &Path, enabled: bool, rebooter: &impl Rebooter) -> Result<(), Error> {
+pub(super) fn run(
+    context: &LoaderContext,
+    enabled: bool,
+    rebooter: &impl Rebooter,
+) -> Result<(), Error> {
+    run_inner(&context.slot_dir(), enabled, rebooter)
+}
+
+/// Runs recovery against an injected slot directory and reboot adapter.
+fn run_inner(slot: &Path, enabled: bool, rebooter: &impl Rebooter) -> Result<(), Error> {
     info!(
         "event=recovery_check slot_dir={} enabled={enabled} failed_unit={:?} service_result={:?}",
         slot.display(),
@@ -87,17 +101,17 @@ mod tests {
         let slot = root.path();
         let rebooter = MockRebooter(Cell::new(0));
         fs::write(slot.join("slot-loader.json"), "malformed").unwrap();
-        run(slot, true, &rebooter).unwrap();
+        run_inner(slot, true, &rebooter).unwrap();
         assert_eq!(rebooter.0.get(), 0);
         fs::write(slot.join(PENDING), "").unwrap();
-        run(slot, false, &rebooter).unwrap();
+        run_inner(slot, false, &rebooter).unwrap();
         assert_eq!(rebooter.0.get(), 0);
-        run(slot, true, &rebooter).unwrap();
+        run_inner(slot, true, &rebooter).unwrap();
         assert_eq!(rebooter.0.get(), 1);
         assert!(slot.join(PENDING).exists());
         fs::remove_file(slot.join(PENDING)).unwrap();
         unix_fs::symlink("slot-loader.json", slot.join(PENDING)).unwrap();
-        run(slot, true, &rebooter).unwrap_err();
+        run_inner(slot, true, &rebooter).unwrap_err();
         assert_eq!(rebooter.0.get(), 1);
     }
 }

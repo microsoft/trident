@@ -10,7 +10,7 @@ const CMDLINE_PATH: &str = "/proc/cmdline";
 /// Slot selected by the bootloader kernel command line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Display, EnumString, IntoStaticStr)]
 #[strum(serialize_all = "lowercase")]
-pub(super) enum ActiveSlot {
+pub(crate) enum ActiveSlot {
     A,
     B,
 }
@@ -21,7 +21,7 @@ impl ActiveSlot {
     /// `/proc/cmdline` must be readable UTF-8 containing exactly one
     /// `acl.slot=a|b` argument. Missing, unsupported, or duplicate values fail
     /// rather than choosing a fallback slot.
-    pub(super) fn from_cmdline() -> Result<Self, Error> {
+    pub(crate) fn from_cmdline() -> Result<Self, Error> {
         let cmdline = fs::read_to_string(CMDLINE_PATH).context("reading kernel command line")?;
 
         Self::from_cmdline_contents(&cmdline)
@@ -45,7 +45,7 @@ impl ActiveSlot {
     /// Returns the stable directory component used by the slot store.
     ///
     /// The value is already validated and is safe to append to owned paths.
-    pub(super) fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         self.into()
     }
 }
@@ -60,6 +60,7 @@ mod tests {
             ActiveSlot::from_cmdline_contents("quiet acl.slot=a").unwrap(),
             ActiveSlot::A
         );
+
         assert_eq!(
             ActiveSlot::from_cmdline_contents("acl.slot=b console=tty0").unwrap(),
             ActiveSlot::B
