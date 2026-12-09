@@ -94,6 +94,7 @@ impl TryFrom<RealFilesystemType> for MkfsFileSystemType {
             RealFilesystemType::Xfs => Ok(Self::Xfs),
             RealFilesystemType::Btrfs
             | RealFilesystemType::Cramfs
+            | RealFilesystemType::Erofs
             | RealFilesystemType::Exfat
             | RealFilesystemType::Fuseblk
             | RealFilesystemType::Iso9660
@@ -134,5 +135,24 @@ impl TabFileSystemType {
             Self::Swap => "swap",
             Self::Kernel(fs) => fs.name(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_erofs_is_image_only() {
+        let fs_type = KernelFilesystemType::from("erofs").try_as_real().unwrap();
+
+        assert!(!fs_type.is_ext());
+        assert_eq!(TabFileSystemType::from(fs_type).name(), "erofs");
+        assert_eq!(
+            MkfsFileSystemType::try_from(fs_type)
+                .unwrap_err()
+                .to_string(),
+            "'erofs' filesystem type cannot be used for creating new filesystems"
+        );
     }
 }
