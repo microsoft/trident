@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Error;
 
+use crate::platform;
+
 mod config;
 mod slot;
 
@@ -23,15 +25,25 @@ pub(super) struct LoaderContext {
 }
 
 impl LoaderContext {
-    /// Reads the active slot and binds it to validated loader paths.
+    /// Loads one complete boot context.
     ///
-    /// Callers must check that the store exists before construction so an
-    /// absent optional store remains a no-op without requiring `acl.slot`.
-    pub(super) fn from_cmdline(paths: LoaderPaths) -> Result<Self, Error> {
-        Ok(Self {
+    /// An absent optional store returns `Ok(None)` without requiring
+    /// `acl.slot`. An existing store requires a valid active slot and its
+    /// corresponding directory before returning `Some`.
+    pub(super) fn load() -> Result<Option<Self>, Error> {
+        let paths = LoaderPaths::from_environment()?;
+        if !platform::directory_exists(paths.store())? {
+            return Ok(None);
+        }
+
+        let context = Self {
             paths,
             active_slot: ActiveSlot::from_cmdline()?,
-        })
+        };
+
+        platform::directory(context.slot_dir())?;
+
+        Ok(Some(context))
     }
 
     /// Constructs a context with an explicit active slot for tests.
@@ -47,8 +59,8 @@ impl LoaderContext {
     ///
     /// The value is validated once during context construction and is
     /// immutable for the context lifetime.
-    pub(super) fn active_slot(&self) -> ActiveSlot {
-        self.active_slot
+    pub(super) fn active_slot_name(&self) -> &'static str {
+        self.active_slot.name()
     }
 
     /// Returns the persistent store path as visible from the initrd.

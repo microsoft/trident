@@ -84,7 +84,7 @@ impl Plan {
         manifest: &Manifest,
         mode: ConfextMode,
     ) -> Result<Self, Error> {
-        let slot = context.active_slot();
+        let slot = context.active_slot_name();
         let mut plan = Self {
             links: Vec::new(),
             mounts: Vec::new(),
@@ -96,7 +96,7 @@ impl Plan {
         ] {
             for entry in entries {
                 let filename = format!("{}.raw", entry.name);
-                let relative = PathBuf::from(slot.name())
+                let relative = PathBuf::from(slot)
                     .join(kind.store_directory())
                     .join(&filename);
 
@@ -109,7 +109,7 @@ impl Plan {
                     plan.mounts.push(OverlayImage {
                         name: entry.name.clone(),
                         source,
-                        mountpoint: context.mount_root().join(slot.name()).join(&entry.name),
+                        mountpoint: context.mount_root().join(slot).join(&entry.name),
                     });
                 } else {
                     plan.links.push(NativeLink {
@@ -157,7 +157,7 @@ fn run_inner(
     })?;
 
     let plan = diagnostics::run_phase("selection", || Plan::build(context, &manifest, mode))?;
-    let slot = context.active_slot();
+    let slot = context.active_slot_name();
 
     info!(
         "event=plan_ready slot={slot} confext_mode={mode} symlink_count={} mount_count={}",
@@ -430,7 +430,7 @@ mod tests {
                         .unwrap(),
                     context
                         .host_store()
-                        .join(context.active_slot().name())
+                        .join(context.active_slot_name())
                         .join(kind)
                         .join(format!("{name}.raw"))
                 );
@@ -499,7 +499,7 @@ mod tests {
         );
 
         run_inner(&context, ConfextMode::Overlay, &mounter).unwrap();
-        let prefix = context.mount_root().join(context.active_slot().name());
+        let prefix = context.mount_root().join(context.active_slot_name());
         assert_eq!(
             fs::read_to_string(context.lowerdirs()).unwrap(),
             format!(
