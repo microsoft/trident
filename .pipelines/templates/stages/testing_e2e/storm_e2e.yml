@@ -50,7 +50,8 @@ stages:
               targetPath: "$(TRIDENT_SOURCE_DIR)/bin"
           - bash: |
               chmod +x ./bin/storm-trident
-              ./bin/storm-trident script e2e-matrix "${{ parameters.stageType }}"
+              ./bin/storm-trident script e2e-matrix "${{ parameters.stageType }}" \
+                --secure-boot=${{ parameters.testSecureBoot }}
             name: matrices
             workingDirectory: $(TRIDENT_SOURCE_DIR)
             displayName: Matrix of Trident configurations for E2E Tests

@@ -207,6 +207,10 @@ func (s *TridentE2EScenario) RuntimeType() trident.RuntimeType {
 	return s.runtime
 }
 
+func (s *TridentE2EScenario) HasEncryption() bool {
+	return s.originalConfig.HasEncryption()
+}
+
 func (s *TridentE2EScenario) RegisterTestCases(r storm.TestRegistrar) error {
 	if s.hardware.IsVM() {
 		r.RegisterTestCase("install-vm-deps", s.installVmDependencies)

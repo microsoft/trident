@@ -22,7 +22,8 @@ type TridentE2EMatrixScriptSet struct {
 // variable will contain the list of all scenarios that must be run for this
 // ring with its combination of settings.
 type TridentE2EScenarioMatrix struct {
-	TestRing testrings.TestRing `arg:"" name:"test-ring" help:"The current test ring to consider when generating the matrix"`
+	TestRing   testrings.TestRing `arg:"" name:"test-ring" help:"The current test ring to consider when generating the matrix"`
+	SecureBoot bool               `name:"secure-boot" help:"Enable encryption scenarios, which require Secure Boot." default:"true"`
 }
 
 func (s *TridentE2EScenarioMatrix) Run(suite core.SuiteContext) error {
@@ -48,7 +49,7 @@ func (s *TridentE2EScenarioMatrix) Run(suite core.SuiteContext) error {
 		for _, rt := range trident.RuntimeTypes() {
 
 			// Get all matching scenarios for this hardware/runtime/testring combination
-			matchingScenarios := GetScenariosByHardwareAndRuntime(suite, hw, rt, testRing)
+			matchingScenarios := GetScenariosByHardwareAndRuntime(suite, hw, rt, testRing, s.SecureBoot)
 			slices.Sort(matchingScenarios)
 
 			// Generate the matrix JSON
@@ -76,12 +77,14 @@ func (s *TridentE2EScenarioMatrix) Run(suite core.SuiteContext) error {
 }
 
 // This function returns all e2e test scenarios that match the given hardware type,
-// runtime type, and are enabled at the provided test ring.
+// runtime type, and are enabled at the provided test ring. Encryption scenarios
+// are excluded when Secure Boot is disabled, matching the legacy E2E matrix.
 func GetScenariosByHardwareAndRuntime(
 	suite core.SuiteContext,
 	hardware scenario.HardwareType,
 	runtime trident.RuntimeType,
 	testRing testrings.TestRing,
+	secureBoot bool,
 ) []string {
 	// Get all scenarios from the suite
 	scenarios := suite.Scenarios()
@@ -100,6 +103,10 @@ func GetScenariosByHardwareAndRuntime(
 
 		// Check if the scenario matches the given hardware and runtime types
 		if tridentScenario.HardwareType() != hardware || tridentScenario.RuntimeType() != runtime {
+			continue
+		}
+
+		if !secureBoot && tridentScenario.HasEncryption() {
 			continue
 		}
 
