@@ -10,6 +10,14 @@ config:
         - rd.luks=0
   os:
     additionalFiles:
+      - destination: /etc/systemd/network/05-installer-dhcp.network
+        source: ../common/files/05-installer-dhcp.network
+      - destination: /etc/cloud/cloud.cfg.d/99-installer-networking.cfg
+        source: ../common/files/99-installer-networking.cfg
+      - destination: /etc/systemd/system/systemd-networkd-wait-online.service.d/10-installer-wait-online.conf
+        source: ../common/files/10-installer-wait-online.conf
+      - destination: /etc/systemd/system/trident-container.service.d/10-installer-network-online.conf
+        source: ../common/files/10-installer-network-online.conf
       - destination: /root/.profile
         source: ../common/files/installer-container-root.profile
       - destination: /usr/lib/systemd/system/trident-container.service
@@ -27,6 +35,8 @@ config:
         - vim
     services:
       enable:
+        - systemd-networkd
+        - systemd-networkd-wait-online
         - trident-container
         - sshd
   scripts:
