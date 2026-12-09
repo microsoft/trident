@@ -4,12 +4,12 @@
 //! decoding and duplicate-field handling. Unknown fields deliberately remain
 //! forward-compatible.
 
-use std::{collections::HashSet, path::Path};
+use std::collections::HashSet;
 
 use anyhow::{ensure, Context, Error};
 use serde::Deserialize;
 
-use crate::platform;
+use crate::{constants::SLOT_LOADER_MANIFEST_FILENAME, context::LoaderContext, platform};
 
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_NAME_BYTES: usize = 251;
@@ -35,13 +35,15 @@ pub(super) struct Extension {
 }
 
 impl Manifest {
-    /// Reads and validates one slot manifest.
+    /// Reads and validates the active slot manifest.
     ///
-    /// The input must be a regular, non-symlink file no larger than
+    /// The context must contain a validated active slot directory. Its manifest
+    /// must be a regular, non-symlink file no larger than
     /// [`MAX_MANIFEST_BYTES`]. Successful parsing performs no runtime mutation.
-    pub(super) fn read(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let path = path.as_ref();
-        let data = platform::read_bounded(path, MAX_MANIFEST_BYTES)?;
+    pub(super) fn read(context: &LoaderContext) -> Result<Self, Error> {
+        let path = context.slot_dir().join(SLOT_LOADER_MANIFEST_FILENAME);
+        let data = platform::read_bounded(&path, MAX_MANIFEST_BYTES)?;
+
         Self::parse(&data).with_context(|| format!("manifest {}", path.display()))
     }
 

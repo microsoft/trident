@@ -7,6 +7,7 @@ use log::info;
 
 mod activation;
 mod cli;
+mod constants;
 mod context;
 mod diagnostics;
 mod platform;

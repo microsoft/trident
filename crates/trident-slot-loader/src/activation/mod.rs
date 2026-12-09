@@ -149,12 +149,7 @@ fn run_inner(
     mode: ConfextMode,
     mounter: &impl ImageMounter,
 ) -> Result<(), Error> {
-    let slot_dir = context.slot_dir();
-    platform::directory(&slot_dir)?;
-
-    let manifest = diagnostics::run_phase("manifest", || {
-        Manifest::read(slot_dir.join("slot-loader.json"))
-    })?;
+    let manifest = diagnostics::run_phase("manifest", || Manifest::read(context))?;
 
     let plan = diagnostics::run_phase("selection", || Plan::build(context, &manifest, mode))?;
     let slot = context.active_slot_name();
@@ -285,7 +280,10 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use crate::context::{ActiveSlot, LoaderPaths};
+    use crate::{
+        constants::SLOT_LOADER_MANIFEST_FILENAME,
+        context::{ActiveSlot, LoaderPaths},
+    };
 
     struct MockMounter {
         mounted: RefCell<Vec<PathBuf>>,
@@ -373,7 +371,7 @@ mod tests {
     }
 
     fn manifest(context: &LoaderContext, json: &str) {
-        fs::write(context.slot_dir().join("slot-loader.json"), json).unwrap();
+        fs::write(context.slot_dir().join(SLOT_LOADER_MANIFEST_FILENAME), json).unwrap();
     }
 
     fn image(context: &LoaderContext, kind: &str, name: &str) -> PathBuf {
@@ -648,7 +646,7 @@ mod tests {
         manifest(&context, r#"{"version":1,"sysexts":[{"name":"runtime"}]}"#);
 
         unix_fs::symlink(
-            "slot-loader.json",
+            SLOT_LOADER_MANIFEST_FILENAME,
             context.slot_dir().join("slot-loader.pending"),
         )
         .unwrap();

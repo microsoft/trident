@@ -86,6 +86,8 @@ mod tests {
 
     use std::{cell::Cell, os::unix::fs as unix_fs};
 
+    use crate::constants::SLOT_LOADER_MANIFEST_FILENAME;
+
     struct MockRebooter(Cell<usize>);
 
     impl Rebooter for MockRebooter {
@@ -100,7 +102,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let slot = root.path();
         let rebooter = MockRebooter(Cell::new(0));
-        fs::write(slot.join("slot-loader.json"), "malformed").unwrap();
+        fs::write(slot.join(SLOT_LOADER_MANIFEST_FILENAME), "malformed").unwrap();
         run_inner(slot, true, &rebooter).unwrap();
         assert_eq!(rebooter.0.get(), 0);
         fs::write(slot.join(PENDING), "").unwrap();
@@ -110,7 +112,7 @@ mod tests {
         assert_eq!(rebooter.0.get(), 1);
         assert!(slot.join(PENDING).exists());
         fs::remove_file(slot.join(PENDING)).unwrap();
-        unix_fs::symlink("slot-loader.json", slot.join(PENDING)).unwrap();
+        unix_fs::symlink(SLOT_LOADER_MANIFEST_FILENAME, slot.join(PENDING)).unwrap();
         run_inner(slot, true, &rebooter).unwrap_err();
         assert_eq!(rebooter.0.get(), 1);
     }
