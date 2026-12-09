@@ -1,0 +1,26 @@
+base:
+  $set:
+    ref: core_arm64
+rpmSources:
+  - ../../../../bin/RPMS/azl3/arm64
+  - ../../../../artifacts/rpm-overrides/azl3/arm64
+config:
+  os:
+    additionalFiles:
+      - destination: /etc/systemd/system/trident.service.d/override.conf
+        source: ../common/files/use-grpc-client-commit.conf
+    hostname: trident-testimg
+    packages:
+      install:
+        - trident-service
+        - audit
+        - ntfs-3g
+        - ntfsprogs
+        - grub2-efi-binary-noprefix
+        - dnf
+        - iptables
+    services:
+      enable:
+        - sshd
+        - trident
+        - tridentd.socket

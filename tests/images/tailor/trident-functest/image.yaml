@@ -1,0 +1,96 @@
+name: trident-functest
+matrix:
+  arch:
+    - amd64
+  distro:
+    - azl3
+selectors:
+  include:
+    - arch: amd64
+      distro: azl3
+base:
+  ref: baremetal
+outputs:
+  - format: qcow2
+params:
+  shellDollar: $
+extraDependencies:
+  - image.yaml
+  - ../common/files/10-live-ethernet-dhcp.network
+  - ../common/scripts
+config:
+  os:
+    bootloader:
+      resetType: hard-reset
+    hostname: trident-functest
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.info
+        - log_buf_len=1M
+    packages:
+      install:
+        - curl
+        - dnf
+        - efibootmgr
+        - iproute
+        - iptables
+        - lsof
+        - mdadm
+        - netplan
+        - openssh-server
+        - tpm2-tools
+        - vim
+        - audit
+        - device-mapper
+        - dosfstools
+        - lvm2
+        - veritysetup
+        - ntfs-3g
+        - ntfsprogs
+    selinux:
+      mode: permissive
+    services:
+      enable:
+        - sshd
+  storage:
+    bootType: efi
+    disks:
+      - maxSize: 15G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            label: esp
+            size: 50M
+            type: esp
+          - id: root-a
+            label: root-a
+            size: 4G
+            type: root
+          - id: root-b
+            label: root-b
+            size: 4G
+            type: root
+          - id: swap
+            label: swap
+            size: 2G
+            type: swap
+          - id: trident
+            label: trident
+            size: 100M
+            type: linux-generic
+    filesystems:
+      - deviceId: esp
+        mountPoint:
+          options: umask=0077
+          path: /boot/efi
+        type: fat32
+      - deviceId: root-a
+        mountPoint:
+          path: /
+        type: ext4
+      - deviceId: trident
+        mountPoint:
+          path: /var/lib/trident
+        type: ext4
