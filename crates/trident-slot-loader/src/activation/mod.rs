@@ -12,7 +12,7 @@ use log::{error, info};
 use crate::{
     config::{ConfextMode, LoaderPaths},
     diagnostics,
-    platform::{self, ImageMounter},
+    platform::{self, ImageMounter, System},
     recovery,
     slot::ActiveSlot,
 };
@@ -135,8 +135,14 @@ impl Plan {
 /// The slot directory and every selected image must already exist. On failure
 /// before handoff, resources created by this invocation are rolled back. After
 /// handoff commits, mounts and links remain live; marker cleanup failure is
-/// returned without tearing them down.
-pub(super) fn run(
+/// returned without tearing them down. Production always uses [`System`];
+/// dependency injection remains private to this module.
+pub(super) fn run(paths: &LoaderPaths, slot: ActiveSlot, mode: ConfextMode) -> Result<(), Error> {
+    run_inner(paths, slot, mode, &System)
+}
+
+/// Runs activation with an injected mount adapter for deterministic tests.
+fn run_inner(
     paths: &LoaderPaths,
     slot: ActiveSlot,
     mode: ConfextMode,
@@ -414,8 +420,8 @@ mod tests {
             )
             .unwrap();
 
-            run(&paths, slot, ConfextMode::Systemd, &NoMounts).unwrap();
-            run(&paths, slot, ConfextMode::Systemd, &NoMounts).unwrap();
+            run_inner(&paths, slot, ConfextMode::Systemd, &NoMounts).unwrap();
+            run_inner(&paths, slot, ConfextMode::Systemd, &NoMounts).unwrap();
             for (native, kind, name) in [
                 ("extensions", "sysexts", "runtime"),
                 ("confexts", "confexts", "defaults"),
@@ -472,7 +478,7 @@ mod tests {
                 }
             }
 
-            run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap_err();
+            run_inner(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap_err();
             assert!(mounter.mounted.borrow().is_empty());
         }
     }
@@ -489,7 +495,7 @@ mod tests {
             r#"{"version":1,"confexts":[{"name":"z-high"},{"name":"a-low"}]}"#,
         );
 
-        run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap();
+        run_inner(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap();
         let prefix = paths.mount_root().join("a");
         assert_eq!(
             fs::read_to_string(paths.lowerdirs()).unwrap(),
@@ -530,7 +536,7 @@ mod tests {
                 _ => mounter.fail_output = Some(paths.lowerdirs()),
             }
 
-            run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap_err();
+            run_inner(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap_err();
             assert!(fs::symlink_metadata(paths.runtime().join("extensions/runtime.raw")).is_err());
             assert!(!paths.lowerdirs().is_file());
             assert!(pending.is_file());
@@ -566,7 +572,7 @@ mod tests {
 
         mounter.fail_mount = Some("last");
         mounter.fail_unmount = true;
-        let error = run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap_err();
+        let error = run_inner(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap_err();
         let chain = format!("{error:#}");
         assert!(
             chain.contains("injected mount error") && chain.contains("injected unmount error"),
@@ -591,7 +597,7 @@ mod tests {
 
         mounter.panic_mount = Some("last");
         let result = panic::catch_unwind(AssertUnwindSafe(|| {
-            run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap();
+            run_inner(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap();
         }));
 
         assert!(result.is_err());
@@ -609,7 +615,7 @@ mod tests {
         manifest(&paths, ActiveSlot::A, r#"{"version":1}"#);
         let pending = paths.store().join("a/slot-loader.pending");
         fs::write(&pending, "").unwrap();
-        run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap();
+        run_inner(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap();
         assert!(!paths.runtime().exists());
         assert!(!pending.exists());
     }
@@ -626,7 +632,7 @@ mod tests {
         )
         .unwrap();
 
-        run(&paths, ActiveSlot::A, ConfextMode::Systemd, &mounter).unwrap();
+        run_inner(&paths, ActiveSlot::A, ConfextMode::Systemd, &mounter).unwrap();
         assert!(!paths.lowerdirs().exists());
         assert!(mounter.mounted.borrow().is_empty());
     }
@@ -648,7 +654,7 @@ mod tests {
         )
         .unwrap();
 
-        run(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap_err();
+        run_inner(&paths, ActiveSlot::A, ConfextMode::Overlay, &mounter).unwrap_err();
         assert!(fs::read_link(paths.runtime().join("extensions/runtime.raw")).is_ok());
         assert!(mounter.unmounted.borrow().is_empty());
     }

@@ -74,6 +74,6 @@ fn run() -> Result<(), Error> {
             paths.runtime().display()
         );
 
-        activation::run(&paths, slot, mode, &platform::System)
+        activation::run(&paths, slot, mode)
     }
 }
