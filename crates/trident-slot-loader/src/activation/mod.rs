@@ -4,133 +4,23 @@
 //! handoff is published last. Until that succeeds, only this invocation's resources are rolled back.
 //! Successful mounts intentionally outlive the process so Bootengine can consume their paths.
 
-use std::path::PathBuf;
-
-use anyhow::{bail, Context, Error};
-use log::{error, info};
+use anyhow::Error;
+use log::info;
 
 use crate::{
     context::{ConfextMode, LoaderContext},
     diagnostics,
-    platform::{self, ImageMounter, System},
+    platform::{ImageMounter, System},
     recovery,
 };
 
 mod manifest;
 mod mounts;
+mod plan;
 mod publication;
 
 use manifest::Manifest;
-use mounts::MountSet;
-use publication::{LinkSet, LowerdirOutput};
-
-/// Native systemd activation link selected by the manifest.
-#[derive(Debug)]
-struct NativeLink {
-    /// Runtime link path consumed by systemd.
-    destination: PathBuf,
-    /// Persistent image path visible after switching root.
-    target: PathBuf,
-}
-
-/// Confext image prepared for the writable `/etc` overlay.
-#[derive(Debug)]
-struct OverlayImage {
-    /// Manifest image name and release metadata suffix.
-    name: String,
-    /// Read-only DDI in the selected slot.
-    source: PathBuf,
-    /// Loader-owned mountpoint retained through root setup.
-    mountpoint: PathBuf,
-}
-
-/// Complete mutation-free activation decision.
-struct Plan {
-    /// Native sysext and link-only confext entries.
-    links: Vec<NativeLink>,
-    /// Confext images that require custom mounting.
-    mounts: Vec<OverlayImage>,
-}
-
-/// Manifest image kind and its storage/runtime directories.
-#[derive(Clone, Copy)]
-enum Kind {
-    Sysext,
-    Confext,
-}
-
-impl Kind {
-    /// Returns the persistent slot subdirectory for this image kind.
-    fn store_directory(self) -> &'static str {
-        match self {
-            Self::Sysext => "sysexts",
-            Self::Confext => "confexts",
-        }
-    }
-
-    /// Returns the systemd runtime directory for native activation.
-    fn native_directory(self) -> &'static str {
-        match self {
-            Self::Sysext => "extensions",
-            Self::Confext => "confexts",
-        }
-    }
-}
-
-impl Plan {
-    /// Validates every selected image and maps it to one activation backend.
-    fn build(
-        context: &LoaderContext,
-        manifest: &Manifest,
-        mode: ConfextMode,
-    ) -> Result<Self, Error> {
-        let slot = context.active_slot_name();
-        let mut plan = Self {
-            links: Vec::new(),
-            mounts: Vec::new(),
-        };
-
-        for (kind, entries) in [
-            (Kind::Sysext, &manifest.sysexts),
-            (Kind::Confext, &manifest.confexts),
-        ] {
-            for entry in entries {
-                let filename = format!("{}.raw", entry.name);
-                let relative = PathBuf::from(slot)
-                    .join(kind.store_directory())
-                    .join(&filename);
-
-                let source = context.store().join(&relative);
-                platform::regular_file(&source).with_context(|| {
-                    format!("selected image slot={slot} path={}", source.display())
-                })?;
-
-                if matches!(kind, Kind::Confext) && mode == ConfextMode::Overlay {
-                    plan.mounts.push(OverlayImage {
-                        name: entry.name.clone(),
-                        source,
-                        mountpoint: context.mount_root().join(slot).join(&entry.name),
-                    });
-                } else {
-                    plan.links.push(NativeLink {
-                        destination: context
-                            .runtime()
-                            .join(kind.native_directory())
-                            .join(filename),
-                        target: context.host_store().join(relative),
-                    });
-                }
-            }
-        }
-
-        Ok(plan)
-    }
-
-    /// Returns whether activation has no links or mounts to publish.
-    fn is_empty(&self) -> bool {
-        self.links.is_empty() && self.mounts.is_empty()
-    }
-}
+use plan::Plan;
 
 /// Prepares the selected slot for the remainder of initrd boot.
 ///
@@ -156,114 +46,17 @@ fn run_inner(
 
     info!(
         "event=plan_ready slot={slot} confext_mode={mode} symlink_count={} mount_count={}",
-        plan.links.len(),
-        plan.mounts.len()
+        plan.link_count(),
+        plan.mount_count()
     );
 
-    activate(context, plan, mounter)?;
+    plan.activate(mounter)?;
 
     // Publication is already committed to /run. Marker failure still fails the unit, but must not
     // tear down published lowerdirs behind a consumer; root setup must require unit success.
     diagnostics::run_phase("pending_marker", || recovery::clear_pending(context))?;
     info!("event=loader_ready slot={slot} native_merge=not_performed");
     Ok(())
-}
-
-/// Applies a fully validated plan and rolls back until the handoff is committed.
-fn activate(context: &LoaderContext, plan: Plan, mounter: &impl ImageMounter) -> Result<(), Error> {
-    if plan.is_empty() {
-        info!("event=activation_skipped reason=empty_manifest");
-    }
-
-    let (links, output) = diagnostics::run_phase("preflight", || {
-        Ok((
-            LinkSet::preflight(plan.links)?,
-            LowerdirOutput::preflight(context.lowerdirs(), context.mount_root())?,
-        ))
-    })?;
-
-    let mut transaction = Transaction {
-        links,
-        mounts: MountSet::new(mounter),
-        armed: true,
-    };
-
-    let result = (|| {
-        let lowerdirs = diagnostics::run_phase("confext_mounts", || {
-            transaction.mounts.prepare(&plan.mounts, context.sysroot())
-        })?;
-
-        diagnostics::run_phase("native_links", || transaction.links.publish())?;
-
-        diagnostics::run_phase("handoff", || output.publish(&lowerdirs))
-    })();
-
-    match result {
-        Ok(()) => {
-            transaction.armed = false;
-            Ok(())
-        }
-        Err(error) => match transaction.rollback() {
-            Ok(()) => Err(error),
-            Err(cleanup) => {
-                Err(error).with_context(|| format!("runtime rollback incomplete: {cleanup:#}"))
-            }
-        },
-    }
-}
-
-/// Resources owned by one activation attempt before publication commits them.
-struct Transaction<'a, M: ImageMounter> {
-    /// Native links created or reused by this attempt.
-    links: LinkSet,
-    /// Confext mounts attempted by this invocation.
-    mounts: MountSet<'a, M>,
-    /// Whether dropping the transaction must still roll back.
-    armed: bool,
-}
-
-impl<M: ImageMounter> Transaction<'_, M> {
-    /// Removes owned links and mounts in reverse activation order.
-    fn rollback(&mut self) -> Result<(), Error> {
-        self.armed = false;
-
-        diagnostics::run_phase("cleanup", || {
-            let errors: Vec<_> = self
-                .links
-                .rollback()
-                .into_iter()
-                .chain(self.mounts.rollback())
-                .collect();
-
-            for error in &errors {
-                error!("event=cleanup_failed error={error:#}");
-            }
-
-            if !errors.is_empty() {
-                bail!(
-                    "{}",
-                    errors
-                        .iter()
-                        .map(|error| format!("{error:#}"))
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                );
-            }
-
-            Ok(())
-        })
-    }
-}
-
-impl<M: ImageMounter> Drop for Transaction<'_, M> {
-    /// Rolls back an uncommitted transaction during unwinding or early return.
-    fn drop(&mut self) {
-        if self.armed {
-            if let Err(error) = self.rollback() {
-                error!("event=unwind_cleanup_failed error={error:#}");
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -278,6 +71,7 @@ mod tests {
         path::{Path, PathBuf},
     };
 
+    use anyhow::bail;
     use tempfile::TempDir;
 
     use crate::{

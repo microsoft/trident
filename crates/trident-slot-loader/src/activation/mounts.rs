@@ -14,7 +14,7 @@ use log::{debug, info};
 
 use crate::platform::{self, ImageMounter};
 
-use super::OverlayImage;
+use super::plan::OverlayImage;
 
 const DEFAULT_CONFEXT_SCOPE: &str = "system portable";
 const MAX_RELEASE_BYTES: u64 = 64 * 1024;

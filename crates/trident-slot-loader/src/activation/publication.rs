@@ -14,7 +14,7 @@ use tempfile::NamedTempFile;
 
 use crate::platform;
 
-use super::NativeLink;
+use super::plan::NativeLink;
 
 const ETC_DIRECTORY: &str = "etc";
 const MAX_HANDOFF_BYTES: u64 = 16 * 1024 * 1024;

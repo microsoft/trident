@@ -13,7 +13,7 @@ The binary has no public library API and only a few top-level concepts:
 | `main` | CLI dispatch, absent-store fast path and activation/recovery selection. |
 | `cli` | Typed Clap arguments and workflow selection. |
 | `context` | Environment settings, path derivation, active-slot detection and boot context. |
-| `activation` | Plan, preflight and transact mounts, links and handoff publication. Private `manifest`, `mounts` and `publication` modules isolate their invariants. |
+| `activation` | Plan, preflight and transact mounts, links and handoff publication. Private `manifest`, `plan`, `mounts` and `publication` modules isolate their invariants. |
 | `recovery` | Pending-marker lifecycle and reboot gating, independent of activation settings and manifest parsing. |
 | `platform` | Bounded no-follow filesystem operations and narrow mount/reboot adapters. |
 | `diagnostics` | Leveled console records and monotonic phase timing. |
