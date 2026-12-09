@@ -1,0 +1,66 @@
+name: Original ADO base VM discriminator
+on:
+  push:
+    branches: [user/britel/runner-lifetime-control]
+    paths:
+      - .github/workflows/runner-ado-parity.yml
+      - scripts/runner-control/ado_discriminator.py
+      - scripts/runner-control/host_devices.py
+permissions:
+  contents: read
+jobs:
+  discriminator:
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[ado-parity-1]')
+    concurrency:
+      group: runner-lifetime-control
+      cancel-in-progress: false
+    runs-on: trident-github-runner-ubuntu2204-amd64
+    timeout-minutes: 60
+    env:
+      SOURCE_CANDIDATE: 2b1873e351324f4f99584cd0718f7a600de787a8
+      PYTHONDONTWRITEBYTECODE: "1"
+      APPROVED_DISPOSABLE_1ES: ado-parity-1279999
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostics
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_CANDIDATE }}
+          path: source
+          persist-credentials: false
+      - name: Check discriminator and actual shared allocator contracts
+        env:
+          PARITY_SOURCE: ${{ github.workspace }}/source
+        run: >-
+          python3 -m unittest discover
+          -s diagnostics/scripts/runner-control -p test_ado_discriminator.py -v
+      - name: Run one original ADO1279999 base_vm-host CI discriminator
+        run: >-
+          python3 diagnostics/scripts/runner-control/ado_discriminator.py
+          --source "$GITHUB_WORKSPACE/source"
+          --reports "$RUNNER_TEMP/trident-ado-parity-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Retry only guarded owned-resource cleanup and retain poststate
+        if: always()
+        run: >-
+          python3 diagnostics/scripts/runner-control/ado_discriminator.py
+          --source "$GITHUB_WORKSPACE/source"
+          --reports "$RUNNER_TEMP/trident-ado-parity-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --cleanup-only
+      - name: Project only bounded JUnit, summary and text logs for publication
+        if: always()
+        run: >-
+          python3 diagnostics/scripts/runner-control/ado_discriminator.py
+          --source "$GITHUB_WORKSPACE/source"
+          --reports "$RUNNER_TEMP/trident-ado-parity-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --publish-only
+      - name: Preserve bounded evidence only, never internal ADO images or guest disks
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trident-ado-parity-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trident-ado-parity-${{ github.run_id }}-${{ github.run_attempt }}/published/
+          if-no-files-found: error
+          retention-days: 14
