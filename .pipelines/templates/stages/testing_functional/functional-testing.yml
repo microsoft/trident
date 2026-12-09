@@ -119,7 +119,7 @@ stages:
               # rebuilding the test binaries and invoking pytest. The regular
               # target is meant for local use and does extra setup not required
               # here.
-              sg libvirt "make functional-test-core FUNCTIONAL_TEST_IMAGE=artifacts/trident-functest.qcow2"
+              sg libvirt "make functional-test-core"
             displayName: Execute Functional Tests
             workingDirectory: $(TRIDENT_SOURCE_DIR)
 
@@ -141,7 +141,7 @@ stages:
           - bash: |
               set -eux
 
-              sg libvirt "make patch-functional-test FUNCTIONAL_TEST_IMAGE=artifacts/trident-functest.qcow2"
+              sg libvirt "make patch-functional-test"
             condition: and(succeeded(), eq('${{ parameters.rerunTests }}', 'true'))
             workingDirectory: $(TRIDENT_SOURCE_DIR)
             displayName: Rerun Functional Tests
