@@ -14,9 +14,13 @@ use anyhow::{anyhow, bail, ensure, Error};
 use log::LevelFilter;
 use strum_macros::{Display, EnumString};
 
-const DEFAULT_STORE: &str = "/var/lib/aclslot";
-const SYSROOT: &str = "/sysroot";
-const RUNTIME_ROOT: &str = "/run";
+use crate::constants::{
+    environment::{
+        CONFEXT_MODE, LOADER_MODE, REBOOT_ON_UPDATE_LOADER_ERROR, TRIDENT_SLOT_LOADER_LOG_LEVEL,
+        TRIDEN_SLOT_STORE,
+    },
+    paths::{DEFAULT_STORE, RUNTIME_ROOT, SYSROOT},
+};
 
 /// Confext activation belongs either to our writable-overlay preparation or to systemd, never both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Display, EnumString)]
@@ -31,9 +35,9 @@ pub(crate) enum ConfextMode {
 impl ConfextMode {
     /// Parses one explicit confext backend without fallback.
     fn parse(value: &str) -> Result<Self, Error> {
-        value
-            .parse()
-            .map_err(|_| anyhow!("unsupported CONFEXT_MODE {value:?}; expected overlay or systemd"))
+        value.parse().map_err(|_| {
+            anyhow!("unsupported {CONFEXT_MODE} {value:?}; expected overlay or systemd")
+        })
     }
 }
 
@@ -55,7 +59,7 @@ impl LoaderPaths {
     /// `TRIDEN_SLOT_STORE` may override the host-visible store path. All path
     /// validation remains identical to [`LoaderPaths::new`].
     pub(crate) fn from_environment() -> Result<Self, Error> {
-        let store = env::var_os("TRIDEN_SLOT_STORE").unwrap_or_else(|| DEFAULT_STORE.into());
+        let store = env::var_os(TRIDEN_SLOT_STORE).unwrap_or_else(|| DEFAULT_STORE.into());
         Self::new(SYSROOT.into(), RUNTIME_ROOT.into(), store.into())
     }
 
@@ -141,30 +145,32 @@ pub(crate) fn recovery_from_environment() -> Result<bool, Error> {
 pub(crate) fn log_level_from_environment() -> Result<LevelFilter, Error> {
     setting(
         &|name| env::var_os(name),
-        "TRIDENT_SLOT_LOADER_LOG_LEVEL",
+        TRIDENT_SLOT_LOADER_LOG_LEVEL,
         "info",
     )?
     .parse()
-    .map_err(|error| anyhow!("invalid TRIDENT_SLOT_LOADER_LOG_LEVEL: {error}"))
+    .map_err(|error| anyhow!("invalid {TRIDENT_SLOT_LOADER_LOG_LEVEL}: {error}"))
 }
 
 /// Parses activation settings from an injectable environment reader.
 fn activation(environment: &impl Fn(&str) -> Option<OsString>) -> Result<ConfextMode, Error> {
-    let mode = setting(environment, "LOADER_MODE", "acl")?;
+    let mode = setting(environment, LOADER_MODE, "acl")?;
     ensure!(
         mode == "acl",
-        "unsupported LOADER_MODE {mode:?}; expected acl"
+        "unsupported {LOADER_MODE} {mode:?}; expected acl"
     );
 
-    ConfextMode::parse(&setting(environment, "CONFEXT_MODE", "overlay")?)
+    ConfextMode::parse(&setting(environment, CONFEXT_MODE, "overlay")?)
 }
 
 /// Parses the recovery toggle from an injectable environment reader.
 fn recovery(environment: &impl Fn(&str) -> Option<OsString>) -> Result<bool, Error> {
-    match setting(environment, "REBOOT_ON_UPDATE_LOADER_ERROR", "true")?.as_str() {
+    match setting(environment, REBOOT_ON_UPDATE_LOADER_ERROR, "true")?.as_str() {
         "true" => Ok(true),
         "false" => Ok(false),
-        other => bail!("invalid REBOOT_ON_UPDATE_LOADER_ERROR {other:?}; expected true or false"),
+        other => {
+            bail!("invalid {REBOOT_ON_UPDATE_LOADER_ERROR} {other:?}; expected true or false")
+        }
     }
 }
 
@@ -195,8 +201,8 @@ mod tests {
         assert_eq!(activation(&|_| None).unwrap(), ConfextMode::Overlay);
         assert!(recovery(&|_| None).unwrap());
         let values = HashMap::from([
-            ("CONFEXT_MODE", "systemd"),
-            ("REBOOT_ON_UPDATE_LOADER_ERROR", "false"),
+            (CONFEXT_MODE, "systemd"),
+            (REBOOT_ON_UPDATE_LOADER_ERROR, "false"),
         ]);
 
         let environment = |name: &str| values.get(name).map(OsString::from);
@@ -209,7 +215,7 @@ mod tests {
 
     #[test]
     fn recovery_does_not_depend_on_activation_settings() {
-        assert!(recovery(&|name| { (name == "CONFEXT_MODE").then(|| "invalid".into()) }).unwrap());
+        assert!(recovery(&|name| { (name == CONFEXT_MODE).then(|| "invalid".into()) }).unwrap());
     }
 
     #[test]
