@@ -13,6 +13,15 @@ from unittest.mock import patch
 
 import ubuntu_input as runner
 
+MOUNTINFO = (
+    "1 0 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n"
+    "2 1 0:1 / /sys rw - sysfs sysfs rw\n"
+)
+PSEUDO_MOUNTINFO = (
+    "3 2 0:3 / /sys/kernel/debug rw - debugfs debugfs rw\n"
+    "4 3 0:4 / /sys/kernel/debug/tracing rw - tracefs tracefs rw\n"
+)
+
 
 class UbuntuInputTests(unittest.TestCase):
     def fixture(self):
@@ -307,6 +316,9 @@ class UbuntuInputTests(unittest.TestCase):
                 self.assertEqual(env["DOCKER_HOST"], "unix:///var/run/docker.sock")
                 self.assertNotIn("GH_TOKEN", env)
                 self.assertNotIn("BASH_ENV", env)
+                if argv == ["cat", "/proc/self/mountinfo"]:
+                    kwargs["stdout"].write(MOUNTINFO)
+                    return SimpleNamespace(returncode=0)
                 if argv[:3] == ["docker", "context", "inspect"]:
                     output = [
                         {
@@ -366,7 +378,7 @@ class UbuntuInputTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as error:
                     runner.main()
             self.assertEqual(error.exception.code, 2)
-            self.assertEqual(len(calls), 11)
+            self.assertEqual(len(calls), 12)
             allocation.assert_not_called()
             result = json.loads((reports / "summary.json").read_text())
             self.assertEqual(result["status"], "BLOCKED")
@@ -499,8 +511,10 @@ class UbuntuInputTests(unittest.TestCase):
                         removed.append(argv[-1])
                     elif argv[:2] == ["docker", "version"]:
                         output = "{}"
-                    elif argv[0] in ("losetup", "findmnt"):
-                        output = "{}"
+                    elif argv[0] == "losetup":
+                        output = '{"loopdevices":[]}'
+                    elif argv == ["cat", "/proc/self/mountinfo"]:
+                        output = MOUNTINFO
                     elif argv[0] == "gpg" and "--verify" in argv:
                         output = f"[GNUPG:] VALIDSIG {runner.SIGNER} fixture"
                     elif argv[-1] == "--version":
@@ -616,8 +630,10 @@ class UbuntuInputTests(unittest.TestCase):
                 output = container + "\n"
             elif argv[:2] == ["docker", "inspect"]:
                 output = json.dumps([value])
-            elif argv[0] in ("losetup", "findmnt"):
-                output = "{}"
+            elif argv[0] == "losetup":
+                output = '{"loopdevices":[]}'
+            elif argv == ["cat", "/proc/self/mountinfo"]:
+                output = MOUNTINFO
             kwargs["stdout"].write(output)
             return SimpleNamespace(returncode=0)
 
@@ -632,7 +648,10 @@ class UbuntuInputTests(unittest.TestCase):
                 "control": "a" * 40,
                 "candidate": runner.common.CANDIDATE,
                 "before": before,
-                "beforeDevices": {"loops": {}, "mounts": {}},
+                "beforeDevices": {
+                    "loops": [],
+                    "mounts": runner.devices.mountinfo(MOUNTINFO),
+                },
                 "status": "FAIL",
             }
             (reports / "summary.json").write_text(json.dumps(result))
@@ -672,10 +691,21 @@ class UbuntuInputTests(unittest.TestCase):
     def test_complete_driver_uses_real_common_allocation_isolation_and_cleanup(self):
         # Only the mounted-device metadata and external tools are synthetic.
         # Real private files, allocator, contexts, serialization and traversal run.
-        for conversion_failure in (False, True):
-            with self.subTest(
-                failure=conversion_failure
-            ), tempfile.TemporaryDirectory() as name:
+        for mode in (
+            "normal",
+            "conversion-failure",
+            "approved-pseudo-fs",
+            "strict-pseudo-fs",
+            "loop-delta",
+            "owned-mount-delta",
+        ):
+            conversion_failure = mode == "conversion-failure"
+            device_failure = mode in (
+                "strict-pseudo-fs",
+                "loop-delta",
+                "owned-mount-delta",
+            )
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as name:
                 temporary = Path(name)
                 data = temporary / "data"
                 data.mkdir(mode=0o700)
@@ -736,6 +766,7 @@ class UbuntuInputTests(unittest.TestCase):
                     "id": mount_id,
                 }
                 created, removed, calls = [], [], []
+                conversion_started = False
                 container, fixture_ledger, fixture_value = self.fixture()
                 cosi = self.archive(
                     [("metadata.json", tarfile.REGTYPE, b'{"version":"1"}')]
@@ -745,6 +776,7 @@ class UbuntuInputTests(unittest.TestCase):
                 ).getvalue()
 
                 def process(argv, **kwargs):
+                    nonlocal conversion_started
                     calls.append(argv)
                     if argv[0] == "git":
                         text = runner.common.CANDIDATE if argv[1] == "rev-parse" else ""
@@ -770,11 +802,28 @@ class UbuntuInputTests(unittest.TestCase):
                                 "Architecture": "amd64",
                             }
                         )
-                    elif argv[:2] == ["docker", "version"] or argv[0] in (
-                        "losetup",
-                        "findmnt",
-                    ):
+                    elif argv[:2] == ["docker", "version"]:
                         output = "{}"
+                    elif argv[0] == "losetup":
+                        output = json.dumps(
+                            {
+                                "loopdevices": (
+                                    [{"name": "/dev/loop9", "back-file": "/owned/a"}]
+                                    if conversion_started and mode == "loop-delta"
+                                    else []
+                                )
+                            }
+                        )
+                    elif argv == ["cat", "/proc/self/mountinfo"]:
+                        output = MOUNTINFO
+                        if conversion_started:
+                            if mode in ("approved-pseudo-fs", "strict-pseudo-fs"):
+                                output += PSEUDO_MOUNTINFO
+                            elif mode == "owned-mount-delta":
+                                output += (
+                                    "3 1 8:2 / /mnt/storage/owned rw "
+                                    "- ext4 /dev/sdb rw\n"
+                                )
                     elif argv[:3] == ["docker", "image", "inspect"]:
                         output = json.dumps(
                             [
@@ -844,6 +893,8 @@ class UbuntuInputTests(unittest.TestCase):
                     elif argv[:2] == ["docker", "start"]:
                         ledger = json.loads((reports / "containers.json").read_text())
                         kind = ledger["kinds"][argv[-1]]
+                        if kind == "convert":
+                            conversion_started = True
                         if kind == "qemu-convert":
                             Path(ledger["vhdx"]).write_bytes(b"fixture VHDX")
                         output = {
@@ -916,6 +967,8 @@ class UbuntuInputTests(unittest.TestCase):
                     str(reports),
                     "--execute-reviewed-image-preparation",
                 ]
+                if mode != "strict-pseudo-fs":
+                    argv.append("--disposable-1es")
                 real_is_mount = Path.is_mount
                 with ExitStack() as stack:
                     stack.enter_context(patch.dict(os.environ, env))
@@ -952,6 +1005,32 @@ class UbuntuInputTests(unittest.TestCase):
                     stack.enter_context(
                         patch.object(runner, "download_image", side_effect=download)
                     )
+                    if device_failure:
+                        with self.assertRaisesRegex(
+                            RuntimeError, "Host loop/mount state changed"
+                        ):
+                            runner.main()
+                        first = json.loads((reports / "summary.json").read_text())
+                        self.assertEqual(first["status"], "FAIL")
+                        self.assertEqual(first["preparationStatus"], "PASS")
+                        self.assertEqual(first["cleanup"]["status"], "FAIL")
+                        self.assertEqual(first["cleanupDeviceDelta"]["status"], "FAIL")
+                        self.assertTrue(owned.exists())
+                        self.assertEqual(removed, [])
+                        with patch(
+                            "sys.argv",
+                            argv + ["--cleanup-only", "--disposable-1es"],
+                        ), self.assertRaisesRegex(
+                            RuntimeError, "Host loop/mount state changed"
+                        ):
+                            runner.main()
+                        saved = json.loads((reports / "summary.json").read_text())
+                        self.assertEqual(
+                            saved["alwaysCleanupDeviceDelta"]["status"], "FAIL"
+                        )
+                        self.assertTrue(owned.exists())
+                        self.assertEqual(removed, [])
+                        continue
                     if conversion_failure:
                         with self.assertRaisesRegex(
                             RuntimeError, "Conversion did not exit successfully"
@@ -973,11 +1052,29 @@ class UbuntuInputTests(unittest.TestCase):
                     self.assertFalse(owned.exists())
                     self.assertEqual(len(created), 8)
                     self.assertEqual(removed, list(reversed(created)))
+                    for field in (
+                        "cleanupDeviceDelta",
+                        "cleanupAfterRemovalDeviceDelta",
+                    ):
+                        self.assertEqual(first[field]["status"], "PASS")
+                        self.assertEqual(
+                            len(first[field]["recordedKernelPseudoFsAdded"]),
+                            2 if mode == "approved-pseudo-fs" else 0,
+                        )
                     with patch("sys.argv", argv + ["--cleanup-only"]):
                         runner.main()
                     saved = json.loads((reports / "summary.json").read_text())
                     self.assertEqual(saved["status"], first["status"])
                     self.assertEqual(saved["alwaysCleanup"], "Run-owned tooling absent")
+                    for field in (
+                        "alwaysCleanupDeviceDelta",
+                        "alwaysCleanupAfterRemovalDeviceDelta",
+                    ):
+                        self.assertEqual(saved[field]["status"], "PASS")
+                        self.assertEqual(
+                            len(saved[field]["recordedKernelPseudoFsAdded"]),
+                            2 if mode == "approved-pseudo-fs" else 0,
+                        )
                     for phase in (
                         "cleanupPostState",
                         "cleanupAfterState",

@@ -33,6 +33,7 @@ jobs:
           --source "$GITHUB_WORKSPACE/source"
           --reports "$RUNNER_TEMP/trident-ubuntu-input-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --execute-reviewed-image-preparation
+          --disposable-1es
       - name: Remove only identity-bound owned containers and tooling
         if: always()
         run: >-
@@ -40,6 +41,7 @@ jobs:
           --source "$GITHUB_WORKSPACE/source"
           --reports "$RUNNER_TEMP/trident-ubuntu-input-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --execute-reviewed-image-preparation
+          --disposable-1es
           --cleanup-only
       - name: Retain command outcomes and prerequisite failures
         if: always()

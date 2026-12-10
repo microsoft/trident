@@ -17,6 +17,7 @@ import urllib.request
 import uuid
 
 import coverage_replay as replay
+import host_devices as devices
 import source_only as common
 
 BASE_URL = "https://cloud-images.ubuntu.com/releases/server/24.04/release/"
@@ -325,6 +326,11 @@ def main():
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--execute-reviewed-image-preparation", action="store_true")
+    parser.add_argument(
+        "--disposable-1es",
+        action="store_true",
+        help="Record exact added kernel pseudo-filesystems on the approved disposable pool",
+    )
     parser.add_argument("--cleanup-only", action="store_true")
     args = parser.parse_args()
     if not args.execute_reviewed_image_preparation:
@@ -363,6 +369,7 @@ def main():
         "before": before,
         "status": "BLOCKED",
         "phase": "prerequisites",
+        "disposable1es": args.disposable_1es,
         "cachePolicy": "Public pinned Docker image cache retained; no prune or image removal",
     }
     summary = reports / "summary.json"
@@ -500,9 +507,26 @@ def main():
         )
         mounts = command(
             f"{name}-mounts",
-            ["findmnt", "--json", "--output", "TARGET,SOURCE,FSTYPE,OPTIONS"],
+            ["cat", "/proc/self/mountinfo"],
         )
-        return {"loops": loops, "mounts": json.loads(mounts)}
+        return {
+            "loops": loops["loopdevices"] or [],
+            "mounts": devices.mountinfo(mounts),
+        }
+
+    def verify_devices(name, snapshot):
+        comparison = devices.compare(
+            result["beforeDevices"],
+            snapshot,
+            disposable_1es=result.get("disposable1es", False),
+        )
+        result[name] = comparison
+        persist()
+        if comparison["status"] != "PASS":
+            raise RuntimeError(
+                "Host loop/mount state changed; retain exact containers and DATA, "
+                "never detach ambiguous devices"
+            )
 
     def create(kind, argv):
         # The unique label is durable before create, covering an interrupted ID receipt.
@@ -559,7 +583,7 @@ def main():
     try:
         if args.cleanup_only:
             return
-        required = ("bash", "docker", "gpg", "losetup", "findmnt", "sudo")
+        required = ("bash", "cat", "docker", "gpg", "losetup", "findmnt", "sudo")
         missing = [name for name in required if shutil.which(name) is None]
         result["nativeToolPaths"] = {name: shutil.which(name) for name in required}
         result["missingNativeTools"] = missing
@@ -611,8 +635,8 @@ def main():
         )
         mounts = probe(
             "native-mounts",
-            ["findmnt", "--json", "--output", "TARGET,SOURCE,FSTYPE,OPTIONS"],
-            json.loads,
+            ["cat", "/proc/self/mountinfo"],
+            devices.mountinfo,
         )
         problems = [f"missing executable:{name}" for name in missing]
         problems += [
@@ -654,7 +678,10 @@ def main():
             blocked(
                 f"All read-only native probes retained; required prerequisites blocked:{problems}"
             )
-        result["beforeDevices"] = {"loops": loops, "mounts": mounts}
+        result["beforeDevices"] = {
+            "loops": loops["loopdevices"] or [],
+            "mounts": mounts,
+        }
         if not common.allocate_tooling(
             reports, env, result.setdefault("allocation", {"setup": {}})
         ):
@@ -865,6 +892,7 @@ def main():
         result["error"] = repr(error)
         raise
     finally:
+        result.setdefault("preparationStatus", result["status"])
         result[phase + "PostState"] = replay.state(source)
         result[phase + "PostStateVerified"] = result[phase + "PostState"] == before
         persist()
@@ -934,11 +962,9 @@ def main():
                         value = inspect(container)
                     if value["State"]["Running"]:
                         raise RuntimeError("Owned container is still running")
+            if "beforeDevices" in result:
                 result["afterDevices"] = host_devices("after")
-                if result["afterDevices"] != result["beforeDevices"]:
-                    raise RuntimeError(
-                        "Host loop/mount state changed; retain exact containers, never detach ambiguous devices"
-                    )
+                verify_devices(phase + "DeviceDelta", result["afterDevices"])
                 for container in reversed(ledger["ids"]):
                     inspect(container)
                     command(f"remove-{container[:12]}", ["docker", "rm", container])
@@ -950,10 +976,10 @@ def main():
                     "ids": ledger.get("removed", []),
                 }
                 result[phase + "AfterRemovalDevices"] = host_devices("after-removal")
-                if result[phase + "AfterRemovalDevices"] != result["beforeDevices"]:
-                    raise RuntimeError(
-                        "Host loop/mount state changed after exact container removal"
-                    )
+                verify_devices(
+                    phase + "AfterRemovalDeviceDelta",
+                    result[phase + "AfterRemovalDevices"],
+                )
             persist()
             result[phase] = common.cleanup_tooling(reports)
             result[phase + "AfterState"] = replay.state(source)
@@ -963,12 +989,15 @@ def main():
             persist()
         except Exception as error:
             result[phase] = {"status": "FAIL", "error": repr(error)}
+            result["status"] = "FAIL"
             persist()
             raise
         if (
             not result[phase + "PostStateVerified"]
             or not result[phase + "AfterStateVerified"]
         ):
+            result["status"] = "FAIL"
+            persist()
             raise RuntimeError(
                 "Source/security/global/shared-parent invariants changed"
             )
