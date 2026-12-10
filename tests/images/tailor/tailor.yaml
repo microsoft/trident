@@ -23,6 +23,9 @@ baseImages:
   - name: baremetal
     path: ../../../artifacts/baremetal.vhdx
     arch: amd64
+    source:
+      oci:
+        uri: mcr.microsoft.com/azurelinux/3.0/image/baremetal:latest
   - name: core_arm64
     path: ../../../artifacts/core_arm64.vhdx
     arch: arm64

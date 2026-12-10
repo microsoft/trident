@@ -4,6 +4,8 @@ sidebar_position: 5
 
 # Functional Tests
 
+Before building images, complete the shared [Tailor image setup](Testing.md#tailor-image-setup).
+
 Functional testing is a `pytest` test suite (rooted in `tests/functional_tests/`) for
 tests that are meant to be run in an isolated environment. Functional testing is
 comprised of:
@@ -29,7 +31,7 @@ Functional tests run inside a libvirt/QEMU virtual machine. You need:
   etc.)
 - **libvirt and QEMU** installed and configured
 - **Docker** (to run Image Customizer for building the test VM image)
-- **[oras](https://oras.land/)** CLI (to download base images from MCR)
+- **Rust** (to build the Tailor CLI)
 - **Go 1.24+** (to build `virtdeploy`)
 - **Python 3.8+** with test packages:
 
@@ -48,17 +50,21 @@ and a base image also from MCR.
 
    ```bash
    # Downloads baremetal.vhdx from mcr.microsoft.com/azurelinux/3.0/image/baremetal:latest
-   ./tests/images/testimages.py download-image baremetal
+   make bin/tailor
+   bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
    ```
 
 2. **Build the functional test image:**
 
    ```bash
-   sudo ./tests/images/testimages.py build trident-functest --output-dir ./artifacts
+   make artifacts/trident-functest.qcow2
    ```
 
-   This produces `artifacts/trident-functest.qcow2`. The image configuration is
-   defined in `tests/images/trident-functest/base/baseimg.yaml`.
+   This invokes Tailor and copies its native output to
+   `artifacts/trident-functest.qcow2`, the filename pytest uses.
+   Tailor checks its inputs on every invocation and reuses up-to-date output.
+   `make functional-test` performs this step automatically.
+   The image configuration is defined in `tests/images/tailor/trident-functest/image.yaml`.
 
 ## Building Test Dependencies
 
