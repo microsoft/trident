@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import ubuntu_input as runner
+import public_storm
 import test_public_bases as staging_fixtures
 
 MOUNTINFO = (
@@ -701,6 +702,9 @@ class UbuntuInputTests(unittest.TestCase):
             "loop-delta",
             "owned-mount-delta",
             "stock-cohort",
+            "stock-storm",
+            "stock-storm-failure",
+            "stock-storm-cleanup-failure",
             "stock-build-failure",
             "stock-image-failure",
             "stock-device-failure",
@@ -708,6 +712,7 @@ class UbuntuInputTests(unittest.TestCase):
             "stock-wrong-docker-root",
         ):
             stock = mode.startswith("stock-")
+            storm = mode.startswith("stock-storm")
             conversion_failure = mode == "conversion-failure"
             device_failure = mode in (
                 "strict-pseudo-fs",
@@ -1193,6 +1198,44 @@ class UbuntuInputTests(unittest.TestCase):
                     argv.append("--disposable-1es")
                 if stock:
                     argv.append("--build-stock-cohort")
+                if storm:
+                    argv.append("--run-stock-storm")
+                guest_cleanups = []
+
+                def run_guest(runtime):
+                    self.assertEqual(runtime.result["cohortStatus"], "PASS")
+                    (runtime.root / "guest-fixture").write_text("private guest data")
+                    runtime.result["storm"] = {
+                        "profiles": {
+                            "base_vm-host": {
+                                "cases": {
+                                    "install-os": {
+                                        "status": (
+                                            "FAIL"
+                                            if mode == "stock-storm-failure"
+                                            else "PASS"
+                                        ),
+                                    }
+                                }
+                            }
+                        },
+                    }
+                    runtime.persist()
+                    if mode == "stock-storm-failure":
+                        raise RuntimeError("Storm install fixture failure")
+
+                def cleanup_guest(runtime):
+                    guest_cleanups.append(True)
+                    if (
+                        mode == "stock-storm-cleanup-failure"
+                        and len(guest_cleanups) == 1
+                    ):
+                        raise RuntimeError("Guest cleanup fixture failure")
+                    if not runtime.result["storm"].get("guestCleaned"):
+                        self.assertTrue((runtime.root / "guest-fixture").exists())
+                    runtime.result["storm"]["guestCleaned"] = True
+                    runtime.persist()
+
                 real_is_mount = Path.is_mount
                 with ExitStack() as stack:
                     stack.enter_context(patch.dict(os.environ, env))
@@ -1236,6 +1279,15 @@ class UbuntuInputTests(unittest.TestCase):
                         patch.object(runner, "download_image", side_effect=download)
                     )
                     if stock:
+                        if storm:
+                            stack.enter_context(
+                                patch.object(public_storm, "run", side_effect=run_guest)
+                            )
+                            stack.enter_context(
+                                patch.object(
+                                    public_storm, "cleanup", side_effect=cleanup_guest
+                                )
+                            )
                         for item in stage_patches:
                             stack.enter_context(item)
                         if mode in ("stock-low-space", "stock-wrong-docker-root"):
@@ -1291,6 +1343,8 @@ class UbuntuInputTests(unittest.TestCase):
                             "stock-build-failure": "Docker build completion is unverified",
                             "stock-image-failure": "Stock MIC customization failed",
                             "stock-device-failure": "Host loop/mount state changed",
+                            "stock-storm-failure": "Storm install fixture failure",
+                            "stock-storm-cleanup-failure": "Guest cleanup fixture failure",
                         }.get(mode)
                         if expected_error:
                             with self.assertRaisesRegex(RuntimeError, expected_error):
@@ -1304,13 +1358,19 @@ class UbuntuInputTests(unittest.TestCase):
                         retained = mode in (
                             "stock-build-failure",
                             "stock-device-failure",
+                            "stock-storm-cleanup-failure",
                         )
                         self.assertEqual(owned.exists(), retained)
                         self.assertEqual(
-                            first["status"], "FAIL" if expected_error else "PASS"
+                            first["status"],
+                            (
+                                "FAIL"
+                                if expected_error
+                                else "PARTIAL" if storm else "PASS"
+                            ),
                         )
                         with patch("sys.argv", argv + ["--cleanup-only"]):
-                            if retained:
+                            if retained and mode != "stock-storm-cleanup-failure":
                                 with self.assertRaisesRegex(
                                     RuntimeError, expected_error
                                 ):
@@ -1319,7 +1379,13 @@ class UbuntuInputTests(unittest.TestCase):
                                 runner.main()
                         saved = json.loads((reports / "summary.json").read_text())
                         self.assertEqual(saved["status"], first["status"])
-                        self.assertEqual(owned.exists(), retained)
+                        self.assertEqual(
+                            owned.exists(),
+                            retained and mode != "stock-storm-cleanup-failure",
+                        )
+                        if storm:
+                            self.assertEqual(len(guest_cleanups), 2)
+                            self.assertTrue(saved["storm"]["guestCleaned"])
                         if mode == "stock-cohort":
                             self.assertEqual(first["cohortStatus"], "PASS")
                             self.assertEqual(len(created), 7)

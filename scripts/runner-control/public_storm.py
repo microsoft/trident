@@ -1,0 +1,455 @@
+"""Bounded same-job Storm qualification using the frozen public stock cohort."""
+
+import argparse
+from collections import Counter
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+import independent_builds
+import source_only as common
+import vm_host
+
+SCENARIO_SECONDS = 3000
+CLEANUP_SECONDS = 300
+JOB_WORK_SECONDS = 75 * 60
+REGULAR_HOST = {
+    "base",
+    "health-checks-install",
+    "raid-mirrored",
+    "raid-resync-small",
+    "simple",
+}
+PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+MAX_TEXT = 64 * 1024**2
+MAX_PROJECTED_TEXT = 256 * 1024
+MAX_PUBLIC_TOTAL = 32 * 1024**2
+
+
+def helpers(source, command):
+    spec = importlib.util.spec_from_file_location(
+        "public_storm_candidate", source / "scripts/cloud-agent/run-e2e.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.ROOT = source
+    module.functional.ROOT = source
+
+    def invoke(*args, capture=False, capture_errors=False):
+        argv = list(map(str, args))
+        if argv[0] == "virsh" and "-c" not in argv:
+            argv[1:1] = ["-c", "qemu:///system"]
+        return command("guest-resource", argv)
+
+    module.functional.command = invoke
+    return module
+
+
+def counts(state):
+    cases = Counter(
+        case["status"]
+        for profile in state["profiles"].values()
+        for case in profile["cases"].values()
+    )
+    return {
+        "scenarios": len(state["profiles"]),
+        "cases": sum(cases.values()),
+        "passed": cases["PASS"],
+        "failed": cases["FAIL"] + cases["ERROR"],
+        "skipped": cases["SKIP"],
+        "notRun": cases["NOT_RUN"],
+        "unverified": cases["UNKNOWN"],
+    }
+
+
+def apply_junit(path, profile):
+    if path.is_symlink() or path.stat().st_size > MAX_TEXT:
+        raise RuntimeError("Invalid Storm JUnit file")
+    cases = list(ET.parse(path).iter("testcase"))
+    expected = Counter((profile["scenario"], name) for name in profile["cases"])
+    if Counter((case.get("classname"), case.get("name")) for case in cases) != expected:
+        raise RuntimeError("Storm JUnit differs from the frozen registered cases")
+    for case in cases:
+        name, status = case.get("name"), case.get("status")
+        failure, error, skip = (
+            case.find("failure"),
+            case.find("error"),
+            case.find("skipped"),
+        )
+        reason = None
+        if failure is not None or error is not None:
+            status = "FAIL" if failure is not None else "ERROR"
+            node = failure if failure is not None else error
+            reason = node.get("message") or node.text
+        elif status == "PASS" and skip is None:
+            pass
+        elif skip is not None and skip.get("type") == "Skipped" and status == "SKIP":
+            reason = skip.get("message")
+        elif skip is not None and skip.get("type") == "NotRun" and status != "PASS":
+            status, reason = "NOT_RUN", skip.get("message")
+        else:
+            raise RuntimeError(f"Unrecognized Storm JUnit outcome: {name}:{status}")
+        profile["cases"][name] = {"status": status, "reason": reason}
+
+
+def build_tools(runtime, checkout):
+    setup = runtime.result["storm"]["tooling"] = {}
+    runtime.env.update(independent_builds.build_environment(runtime.root, runtime.env))
+    for name, provision in (
+        ("go", independent_builds.provision_go),
+        ("protoc", independent_builds.provision_protoc),
+    ):
+        provision(checkout, runtime.reports, runtime.env, setup.setdefault(name, {}))
+        runtime.persist()
+        if not setup[name]["ready"]:
+            raise RuntimeError(f"Private {name} prerequisite failed: {setup[name]}")
+    runtime.env["PATH"] = os.pathsep.join(
+        (
+            str(Path(setup["go"]["executable"]).parent),
+            str(runtime.root / "protoc/bin"),
+            str(runtime.root / "gopath/bin"),
+            runtime.env["PATH"],
+        )
+    )
+    pins = (checkout / "scripts/cloud-agent/setup.sh").read_text()
+    for variable, package in (
+        ("PROTOC_GEN_GO_VERSION", "google.golang.org/protobuf/cmd/protoc-gen-go"),
+        ("PROTOC_GEN_GO_GRPC_VERSION", "google.golang.org/grpc/cmd/protoc-gen-go-grpc"),
+    ):
+        match = re.search(r"^readonly " + variable + r'="(v[0-9.]+)"$', pins, re.M)
+        if not match:
+            raise RuntimeError("Candidate protoc plugin pin missing")
+        runtime.command(
+            "guest-protoc-plugin",
+            ["go", "install", package + "@" + match[1]],
+            cwd=checkout,
+        )
+    runtime.command("guest-go-tools", ["make", "go-tools"], cwd=checkout)
+    setup["binaries"] = {
+        path.name: common.digest(path)
+        for path in (checkout / "bin").iterdir()
+        if path.name in ("storm-trident", "virtdeploy", "netlaunch", "isopatch")
+    }
+    if set(setup["binaries"]) != {
+        "storm-trident",
+        "virtdeploy",
+        "netlaunch",
+        "isopatch",
+    }:
+        raise RuntimeError("Candidate guest tooling outputs missing")
+    runtime.persist()
+
+
+def cleanup(runtime):
+    state = runtime.result.get("storm", {})
+    guest = state.get("guest")
+    if not guest or not guest["armed"]:
+        return
+    names = sorted(
+        (name + "_vm-host" for name in REGULAR_HOST),
+        key=lambda name: (name != "base_vm-host", name),
+    )
+    if guest["scenario"] not in names or guest["namespace"] != (
+        f"trident-public-{runtime.result['run']}-{runtime.result['attempt']}-"
+        f"{names.index(guest['scenario'])}"
+    ):
+        raise RuntimeError("Guest cleanup namespace differs from frozen run authority")
+    if guest["before"]["domain"] or set(guest["before"]["pool"]) - {"default"}:
+        raise RuntimeError("Guest cleanup lacks a fresh-host inventory receipt")
+    module = helpers(runtime.source, runtime.command)
+    if guest.get("cleaned"):
+        if module.functional.inventory() != guest["before"]:
+            raise RuntimeError("Guest inventory changed after verified cleanup")
+        if any(
+            Path(path).exists() or Path(path).is_symlink()
+            for path in module.functional.pool_targets(guest["namespace"]).values()
+        ):
+            raise RuntimeError("Guest pool target reappeared after cleanup")
+        return
+    module.functional.ROOT = runtime.root / "work/candidate"
+    proof = module.functional.FunctionalRun(
+        runtime.reports, guest["namespace"], before=guest["before"], armed=True
+    ).cleanup()
+    guest.update(cleaned=True, cleanup=proof)
+    state.setdefault("cleanupProofs", []).append(
+        {"namespace": guest["namespace"], **proof}
+    )
+    runtime.persist()
+
+
+def run(runtime):
+    state = runtime.result["storm"] = {
+        "status": "RUNNING",
+        "profiles": {},
+        "scope": "pr-e2e, amd64, regular-host inputs",
+        "expectedScenarios": 24,
+        "expectedCases": 579,
+    }
+    runtime.persist()
+    checkout = runtime.root / "work/candidate"
+    build_tools(runtime, checkout)
+    module = helpers(checkout, runtime.command)
+    module.check_cli(runtime.reports)
+    catalog = json.loads((runtime.reports / "storm-pr-e2e-catalog.json").read_text())
+    profiles = module.verify_catalog(catalog, "pr-e2e")
+    for name, profile in profiles.items():
+        state["profiles"][name] = {
+            "scenario": name,
+            "cases": {
+                case: {
+                    "status": "NOT_RUN",
+                    "reason": "Not reached before admission stopped",
+                }
+                for case in profile["cases"]
+            },
+        }
+        if profile["runtime"] != "host" or profile["configuration"] not in REGULAR_HOST:
+            for case in state["profiles"][name]["cases"].values():
+                case["reason"] = (
+                    "Requires a different stock image variant; follow-up held"
+                )
+    state["counts"] = counts(state)
+    runtime.persist()
+    # This is the already approved disposable-host setup, not an ADO input path.
+    vm_host.prepare(runtime.root, runtime.env, runtime.command)
+    runtime.env["LIBVIRT_DEFAULT_URI"] = "qemu:///system"
+    image_dir = runtime.root / "storm-inputs"
+    image_dir.mkdir(mode=0o700)
+    images = runtime.result["images"]
+    for name, stock in (
+        ("regular.cosi", "trident-testimage_0.cosi"),
+        ("regular_v2.cosi", "trident-testimage_1.cosi"),
+    ):
+        target = image_dir / name
+        shutil.copyfile(images[stock]["path"], target)
+        if common.digest(target) != images[stock]["sha256"]:
+            raise RuntimeError("Storm input copy differs from stock cohort")
+    selected = sorted(
+        (
+            name
+            for name, profile in profiles.items()
+            if profile["runtime"] == "host" and profile["configuration"] in REGULAR_HOST
+        ),
+        key=lambda name: (name != "base_vm-host", name),
+    )
+    for index, name in enumerate(selected):
+        remaining_seconds = (
+            int(runtime.result["stormDeadline"] - time.monotonic()) - CLEANUP_SECONDS
+        )
+        scenario_seconds = min(SCENARIO_SECONDS, remaining_seconds)
+        if scenario_seconds < (600 if index == 0 else SCENARIO_SECONDS):
+            for remaining in selected[index:]:
+                for case in state["profiles"][remaining]["cases"].values():
+                    case["reason"] = (
+                        "Insufficient time within the approved 90-minute job"
+                    )
+            break
+        raw = runtime.root / "storm-private" / name
+        raw.mkdir(mode=0o700, parents=True)
+        namespace = f"trident-public-{runtime.result['run']}-{runtime.result['attempt']}-{index}"
+        owner = module.functional.FunctionalRun(runtime.reports, namespace)
+        owner.prepare()
+        routes = json.loads(
+            runtime.command("guest-routes", ["ip", "-j", "route", "show"])
+        )
+        networks = [
+            runtime.command(
+                "guest-network-xml",
+                ["virsh", "-c", "qemu:///system", "net-dumpxml", net],
+            )
+            for net in owner.before["network"]
+        ]
+        network = module.functional.select_network(routes, networks)
+        state["guest"] = {
+            "namespace": namespace,
+            "before": owner.before,
+            "armed": True,
+            "cleaned": False,
+            "scenario": name,
+            "network": network,
+        }
+        state["profiles"][name]["attempted"] = True
+        for case in state["profiles"][name]["cases"].values():
+            case.update(
+                status="UNKNOWN", reason="Command admitted; no verified JUnit yet"
+            )
+        state["counts"] = counts(state)
+        runtime.persist()
+        argv = [
+            str(checkout / "bin/storm-trident"),
+            "run",
+            name,
+            "-o",
+            str(raw / "artifacts"),
+            "-j",
+            str(raw / "junit.xml"),
+            "--",
+            "--pipeline-run",
+            "--test-ring",
+            "pr-e2e",
+            "--iso",
+            images["trident-installer.iso"]["path"],
+            "--test-image-dir",
+            str(image_dir),
+            "--namespace",
+            namespace,
+            "--network",
+            network,
+            "--logstream-file",
+            str(raw / "logstream.jsonl"),
+            "--tracestream-file",
+            str(raw / "tracestream.jsonl"),
+        ]
+        try:
+            runtime.command(
+                "guest-scenario",
+                [
+                    sys.executable,
+                    str(Path(__file__).with_name("idle_control.py")),
+                    "--reports",
+                    str(raw / "observer"),
+                    "--seconds",
+                    str(scenario_seconds),
+                    "--command-cleanup-grace",
+                    str(CLEANUP_SECONDS),
+                    "--observe-command",
+                    *argv,
+                ],
+                cwd=checkout,
+                required=False,
+                timeout=scenario_seconds + CLEANUP_SECONDS + 120,
+            )
+            observation = json.loads((raw / "observer/state.json").read_text())
+            state["profiles"][name]["command"] = observation["command_observation"]
+            apply_junit(raw / "junit.xml", state["profiles"][name])
+            projected = ET.Element("testsuite", name=name)
+            for case_name, outcome in state["profiles"][name]["cases"].items():
+                case = ET.SubElement(
+                    projected,
+                    "testcase",
+                    classname=name,
+                    name=case_name,
+                    status=outcome["status"],
+                )
+                if outcome["status"] != "PASS":
+                    kind = (
+                        "failure"
+                        if outcome["status"] in ("FAIL", "ERROR")
+                        else "skipped"
+                    )
+                    ET.SubElement(case, kind, message=(outcome["reason"] or "")[:4096])
+            ET.ElementTree(projected).write(
+                runtime.reports / f"storm-{name}.junit.xml", encoding="utf-8"
+            )
+            state["profiles"][name]["rawJunitSha256"] = common.digest(raw / "junit.xml")
+            state["counts"] = counts(state)
+            runtime.persist()
+            serial = raw / "artifacts/install/serial.log"
+            if serial.exists() or serial.is_symlink():
+                state["profiles"][name]["serial"] = project_file(
+                    serial, runtime.reports / f"storm-{name}-serial.log"
+                )
+                runtime.persist()
+            outcomes = state["profiles"][name]["cases"]
+            if (
+                observation["command_observation"]["exit_code"] != 0
+                or observation["command_observation"].get("group_cleanup")
+                != "verified_gone"
+                or outcomes["install-os"]["status"] != "PASS"
+                or any(
+                    case["status"] not in ("PASS", "SKIP") for case in outcomes.values()
+                )
+            ):
+                raise RuntimeError(
+                    f"Real Storm failure or incomplete scenario: {name}; stop, no successor"
+                )
+        finally:
+            cleanup(runtime)
+    state["counts"] = counts(state)
+    state["status"] = "PARTIAL" if state["counts"]["notRun"] else "PASS"
+    runtime.persist()
+    if not state["profiles"]["base_vm-host"].get("attempted"):
+        raise RuntimeError(
+            "No time remained to admit the required base_vm-host scenario"
+        )
+
+
+def project_file(source, destination):
+    if source.is_symlink() or source.resolve(strict=True) != source:
+        raise RuntimeError("Refusing report symlink")
+    metadata = source.lstat()
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > MAX_TEXT:
+        raise RuntimeError("Report is not bounded regular text")
+    data = source.read_bytes()
+    data.decode("utf-8")
+    if b"\0" in data or PRIVATE_KEY.search(data):
+        raise RuntimeError("Refusing binary or private-key material in report")
+    projected = data
+    if (
+        source.suffix not in (".json", ".jsonl", ".xml")
+        and len(data) > MAX_PROJECTED_TEXT
+    ):
+        half = MAX_PROJECTED_TEXT // 2
+        projected = (
+            data[:half] + b"\n[bounded projection; middle omitted]\n" + data[-half:]
+        )
+    destination.write_bytes(projected.decode("utf-8", errors="replace").encode("utf-8"))
+    return {
+        "bytes": len(data),
+        "sha256": common.digest(source),
+        "publishedBytes": destination.stat().st_size,
+        "publishedSha256": common.digest(destination),
+    }
+
+
+def publish(reports, docker_reports):
+    if reports.is_symlink() or reports.resolve() != reports:
+        raise RuntimeError("Reports root is not canonical")
+    reports.mkdir(mode=0o700, exist_ok=True)
+    output = reports / "publishing"
+    output.mkdir(mode=0o700)
+    manifest = {}
+    for prefix, root in (("cohort", reports), ("docker", docker_reports)):
+        if root.is_symlink():
+            raise RuntimeError("Reports root is not canonical")
+        if not root.exists():
+            manifest[prefix + "-missing"] = {"status": "MISSING", "publishedBytes": 0}
+            continue
+        if root.is_symlink() or root.resolve(strict=True) != root:
+            raise RuntimeError("Reports root is not canonical")
+        for path in sorted(root.iterdir()):
+            if path.suffix not in (
+                ".json",
+                ".jsonl",
+                ".log",
+                ".stdout",
+                ".stderr",
+                ".mountinfo",
+                ".xml",
+            ):
+                continue
+            name = prefix + "-" + path.name
+            manifest[name] = project_file(path, output / name)
+            if (
+                len(manifest) > 1024
+                or sum(item["publishedBytes"] for item in manifest.values())
+                > MAX_PUBLIC_TOTAL
+            ):
+                raise RuntimeError("Public report projection exceeded its total bound")
+    (output / "publication-manifest.json").write_text(json.dumps(manifest, indent=2))
+    output.rename(reports / "published")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--reports", type=Path, required=True)
+    parser.add_argument("--docker-reports", type=Path, required=True)
+    args = parser.parse_args()
+    publish(args.reports, args.docker_reports)

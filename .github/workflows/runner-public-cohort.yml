@@ -11,11 +11,14 @@ on:
       - scripts/runner-control/docker_storage.py
       - scripts/runner-control/test_docker_storage.py
       - scripts/runner-control/source_only.py
+      - scripts/runner-control/public_storm.py
+      - scripts/runner-control/test_public_storm.py
+      - scripts/runner-control/vm_host.py
 permissions:
   contents: read
 jobs:
   build-cohort:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[public-cohort-1]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && (contains(github.event.head_commit.message, '[public-cohort-1]') || contains(github.event.head_commit.message, '[public-storm-1]'))
     concurrency:
       group: runner-lifetime-control
       cancel-in-progress: false
@@ -37,7 +40,9 @@ jobs:
           persist-credentials: false
       - name: Check stock driver and shared lifecycle contracts
         working-directory: diagnostics/scripts/runner-control
-        run: python3 -m unittest test_public_cohort test_ubuntu_input test_public_bases test_docker_storage -v
+        env:
+          STORM_SOURCE: ${{ github.workspace }}/source
+        run: python3 -m unittest test_public_cohort test_public_storm test_ubuntu_input test_public_bases test_docker_storage -v
       - name: Select approved per-job Docker DATA storage before Docker use
         run: >-
           sudo -n python3 diagnostics/scripts/runner-control/docker_storage.py
@@ -51,6 +56,7 @@ jobs:
           --source "$GITHUB_WORKSPACE/source"
           --reports "$RUNNER_TEMP/trident-public-cohort-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --execute-reviewed-image-preparation --build-stock-cohort --disposable-1es
+          ${{ contains(github.event.head_commit.message, '[public-storm-1]') && '--run-stock-storm' || '' }}
       - name: Retry exact owned-container and descriptor-bound DATA cleanup
         if: always() && (steps.cohort.outcome == 'success' || steps.cohort.outcome == 'failure' || steps.cohort.outcome == 'cancelled')
         run: >-
@@ -58,6 +64,7 @@ jobs:
           --source "$GITHUB_WORKSPACE/source"
           --reports "$RUNNER_TEMP/trident-public-cohort-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --execute-reviewed-image-preparation --build-stock-cohort --disposable-1es
+          ${{ contains(github.event.head_commit.message, '[public-storm-1]') && '--run-stock-storm' || '' }}
           --cleanup-only
       - name: Restore original Docker configuration and remove exact owned DATA
         if: always()
@@ -66,23 +73,17 @@ jobs:
           --action restore
           --reports "$RUNNER_TEMP/trident-docker-storage-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --control "$GITHUB_SHA"
-      - name: Preserve bounded reports and logs only, never image payloads
+      - name: Project bounded text reports, rejecting keys and image payloads
+        if: always()
+        run: >-
+          python3 diagnostics/scripts/runner-control/public_storm.py
+          --reports "$RUNNER_TEMP/trident-public-cohort-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --docker-reports "$RUNNER_TEMP/trident-docker-storage-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Preserve projected reports only, never raw guest artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
-            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/containers.json
-            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/tooling-allocation.json
-            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/ubuntu-*-SHA256SUMS*
-            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/*.log
-            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/*.stdout
-            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/*.stderr
-            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/cleanup-traversal-*.jsonl
-            ${{ runner.temp }}/trident-docker-storage-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
-            ${{ runner.temp }}/trident-docker-storage-${{ github.run_id }}-${{ github.run_attempt }}/tooling-allocation.json
-            ${{ runner.temp }}/trident-docker-storage-${{ github.run_id }}-${{ github.run_attempt }}/*.mountinfo
-            ${{ runner.temp }}/trident-docker-storage-${{ github.run_id }}-${{ github.run_attempt }}/cleanup-traversal-*.jsonl
+          path: ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/published/
           if-no-files-found: error
           retention-days: 14

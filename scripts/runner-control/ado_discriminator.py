@@ -19,6 +19,7 @@ import coverage_replay as replay
 import host_devices
 import host_metadata
 import source_only as common
+import vm_host
 from ubuntu_input import save
 
 ADO_SOURCE = "77ed0013b402620438c3d9d30042d256dbd3c6ac"
@@ -30,29 +31,6 @@ FEED_PROJECT = "36d030d6-1d99-4ebd-878b-09af1f4f722f"
 FEED_VERSION = "3.0.20261116"
 ROOT_FREE = 20 * 1024**3
 FIRMWARE_ROOT = Path("/usr/share/OVMF")
-PACKAGES = (
-    "bridge-utils",
-    "virt-manager",
-    "qemu-efi",
-    "qemu-kvm",
-    "libvirt-daemon-system",
-    "libvirt-clients",
-    "python3-libvirt",
-    "ovmf",
-    "openssl",
-    "python3-netifaces",
-    "python3-docker",
-    "python3-bcrypt",
-    "python3-jinja2",
-    "zstd",
-    "imagemagick",
-    # Existing cloud-agent/setup-functional.sh host prerequisites, not new policy.
-    "qemu-utils",
-    "swtpm",
-    "swtpm-tools",
-    "xorriso",
-    "python3-pip",
-)
 TOOLS = {
     "virsh": ["--version"],
     "qemu-system-x86_64": ["--version"],
@@ -483,7 +461,12 @@ class Driver:
             )
         values["packages"] = self.command(
             f"{label}-packages",
-            ["dpkg-query", "-W", "-f=${binary:Package}\\t${Version}\\n", *PACKAGES],
+            [
+                "dpkg-query",
+                "-W",
+                "-f=${binary:Package}\\t${Version}\\n",
+                *vm_host.PACKAGES,
+            ],
             required=False,
         )
         for filename in ("OVMF_CODE_4M.ms.fd", "OVMF_VARS_4M.ms.fd"):
@@ -655,75 +638,7 @@ class Driver:
             os.link(images / source, images / target)
 
     def prepare_vm_host(self):
-        self.command(
-            "vm-host-packages",
-            [
-                "sudo",
-                "-n",
-                "env",
-                "NEEDRESTART_MODE=a",
-                "apt-get",
-                "-y",
-                "install",
-                *PACKAGES,
-            ],
-        )
-        self.command(
-            "vm-host-firmware",
-            [
-                "sudo",
-                "-n",
-                "-E",
-                "pip3",
-                "install",
-                "--retries",
-                "5",
-                "--timeout",
-                "60",
-                "virt-firmware==26.2",
-            ],
-        )
-        username = self.command("job-user", ["id", "-un"]).strip()
-        if not username or any(char.isspace() for char in username):
-            raise RuntimeError("Cannot identify the current disposable-runner user")
-        self.command(
-            "vm-host-group", ["sudo", "-n", "usermod", "-aG", "libvirt", username]
-        )
-        directory = Path(self.env["HOME"]) / ".config/libvirt"
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / "libvirt.conf").write_text('uri_default = "qemu:///system"')
-        override = self.root / "tmp/libvirt-socket-override.conf"
-        override.write_text("[Socket]\nSocketMode=0666\n")
-        self.command(
-            "vm-host-override-directory",
-            [
-                "sudo",
-                "-n",
-                "mkdir",
-                "-p",
-                "/etc/systemd/system/libvirtd.socket.d",
-            ],
-        )
-        self.command(
-            "vm-host-override",
-            [
-                "sudo",
-                "-n",
-                "cp",
-                str(override),
-                "/etc/systemd/system/libvirtd.socket.d/mode.conf",
-            ],
-        )
-        for verb, unit in (
-            ("daemon-reload", None),
-            ("stop", "libvirtd.service"),
-            ("restart", "libvirtd.socket"),
-            ("start", "libvirtd.service"),
-        ):
-            self.command(
-                f"vm-host-{verb}",
-                ["sudo", "-n", "systemctl", verb, *([unit] if unit else [])],
-            )
+        vm_host.prepare(self.root, self.env, self.command)
 
     def execute(self):
         self.result["before"] = replay.state(self.source)

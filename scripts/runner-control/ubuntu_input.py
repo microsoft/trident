@@ -19,6 +19,7 @@ import uuid
 import coverage_replay as replay
 import host_devices as devices
 import public_cohort
+import public_storm
 import source_only as common
 
 BASE_URL = "https://cloud-images.ubuntu.com/releases/server/24.04/release/"
@@ -339,7 +340,14 @@ def main():
     )
     parser.add_argument("--cleanup-only", action="store_true")
     parser.add_argument("--build-stock-cohort", action="store_true")
+    parser.add_argument("--run-stock-storm", action="store_true")
     args = parser.parse_args()
+    if args.run_stock_storm and (
+        not args.build_stock_cohort or not args.disposable_1es
+    ):
+        raise RuntimeError(
+            "Stock Storm requires the disposable public-cohort lifecycle"
+        )
     if not args.execute_reviewed_image_preparation:
         raise SystemExit(
             "Image admission is not authorized by importing or reviewing this runner"
@@ -378,15 +386,21 @@ def main():
         "run": run_id,
         "attempt": attempt,
         "scope": (
-            "Stock public MCR installer and two regular COSIs only; no ADO, policy derivation or guests"
-            if args.build_stock_cohort
-            else "Public Makefile Ubuntu input preparation only, NOT official ADO20260309 cohort or runtime"
+            "Stock public MCR cohort and bounded regular-host Storm; no ADO or policy derivation"
+            if args.run_stock_storm
+            else (
+                "Stock public MCR installer and two regular COSIs only; no ADO, policy derivation or guests"
+                if args.build_stock_cohort
+                else "Public Makefile Ubuntu input preparation only, NOT official ADO20260309 cohort or runtime"
+            )
         ),
         "before": before,
         "status": "BLOCKED",
         "phase": "prerequisites",
         "disposable1es": args.disposable_1es,
         "stockCohort": args.build_stock_cohort,
+        "stockStorm": args.run_stock_storm,
+        "stormDeadline": time.monotonic() + public_storm.JOB_WORK_SECONDS,
         "cachePolicy": "Public pinned Docker image cache retained; no prune or image removal",
     }
     summary = reports / "summary.json"
@@ -423,6 +437,8 @@ def main():
         before = result["before"]
         if result.get("stockCohort", False) != args.build_stock_cohort:
             raise RuntimeError("Cleanup image-preparation mode differs")
+        if result.get("stockStorm", False) != args.run_stock_storm:
+            raise RuntimeError("Cleanup guest mode differs")
         env = {
             "PATH": os.environ["PATH"],
             "HOME": str(root / "home"),
@@ -437,7 +453,7 @@ def main():
         save(summary, result)
         save(ledger_path, ledger)
 
-    def command(name, argv, cwd=None, required=True):
+    def command(name, argv, cwd=None, required=True, timeout=1200):
         name = f"{phase}-{len(result.get('commands', {}))}-{name}"
         stdout, stderr = reports / f"{name}.stdout", reports / f"{name}.stderr"
         record = {
@@ -453,7 +469,7 @@ def main():
                     env=env,
                     stdout=out,
                     stderr=error,
-                    timeout=1200,
+                    timeout=timeout,
                 )
                 record.update(
                     {
@@ -612,6 +628,26 @@ def main():
             prerequisites[name] = {"status": "BLOCKED", "error": repr(error)}
         finally:
             persist()
+
+    def cohort_runtime():
+        return public_cohort.Runtime(
+            root,
+            source,
+            reports,
+            result,
+            ledger,
+            env,
+            command,
+            create,
+            inspect,
+            persist,
+            host_devices,
+            verify_devices,
+            copy_regular,
+            cosi_metadata,
+            MIC,
+            LABEL,
+        )
 
     persist()
     try:
@@ -777,27 +813,11 @@ def main():
                 entrypoint=value["Config"]["Entrypoint"],
             )
             persist()
-            public_cohort.build(
-                public_cohort.Runtime(
-                    root,
-                    source,
-                    reports,
-                    result,
-                    ledger,
-                    env,
-                    command,
-                    create,
-                    inspect,
-                    persist,
-                    host_devices,
-                    verify_devices,
-                    copy_regular,
-                    cosi_metadata,
-                    MIC,
-                    LABEL,
-                )
-            )
-            result["status"] = "PASS"
+            public_cohort.build(cohort_runtime())
+            if args.run_stock_storm:
+                result["phase"] = "stock-storm"
+                public_storm.run(cohort_runtime())
+            result["status"] = "PARTIAL" if args.run_stock_storm else "PASS"
             return
         metadata = {
             "SHA256SUMS": "0449a33b78dddb301a3ce2b80398984bc3e1f7880e27b86a31e58bdcbd3d3816",
@@ -996,13 +1016,18 @@ def main():
             else "FAIL"
         )
         result["error"] = repr(error)
+        if "storm" in result:
+            result["storm"].update(status="FAIL", error=repr(error))
+            result["storm"]["counts"] = public_storm.counts(result["storm"])
         raise
     finally:
         result.setdefault("preparationStatus", result["status"])
-        result[phase + "PostState"] = replay.state(source)
-        result[phase + "PostStateVerified"] = result[phase + "PostState"] == before
-        persist()
         try:
+            if args.run_stock_storm:
+                public_storm.cleanup(cohort_runtime())
+            result[phase + "PostState"] = replay.state(source)
+            result[phase + "PostStateVerified"] = result[phase + "PostState"] == before
+            persist()
             if ledger.get("buildPending"):
                 raise RuntimeError(
                     "Docker build completion is unverified; retain private DATA"
