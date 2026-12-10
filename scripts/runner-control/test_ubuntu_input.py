@@ -705,6 +705,7 @@ class UbuntuInputTests(unittest.TestCase):
             "stock-image-failure",
             "stock-device-failure",
             "stock-low-space",
+            "stock-wrong-docker-root",
         ):
             stock = mode.startswith("stock-")
             conversion_failure = mode == "conversion-failure"
@@ -874,7 +875,15 @@ class UbuntuInputTests(unittest.TestCase):
                     elif argv[:2] == ["docker", "info"]:
                         output = json.dumps(
                             {
-                                "DockerRootDir": str(temporary),
+                                "DockerRootDir": str(
+                                    Path("/var/lib/docker")
+                                    if mode == "stock-wrong-docker-root"
+                                    else (
+                                        data / "trident-docker-data-1-1" / "data"
+                                        if stock
+                                        else temporary
+                                    )
+                                ),
                                 "OSType": "linux",
                                 "Architecture": "amd64",
                             }
@@ -1229,19 +1238,25 @@ class UbuntuInputTests(unittest.TestCase):
                     if stock:
                         for item in stage_patches:
                             stack.enter_context(item)
-                        if mode == "stock-low-space":
+                        if mode in ("stock-low-space", "stock-wrong-docker-root"):
                             with self.assertRaises(SystemExit) as failure:
                                 runner.main()
                             self.assertEqual(failure.exception.code, 2)
                             first = json.loads((reports / "summary.json").read_text())
                             self.assertEqual(first["status"], "BLOCKED")
-                            self.assertEqual(first["dockerFreeBytes"], 14004219904)
+                            self.assertEqual(first["dockerCapacityPath"], str(data))
                             self.assertEqual(
                                 first["dockerRequiredFreeBytes"], 32 * 1024**3
                             )
-                            self.assertIn(
-                                "requires 34359738368B (32GiB)", first["reason"]
-                            )
+                            if mode == "stock-low-space":
+                                self.assertEqual(first["dockerFreeBytes"], 14004219904)
+                                self.assertIn(
+                                    "requires 34359738368B (32GiB)", first["reason"]
+                                )
+                            else:
+                                self.assertIn(
+                                    "not the exact job-owned DATA path", first["reason"]
+                                )
                             self.assertNotIn("allocation", first)
                             self.assertEqual(created, [])
                             self.assertFalse(owned.exists())

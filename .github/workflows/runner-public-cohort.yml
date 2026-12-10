@@ -8,6 +8,9 @@ on:
       - scripts/runner-control/test_public_cohort.py
       - scripts/runner-control/ubuntu_input.py
       - scripts/runner-control/test_ubuntu_input.py
+      - scripts/runner-control/docker_storage.py
+      - scripts/runner-control/test_docker_storage.py
+      - scripts/runner-control/source_only.py
 permissions:
   contents: read
 jobs:
@@ -34,7 +37,13 @@ jobs:
           persist-credentials: false
       - name: Check stock driver and shared lifecycle contracts
         working-directory: diagnostics/scripts/runner-control
-        run: python3 -m unittest test_public_cohort test_ubuntu_input test_public_bases -v
+        run: python3 -m unittest test_public_cohort test_ubuntu_input test_public_bases test_docker_storage -v
+      - name: Select approved per-job Docker DATA storage before Docker use
+        run: >-
+          sudo -n python3 diagnostics/scripts/runner-control/docker_storage.py
+          --action prepare
+          --reports "$RUNNER_TEMP/trident-docker-storage-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --control "$GITHUB_SHA"
       - name: Build stock installer and regular COSI cohort from public inputs
         run: >-
           python3 diagnostics/scripts/runner-control/ubuntu_input.py
@@ -49,6 +58,13 @@ jobs:
           --reports "$RUNNER_TEMP/trident-public-cohort-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --execute-reviewed-image-preparation --build-stock-cohort --disposable-1es
           --cleanup-only
+      - name: Restore original Docker configuration and remove exact owned DATA
+        if: always()
+        run: >-
+          sudo -n python3 diagnostics/scripts/runner-control/docker_storage.py
+          --action restore
+          --reports "$RUNNER_TEMP/trident-docker-storage-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --control "$GITHUB_SHA"
       - name: Preserve bounded reports and logs only, never image payloads
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -63,5 +79,9 @@ jobs:
             ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/*.stdout
             ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/*.stderr
             ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/cleanup-traversal-*.jsonl
+            ${{ runner.temp }}/trident-docker-storage-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
+            ${{ runner.temp }}/trident-docker-storage-${{ github.run_id }}-${{ github.run_attempt }}/tooling-allocation.json
+            ${{ runner.temp }}/trident-docker-storage-${{ github.run_id }}-${{ github.run_attempt }}/*.mountinfo
+            ${{ runner.temp }}/trident-docker-storage-${{ github.run_id }}-${{ github.run_attempt }}/cleanup-traversal-*.jsonl
           if-no-files-found: error
           retention-days: 14

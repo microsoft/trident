@@ -126,11 +126,19 @@ def cleanup_identity(metadata):
     )
 
 
-def remove_owned_contents(root, reports, allocation):
+def remove_owned_contents(root, reports, allocation, *, docker_tree=False):
     """Keep the marker until descriptor-bound removal proof is durable."""
     audit = reports / f"cleanup-traversal-{time.time_ns()}.jsonl"
     counts = {"directories": 0, "files": 0, "symlinks": 0, "permissionChanges": 0}
     flags = os.O_NOFOLLOW | os.O_CLOEXEC
+    if docker_tree and (
+        os.getuid() != 0
+        or allocation.get("purpose") != "job-docker-data"
+        or root.name
+        != f"trident-docker-data-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+        or allocation["control"] != os.environ["GITHUB_SHA"]
+    ):
+        raise RuntimeError("Docker cleanup requires exact root-only job authority")
     parent_fd = root_fd = None
     with audit.open("x") as journal:
 
@@ -205,7 +213,7 @@ def remove_owned_contents(root, reports, allocation):
                 current = os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
                 if (
                     cleanup_identity(current) != cleanup_identity(expected)
-                    or current.st_uid != original_root.st_uid
+                    or (not docker_tree and current.st_uid != original_root.st_uid)
                     or current.st_dev != original_root.st_dev
                 ):
                     raise RuntimeError(
@@ -214,7 +222,12 @@ def remove_owned_contents(root, reports, allocation):
 
             def remove(parent_descriptor, name, expected, relative):
                 bound(parent_descriptor, name, expected)
-                if not any(
+                whiteout = (
+                    docker_tree
+                    and stat.S_ISCHR(expected.st_mode)
+                    and expected.st_rdev == os.makedev(0, 0)
+                )
+                if not whiteout and not any(
                     test(expected.st_mode)
                     for test in (stat.S_ISDIR, stat.S_ISREG, stat.S_ISLNK)
                 ):
@@ -304,16 +317,23 @@ def remove_owned_contents(root, reports, allocation):
                 identity=list(cleanup_identity(original_root)),
                 mountId=mount_id,
             )
+            retained = {"transaction.json", "daemon.original"} if docker_tree else set()
             entries = [
                 (name, os.stat(name, dir_fd=root_fd, follow_symlinks=False))
                 for name in os.listdir(root_fd)
-                if name != marker
+                if name != marker and name not in retained
             ]
             for name, metadata in entries:
                 remove(root_fd, name, metadata, Path(name))
             guard_root()
-            if os.listdir(root_fd) != [marker]:
+            if set(os.listdir(root_fd)) - retained != {marker}:
                 raise RuntimeError("Unexpected concurrent cleanup root contents")
+            for name in retained:
+                if name in os.listdir(root_fd):
+                    metadata = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+                    if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0:
+                        raise RuntimeError("Docker recovery metadata identity differs")
+                    remove(root_fd, name, metadata, Path(name))
             record("contents-removed-marker-retained", **counts)
             os.unlink(marker, dir_fd=root_fd)
             record("complete", **counts)
@@ -414,8 +434,14 @@ def cleanup_tooling(reports, prepare=None):
     return "Run-owned tooling removed after retaining logs and hashes"
 
 
-def allocate_tooling(reports, env, setup):
+def allocate_tooling(reports, env, setup, *, docker_tree=False):
     root = tooling_root()
+    if docker_tree:
+        if os.getuid() != 0:
+            raise RuntimeError("Docker data allocation requires approved root helper")
+        root = DATA_DISK / (
+            f"trident-docker-data-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+        )
     disk = setup["dataDisk"] = {
         "exists": DATA_DISK.exists(),
         "symlink": DATA_DISK.is_symlink(),
@@ -543,6 +569,8 @@ def allocate_tooling(reports, env, setup):
         "mountMode": metadata.st_mode,
         "mount": filesystem,
     }
+    if docker_tree:
+        allocation["purpose"] = "job-docker-data"
     (reports / "tooling-allocation.json").write_text(
         json.dumps(allocation, indent=2) + "\n"
     )

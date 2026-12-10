@@ -707,9 +707,22 @@ def main():
                 problems.append(
                     "Docker UID mapping is not the reviewed host-UID contract"
                 )
-            result["dockerFreeBytes"] = shutil.disk_usage(
-                Path(info["DockerRootDir"])
-            ).free
+            capacity_path = Path(info["DockerRootDir"])
+            if args.build_stock_cohort:
+                expected = (
+                    common.DATA_DISK
+                    / f"trident-docker-data-{run_id}-{attempt}"
+                    / "data"
+                )
+                if capacity_path != expected:
+                    problems.append(
+                        "Stock DockerRootDir is not the exact job-owned DATA path"
+                    )
+                # The root-only transaction verified the backing device; do not
+                # grant the job access to Docker's private image filesystem.
+                capacity_path = common.DATA_DISK
+            result["dockerCapacityPath"] = str(capacity_path)
+            result["dockerFreeBytes"] = shutil.disk_usage(capacity_path).free
             result["dockerRequiredFreeBytes"] = (
                 MIN_STOCK_DOCKER_FREE if args.build_stock_cohort else MIN_DOCKER_FREE
             )
