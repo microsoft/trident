@@ -1,0 +1,61 @@
+name: Public test base staging
+on:
+  push:
+    branches: [user/britel/runner-lifetime-control]
+    paths:
+      - .github/workflows/runner-public-bases.yml
+      - scripts/runner-control/public_bases.py
+      - scripts/runner-control/test_public_bases.py
+permissions:
+  contents: read
+jobs:
+  stage-bases:
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[public-bases-1]')
+    concurrency:
+      group: runner-lifetime-control
+      cancel-in-progress: false
+    runs-on: trident-github-runner-ubuntu2204-amd64
+    timeout-minutes: 30
+    env:
+      SOURCE_CANDIDATE: 2b1873e351324f4f99584cd0718f7a600de787a8
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostics
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_CANDIDATE }}
+          path: source
+          persist-credentials: false
+      - name: Check public staging and shared cleanup contracts
+        run: >-
+          python3 -m unittest discover
+          -s diagnostics/scripts/runner-control -p test_public_bases.py -v
+      - name: Stage public bases, record provenance and remove owned inputs
+        run: >-
+          python3 diagnostics/scripts/runner-control/public_bases.py
+          --source "$GITHUB_WORKSPACE/source"
+          --reports "$RUNNER_TEMP/trident-public-bases-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Retry guarded owned-input cleanup and retain invariants
+        if: always()
+        run: >-
+          python3 diagnostics/scripts/runner-control/public_bases.py
+          --source "$GITHUB_WORKSPACE/source"
+          --reports "$RUNNER_TEMP/trident-public-bases-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --cleanup-only
+      - name: Preserve only manifest, allocation and command logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trident-public-bases-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/trident-public-bases-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
+            ${{ runner.temp }}/trident-public-bases-${{ github.run_id }}-${{ github.run_attempt }}/tooling-allocation.json
+            ${{ runner.temp }}/trident-public-bases-${{ github.run_id }}-${{ github.run_attempt }}/ubuntu-*-SHA256SUMS*
+            ${{ runner.temp }}/trident-public-bases-${{ github.run_id }}-${{ github.run_attempt }}/*.log
+            ${{ runner.temp }}/trident-public-bases-${{ github.run_id }}-${{ github.run_attempt }}/cleanup-traversal-*.jsonl
+          if-no-files-found: error
+          retention-days: 14
