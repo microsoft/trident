@@ -4,6 +4,8 @@ sidebar_position: 9
 
 # Trident ACL Agent Tests
 
+Before building images, complete the shared [Tailor image setup](Testing.md#tailor-image-setup).
+
 `storm-trident run aclagent` is the single supported validation entrypoint for
 the annotation-driven `trident-acl-agent` protocol. Unlike [Servicing
 Tests](Servicing-Tests.md), which drive Trident's own `stage`/`finalize` gRPC
@@ -175,8 +177,8 @@ make artifacts/id_rsa
 ```
 
 :::note
-The VM images below bake in the public key from `artifacts/id_rsa.pub` (via
-the `files/id_rsa.pub` Makefile rule), **not** `~/.ssh/id_rsa.pub`. Always
+The VM images below bake in the public key staged by the shared Tailor setup
+from `artifacts/id_rsa.pub`, **not** `~/.ssh/id_rsa.pub`. Always
 pass `--ssh-private-key-path artifacts/id_rsa` when running the scenario
 locally — using your personal `~/.ssh/id_rsa` doesn't fail fast, it just
 hangs/retries during `check-deployment`'s SSH auth.
@@ -193,10 +195,12 @@ The scenario needs two images built from the current source:
 
 ```bash
 # Base image: trident-acl-agent installed but disabled
-make artifacts/trident-vm-acl-agent-testimage.qcow2
+bin/tailor --manifest tests/images/tailor/tailor.yaml build vm \
+    -s arch=amd64,distro=azl3,scenario=base,variant=acl-agent --output-dir artifacts
 
 # Update image: what the agent updates the VM to
-make artifacts/trident-vm-acl-agent-update-testimage.cosi
+bin/tailor --manifest tests/images/tailor/tailor.yaml build vm \
+    -s arch=amd64,distro=azl3,scenario=update,variant=acl-agent --output-dir artifacts
 ```
 
 :::caution Rebuild after any `trident-acl-agent` change
@@ -207,8 +211,8 @@ the failure (or fix) you're trying to observe silently won't reproduce. Clear
 stale artifacts first if you're not sure they're current:
 
 ```bash
-rm -f artifacts/trident-vm-acl-agent-testimage.qcow2 \
-      artifacts/trident-vm-acl-agent-update-testimage.cosi
+rm -f artifacts/vm_amd64_acl-agent_base_azl3_qcow2.qcow2 \
+      artifacts/vm_amd64_acl-agent_update_azl3_cosi.cosi
 ```
 :::
 
@@ -222,8 +226,8 @@ sudo bin/storm-trident run aclagent \
     --output-path /tmp/aclagent-output \
     --ssh-private-key-path ./artifacts/id_rsa \
     --postgres-image postgres:16-alpine \
-    --image-pattern '^trident-vm-acl-agent-testimage\.qcow2$' \
-    --cosi-pattern '^trident-vm-acl-agent-update-testimage\.cosi$' \
+    --image-pattern '^vm_amd64_acl-agent_base_azl3_qcow2\.qcow2$' \
+    --cosi-pattern '^vm_amd64_acl-agent_update_azl3_cosi\.cosi$' \
     --verbose
 ```
 

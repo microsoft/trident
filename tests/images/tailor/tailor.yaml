@@ -1,0 +1,52 @@
+schemaVersion: 1
+toolchains:
+  default: imagecustomizer
+  entries:
+    - name: imagecustomizer
+      container: mcr.microsoft.com/azurelinux/imagecustomizer
+      tag: latest
+      pull: missing
+    - name: acl-imagecustomizer
+      container: acl-imagecustomizer
+      tag: local
+      pull: never
+previewFeatures:
+  - signing
+signing:
+  profiles:
+    usr-test-ca:
+      backend: local-test-ca
+baseImages:
+  - name: acl_template_image
+    path: ../../../artifacts/acl_template_image.vhdx
+    arch: amd64
+  - name: baremetal
+    path: ../../../artifacts/baremetal.vhdx
+    arch: amd64
+    source:
+      oci:
+        uri: mcr.microsoft.com/azurelinux/3.0/image/baremetal:latest
+  - name: core_arm64
+    path: ../../../artifacts/core_arm64.vhdx
+    arch: arm64
+  - name: core_selinux
+    path: ../../../artifacts/core_selinux.vhdx
+    arch: amd64
+  - name: gb200_2404_arm64
+    path: ../../../artifacts/gb200_2404_arm64.vhdx
+    arch: arm64
+  - name: qemu_guest
+    path: ../../../artifacts/qemu_guest.vhdx
+    arch: amd64
+  - name: ubuntu_2204_amd64
+    path: ../../../artifacts/ubuntu_2204_amd64.vhdx
+    arch: amd64
+  - name: ubuntu_2204_arm64
+    path: ../../../artifacts/ubuntu_2204_arm64.vhdx
+    arch: arm64
+  - name: ubuntu_2404_amd64
+    path: ../../../artifacts/ubuntu_2404_amd64.vhdx
+    arch: amd64
+  - name: ubuntu_2404_arm64
+    path: ../../../artifacts/ubuntu_2404_arm64.vhdx
+    arch: arm64

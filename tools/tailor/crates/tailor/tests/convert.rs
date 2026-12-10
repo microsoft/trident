@@ -52,6 +52,26 @@ fn dry_run_renders_the_convert_invocation() {
 }
 
 #[test]
+fn baremetal_image_conversion_uses_a_cosi_filename() {
+    let (tmp, input) = workspace_with_input();
+    convert_in(tmp.path())
+        .args([
+            "convert",
+            input.to_str().unwrap(),
+            "--to",
+            "baremetal-image",
+            "--dry-run",
+        ])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("--output-image-format baremetal-image")
+                .and(predicate::str::contains("/disk.cosi"))
+                .and(predicate::str::contains("/disk.raw").not()),
+        );
+}
+
+#[test]
 fn dry_run_honors_arch_and_container_overrides() {
     let (tmp, input) = workspace_with_input();
     convert_in(tmp.path())

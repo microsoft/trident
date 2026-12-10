@@ -1,0 +1,70 @@
+config:
+  os:
+    additionalFiles:
+      - destination: /etc/systemd/system/etc-mount.service
+        source: ../common/files/verity-etc-mount.service
+      - destination: /usr/local/bin/etc-mount.sh
+        source: ../common/files/verity-etc-mount.sh
+      - destination: /etc/sudoers.d/wheel
+        source: ../common/files/sudoers-wheel
+    packages:
+      install:
+        - iptables
+        - systemd-udev
+    selinux:
+      mode: disabled
+    services:
+      enable:
+        - etc-mount
+        - sshd
+  storage:
+    disks:
+      - maxSize: 5G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            size: 8M
+            type: esp
+          - id: boot
+            size: 1G
+          - id: root
+            label: root
+            size: 2G
+          - id: verityhash
+            label: root-hash
+            size: 128M
+          - id: sysexts
+            size: 1G
+          - id: confexts
+            size: 200M
+          - id: var
+            size: grow
+    filesystems:
+      - deviceId: boot
+        mountPoint:
+          path: /boot
+        type: ext4
+      - deviceId: rootverity
+        mountPoint:
+          options: defaults,ro
+          path: /
+        type: ext4
+      - deviceId: sysexts
+        mountPoint:
+          path: /var/lib/extensions
+        type: ext4
+      - deviceId: confexts
+        mountPoint:
+          path: /var/lib/confexts
+        type: ext4
+      - deviceId: var
+        mountPoint:
+          path: /var
+        type: ext4
+    verity:
+      - dataDeviceId: root
+        dataDeviceMountIdType: part-label
+        hashDeviceId: verityhash
+        hashDeviceMountIdType: part-label
+        id: rootverity
+        name: root

@@ -4,6 +4,39 @@ sidebar_position: 3
 
 # Testing Trident
 
+## Tailor Image Setup
+
+Complete this setup before building images in the guides below. Run commands
+from the repository root on a native Linux host of the selected architecture.
+Running tests with already-built images does not require Tailor.
+
+Build the CLI:
+
+```bash
+make bin/tailor
+```
+
+After building the guide's required Trident RPMs and generating its SSH key,
+follow [Other recipe inputs](https://github.com/microsoft/trident/blob/main/tests/images/tailor/README.md#other-recipe-inputs)
+to stage the inputs for the selected recipes:
+
+- Copy matching native and noarch RPMs into `bin/RPMS/<distro>/<arch>`.
+  Building the RPM tarball alone does not populate this isolated directory.
+- Create `artifacts/rpm-overrides/<distro>/<arch>` even when no overrides are
+  needed. Functional and container-runtime images do not require Trident RPMs,
+  but still need their declared override directory.
+- For VM/ACL recipes, copy the existing `artifacts/id_rsa.pub` into the recipe's
+  `files` directory. Keep the matching private key; do not generate a different
+  key after building an image.
+- For host MOS and streaming installers, build and stage the RCP agent and
+  supporting assets using the same instructions.
+
+Acquire the base required by the guide, not an arbitrary catalogue image.
+Servicing, rollback and ACL-agent tests share the genuine
+[qemu_guest download](Servicing-Tests.md#4-download-the-qemu_guest-base-image);
+other base inputs and signed-image tools are documented in the
+[Tailor image-build guide](https://github.com/microsoft/trident/blob/main/tests/images/tailor/README.md#building-images-directly).
+
 ## Code Checks
 
 To ensure code quality and consistency, run `make check`. This verifies
@@ -47,7 +80,7 @@ See [E2E Tests](E2E-Tests.md) for full setup and run instructions.
 ## Servicing and Rollback Testing
 
 Servicing and rollback tests use pre-built VM images (defined in
-`tests/images/trident-vm-testimage/`) to test multi-update workflows and
+`tests/images/tailor/trident-vm-testimage/`) to test multi-update workflows and
 manual rollback chains without using `netlaunch` or an installer ISO.
 
 - [Servicing Tests](Servicing-Tests.md) — multi-update loop with optional

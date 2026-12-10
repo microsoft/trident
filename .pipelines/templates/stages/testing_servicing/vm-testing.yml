@@ -97,6 +97,7 @@ stages:
           - stage: BuildImagesQemu
             displayName: Build Base and Update Images for QEMU
             dependsOn:
+              - BuildingTools
               - PrepareSSHKeys
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -106,7 +107,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "qemu-base"
-                  makeTarget: "artifacts/trident-vm-grub-verity-testimage.qcow2"
+                  imageFile: "artifacts/trident-vm-grub-verity-testimage.qcow2"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=grub-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -116,7 +119,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "qemu-update-a"
-                  makeTarget: "artifacts/trident-vm-grub-verity-testimage.cosi"
+                  imageFile: "artifacts/trident-vm-grub-verity-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=grub-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -126,7 +131,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "qemu-update-b"
-                  makeTarget: "artifacts/trident-vm-grub-verity-testimage.cosi"
+                  imageFile: "artifacts/trident-vm-grub-verity-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=grub-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -137,6 +144,7 @@ stages:
           - stage: BuildImagesAzure
             displayName: Build Base and Update Images for Azure
             dependsOn:
+              - BuildingTools
               - PrepareSSHKeys
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -146,7 +154,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "azure-base"
-                  makeTarget: "artifacts/trident-vm-grub-verity-azure-testimage.vhd"
+                  imageFile: "artifacts/trident-vm-grub-verity-azure-testimage.vhd"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=azure-grub-verity
                   baseimgType: core_selinux
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -155,7 +165,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "azure-update-a"
-                  makeTarget: "artifacts/trident-vm-grub-verity-azure-testimage.cosi"
+                  imageFile: "artifacts/trident-vm-grub-verity-azure-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=azure-grub-verity
                   baseimgType: core_selinux
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -164,7 +176,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "azure-update-b"
-                  makeTarget: "artifacts/trident-vm-grub-verity-azure-testimage.cosi"
+                  imageFile: "artifacts/trident-vm-grub-verity-azure-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=azure-grub-verity
                   baseimgType: core_selinux
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -174,6 +188,7 @@ stages:
           - stage: BuildImagesUKI
             displayName: Build Base and Update Images for UKI
             dependsOn:
+              - BuildingTools
               - PrepareSSHKeys
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -183,7 +198,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "uki-base"
-                  makeTarget: "artifacts/trident-vm-usr-verity-testimage.qcow2"
+                  imageFile: "artifacts/trident-vm-usr-verity-testimage.qcow2"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=usr-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -193,7 +210,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "uki-update-a"
-                  makeTarget: "artifacts/trident-vm-usr-verity-testimage.cosi"
+                  imageFile: "artifacts/trident-vm-usr-verity-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=usr-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
@@ -203,7 +222,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "uki-update-b"
-                  makeTarget: "artifacts/trident-vm-usr-verity-testimage.cosi"
+                  imageFile: "artifacts/trident-vm-usr-verity-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=usr-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}

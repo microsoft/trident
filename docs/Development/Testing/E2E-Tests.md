@@ -4,6 +4,8 @@ sidebar_position: 6
 
 # E2E Tests
 
+Before building images, complete the shared [Tailor image setup](Testing.md#tailor-image-setup).
+
 E2E tests validate complete Trident install-and-update workflows using
 `netlaunch` to boot a QEMU VM from an installer ISO, followed by pytest
 validation of the resulting host state. They are defined by Host Configurations
@@ -132,7 +134,7 @@ make bin/rcp-agent       # Remote control plane agent
 ### 4. Build Trident RPMs
 
 The **host** test images include Trident packages built from your local tree.
-This step builds the RPMs into `bin/RPMS/`, which `testimages.py` passes to
+This step builds the RPMs into `bin/RPMS/`, which Tailor passes to
 Image Customizer via `--rpm-source`:
 
 ```bash
@@ -168,8 +170,9 @@ make artifacts/id_rsa
 ### 7. Download Base Image
 
 ```bash
-# Downloads baremetal.vhdx from MCR
-./tests/images/testimages.py download-image baremetal
+# Downloads the official AZL3 baremetal base using the Tailor catalogue
+make bin/tailor
+bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
 ```
 
 ### 8. Build COSI Images
@@ -184,29 +187,30 @@ then rename them into `artifacts/test-image/`.
 ```bash
 mkdir -p artifacts/test-image
 
-# Build two clones (produces trident-testimage_0.cosi and trident-testimage_1.cosi)
-sudo ./tests/images/testimages.py build trident-testimage \
-    --output-dir ./artifacts/test-image --clones 2
+# Build two clones; the Tailor plan lists their native output names
+sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-testimage \
+    -s arch=amd64,distro=azl3,runtime=host,scenario=base,variant=plain --output-dir artifacts/test-image --clones 2
 
 # Rename clones to the filenames referenced by Host Configurations
-mv artifacts/test-image/trident-testimage_0.cosi artifacts/test-image/regular.cosi
-mv artifacts/test-image/trident-testimage_1.cosi artifacts/test-image/regular_v2.cosi
+mv artifacts/test-image/trident-testimage_amd64_base_host_plain_azl3_cosi_clone0.cosi artifacts/test-image/regular.cosi
+mv artifacts/test-image/trident-testimage_amd64_base_host_plain_azl3_cosi_clone1.cosi artifacts/test-image/regular_v2.cosi
 ```
 
 Repeat for other image types as needed:
 
 ```bash
 # Verity image (for root-verity configuration)
-sudo ./tests/images/testimages.py build trident-verity-testimage \
-    --output-dir ./artifacts/test-image --clones 2
-mv artifacts/test-image/trident-verity-testimage_0.cosi artifacts/test-image/verity.cosi
-mv artifacts/test-image/trident-verity-testimage_1.cosi artifacts/test-image/verity_v2.cosi
+sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-testimage \
+    -s arch=amd64,distro=azl3,runtime=host,scenario=base,variant=root-verity --output-dir artifacts/test-image --clones 2
+mv artifacts/test-image/trident-testimage_amd64_base_host_root-verity_azl3_cosi_clone0.cosi artifacts/test-image/verity.cosi
+mv artifacts/test-image/trident-testimage_amd64_base_host_root-verity_azl3_cosi_clone1.cosi artifacts/test-image/verity_v2.cosi
 
 # UKI/usr-verity image (for usr-verity, combined configurations)
-sudo ./tests/images/testimages.py build trident-usrverity-testimage \
-    --output-dir ./artifacts/test-image --clones 2
-mv artifacts/test-image/trident-usrverity-testimage_0.cosi artifacts/test-image/usrverity.cosi
-mv artifacts/test-image/trident-usrverity-testimage_1.cosi artifacts/test-image/usrverity_v2.cosi
+sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build usrverity \
+    -s arch=amd64,distro=azl3,runtime=host,scenario=base --output-dir artifacts/test-image --clones 2
+mv artifacts/test-image/usrverity_amd64_base_host_azl3_cosi_clone0.cosi artifacts/test-image/usrverity.cosi
+mv artifacts/test-image/usrverity_amd64_base_host_azl3_cosi_clone1.cosi artifacts/test-image/usrverity_v2.cosi
+cp artifacts/test-image/usrverity_amd64_base_host_azl3_cosi.ca_cert.pem artifacts/test-image/ca_cert.pem
 ```
 
 #### Container Runtime Images
@@ -220,22 +224,23 @@ URLs work unchanged:
 mkdir -p artifacts/test-image
 
 # Regular container image
-sudo ./tests/images/testimages.py build trident-container-testimage \
-    --output-dir ./artifacts/test-image --clones 2
-mv artifacts/test-image/trident-container-testimage_0.cosi artifacts/test-image/regular.cosi
-mv artifacts/test-image/trident-container-testimage_1.cosi artifacts/test-image/regular_v2.cosi
+sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-testimage \
+    -s arch=amd64,distro=azl3,runtime=container,scenario=base,variant=plain --output-dir artifacts/test-image --clones 2
+mv artifacts/test-image/trident-testimage_amd64_base_container_plain_azl3_cosi_clone0.cosi artifacts/test-image/regular.cosi
+mv artifacts/test-image/trident-testimage_amd64_base_container_plain_azl3_cosi_clone1.cosi artifacts/test-image/regular_v2.cosi
 
 # Verity container image (for root-verity configuration)
-sudo ./tests/images/testimages.py build trident-container-verity-testimage \
-    --output-dir ./artifacts/test-image --clones 2
-mv artifacts/test-image/trident-container-verity-testimage_0.cosi artifacts/test-image/verity.cosi
-mv artifacts/test-image/trident-container-verity-testimage_1.cosi artifacts/test-image/verity_v2.cosi
+sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-testimage \
+    -s arch=amd64,distro=azl3,runtime=container,scenario=base,variant=root-verity --output-dir artifacts/test-image --clones 2
+mv artifacts/test-image/trident-testimage_amd64_base_container_root-verity_azl3_cosi_clone0.cosi artifacts/test-image/verity.cosi
+mv artifacts/test-image/trident-testimage_amd64_base_container_root-verity_azl3_cosi_clone1.cosi artifacts/test-image/verity_v2.cosi
 
 # UKI/usr-verity container image (for usr-verity, combined configurations)
-sudo ./tests/images/testimages.py build trident-container-usrverity-testimage \
-    --output-dir ./artifacts/test-image --clones 2
-mv artifacts/test-image/trident-container-usrverity-testimage_0.cosi artifacts/test-image/usrverity.cosi
-mv artifacts/test-image/trident-container-usrverity-testimage_1.cosi artifacts/test-image/usrverity_v2.cosi
+sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build usrverity \
+    -s arch=amd64,distro=azl3,runtime=container,scenario=base --output-dir artifacts/test-image --clones 2
+mv artifacts/test-image/usrverity_amd64_base_container_azl3_cosi_clone0.cosi artifacts/test-image/usrverity.cosi
+mv artifacts/test-image/usrverity_amd64_base_container_azl3_cosi_clone1.cosi artifacts/test-image/usrverity_v2.cosi
+cp artifacts/test-image/usrverity_amd64_base_container_azl3_cosi.ca_cert.pem artifacts/test-image/ca_cert.pem
 ```
 
 The images use the Image Customizer container from
@@ -249,17 +254,18 @@ Each runtime has its own installer ISO:
 **Host runtime:**
 
 ```bash
-make bin/trident-mos.iso
+bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-mos \
+    -s arch=amd64,distro=azl3,runtime=host,scenario=base --output-dir artifacts
 ```
 
 **Container runtime:**
 
 ```bash
-sudo ./tests/images/testimages.py build trident-container-installer \
-    --output-dir ./artifacts
+sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-installer \
+    -s arch=amd64,distro=azl3,runtime=container,scenario=base --output-dir artifacts
 ```
 
-This builds `artifacts/trident-container-installer.iso` using Image Customizer.
+This builds `artifacts/trident-installer_amd64_base_container_azl3_iso.iso` using Image Customizer.
 The container installer ISO includes Docker and a `trident-container.service`
 but does not include Trident RPMs.
 
@@ -362,7 +368,7 @@ NETLAUNCH_PORT=4000 make run-netlaunch
 NETLAUNCH_PORT=4000 make run-netlaunch-container-images
 ```
 
-This uses `artifacts/trident-container-installer.iso` as the installer ISO and
+This uses `artifacts/trident-installer_amd64_base_container_azl3_iso.iso` as the installer ISO and
 requires `artifacts/test-image/trident-container.tar.gz` to be present. The
 container tarball is served alongside the COSI images so the management OS can
 load it into Docker on the target VM.

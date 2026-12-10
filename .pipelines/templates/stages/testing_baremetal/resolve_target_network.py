@@ -19,7 +19,7 @@ def resolve_target_network(
     environment: Mapping[str, str], max_parallel: int
 ) -> Dict[str, str]:
     suffix = ""
-    if max_parallel > 1:
+    if max_parallel != 1:
         # Support AgentName as well as the predefined Agent.Name variable.
         agent_name = environment.get("AGENTNAME") or environment.get("AGENT_NAME", "")
         match = re.fullmatch(r".+ ([1-9][0-9]*)", agent_name)

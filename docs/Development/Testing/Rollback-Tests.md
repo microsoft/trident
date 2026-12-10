@@ -4,10 +4,12 @@ sidebar_position: 8
 
 # Rollback Tests
 
+Before building images, complete the shared [Tailor image setup](Testing.md#tailor-image-setup).
+
 Rollback tests validate manual rollback and runtime update workflows using
 `storm-trident run rollback`. Like [servicing tests](Servicing-Tests.md),
 they start from a pre-built VM image defined in
-`tests/images/trident-vm-testimage/`, but focus specifically on the rollback
+`tests/images/tailor/trident-vm-testimage/`, but focus specifically on the rollback
 chain: A/B updates, runtime updates (sysexts and netplan), and rolling each
 back in sequence.
 
@@ -21,10 +23,10 @@ extensions:
 | `trident-vm-usr-verity-testimage` | systemd-boot | `/usr` verity | Yes | Sysexts supported | Required |
 | `trident-vm-grub-verity-testimage` | grub2 | Root verity | No | Not supported | Not needed |
 
-All image configs live under `tests/images/trident-vm-testimage/base/`. The
+All image configs live under `tests/images/tailor/trident-vm-testimage/`. The
 base image is `qemu_guest` (see
 [Servicing Tests — Download the qemu\_guest Base Image](Servicing-Tests.md#4-download-the-qemu_guest-base-image)
-for how to download it from the publicly available `minimal-os` image on MCR).
+for how to download the genuine input from the Azure DevOps feed).
 
 **`trident-vm-usr-verity-testimage`** (recommended) uses systemd-boot with a
 Unified Kernel Image (UKI) and `/usr` dm-verity. This is the only image type
@@ -100,7 +102,7 @@ make artifacts/id_rsa
 
 Follow the instructions in
 [Servicing Tests — Download the qemu\_guest Base Image](Servicing-Tests.md#4-download-the-qemu_guest-base-image)
-to download the `minimal-os` image from MCR and rename it to `qemu_guest.vhdx`.
+to download the genuine `qemu_guest` input from the Azure DevOps feed.
 
 ### 5. Build Extension Images
 
@@ -115,21 +117,33 @@ popd
 
 ### 6. Build the VM Image
 
-Choose an image type and build both COSI and QCOW2:
+Choose an image type and build both COSI and QCOW2. Keep Tailor's native
+outputs outside `artifacts`: the rollback runner requires exactly one COSI
+under its artifacts directory.
 
 ```bash
 # For UKI with usr verity (recommended — full extension testing):
-TEST_IMAGE_NAME="trident-vm-usr-verity-testimage"
+variant=usr-verity
 
 # Alternative: grub with root verity (no extension testing):
-# TEST_IMAGE_NAME="trident-vm-grub-verity-testimage"
+# variant=grub-verity
+image_name="trident-vm-${variant}-testimage"
+image_output=target/rollback-images
 
-# Clean any previous test images
-sudo rm -f artifacts/trident-vm-*-testimage.qcow2 artifacts/trident-vm-*-testimage.cosi
+for scenario in base update; do
+    bin/tailor --manifest tests/images/tailor/tailor.yaml build vm \
+        -s "arch=amd64,distro=azl3,variant=$variant,scenario=$scenario" \
+        --output-dir "$image_output"
+done
 
-# Build the COSI and QCOW2
-sudo ./tests/images/testimages.py build $TEST_IMAGE_NAME --output-dir ./artifacts
-make artifacts/$TEST_IMAGE_NAME.qcow2
+mkdir -p artifacts
+# Remove only the two supported rollback variants' previous image aliases.
+sudo rm -f -- artifacts/trident-vm-{usr-verity,grub-verity}-testimage.{qcow2,cosi}
+
+cp --reflink=auto "$image_output/vm_amd64_${variant}_base_azl3_qcow2.qcow2" \
+    "artifacts/$image_name.qcow2"
+cp --reflink=auto "$image_output/vm_amd64_${variant}_update_azl3_cosi.cosi" \
+    "artifacts/$image_name.cosi"
 ```
 
 ## Running the Rollback Scenario

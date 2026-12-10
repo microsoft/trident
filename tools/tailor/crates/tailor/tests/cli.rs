@@ -1136,6 +1136,39 @@ fn build_dry_run_prints_the_docker_prelude_offline() {
 }
 
 #[test]
+fn baremetal_image_builds_use_cosi_filenames_without_changing_the_format() {
+    for operation in ["customize", "convert"] {
+        let tmp = TempDir::new().unwrap();
+        fs::write(tmp.path().join("base.img"), b"dry-run only").unwrap();
+        fs::write(
+            tmp.path().join("image.yaml"),
+            format!(
+                "name: metal\nmatrix:\n  arch: [amd64]\n\
+                 base: {{path: ./base.img}}\noperation: {operation}\n\
+                 outputs:\n  - format: baremetal-image\n  - format: cosi\n  - format: raw\n"
+            ),
+        )
+        .unwrap();
+
+        let output = dry_run_in(tmp.path(), &[]);
+        for (format, extension) in [
+            ("baremetal-image", "cosi"),
+            ("cosi", "cosi"),
+            ("raw", "raw"),
+        ] {
+            assert!(
+                output.contains(&format!("--output-image-format {format}")),
+                "{operation}: {output}"
+            );
+            assert!(
+                output.contains(&format!("/metal_amd64_{format}.{extension}")),
+                "{operation}: {output}"
+            );
+        }
+    }
+}
+
+#[test]
 fn dry_run_replace_directive_changes_the_output_format() {
     // `pro` $replaces the inherited cosi output with raw.
     in_dir("matrix")

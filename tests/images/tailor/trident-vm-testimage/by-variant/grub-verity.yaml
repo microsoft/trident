@@ -1,0 +1,20 @@
+config:
+  os:
+    hostname: trident-vm-verity-testimg
+    packages:
+      install:
+        - device-mapper
+        - efibootmgr
+        - iproute
+        - jq
+        - kexec-tools
+        - lvm2
+        - openssh-server
+        - systemd-udev
+        - veritysetup
+        - vim
+        - netplan
+    services:
+      enable:
+        - etc-mount
+        - kdump

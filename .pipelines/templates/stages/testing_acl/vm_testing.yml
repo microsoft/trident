@@ -20,20 +20,64 @@ stages:
           - template: ../common_tasks/checkout_trident.yml
           - template: ../common_tasks/avoid-pypi-usage.yml
           - task: Bash@3
-            displayName: Download latest successful scheduled aclmain/main source
+            displayName: Select latest successful scheduled aclmain/main source
             inputs:
               targetType: inline
               workingDirectory: $(TRIDENT_SOURCE_DIR)
               script: |
                 set -euo pipefail
-                sudo apt-get update
-                sudo apt-get install -y python3-yaml python3-cryptography
                 az extension show --name azure-devops > /dev/null 2>&1 || az extension add --name azure-devops
-                python3 tests/images/testimages.py download-image acl-t
-                mkdir -p '$(ob_outputDirectory)'
-                cp --reflink=auto artifacts/acl_template_image.vhdx '$(ob_outputDirectory)/'
+                organization=https://dev.azure.com/mariner-org/
+                builds=$(az pipelines runs list --organization "$organization" --project ACL \
+                  --pipeline-ids 5304 --branch refs/heads/main --reason schedule \
+                  --status completed --result succeeded --query-order FinishTimeDesc \
+                  --query "[?repository.name=='acl-pipelines'].id" --output json --only-show-errors)
+                selected=
+                for run_id in $(jq -r '.[]' <<< "$builds"); do
+                  [[ "$run_id" =~ ^[1-9][0-9]*$ ]]
+                  run=$(az devops invoke --organization "$organization" --area pipelines --resource runs \
+                    --route-parameters project=ACL pipelineId=5304 runId="$run_id" \
+                    --api-version 7.1 --output json --only-show-errors)
+                  # The list filter cannot check the resolved source repository.
+                  if jq -e --argjson id "$run_id" '
+                    .id == $id and .pipeline.id == 5304 and
+                    .state == "completed" and .result == "succeeded" and
+                    .resources.repositories.self.refName == "refs/heads/main" and
+                    .resources.repositories.azure_container_linux.refName == "refs/heads/aclmain"
+                  ' <<< "$run" > /dev/null; then
+                    selected="$run_id"
+                    break
+                  fi
+                done
+                if [[ -z "$selected" ]]; then
+                  echo "No successful scheduled aclmain/main ACL-T run found." >&2
+                  exit 1
+                fi
+                echo "Selected ACL-T pipeline 5304 run $selected"
+                echo "##vso[task.setvariable variable=ACL_TEMPLATE_RUN_ID]$selected"
             env:
               AZURE_DEVOPS_EXT_PAT: $(System.AccessToken)
+          - task: DownloadPipelineArtifact@2
+            displayName: Download selected ACL-T source
+            inputs:
+              buildType: specific
+              project: ACL
+              definition: '5304'
+              runVersion: specific
+              runId: $(ACL_TEMPLATE_RUN_ID)
+              artifactName: drop_build_acl_template_amd64_customize_and_sign
+              patterns: '**/acl_template_image.vhdx'
+              targetPath: $(Agent.TempDirectory)/acl-template-$(Build.BuildId)-$(System.JobAttempt)
+          - bash: |
+              set -euo pipefail
+              mapfile -d '' -t images < <(find "$ACL_DOWNLOAD_DIR" -type f -name acl_template_image.vhdx -print0)
+              [[ "${#images[@]}" -eq 1 && -s "${images[0]}" ]]
+              mkdir -p "$ACL_OUTPUT_DIR"
+              cp --reflink=auto -- "${images[0]}" "$ACL_OUTPUT_DIR/acl_template_image.vhdx"
+            displayName: Stage the unique ACL-T source image
+            env:
+              ACL_DOWNLOAD_DIR: $(Agent.TempDirectory)/acl-template-$(Build.BuildId)-$(System.JobAttempt)
+              ACL_OUTPUT_DIR: $(ob_outputDirectory)
           - template: ../testing_common/fix-output-directory-for-one-branch-step.yml
             parameters:
               outputDir: $(ob_outputDirectory)

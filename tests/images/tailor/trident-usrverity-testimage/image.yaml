@@ -1,0 +1,120 @@
+name: usrverity
+matrix:
+  arch:
+    - amd64
+  scenario:
+    - base
+  runtime:
+    - host
+    - container
+  distro:
+    - azl3
+selectors:
+  include:
+    - arch: amd64
+      scenario: base
+      runtime: container
+      distro: azl3
+    - arch: amd64
+      scenario: base
+      runtime: host
+      distro: azl3
+base:
+  ref: baremetal
+outputs:
+  - format: cosi
+params:
+  shellDollar: $
+signing: usr-test-ca
+extraDependencies:
+  - image.yaml
+  - ../common/files
+  - ../common/scripts
+config:
+  os:
+    bootloader:
+      resetType: hard-reset
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.info
+        - log_buf_len=1M
+        - rd.hostonly=0
+    packages:
+      install:
+        - curl
+        - device-mapper
+        - efibootmgr
+        - iproute
+        - iptables
+        - lvm2
+        - mdadm
+        - netplan
+        - openssh-server
+        - systemd-udev
+        - tpm2-tools
+        - veritysetup
+        - vim
+        - systemd-ukify
+        - systemd-boot
+      remove:
+        - grub2-efi-binary
+    selinux:
+      mode: disabled
+    uki:
+      mode: create
+  output:
+    artifacts:
+      items:
+        - ukis
+      path: ./output
+  previewFeatures:
+    - uki
+    - output-artifacts
+  storage:
+    bootType: efi
+    disks:
+      - maxSize: 5G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            label: esp
+            size: 500M
+            type: esp
+          - id: boot
+            size: 150M
+          - id: root
+            size: 2G
+          - id: usr-data
+            label: usr
+            size: 1G
+          - id: usr-hash
+            label: usr-hash
+            size: 128M
+    filesystems:
+      - deviceId: esp
+        mountPoint:
+          options: umask=0077
+          path: /boot/efi
+        type: fat32
+      - deviceId: boot
+        mountPoint:
+          path: /boot
+        type: ext4
+      - deviceId: root
+        mountPoint:
+          path: /
+        type: ext4
+      - deviceId: usr
+        mountPoint:
+          options: defaults,ro
+          path: /usr
+        type: ext4
+    verity:
+      - dataDeviceId: usr-data
+        dataDeviceMountIdType: uuid
+        hashDeviceId: usr-hash
+        hashDeviceMountIdType: uuid
+        id: usr
+        name: usr

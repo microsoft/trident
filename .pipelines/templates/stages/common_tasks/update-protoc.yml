@@ -8,13 +8,25 @@ parameters:
 
 steps:
   - script: |
+      set -euo pipefail
+
       # The version of protoc in Ubuntu 22 is too old for our needs.
       # Install a recent version of protoc following the instructions
       # from their docs at https://protobuf.dev/installation/
 
       PROTOC_FILE="protoc-${{ parameters.protocVersion }}-linux-${{ parameters.protocArch }}.zip"
-      curl -LO "https://github.com/protocolbuffers/protobuf/releases/download/v${{ parameters.protocVersion }}/${PROTOC_FILE}"
-      sudo unzip -o $PROTOC_FILE -d /usr/local
-      rm -f $PROTOC_FILE
+      DOWNLOAD_DIR=$(mktemp -d)
+      trap 'rm -f -- "$DOWNLOAD_DIR/$PROTOC_FILE"; rmdir -- "$DOWNLOAD_DIR"' EXIT
+
+      curl --fail --location --retry 5 --retry-all-errors \
+        --output "$DOWNLOAD_DIR/$PROTOC_FILE" \
+        "https://github.com/protocolbuffers/protobuf/releases/download/v${{ parameters.protocVersion }}/${PROTOC_FILE}"
+      unzip -tq "$DOWNLOAD_DIR/$PROTOC_FILE"
+      sudo unzip -o "$DOWNLOAD_DIR/$PROTOC_FILE" -d /usr/local
+
+      actual_version=$(/usr/local/bin/protoc --version)
+      test "$actual_version" = "libprotoc ${{ parameters.protocVersion }}"
+      echo "Using $actual_version at /usr/local/bin/protoc"
+      echo "##vso[task.prependpath]/usr/local/bin"
     displayName: Install Updated Protoc (${{ parameters.protocVersion }})
     retryCountOnTaskFailure: 3
