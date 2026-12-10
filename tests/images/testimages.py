@@ -27,6 +27,17 @@ DEFAULT_IMAGE_CUSTOMIZER_VERSION = "latest"
 DEFINED_IMAGES: List[ImageConfig] = [
     # Installer images
     ImageConfig(
+        "trident-installer-contract",
+        output_format=OutputFormat.ISO,
+        extra_dependencies=[
+            Path("bin/rcp-agent"),
+            Path("tests/images/trident-installer/base/files/rcp-agent.yaml"),
+            Path("packaging/systemd/trident-installer.service"),
+            Path("packaging/systemd/getty@tty1.service.d/trident-installer.conf"),
+            Path("packaging/systemd/serial-getty@.service.d/trident-installer.conf"),
+        ],
+    ),
+    ImageConfig(
         "trident-installer",
         config="trident-installer",
         output_format=OutputFormat.ISO,

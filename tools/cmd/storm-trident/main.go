@@ -5,6 +5,7 @@ import (
 	"tridenttools/storm/aclagent"
 	"tridenttools/storm/e2e"
 	"tridenttools/storm/helpers"
+	"tridenttools/storm/installer"
 	"tridenttools/storm/rollback"
 	"tridenttools/storm/scripts"
 	"tridenttools/storm/servicing"
@@ -37,6 +38,7 @@ func main() {
 	storm.AddScenario(&servicing.TridentServicingScenario{})
 
 	storm.AddScenario(&acl.ACLScenario{})
+	storm.AddScenario(&installer.Scenario{})
 
 	// Add Trident ACL agent scenario
 	storm.AddScenario(&aclagent.TridentAclAgentScenario{})

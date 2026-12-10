@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"regexp"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -16,6 +17,24 @@ type RcpAgentConfiguration struct {
 	ServerAddress   string              `yaml:"serverAddress,omitempty" mapstructure:"serverAddress"`
 	AdditionalFiles []RcpAdditionalFile `yaml:"additionalFiles,omitempty" mapstructure:"additionalFiles"`
 	RcpClientTls    RcpTlsClientData    `yaml:"rcpClientTls,omitempty" mapstructure:"rcpClientTls"`
+	// StartService overrides the legacy bootstrap unit after all downloads finish.
+	StartService string `yaml:"startService,omitempty" mapstructure:"startService"`
+}
+
+var serviceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@:-]*\.service$`)
+
+// Validate rejects ambiguous bootstrap modes and systemctl option-like unit names.
+func (c RcpAgentConfiguration) Validate() error {
+	if c.StartService == "" {
+		return nil
+	}
+	if c.ClientAddress != "" {
+		return fmt.Errorf("startService cannot be combined with reverse-proxy clientAddress")
+	}
+	if !serviceName.MatchString(c.StartService) {
+		return fmt.Errorf("startService must be a service unit name")
+	}
+	return nil
 }
 
 type RcpAdditionalFile struct {

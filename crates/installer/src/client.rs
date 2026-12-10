@@ -7,7 +7,7 @@ use tokio::{sync::mpsc::Sender, task};
 use trident_client::{
     Client, ClientError, Completion as ClientCompletion, ExecutionState, RebootDisposition,
     RebootPolicy, RemoteError, RemoteErrorCategory, ServicingEvent, ServicingKind,
-    ServicingOperation, ServicingState, Sha384Hash,
+    ServicingOperation, ServicingState, Sha384Hash, DEFAULT_ENDPOINT,
 };
 
 use crate::{
@@ -268,7 +268,12 @@ pub(super) async fn execute(
         None
     };
     send(&tx, Event::Preparing("Connecting to Trident daemon".into())).await?;
-    let client = match Client::connect_default().await {
+    let endpoint = settings
+        .internal_params
+        .grpc_endpoint
+        .as_deref()
+        .unwrap_or(DEFAULT_ENDPOINT);
+    let client = match Client::connect(endpoint).await {
         Ok(client) => client,
         Err(error) => {
             return fail(

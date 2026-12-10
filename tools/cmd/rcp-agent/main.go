@@ -50,6 +50,9 @@ func main() {
 	if err != nil {
 		logrus.Fatalf("Failed to parse config file '%s': %v", cli.Config, err)
 	}
+	if err := config.Validate(); err != nil {
+		logrus.Fatalf("Invalid RCP agent configuration: %v", err)
+	}
 
 	// Handle Ctrl+C gracefully
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGINT, syscall.SIGTERM)
@@ -64,9 +67,13 @@ func main() {
 	}
 
 	if config.ClientAddress == "" {
-		logrus.Warn("No client address specified, running legacy Trident install service.")
+		service := config.StartService
+		if service == "" {
+			service = tridentInstallServiceName
+		}
+		logrus.Infof("Bootstrap downloads complete, starting %s", service)
 
-		err := enableAndStartTridentInstallService()
+		err := enableAndStartService(service)
 		if err != nil {
 			logrus.Fatalf("Failed to enable and start Trident install service: %v", err)
 		}
@@ -122,17 +129,17 @@ func downloadFile(file *agent.RcpAdditionalFile) error {
 	return nil
 }
 
-func enableAndStartTridentInstallService() error {
-	logrus.Infof("Enabling and starting %s", tridentInstallServiceName)
+func enableAndStartService(service string) error {
+	logrus.Infof("Enabling and starting %s", service)
 
-	err := cmd.Run("systemctl", "enable", tridentInstallServiceName)
+	err := cmd.Run("systemctl", "enable", "--", service)
 	if err != nil {
-		return fmt.Errorf("failed to enable %s: %w", tridentInstallServiceName, err)
+		return fmt.Errorf("failed to enable %s: %w", service, err)
 	}
 
-	err = cmd.Run("systemctl", "start", "--no-block", tridentInstallServiceName)
+	err = cmd.Run("systemctl", "start", "--no-block", "--", service)
 	if err != nil {
-		return fmt.Errorf("failed to start %s: %w", tridentInstallServiceName, err)
+		return fmt.Errorf("failed to start %s: %w", service, err)
 	}
 
 	return nil

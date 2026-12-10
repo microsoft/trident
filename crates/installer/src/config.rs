@@ -40,6 +40,18 @@ pub(super) struct Config {
     /// Source and reboot policy for unattended startup.
     #[serde(default)]
     pub autorun: Autorun,
+    /// Bootstrap-only overrides for test infrastructure.
+    #[serde(default)]
+    pub(super) internal_params: InternalParams,
+}
+
+/// Not part of the supported installer configuration contract.
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct InternalParams {
+    /// Connect to a test daemon instead of the default local Unix socket.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) grpc_endpoint: Option<String>,
 }
 
 /// Interactive source selection is reserved; recovery remains available after autorun.
@@ -173,6 +185,12 @@ impl Config {
 
     /// Checks media paths, source fields, and the reserved serial UI mode.
     fn validate(&self) -> Result<(), Error> {
+        if let Some(endpoint) = &self.internal_params.grpc_endpoint {
+            ensure!(
+                !endpoint.trim().is_empty(),
+                "internalParams.grpcEndpoint must not be empty"
+            );
+        }
         ensure!(
             self.serial_mode == SerialMode::Logs,
             "serialMode = \"ui\" is not implemented yet; use \"logs\""
@@ -230,6 +248,13 @@ impl Config {
         ensure!(
             overlay.get("serialMode").is_none(),
             "Media configuration cannot change bootstrap serialMode"
+        );
+        ensure!(
+            overlay
+                .get("internalParams")
+                .and_then(|params| params.get("grpcEndpoint"))
+                .is_none(),
+            "Media configuration cannot change bootstrap grpcEndpoint"
         );
         if let Some(media) = overlay.get("media") {
             ensure!(
@@ -331,12 +356,41 @@ mod tests {
         assert_eq!(config.serial_verbosity, SerialVerbosity::Debug);
         assert!(config.autorun.reboot);
         assert!(!config.autorun.force);
+        assert!(config.internal_params.grpc_endpoint.is_none());
         assert_eq!(config.media.cosi_directory, Path::new("cosi"));
         assert_eq!(DEFAULT_MEDIA_LABEL.len(), 11);
         Config::parse("mode = 'interactive'")
             .unwrap()
             .require_autorun()
             .unwrap_err();
+    }
+
+    /// Endpoint overrides are explicit bootstrap input, never a removable-media override.
+    #[test]
+    fn grpc_endpoint_is_bootstrap_only() {
+        let config = Config::parse(indoc! {"
+            mode = 'autorun'
+            [internalParams]
+            grpcEndpoint = 'http://192.0.2.1:50051'
+        "})
+        .unwrap();
+        assert_eq!(
+            config.internal_params.grpc_endpoint.as_deref(),
+            Some("http://192.0.2.1:50051")
+        );
+        Config::parse("mode = 'autorun'\n[internalParams]\ngrpcEndpoint = ''").unwrap_err();
+        let root = TempDir::new().unwrap();
+        fs::create_dir(root.path().join("installer")).unwrap();
+        fs::write(
+            root.path().join(MEDIA_CONFIG),
+            "[internalParams]\ngrpcEndpoint = 'http://192.0.2.2:50051'",
+        )
+        .unwrap();
+        let error = config.overlay(root.path()).unwrap_err();
+        assert!(
+            error.to_string().contains("bootstrap grpcEndpoint"),
+            "{error:#}"
+        );
     }
 
     #[test]
