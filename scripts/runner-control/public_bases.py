@@ -215,7 +215,7 @@ def stage_bases(root, reports, command, result, save):
             "version": VERSION,
             "format": "vhdx",
             "targets": targets,
-            "sbomSignature": "Digest verified, signature bytes retained; no signature trust claim",
+            "sbomSignature": "SBOM and signature file digests verified; no signature trust claim",
         }
         save()
     key = Path(__file__).parent / "inputs/ubuntu-2404/key.asc"
@@ -226,6 +226,7 @@ def stage_bases(root, reports, command, result, save):
     gpg = [
         "gpg",
         "--no-options",
+        "--no-autostart",
         "--batch",
         "--homedir",
         str(gnupg),
@@ -315,6 +316,7 @@ def main():
             "candidate": common.CANDIDATE,
             "control": os.environ["GITHUB_SHA"],
             "status": "BLOCKED",
+            "stagingStatus": "BLOCKED",
             "scope": "Public amd64 input staging only; no Make, Azure, container, mount or guest operations",
             "commands": {},
             "before": replay.state(source),
@@ -345,6 +347,13 @@ def main():
                     "Staging source/security/global/DATA-parent invariants changed"
                 )
             result[label]["status"] = "PASS"
+        except (OSError, RuntimeError) as error:
+            result["status"] = "FAIL"
+            result[label]["error"] = {
+                "type": type(error).__name__,
+                "message": str(error),
+            }
+            raise
         finally:
             save()
 
@@ -396,6 +405,7 @@ def main():
         started = time.monotonic()
         stage_bases(root, args.reports, command, result, save)
         result["stagingSeconds"] = time.monotonic() - started
+        result["stagingStatus"] = "PASS"
         result["status"] = "PASS"
         save()
     except (OSError, RuntimeError, ValueError, KeyError, tarfile.TarError) as error:

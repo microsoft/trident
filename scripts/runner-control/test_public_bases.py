@@ -4,7 +4,9 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -205,7 +207,11 @@ class PublicBasesTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "Real shared allocator/descriptor cleanup")
     def test_main_actual_allocator_state_serialization_and_always_cleanup(self):
-        for mode in ("normal", "corrupt-vhdx"):
+        self.assertIsNotNone(
+            shutil.which("gpg"), "Real GPG staging prerequisite missing"
+        )
+        modes = ["normal", "corrupt-vhdx", "real-gpg-import"]
+        for mode in modes:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as name:
                 temporary = Path(name)
                 _, fixture_reports, calls, command, patches = self.fixtures(
@@ -270,6 +276,37 @@ class PublicBasesTests(unittest.TestCase):
                             json.dumps({"filesystems": [filesystem]})
                         )
                     else:
+                        if mode == "real-gpg-import" and label == "canonical-key":
+                            subprocess.run(
+                                argv, cwd=cwd, env=env, check=True, capture_output=True
+                            )
+                            keyring = Path(argv[argv.index("--homedir") + 1])
+                            self.assertFalse(
+                                any(path.is_socket() for path in keyring.iterdir())
+                            )
+                            frozen = Path(runner.__file__).parent / "inputs/ubuntu-2404"
+                            verification = subprocess.run(
+                                argv[: argv.index("--import")]
+                                + [
+                                    "--status-fd",
+                                    "1",
+                                    "--verify",
+                                    str(frozen / "SHA256SUMS.gpg"),
+                                    str(frozen / "SHA256SUMS"),
+                                ],
+                                cwd=cwd,
+                                env=env,
+                                check=True,
+                                capture_output=True,
+                                text=True,
+                            )
+                            self.assertIn(
+                                "[GNUPG:] VALIDSIG " + runner.SIGNER,
+                                verification.stdout,
+                            )
+                            self.assertFalse(
+                                any(path.is_socket() for path in keyring.iterdir())
+                            )
                         command(label, argv)
                         if label.startswith("canonical-signature-"):
                             (output / (label + ".log")).write_bytes(
@@ -338,7 +375,7 @@ class PublicBasesTests(unittest.TestCase):
                     )
                     stack.enter_context(patch.object(os, "fstat", fd_stat))
                     with patch.object(sys, "argv", argv):
-                        if mode == "normal":
+                        if mode != "corrupt-vhdx":
                             runner.main()
                         else:
                             with self.assertRaises(RuntimeError):
@@ -347,10 +384,11 @@ class PublicBasesTests(unittest.TestCase):
                     self.assertEqual(result["cleanup"]["status"], "PASS")
                     self.assertFalse(owned.exists())
                     self.assertEqual(
-                        result["status"], "PASS" if mode == "normal" else "BLOCKED"
+                        result["status"],
+                        "BLOCKED" if mode == "corrupt-vhdx" else "PASS",
                     )
                     with patch.object(sys, "argv", argv + ["--cleanup-only"]):
-                        if mode == "normal":
+                        if mode != "corrupt-vhdx":
                             runner.main()
                         else:
                             with self.assertRaisesRegex(
