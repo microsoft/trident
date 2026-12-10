@@ -132,6 +132,25 @@ pub(crate) struct CosiMetadata {
     pub(super) extensions: Option<Extensions>,
 }
 
+#[cfg(test)]
+impl Default for CosiMetadata {
+    /// Supplies neutral values for fields that individual test fixtures do not exercise.
+    fn default() -> Self {
+        Self {
+            version: KnownMetadataVersion::V1_0.as_version(),
+            os_arch: SystemArchitecture::Amd64,
+            os_release: OsRelease::default(),
+            images: Vec::new(),
+            os_packages: None,
+            id: None,
+            bootloader: None,
+            disk: None,
+            compression: None,
+            extensions: None,
+        }
+    }
+}
+
 impl CosiMetadata {
     // Returns whether the COSI metadata describes a standalone-UKI-based
     // bootloader. In this version of Trident, only the FIRST entry is
@@ -820,12 +839,7 @@ mod tests {
             os_arch: SystemArchitecture::Amd64,
             os_release: OsRelease::default(),
             images: vec![], // Empty images
-            os_packages: None,
-            id: None,
-            bootloader: None,
-            disk: None,
-            compression: Default::default(),
-            extensions: None,
+            ..Default::default()
         };
 
         // No images
@@ -893,12 +907,7 @@ mod tests {
             os_arch: SystemArchitecture::Amd64,
             os_release: OsRelease::default(),
             images: vec![], // Empty images
-            os_packages: None,
-            id: None,
-            bootloader: None,
-            disk: None,
-            compression: Default::default(),
-            extensions: None,
+            ..Default::default()
         };
 
         // No images
