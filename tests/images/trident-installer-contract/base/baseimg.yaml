@@ -1,0 +1,75 @@
+storage:
+  bootType: efi
+  disks:
+    - partitionTableType: gpt
+      maxSize: 4G
+      partitions:
+        - id: esp
+          type: esp
+          start: 1M
+          size: 8M
+        - id: root
+          size: grow
+  filesystems:
+    - deviceId: esp
+      type: fat32
+      mountPoint:
+        path: /boot/efi
+    - deviceId: root
+      type: ext4
+      mountPoint:
+        path: /
+os:
+  hostname: installer-contract-test
+  bootloader:
+    resetType: hard-reset
+  packages:
+    install:
+      - trident-installer
+      - openssh-server
+      - procps-ng
+      - util-linux
+      - squashfs-tools
+      - tar
+      - device-mapper
+      - curl
+  services:
+    enable:
+      - rcp-agent
+      - sshd
+      - systemd-networkd
+    disable:
+      - trident-installer
+      - tridentd.socket
+  additionalFiles:
+    - source: ../../../../bin/rcp-agent
+      destination: /usr/bin/rcp-agent
+      permissions: "0755"
+    - source: files/rcp-agent.service
+      destination: /usr/lib/systemd/system/rcp-agent.service
+    - source: files/installer.conf
+      destination: /etc/systemd/system/trident-installer.service.d/installer-test.conf
+    - source: ../../../../packaging/systemd/trident-installer.service
+      destination: /usr/lib/systemd/system/trident-installer.service
+    - source: ../../../../packaging/systemd/getty@tty1.service.d/trident-installer.conf
+      destination: /usr/lib/systemd/system/getty@tty1.service.d/trident-installer.conf
+    - source: ../../../../packaging/systemd/serial-getty@.service.d/trident-installer.conf
+      destination: /usr/lib/systemd/system/serial-getty@.service.d/trident-installer.conf
+    - source: files/10-installer-test.network
+      destination: /etc/systemd/network/10-installer-test.network
+    - source: files/sshd.conf
+      destination: /etc/ssh/sshd_config
+    - source: files/sshd-service.conf
+      destination: /etc/systemd/system/sshd.service.d/installer-test.conf
+  selinux:
+    mode: permissive
+iso:
+  additionalFiles:
+    - source: ../../trident-installer/base/files/rcp-agent.yaml
+      destination: /rcp-agent.yaml
+  kernelCommandLine:
+    extraCommandLine:
+      - console=tty0
+      - console=ttyS0
+      - trident.installer=1
+      - rd.luks=0

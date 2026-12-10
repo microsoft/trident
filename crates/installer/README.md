@@ -34,6 +34,12 @@ The `ui-preview` feature is off by default and is not enabled by RPM builds.
 
 ## Configuration
 
+The standalone VM contract test is documented in
+[`tools/storm/installer`](../../tools/storm/installer/README.md).
+Its bootstrap-only `[internalParams] grpcEndpoint` override accepts a Unix
+endpoint or plaintext HTTP endpoint on an isolated test network. The default
+remains the local Trident socket; media overlays cannot change the endpoint.
+
 Read `/etc/trident/installer.toml` or the path supplied with `--config`.
 See the [Installer Configuration reference](../../docs/Reference/Installer-Configuration.md)
 for all fields, defaults, and media-overlay rules.

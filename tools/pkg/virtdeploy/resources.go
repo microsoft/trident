@@ -139,6 +139,7 @@ func cleanupNamespace(namespaceRaw string) error {
 		namespace: ns,
 		lv:        lvConn,
 	}
+	defer rc.close()
 
 	// Delete all VMs in the namespace
 	domains, _, err := rc.lv.ConnectListAllDomains(1, libvirt.ConnectListDomainsActive|libvirt.ConnectListDomainsInactive)
