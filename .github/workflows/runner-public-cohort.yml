@@ -6,6 +6,8 @@ on:
       - .github/workflows/runner-public-cohort.yml
       - scripts/runner-control/public_cohort.py
       - scripts/runner-control/test_public_cohort.py
+      - scripts/runner-control/public_bases.py
+      - scripts/runner-control/test_public_bases.py
       - scripts/runner-control/ubuntu_input.py
       - scripts/runner-control/test_ubuntu_input.py
       - scripts/runner-control/docker_storage.py

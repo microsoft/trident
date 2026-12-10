@@ -1,4 +1,4 @@
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 import hashlib
 import io
 import json
@@ -204,6 +204,132 @@ class PublicBasesTests(unittest.TestCase):
                 with self.assertRaises(FileExistsError):
                     runner.download("https://example.invalid", path, 3)
             self.assertEqual(path.read_bytes(), b"existing")
+
+    def test_public_download_retry_limits_and_integrity_failures(self):
+        value = b"good"
+        pin = hashlib.sha256(value).hexdigest()
+
+        def http(code):
+            return runner.urllib.error.HTTPError(
+                "https://release-assets.example/input?sig=secret",
+                code,
+                "fixture",
+                {},
+                None,
+            )
+
+        for name, responses, attempts, delays, failure in (
+            ("503-success", [http(503), io.BytesIO(value)], 2, [10], None),
+            (
+                "persistent-503",
+                [http(503) for _ in range(4)],
+                4,
+                [10, 30, 90],
+                runner.urllib.error.HTTPError,
+            ),
+            (
+                "404",
+                [http(404), io.BytesIO(value)],
+                1,
+                [],
+                runner.urllib.error.HTTPError,
+            ),
+            ("429-success", [http(429), io.BytesIO(value)], 2, [10], None),
+            (
+                "hash-mismatch",
+                [io.BytesIO(b"bad!"), io.BytesIO(value)],
+                1,
+                [],
+                RuntimeError,
+            ),
+            (
+                "connection-reset",
+                [ConnectionResetError(), io.BytesIO(value)],
+                2,
+                [10],
+                None,
+            ),
+            (
+                "wrapped-reset",
+                [
+                    runner.urllib.error.URLError(ConnectionResetError()),
+                    io.BytesIO(value),
+                ],
+                2,
+                [10],
+                None,
+            ),
+            (
+                "timeout",
+                [runner.urllib.error.URLError(TimeoutError())],
+                1,
+                [],
+                runner.urllib.error.URLError,
+            ),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "input"
+                with (
+                    patch.object(
+                        runner.urllib.request, "urlopen", side_effect=responses
+                    ) as opened,
+                    patch.object(runner.time, "sleep") as sleep,
+                    redirect_stdout(io.StringIO()) as output,
+                ):
+                    if failure:
+                        with self.assertRaises(failure):
+                            runner.download(
+                                "https://example.invalid/input?token=secret",
+                                path,
+                                len(value),
+                                pin,
+                            )
+                    else:
+                        runner.download(
+                            "https://example.invalid/input?token=secret",
+                            path,
+                            len(value),
+                            pin,
+                        )
+                        self.assertEqual(path.read_bytes(), value)
+                self.assertEqual(opened.call_count, attempts)
+                self.assertEqual(
+                    [call.args[0] for call in sleep.call_args_list], delays
+                )
+                self.assertEqual(output.getvalue().count("status=START"), attempts)
+                self.assertNotIn("secret", output.getvalue())
+
+    def test_connection_reset_restarts_only_the_exclusively_owned_partial_file(self):
+        class ResetAfterChunk(io.BytesIO):
+            def read(self, size=-1):
+                if self.tell():
+                    raise ConnectionResetError()
+                return super().read(2)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "input"
+            responses = [ResetAfterChunk(b"partial"), io.BytesIO(b"good")]
+            inodes = []
+
+            def opened(*args, **kwargs):
+                inodes.append(path.stat().st_ino)
+                return responses.pop(0)
+
+            with (
+                patch.object(runner.urllib.request, "urlopen", side_effect=opened),
+                patch.object(runner.time, "sleep") as sleep,
+                redirect_stdout(io.StringIO()),
+            ):
+                runner.download(
+                    "https://example.invalid",
+                    path,
+                    4,
+                    hashlib.sha256(b"good").hexdigest(),
+                )
+            self.assertEqual(path.read_bytes(), b"good")
+            self.assertEqual(len(inodes), 2)
+            self.assertEqual(inodes[0], inodes[1])
+            sleep.assert_called_once_with(10)
 
     @unittest.skipUnless(os.name == "posix", "Real shared allocator/descriptor cleanup")
     def test_main_actual_allocator_state_serialization_and_always_cleanup(self):

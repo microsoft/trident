@@ -11,12 +11,15 @@ import stat
 import tarfile
 import tempfile
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
 import coverage_replay as replay
 import source_only as common
 
 VERSION = "3.0.20261116"
+FETCH_BACKOFF_SECONDS = (10, 30, 90)
 ORAS_SHA256 = "6cdc692f929100feb08aa8de584d02f7bcc30ec7d88bc2adc2054d782db57c64"
 KEY_SHA256 = "927138de292fac4d861105a052cf56e9c5921987da385c844d88f34d19b39ab0"
 SIGNER = "D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81"
@@ -57,14 +60,65 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def public_url(url):
+    parts = urllib.parse.urlsplit(url)
+    return parts._replace(netloc=parts.hostname or "", query="", fragment="").geturl()
+
+
 def download(url, path, limit, expected=None):
-    with urllib.request.urlopen(url, timeout=60) as response, path.open("xb") as out:
-        count = 0
-        while chunk := response.read(1024 * 1024):
-            count += len(chunk)
-            if count > limit:
-                raise RuntimeError(f"Public download exceeds bound: {path.name}")
-            out.write(chunk)
+    requested = public_url(
+        url.full_url if isinstance(url, urllib.request.Request) else url
+    )
+    attempts = len(FETCH_BACKOFF_SECONDS) + 1
+    # Keep one exclusively created inode; retries cannot overwrite a preexisting path.
+    with path.open("xb") as out:
+        for attempt in range(1, attempts + 1):
+            print(
+                f"PUBLIC_FETCH attempt={attempt}/{attempts} url={requested} status=START",
+                flush=True,
+            )
+            out.seek(0)
+            out.truncate()
+            count = 0
+            try:
+                with urllib.request.urlopen(url, timeout=60) as response:
+                    while chunk := response.read(1024 * 1024):
+                        count += len(chunk)
+                        if count > limit:
+                            raise RuntimeError(
+                                f"Public download exceeds bound: {path.name}"
+                            )
+                        out.write(chunk)
+            except (urllib.error.URLError, ConnectionResetError) as error:
+                if isinstance(error, urllib.error.HTTPError):
+                    transient = error.code == 429 or 500 <= error.code < 600
+                    reason = f"HTTP_{error.code} response={public_url(error.geturl())}"
+                    error.close()
+                else:
+                    transient = isinstance(error, ConnectionResetError) or isinstance(
+                        error.reason, ConnectionResetError
+                    )
+                    reason = "CONNECTION_RESET" if transient else "URL_ERROR"
+                retry = transient and attempt < attempts
+                print(
+                    f"PUBLIC_FETCH attempt={attempt}/{attempts} url={requested} "
+                    f"status={'RETRY' if retry else 'FAIL'} reason={reason}"
+                    + (
+                        f" backoff_seconds={FETCH_BACKOFF_SECONDS[attempt - 1]}"
+                        if retry
+                        else ""
+                    ),
+                    flush=True,
+                )
+                if not retry:
+                    raise
+                time.sleep(FETCH_BACKOFF_SECONDS[attempt - 1])
+            else:
+                print(
+                    f"PUBLIC_FETCH attempt={attempt}/{attempts} url={requested} status=RECEIVED bytes={count}",
+                    flush=True,
+                )
+                break
     if expected is not None and (count != limit or sha256(path) != expected):
         raise RuntimeError(f"Public download pin mismatch: {path.name}")
 
