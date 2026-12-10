@@ -1,9 +1,12 @@
 import copy
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -273,6 +276,7 @@ class PublicStormTests(unittest.TestCase):
                 classname=profile["scenario"],
                 name=name,
                 status="PASS",
+                time="0.25",
             )
             if name == fail:
                 failed = True
@@ -287,7 +291,7 @@ class PublicStormTests(unittest.TestCase):
                 )
         ET.ElementTree(root).write(path)
 
-    def execute(self, root, fail=None, missing_junit=False):
+    def execute(self, root, fail=None, missing_junit=False, refused_serial=False):
         if SOURCE is None:
             self.skipTest(
                 "Requires STORM_SOURCE pointing at the frozen candidate checkout"
@@ -334,6 +338,13 @@ class PublicStormTests(unittest.TestCase):
                 )
                 if not missing_junit:
                     self.junit(Path(storm[storm.index("-j") + 1]), profile, fail)
+                if refused_serial:
+                    serial = (
+                        Path(storm[storm.index("-j") + 1]).parent
+                        / "artifacts/install/serial.log"
+                    )
+                    serial.parent.mkdir(parents=True)
+                    serial.write_bytes(b"-----BEGIN OPENSSH PRIVATE KEY-----")
                 observer = Path(argv[argv.index("--reports") + 1])
                 observer.mkdir()
                 (observer / "state.json").write_text(
@@ -368,6 +379,23 @@ class PublicStormTests(unittest.TestCase):
             persist=lambda: None,
         )
         with ExitStack() as stack:
+            echoed = stack.enter_context(redirect_stdout(io.StringIO()))
+            if refused_serial:
+                project_file = runner.project_file
+
+                def check_before_projection(source, destination):
+                    self.assertIn("case=install-os status=FAIL", echoed.getvalue())
+                    self.assertIn(
+                        "STORM_OBSERVER scenario=base_vm-host exit_code=1",
+                        echoed.getvalue(),
+                    )
+                    return project_file(source, destination)
+
+                stack.enter_context(
+                    patch.object(
+                        runner, "project_file", side_effect=check_before_projection
+                    )
+                )
             stack.enter_context(patch.object(runner, "build_tools"))
             stack.enter_context(patch.object(runner, "helpers", return_value=module))
             stack.enter_context(patch.object(runner.vm_host, "prepare"))
@@ -380,6 +408,7 @@ class PublicStormTests(unittest.TestCase):
                     runner.run(runtime)
             else:
                 runner.run(runtime)
+        self.last_echo = echoed.getvalue()
         return result["storm"], calls, cleaned
 
     def test_base_success_accounts_for_the_entire_catalog_and_deadline(self):
@@ -400,6 +429,13 @@ class PublicStormTests(unittest.TestCase):
         self.assertEqual(cleaned, ["base_vm-host"])
         self.assertEqual(sum(name == "guest-scenario" for name, _ in calls), 1)
         self.assertIn(
+            "STORM_OBSERVER scenario=base_vm-host exit_code=0", self.last_echo
+        )
+        self.assertIn(
+            "case=install-os status=PASS duration_seconds=0.25", self.last_echo
+        )
+        self.assertEqual(self.last_echo.count("STORM_CASE "), 579)
+        self.assertIn(
             "90-minute",
             state["profiles"]["simple_vm-host"]["cases"]["install-os"]["reason"],
         )
@@ -419,6 +455,10 @@ class PublicStormTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             state, calls, cleaned = self.execute(Path(directory), fail="install-os")
         self.assertEqual(state["counts"]["failed"], 1)
+        self.assertIn(
+            "case=install-os status=FAIL duration_seconds=0.25", self.last_echo
+        )
+        self.assertEqual(self.last_echo.count("STORM_CASE "), 579)
         self.assertEqual(
             state["profiles"]["base_vm-host"]["cases"]["install-os"]["status"], "FAIL"
         )
@@ -478,20 +518,130 @@ class PublicStormTests(unittest.TestCase):
                     "cohort-summary.json",
                     "cohort-console.stdout",
                     "publication-manifest.json",
+                    "refusal-manifest.json",
                 },
             )
 
-    def test_private_key_or_binary_refusal_never_commits_partial_publication(self):
-        for data in (b"-----BEGIN OPENSSH PRIVATE KEY-----", b"raw\0disk"):
-            with self.subTest(data=data), tempfile.TemporaryDirectory() as directory:
+    def test_refused_logs_are_listed_without_content_while_safe_reports_publish(self):
+        for data, rule in (
+            (b"-----BEGIN OPENSSH PRIVATE KEY-----", "key-signature"),
+            (b"raw\0disk", "binary"),
+            (b"\xff\xfe", "binary"),
+        ):
+            with self.subTest(rule=rule), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 reports, docker = root / "reports", root / "docker"
                 reports.mkdir()
                 docker.mkdir()
                 (reports / "console.stdout").write_bytes(data)
-                with self.assertRaisesRegex(RuntimeError, "private-key"):
-                    runner.publish(reports, docker)
-                self.assertFalse((reports / "published").exists())
+                (reports / "summary.json").write_text('{"status":"FAIL"}')
+                (docker / "safe.log").write_text("restore verified")
+                result = runner.publish(reports, docker)
+                published = reports / "published"
+                self.assertEqual(result["status"], "FAIL")
+                self.assertEqual(result["refused"], 1)
+                self.assertEqual(
+                    result["files"],
+                    [
+                        {
+                            "path": "cohort/console.stdout",
+                            "bytes": len(data),
+                            "sha256": runner.hashlib.sha256(data).hexdigest(),
+                            "rules": [rule],
+                        }
+                    ],
+                )
+                self.assertFalse((published / "cohort-console.stdout").exists())
+                self.assertTrue((published / "cohort-summary.json").exists())
+                self.assertEqual(
+                    (published / "docker-safe.log").read_text(), "restore verified"
+                )
+                self.assertEqual(
+                    json.loads((published / "refusal-manifest.json").read_text()),
+                    result,
+                )
+
+    def test_refused_junit_or_summary_publishes_only_refusal_manifest(self):
+        for name in ("z-junit.xml", "summary.json"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                reports, docker = root / "reports", root / "docker"
+                reports.mkdir()
+                docker.mkdir()
+                (reports / "a-safe.log").write_text("safe but must not publish")
+                (reports / name).write_bytes(b"raw\0critical")
+                result = runner.publish(reports, docker)
+                self.assertEqual(result["status"], "FAIL")
+                self.assertTrue(result["critical"])
+                self.assertEqual(result["files"][0]["path"], "cohort/" + name)
+                self.assertEqual(
+                    [path.name for path in (reports / "published").iterdir()],
+                    ["refusal-manifest.json"],
+                )
+
+    def test_serial_refusal_survives_private_cleanup_without_masking_case_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state, _, _ = self.execute(root, fail="install-os", refused_serial=True)
+            self.assertEqual(state["counts"]["failed"], 1)
+            self.assertEqual(
+                state["profiles"]["base_vm-host"]["serial"]["status"], "REFUSED"
+            )
+            self.assertNotIn("PRIVATE KEY", self.last_echo)
+            docker = root / "docker"
+            docker.mkdir()
+            result = runner.publish(root / "reports", docker)
+            self.assertEqual(result["refused"], 1)
+            self.assertEqual(
+                result["files"][0]["path"],
+                "tooling/storm-private/base_vm-host/artifacts/install/serial.log",
+            )
+            self.assertEqual(result["files"][0]["rules"], ["key-signature"])
+
+    def test_refused_log_cli_is_failure_after_publishing_safe_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reports, docker = root / "reports", root / "docker"
+            reports.mkdir()
+            docker.mkdir()
+            (reports / "unsafe.log").write_bytes(b"binary\0log")
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    runner.__file__,
+                    "--reports",
+                    str(reports),
+                    "--docker-reports",
+                    str(docker),
+                ],
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual(result.stderr, b"")
+            self.assertTrue((reports / "published/refusal-manifest.json").exists())
+
+    def test_case_echo_omits_raw_failure_text_and_invalid_duration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "junit.xml"
+            profile = {
+                "scenario": "base_vm-host",
+                "cases": {"install-os": {"status": "UNKNOWN"}},
+            }
+            self.junit(path, profile, fail="install-os")
+            value = ET.parse(path)
+            value.getroot()[0].set("time", "1\n::warning::not-a-duration")
+            value.getroot()[0].find("failure").set(
+                "message", "-----BEGIN OPENSSH PRIVATE KEY-----"
+            )
+            value.write(path)
+            runner.apply_junit(path, profile)
+            with redirect_stdout(io.StringIO()) as output:
+                runner.echo_results({"profiles": {"base_vm-host": profile}})
+            self.assertEqual(
+                output.getvalue(),
+                "STORM_CASE scenario=base_vm-host case=install-os status=FAIL duration_seconds=UNKNOWN\n",
+            )
 
     def test_junit_duplicate_identity_rejects_without_overwriting_case_outcomes(self):
         with tempfile.TemporaryDirectory() as directory:

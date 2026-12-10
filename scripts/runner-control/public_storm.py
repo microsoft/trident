@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+import hashlib
 import importlib.util
 import json
 import os
@@ -100,7 +101,29 @@ def apply_junit(path, profile):
             status, reason = "NOT_RUN", skip.get("message")
         else:
             raise RuntimeError(f"Unrecognized Storm JUnit outcome: {name}:{status}")
-        profile["cases"][name] = {"status": status, "reason": reason}
+        duration = case.get("time", "")
+        if len(duration) > 64 or not re.fullmatch(
+            r"\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", duration
+        ):
+            duration = "UNKNOWN"
+        profile["cases"][name] = {
+            "status": status,
+            "reason": reason,
+            "durationSeconds": duration,
+        }
+
+
+def echo_results(state):
+    for name, profile in state.get("profiles", {}).items():
+        if profile.get("resultsEchoed"):
+            continue
+        for case, outcome in profile["cases"].items():
+            print(
+                f"STORM_CASE scenario={name} case={case} status={outcome['status']} "
+                f"duration_seconds={outcome.get('durationSeconds', 'UNKNOWN')}",
+                flush=True,
+            )
+        profile["resultsEchoed"] = True
 
 
 def build_tools(runtime, checkout):
@@ -250,6 +273,13 @@ def cleanup(runtime):
 
 
 def run(runtime):
+    try:
+        run_profiles(runtime)
+    finally:
+        echo_results(runtime.result.get("storm", {}))
+
+
+def run_profiles(runtime):
     state = runtime.result["storm"] = {
         "status": "RUNNING",
         "profiles": {},
@@ -393,7 +423,15 @@ def run(runtime):
             )
             observation = json.loads((raw / "observer/state.json").read_text())
             state["profiles"][name]["command"] = observation["command_observation"]
-            apply_junit(raw / "junit.xml", state["profiles"][name])
+            print(
+                f"STORM_OBSERVER scenario={name} "
+                f"exit_code={observation['command_observation']['exit_code']}",
+                flush=True,
+            )
+            try:
+                apply_junit(raw / "junit.xml", state["profiles"][name])
+            finally:
+                echo_results({"profiles": {name: state["profiles"][name]}})
             projected = ET.Element("testsuite", name=name)
             for case_name, outcome in state["profiles"][name]["cases"].items():
                 case = ET.SubElement(
@@ -402,6 +440,7 @@ def run(runtime):
                     classname=name,
                     name=case_name,
                     status=outcome["status"],
+                    time=outcome.get("durationSeconds", "UNKNOWN"),
                 )
                 if outcome["status"] != "PASS":
                     kind = (
@@ -418,9 +457,20 @@ def run(runtime):
             runtime.persist()
             serial = raw / "artifacts/install/serial.log"
             if serial.exists() or serial.is_symlink():
-                state["profiles"][name]["serial"] = project_file(
-                    serial, runtime.reports / f"storm-{name}-serial.log"
-                )
+                try:
+                    state["profiles"][name]["serial"] = project_file(
+                        serial, runtime.reports / f"storm-{name}-serial.log"
+                    )
+                except ReportRefused as refusal:
+                    record = {
+                        "path": f"tooling/storm-private/{name}/artifacts/install/serial.log",
+                        **refusal.record,
+                    }
+                    state.setdefault("refusedFiles", []).append(record)
+                    (runtime.reports / "storm-refusals.json").write_text(
+                        json.dumps(state["refusedFiles"], indent=2)
+                    )
+                    state["profiles"][name]["serial"] = {"status": "REFUSED", **record}
                 runtime.persist()
             outcomes = state["profiles"][name]["cases"]
             if (
@@ -446,6 +496,16 @@ def run(runtime):
         )
 
 
+class ReportRefused(RuntimeError):
+    def __init__(self, data, rules):
+        super().__init__("Refusing binary or private-key material in report")
+        self.record = {
+            "bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "rules": rules,
+        }
+
+
 def project_file(source, destination):
     if source.is_symlink() or source.resolve(strict=True) != source:
         raise RuntimeError("Refusing report symlink")
@@ -453,9 +513,17 @@ def project_file(source, destination):
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > MAX_TEXT:
         raise RuntimeError("Report is not bounded regular text")
     data = source.read_bytes()
-    data.decode("utf-8")
-    if b"\0" in data or PRIVATE_KEY.search(data):
-        raise RuntimeError("Refusing binary or private-key material in report")
+    rules = []
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        rules.append("binary")
+    if b"\0" in data and "binary" not in rules:
+        rules.append("binary")
+    if PRIVATE_KEY.search(data):
+        rules.append("key-signature")
+    if rules:
+        raise ReportRefused(data, rules)
     projected = data
     if (
         source.suffix not in (".json", ".jsonl", ".xml")
@@ -480,7 +548,8 @@ def publish(reports, docker_reports):
     reports.mkdir(mode=0o700, exist_ok=True)
     output = reports / "publishing"
     output.mkdir(mode=0o700)
-    manifest = {}
+    manifest, refused, generated = {}, [], []
+    critical = False
     for prefix, root in (("cohort", reports), ("docker", docker_reports)):
         if root.is_symlink():
             raise RuntimeError("Reports root is not canonical")
@@ -500,16 +569,64 @@ def publish(reports, docker_reports):
                 ".xml",
             ):
                 continue
+            if len(manifest) + len(refused) >= 1024:
+                raise RuntimeError("Public report projection exceeded its total bound")
             name = prefix + "-" + path.name
-            manifest[name] = project_file(path, output / name)
+            try:
+                manifest[name] = project_file(path, output / name)
+            except ReportRefused as refusal:
+                refused.append({"path": f"{prefix}/{path.name}", **refusal.record})
+                if path.suffix == ".xml" or path.name == "summary.json":
+                    critical = True
+                    break
+                continue
+            generated.append(output / name)
+            if prefix == "cohort" and path.name == "storm-refusals.json":
+                records = json.loads((output / name).read_text())
+                if not isinstance(records, list) or any(
+                    not isinstance(record, dict)
+                    or set(record) != {"path", "bytes", "sha256", "rules"}
+                    or not isinstance(record["path"], str)
+                    or not record["path"].startswith("tooling/storm-private/")
+                    or ".." in Path(record["path"]).parts
+                    or not isinstance(record["bytes"], int)
+                    or not 0 <= record["bytes"] <= MAX_TEXT
+                    or not re.fullmatch(r"[a-f0-9]{64}", record["sha256"])
+                    or not record["rules"]
+                    or any(
+                        rule not in ("binary", "key-signature")
+                        for rule in record["rules"]
+                    )
+                    for record in records
+                ):
+                    raise RuntimeError("Invalid serial refusal receipt")
+                refused.extend(records)
             if (
-                len(manifest) > 1024
+                len(manifest) + len(refused) > 1024
                 or sum(item["publishedBytes"] for item in manifest.values())
                 > MAX_PUBLIC_TOTAL
             ):
                 raise RuntimeError("Public report projection exceeded its total bound")
-    (output / "publication-manifest.json").write_text(json.dumps(manifest, indent=2))
+        if critical:
+            break
+    result = {
+        "status": "FAIL" if refused else "PASS",
+        "refused": len(refused),
+        "files": refused,
+        "critical": critical,
+    }
+    if critical:
+        for path in generated:
+            path.unlink()
+    else:
+        (output / "publication-manifest.json").write_text(
+            json.dumps(manifest, indent=2)
+        )
+    (output / "refusal-manifest.json").write_text(json.dumps(result, indent=2))
+    if sum(path.stat().st_size for path in output.iterdir()) > MAX_PUBLIC_TOTAL:
+        raise RuntimeError("Public report projection exceeded its total bound")
     output.rename(reports / "published")
+    return result
 
 
 if __name__ == "__main__":
@@ -517,4 +634,6 @@ if __name__ == "__main__":
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--docker-reports", type=Path, required=True)
     args = parser.parse_args()
-    publish(args.reports, args.docker_reports)
+    raise SystemExit(
+        1 if publish(args.reports, args.docker_reports)["status"] == "FAIL" else 0
+    )
