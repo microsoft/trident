@@ -45,13 +45,14 @@ jobs:
           --reports "$RUNNER_TEMP/trident-docker-storage-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --control "$GITHUB_SHA"
       - name: Build stock installer and regular COSI cohort from public inputs
+        id: cohort
         run: >-
           python3 diagnostics/scripts/runner-control/ubuntu_input.py
           --source "$GITHUB_WORKSPACE/source"
           --reports "$RUNNER_TEMP/trident-public-cohort-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --execute-reviewed-image-preparation --build-stock-cohort --disposable-1es
       - name: Retry exact owned-container and descriptor-bound DATA cleanup
-        if: always()
+        if: always() && (steps.cohort.outcome == 'success' || steps.cohort.outcome == 'failure' || steps.cohort.outcome == 'cancelled')
         run: >-
           python3 diagnostics/scripts/runner-control/ubuntu_input.py
           --source "$GITHUB_WORKSPACE/source"

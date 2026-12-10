@@ -66,6 +66,12 @@ class DockerStorageTests(unittest.TestCase):
             stack.enter_context(patch.object(runner.common, "DATA_DISK", data))
             stack.enter_context(patch.object(runner, "CONFIG", config))
             stack.enter_context(patch.object(os, "stat", side_effect=path_stat))
+            stack.enter_context(patch.object(Path, "stat", path_stat))
+            stack.enter_context(
+                patch.object(
+                    Path, "lstat", lambda path: path_stat(path, follow_symlinks=False)
+                )
+            )
             stack.enter_context(
                 patch.object(
                     os,
