@@ -704,6 +704,7 @@ class UbuntuInputTests(unittest.TestCase):
             "stock-build-failure",
             "stock-image-failure",
             "stock-device-failure",
+            "stock-low-space",
         ):
             stock = mode.startswith("stock-")
             conversion_failure = mode == "conversion-failure"
@@ -1202,7 +1203,13 @@ class UbuntuInputTests(unittest.TestCase):
                         patch.object(
                             runner.shutil,
                             "disk_usage",
-                            return_value=SimpleNamespace(free=64 * 1024**3),
+                            return_value=SimpleNamespace(
+                                free=(
+                                    14004219904
+                                    if mode == "stock-low-space"
+                                    else 64 * 1024**3
+                                )
+                            ),
                         )
                     )
                     stack.enter_context(
@@ -1222,6 +1229,49 @@ class UbuntuInputTests(unittest.TestCase):
                     if stock:
                         for item in stage_patches:
                             stack.enter_context(item)
+                        if mode == "stock-low-space":
+                            with self.assertRaises(SystemExit) as failure:
+                                runner.main()
+                            self.assertEqual(failure.exception.code, 2)
+                            first = json.loads((reports / "summary.json").read_text())
+                            self.assertEqual(first["status"], "BLOCKED")
+                            self.assertEqual(first["dockerFreeBytes"], 14004219904)
+                            self.assertEqual(
+                                first["dockerRequiredFreeBytes"], 32 * 1024**3
+                            )
+                            self.assertIn(
+                                "requires 34359738368B (32GiB)", first["reason"]
+                            )
+                            self.assertNotIn("allocation", first)
+                            self.assertEqual(created, [])
+                            self.assertFalse(owned.exists())
+                            self.assertFalse(
+                                any(
+                                    argv[:2]
+                                    in (["docker", "pull"], ["docker", "build"])
+                                    or Path(argv[0]).name == "oras"
+                                    for argv in calls
+                                )
+                            )
+                            with patch("sys.argv", argv + ["--cleanup-only"]):
+                                runner.main()
+                            saved = json.loads((reports / "summary.json").read_text())
+                            self.assertEqual(saved["status"], "BLOCKED")
+                            self.assertEqual(
+                                saved["alwaysCleanup"], "Run-owned tooling absent"
+                            )
+                            self.assertTrue(
+                                all(
+                                    saved[phase + "Verified"]
+                                    for phase in (
+                                        "cleanupPostState",
+                                        "cleanupAfterState",
+                                        "alwaysCleanupPostState",
+                                        "alwaysCleanupAfterState",
+                                    )
+                                )
+                            )
+                            continue
                         expected_error = {
                             "stock-build-failure": "Docker build completion is unverified",
                             "stock-image-failure": "Stock MIC customization failed",

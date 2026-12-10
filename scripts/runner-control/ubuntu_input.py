@@ -41,6 +41,7 @@ OUTPUT = "ubuntu-direct-streaming-testimage-2404-amd64.cosi"
 LABEL = "com.microsoft.trident.owned-ubuntu-input"
 MAX_OUTPUT = 4 * 1024**3
 MIN_DOCKER_FREE = 8 * 1024**3
+MIN_STOCK_DOCKER_FREE = 32 * 1024**3
 INPUTS = Path(__file__).parent / "inputs" / "ubuntu-2404"
 
 
@@ -376,7 +377,11 @@ def main():
         "control": control,
         "run": run_id,
         "attempt": attempt,
-        "scope": "Public Makefile Ubuntu input preparation only, NOT official ADO20260309 cohort or runtime",
+        "scope": (
+            "Stock public MCR installer and two regular COSIs only; no ADO, policy derivation or guests"
+            if args.build_stock_cohort
+            else "Public Makefile Ubuntu input preparation only, NOT official ADO20260309 cohort or runtime"
+        ),
         "before": before,
         "status": "BLOCKED",
         "phase": "prerequisites",
@@ -634,12 +639,19 @@ def main():
                 "tests/images/builder/convert.py",
             )
         }
-        result["wrapperDifferences"] = [
-            "Same convert operation and /tmp build-dir; no customization/RPM/policy setup",
-            "No host-root bind; exact readonly VHDX input bind and original privileged /dev access",
-            "Output and scratch in disposable Docker writable layer, bounded copy into owned reports",
-            "Supported public source preparation, not official ADO20260309 image cohort",
-        ]
+        result["wrapperDifferences"] = (
+            [
+                "Trusted privileged MIC, exact readonly config/base and original /dev scope; no host-root bind",
+                "Stock recipe contents, private nonroot candidate build and internal container scratch/output",
+            ]
+            if args.build_stock_cohort
+            else [
+                "Same convert operation and /tmp build-dir; no customization/RPM/policy setup",
+                "No host-root bind; exact readonly VHDX input bind and original privileged /dev access",
+                "Output and scratch in disposable Docker writable layer, bounded copy into owned reports",
+                "Supported public source preparation, not official ADO20260309 image cohort",
+            ]
+        )
         private = reports / "native-preflight"
         private.mkdir(mode=0o700)
         env.update(
@@ -698,10 +710,15 @@ def main():
             result["dockerFreeBytes"] = shutil.disk_usage(
                 Path(info["DockerRootDir"])
             ).free
-            if result["dockerFreeBytes"] < (
-                32 * 1024**3 if args.build_stock_cohort else MIN_DOCKER_FREE
-            ):
-                problems.append("Docker filesystem has less than8GiB free")
+            result["dockerRequiredFreeBytes"] = (
+                MIN_STOCK_DOCKER_FREE if args.build_stock_cohort else MIN_DOCKER_FREE
+            )
+            if result["dockerFreeBytes"] < result["dockerRequiredFreeBytes"]:
+                problems.append(
+                    f"Docker filesystem has {result['dockerFreeBytes']}B free; "
+                    f"requires {result['dockerRequiredFreeBytes']}B "
+                    f"({result['dockerRequiredFreeBytes'] // 1024**3}GiB)"
+                )
         except (OSError, TypeError, KeyError, IndexError) as error:
             problems.append(
                 f"Existing Docker metadata/filesystem unavailable:{error!r}"
@@ -727,13 +744,6 @@ def main():
             DOCKER_CONFIG=str(root / "docker-config"),
         )
         if args.build_stock_cohort:
-            result["scope"] = (
-                "Stock public MCR installer and two regular COSIs only; no ADO, policy derivation or guests"
-            )
-            result["wrapperDifferences"] = [
-                "Trusted privileged MIC, exact readonly config/base and original /dev scope; no host-root bind",
-                "Stock recipe contents, private nonroot candidate build and internal container scratch/output",
-            ]
             command(
                 "public-mic-pull", ["docker", "pull", "--platform", "linux/amd64", MIC]
             )
