@@ -37,6 +37,14 @@ OTHER_PRIVATE_KEY = re.compile(
 )
 PEM_BOUNDARY = re.compile(rb"-----(BEGIN|END) ([A-Z0-9][A-Z0-9 -]*)-----")
 SERIAL_REDACTION_NEIGHBORS = 2
+HOST_APT_OPTIONS = (
+    "-o",
+    "Acquire::Retries=3",
+    "-o",
+    "Acquire::http::Timeout=60",
+    "-o",
+    "Acquire::https::Timeout=60",
+)
 SECRET = re.compile(
     rb"(?i)\b(?:gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}"
     rb"|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)\b"
@@ -212,7 +220,7 @@ def prepare_host(runtime):
             return runtime.command(name, argv)
         before = runtime.host_devices("before-vm-host-packages")
         runtime.verify_devices("beforeVmHostPackagesDeviceDelta", before)
-        text = runtime.command(name, argv)
+        text = runtime.command(name, [*argv[:5], *HOST_APT_OPTIONS, *argv[5:]])
         key = next(reversed(runtime.result["commands"]))
         after = runtime.host_devices("after-vm-host-packages")
         runtime.result["storm"]["hostDependencyEvidence"] = {
@@ -238,6 +246,7 @@ def qemu_setup(runtime):
         "env",
         "NEEDRESTART_MODE=a",
         "apt-get",
+        *HOST_APT_OPTIONS,
         "-y",
         "install",
         *vm_host.PACKAGES,

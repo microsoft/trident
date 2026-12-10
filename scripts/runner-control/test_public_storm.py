@@ -192,6 +192,12 @@ class PublicStormTests(unittest.TestCase):
                             "env",
                             "NEEDRESTART_MODE=a",
                             "apt-get",
+                            "-o",
+                            "Acquire::Retries=3",
+                            "-o",
+                            "Acquire::http::Timeout=60",
+                            "-o",
+                            "Acquire::https::Timeout=60",
                             "-y",
                             "install",
                             *runner.vm_host.PACKAGES,
@@ -304,6 +310,25 @@ class PublicStormTests(unittest.TestCase):
 
             def command(name, argv):
                 events.append(name)
+                self.assertEqual(
+                    argv,
+                    [
+                        "sudo",
+                        "-n",
+                        "env",
+                        "NEEDRESTART_MODE=a",
+                        "apt-get",
+                        "-o",
+                        "Acquire::Retries=3",
+                        "-o",
+                        "Acquire::http::Timeout=60",
+                        "-o",
+                        "Acquire::https::Timeout=60",
+                        "-y",
+                        "install",
+                        *runner.vm_host.PACKAGES,
+                    ],
+                )
                 return runner.QEMU_UNIT_CREATED
 
             def verify(name, value):
@@ -328,7 +353,16 @@ class PublicStormTests(unittest.TestCase):
                 "prepare",
                 side_effect=lambda root, env, invoke: invoke(
                     "vm-host-packages",
-                    runtime.result["commands"]["packages"]["command"],
+                    [
+                        "sudo",
+                        "-n",
+                        "env",
+                        "NEEDRESTART_MODE=a",
+                        "apt-get",
+                        "-y",
+                        "install",
+                        *runner.vm_host.PACKAGES,
+                    ],
                 ),
             ):
                 runner.prepare_host(runtime)
