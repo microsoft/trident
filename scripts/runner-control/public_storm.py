@@ -1,6 +1,7 @@
 """Bounded same-job Storm qualification using the frozen public stock cohort."""
 
 import argparse
+import bisect
 from collections import Counter
 import hashlib
 import importlib.util
@@ -34,6 +35,8 @@ OTHER_PRIVATE_KEY = re.compile(
     rb"-----BEGIN PGP (?:PRIVATE|SECRET) KEY BLOCK-----"
     rb"|PuTTY-User-Key-File-\d+:|openssh-key-v1"
 )
+PEM_BOUNDARY = re.compile(rb"-----(BEGIN|END) ([A-Z0-9][A-Z0-9 -]*)-----")
+SERIAL_REDACTION_NEIGHBORS = 2
 SECRET = re.compile(
     rb"(?i)\b(?:gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}"
     rb"|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)\b"
@@ -579,24 +582,92 @@ def sanitized_text(data):
 
 def project_serial(source, destination):
     data = read_report(source)
-    text, transforms = sanitized_text(data)
+    raw_redacted, raw_counts = redact_serial_lines(data)
+    text, transforms = sanitized_text(raw_redacted)
     sanitized = text.encode("utf-8")
-    rules = list(dict.fromkeys(secret_rules(data) + secret_rules(sanitized)))
+    redacted, sanitized_counts = redact_serial_lines(sanitized)
+    receipt = {
+        "bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "redactedBytes": len(redacted),
+        "redactedSha256": hashlib.sha256(redacted).hexdigest(),
+        "lineCounts": {"raw": raw_counts, "sanitized": sanitized_counts},
+        "transforms": transforms + ["serial-whole-line-neighbors-and-pem-redaction"],
+    }
+    rules = secret_rules(redacted)
     if rules:
+        destination.with_suffix(".redaction.json").write_text(json.dumps(receipt))
         raise ReportRefused(data, rules)
+    text = redacted.decode("utf-8")
     required = ("console=ttyS0", *public_cohort.INSTALLER_CONSOLE_ARGS)
     command_lines = re.findall(r"\b(?:Kernel )?[Cc]ommand line:\s*([^\r\n]+)", text)
     verified = any(set(required) <= set(line.split()) for line in command_lines)
-    return {
-        "bytes": len(data),
-        "sha256": hashlib.sha256(data).hexdigest(),
-        "sanitizedBytes": len(sanitized),
-        "sanitizedSha256": hashlib.sha256(sanitized).hexdigest(),
-        "transforms": transforms,
-        "kernelArgumentsStatus": "PASS" if verified else "FAIL",
-        "requiredKernelArguments": list(required),
-        "commandLinesFound": len(command_lines),
-        **write_projection(sanitized, destination),
+    receipt.update(
+        {
+            "kernelArgumentsStatus": "PASS" if verified else "FAIL",
+            "requiredKernelArguments": list(required),
+            "commandLinesFound": len(command_lines),
+            **write_projection(redacted, destination),
+        }
+    )
+    destination.with_suffix(".redaction.json").write_text(json.dumps(receipt))
+    return receipt
+
+
+def redact_serial_lines(data):
+    lines = data.split(b"\n")
+    offsets = [0]
+    for line in lines[:-1]:
+        offsets.append(offsets[-1] + len(line) + 1)
+    matched, redacted = {}, {}
+
+    def mark(first, last, rule):
+        matched.setdefault(rule, set()).update(range(first, last + 1))
+        for index in range(
+            max(0, first - SERIAL_REDACTION_NEIGHBORS),
+            min(len(lines), last + SERIAL_REDACTION_NEIGHBORS + 1),
+        ):
+            redacted.setdefault(index, set()).add(rule)
+
+    for rule, pattern in (
+        ("key-signature", PRIVATE_KEY),
+        ("key-signature", OTHER_PRIVATE_KEY),
+        ("secret-signature", SECRET),
+    ):
+        for match in pattern.finditer(data):
+            mark(
+                bisect.bisect_right(offsets, match.start()) - 1,
+                bisect.bisect_right(offsets, match.end() - 1) - 1,
+                rule,
+            )
+    stack, first = [], None
+    for match in PEM_BOUNDARY.finditer(data):
+        index = bisect.bisect_right(offsets, match.start()) - 1
+        boundary, label = match.groups()
+        if boundary == b"BEGIN":
+            if not stack:
+                first = index
+            stack.append(label)
+        elif stack and label == stack[-1]:
+            stack.pop()
+            if not stack:
+                mark(first, index, "pem-block")
+    if stack:
+        mark(first, len(lines) - 1, "pem-block")
+    output = b"\n".join(
+        (
+            f"[REDACTED line {index + 1}: {','.join(sorted(redacted[index]))}]".encode()
+            if index in redacted
+            else line
+        )
+        for index, line in enumerate(lines)
+    )
+    return output, {
+        "matchedLineCounts": {rule: len(indices) for rule, indices in matched.items()},
+        "redactedLineCounts": dict(
+            Counter(rule for rules in redacted.values() for rule in rules)
+        ),
+        "redactedLines": len(redacted),
     }
 
 
@@ -790,6 +861,21 @@ def publish(reports, docker_reports):
         for path in generated:
             path.unlink()
     else:
+        for name in list(manifest):
+            if name.startswith("cohort-") and name.endswith("-serial.redaction.json"):
+                serial_name = name.removesuffix(".redaction.json") + ".log"
+                if serial_name not in manifest:
+                    continue
+                receipt = json.loads((output / name).read_text())
+                projected = manifest[serial_name]
+                if any(
+                    receipt[key] != projected[key]
+                    for key in ("publishedBytes", "publishedSha256")
+                ):
+                    raise RuntimeError(
+                        "Serial redaction receipt differs from publication"
+                    )
+                projected["serialProjection"] = receipt
         (output / "publication-manifest.json").write_text(
             json.dumps(manifest, indent=2)
         )

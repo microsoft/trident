@@ -54,9 +54,110 @@ class PublicStormTests(unittest.TestCase):
                 + b"x" * runner.MAX_PROJECTED_TEXT
                 + b"\n-----BEGIN OPENSSH PRIVATE KEY-----"
             )
-            with self.assertRaises(runner.ReportRefused):
-                runner.project_serial(source, output)
+            receipt = runner.project_serial(source, output)
+            self.assertNotIn(b"PRIVATE KEY", output.read_bytes())
+            self.assertGreater(receipt["lineCounts"]["raw"]["redactedLines"], 0)
+
+    def test_serial_redacts_pem_pgp_blocks_neighbors_and_credentials_only(self):
+        for label in ("RSA PRIVATE KEY", "PGP PRIVATE KEY BLOCK", "CERTIFICATE"):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                source, output = root / "serial.log", root / "storm-base-serial.log"
+                lines = [
+                    "safe start",
+                    "before two",
+                    "before one",
+                    f"-----BEGIN {label}-----",
+                    "opaque base64 payload",
+                    f"-----END {label}-----",
+                    "after one",
+                    "after two",
+                    "safe middle",
+                    "gap one",
+                    "gap two",
+                    "Authorization: Bearer sensitive-value",
+                    "trailing one",
+                    "trailing two",
+                    "safe end",
+                ]
+                raw = "\n".join(lines).encode()
+                source.write_bytes(raw)
+                receipt = runner.project_serial(source, output)
+                actual = output.read_text().splitlines()
+                for index in (*range(1, 8), *range(9, 14)):
+                    self.assertTrue(
+                        actual[index].startswith(f"[REDACTED line {index + 1}:")
+                    )
+                for index in (0, 8, 14):
+                    self.assertEqual(actual[index], lines[index])
+                self.assertEqual(source.read_bytes(), raw)
+                self.assertEqual(
+                    receipt["lineCounts"]["raw"]["matchedLineCounts"]["pem-block"], 3
+                )
+                self.assertEqual(
+                    receipt["lineCounts"]["raw"]["matchedLineCounts"][
+                        "secret-signature"
+                    ],
+                    1,
+                )
+                self.assertEqual(
+                    receipt["redactedSha256"], runner.common.digest(output)
+                )
+                self.assertEqual(receipt["bytes"], len(raw))
+                self.assertEqual(
+                    receipt["sha256"], runner.hashlib.sha256(raw).hexdigest()
+                )
+                docker = root / "docker"
+                docker.mkdir()
+                reports = root / "reports"
+                reports.mkdir()
+                output.rename(reports / output.name)
+                output.with_suffix(".redaction.json").rename(
+                    reports / output.with_suffix(".redaction.json").name
+                )
+                self.assertEqual(runner.publish(reports, docker)["status"], "PASS")
+                published = reports / "published"
+                manifest = json.loads(
+                    (published / "publication-manifest.json").read_text()
+                )
+                self.assertEqual(
+                    manifest["cohort-storm-base-serial.log"]["serialProjection"],
+                    receipt,
+                )
+                for path in published.iterdir():
+                    content = path.read_bytes()
+                    self.assertNotIn(b"sensitive-value", content)
+                    self.assertNotIn(b"opaque base64 payload", content)
+                    self.assertNotEqual(content, raw)
+
+    def test_serial_rescans_after_redaction_and_refuses_residual_secret(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            source, output = root / "serial.log", root / "safe.log"
+            source.write_bytes(b"password=still-sensitive")
+            with patch.object(
+                runner, "redact_serial_lines", side_effect=lambda data: (data, {})
+            ):
+                with self.assertRaises(runner.ReportRefused):
+                    runner.project_serial(source, output)
             self.assertFalse(output.exists())
+            receipt = json.loads(output.with_suffix(".redaction.json").read_text())
+            self.assertNotIn("still-sensitive", json.dumps(receipt))
+            self.assertEqual(receipt["redactedSha256"], runner.common.digest(source))
+
+    def test_serial_redacts_cross_line_and_sanitized_only_credentials(self):
+        for data in (
+            b"prefix\npassword=\nvalue\nsuffix",
+            b"prefix\npass\x00word=value\nsuffix",
+            b"prefix\n-----BEGIN PGP SECRET KEY BLOCK-----\nunclosed payload\nsuffix",
+        ):
+            with self.subTest(data=data):
+                redacted, _ = runner.redact_serial_lines(data)
+                text, _ = runner.sanitized_text(redacted)
+                redacted, _ = runner.redact_serial_lines(text.encode())
+                self.assertFalse(runner.secret_rules(redacted))
+                self.assertNotIn(b"value", redacted)
+                self.assertNotIn(b"unclosed payload", redacted)
 
     def qemu_fixture(self, root):
         mounts = "1 0 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n"
@@ -426,6 +527,13 @@ class PublicStormTests(unittest.TestCase):
         with ExitStack() as stack:
             echoed = stack.enter_context(redirect_stdout(io.StringIO()))
             if refused_serial:
+                stack.enter_context(
+                    patch.object(
+                        runner,
+                        "redact_serial_lines",
+                        side_effect=lambda data: (data, {}),
+                    )
+                )
                 project_serial = runner.project_serial
 
                 def check_before_projection(source, destination):
