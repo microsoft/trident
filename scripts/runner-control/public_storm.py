@@ -15,6 +15,7 @@ import time
 import xml.etree.ElementTree as ET
 
 import independent_builds
+import public_cohort
 import source_only as common
 import vm_host
 
@@ -486,7 +487,7 @@ def run_profiles(runtime):
             serial = raw / "artifacts/install/serial.log"
             if serial.exists() or serial.is_symlink():
                 try:
-                    state["profiles"][name]["serial"] = project_file(
+                    state["profiles"][name]["serial"] = project_serial(
                         serial, runtime.reports / f"storm-{name}-serial.log"
                     )
                 except ReportRefused as refusal:
@@ -499,6 +500,12 @@ def run_profiles(runtime):
                         json.dumps(state["refusedFiles"], indent=2)
                     )
                     state["profiles"][name]["serial"] = {"status": "REFUSED", **record}
+                runtime.persist()
+            else:
+                state["profiles"][name]["serial"] = {
+                    "kernelArgumentsStatus": "FAIL",
+                    "reason": "Installer serial log missing",
+                }
                 runtime.persist()
             outcomes = state["profiles"][name]["cases"]
             if (
@@ -513,6 +520,8 @@ def run_profiles(runtime):
                 raise RuntimeError(
                     f"Real Storm failure or incomplete scenario: {name}; stop, no successor"
                 )
+            if state["profiles"][name]["serial"].get("kernelArgumentsStatus") != "PASS":
+                raise RuntimeError("Installer console kernel arguments not verified")
         finally:
             cleanup(runtime)
     state["counts"] = counts(state)
@@ -566,6 +575,29 @@ def sanitized_text(data):
     if removed:
         transforms.append("c0-controls-except-LF-TAB-removed")
     return text, transforms
+
+
+def project_serial(source, destination):
+    data = read_report(source)
+    text, transforms = sanitized_text(data)
+    sanitized = text.encode("utf-8")
+    rules = list(dict.fromkeys(secret_rules(data) + secret_rules(sanitized)))
+    if rules:
+        raise ReportRefused(data, rules)
+    required = ("console=ttyS0", *public_cohort.INSTALLER_CONSOLE_ARGS)
+    command_lines = re.findall(r"\b(?:Kernel )?[Cc]ommand line:\s*([^\r\n]+)", text)
+    verified = any(set(required) <= set(line.split()) for line in command_lines)
+    return {
+        "bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "sanitizedBytes": len(sanitized),
+        "sanitizedSha256": hashlib.sha256(sanitized).hexdigest(),
+        "transforms": transforms,
+        "kernelArgumentsStatus": "PASS" if verified else "FAIL",
+        "requiredKernelArguments": list(required),
+        "commandLinesFound": len(command_lines),
+        **write_projection(sanitized, destination),
+    }
 
 
 def write_projection(data, destination, structured=False):

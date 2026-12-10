@@ -1,6 +1,7 @@
 """Stock public image recipes with private inputs and exact owned containers."""
 
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -20,6 +21,11 @@ MAX_RPM_ARCHIVE = 512 * 1024**2
 MAX_IMAGE = 8 * 1024**3
 MAX_INSTALLER_LOG = 64 * 1024**2
 LOG_COLOR = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+INSTALLER_CONSOLE_ARGS = (
+    "systemd.journald.forward_to_console=1",
+    "systemd.journald.max_level_console=debug",
+    "systemd.log_level=info",
+)
 RECIPES = (
     ("trident-installer", "trident-installer.iso", "iso"),
     ("trident-testimage", "trident-testimage_0.cosi", "cosi"),
@@ -49,6 +55,33 @@ class Runtime:
 
 def image_base(name):
     return "minimal.vhdx" if name == "trident-installer" else "baremetal.vhdx"
+
+
+def installer_debug_config(source, destination):
+    recipe = source / "base/baseimg.yaml"
+    original = recipe.read_bytes()
+    newline = b"\r\n" if b"\r\n" in original else b"\n"
+    anchor = b"      - rd.luks=0" + newline
+    if (
+        not original.endswith(anchor)
+        or original.count(anchor) != 1
+        or original.count(b"      - console=ttyS0" + newline) != 1
+        or any(arg.encode() in original for arg in INSTALLER_CONSOLE_ARGS)
+    ):
+        raise RuntimeError("Installer kernel command-line recipe shape changed")
+    shutil.copytree(source, destination, symlinks=True)
+    generated = destination / "base/baseimg.yaml"
+    generated.write_bytes(
+        original
+        + b"".join(
+            b"      - " + arg.encode() + newline for arg in INSTALLER_CONSOLE_ARGS
+        )
+    )
+    return {
+        "sourceSha256": hashlib.sha256(original).hexdigest(),
+        "generatedSha256": common.digest(generated),
+        "addedKernelArguments": list(INSTALLER_CONSOLE_ARGS),
+    }
 
 
 def installer_policy_log(stdout, stderr):
@@ -656,6 +689,11 @@ def build(runtime):
     for index, (name, filename, image_format) in enumerate(RECIPES):
         config = checkout / "tests/images" / name
         base = image_base(name)
+        if name == "trident-installer":
+            generated = root / "installer-console-config"
+            result["installerConsoleConfig"] = installer_debug_config(config, generated)
+            config = generated
+            runtime.persist()
         expected = {
             "image": runtime.mic,
             "imageId": ledger["imageId"],
@@ -755,6 +793,7 @@ def build(runtime):
         "Public core resolves once; private nonroot Cargo cache refetches public dependencies",
         "Only validated regular outputs copied into private DATA, never image payload upload",
         "Installer base alone is minimal-os 3.0.20261116; policy log gate before Storm",
+        "Private installer config copy adds only three approved console-journal arguments",
     ]
     result["cohortStatus"] = "PASS"
     runtime.persist()

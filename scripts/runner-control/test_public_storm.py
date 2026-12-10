@@ -19,6 +19,45 @@ SOURCE = Path(os.environ["STORM_SOURCE"]) if "STORM_SOURCE" in os.environ else N
 
 
 class PublicStormTests(unittest.TestCase):
+    def test_serial_is_sanitized_scanned_and_requires_real_command_line_arguments(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            source, output = root / "serial.log", root / "safe.log"
+            arguments = "console=tty0 console=ttyS0 rd.luks=0 " + " ".join(
+                runner.public_cohort.INSTALLER_CONSOLE_ARGS
+            )
+            raw = (
+                b"\x1b[31m[ 0.000] Command line: "
+                + arguments.encode()
+                + b"\x1b[0m\x00\n\xff"
+            )
+            source.write_bytes(raw)
+            receipt = runner.project_serial(source, output)
+            self.assertEqual(receipt["kernelArgumentsStatus"], "PASS")
+            self.assertEqual(receipt["sha256"], runner.hashlib.sha256(raw).hexdigest())
+            self.assertIn("invalid-utf8-replaced-with-U+FFFD", receipt["transforms"])
+            self.assertNotIn(b"\x1b", output.read_bytes())
+            self.assertNotIn(b"\0", output.read_bytes())
+            for text in (
+                arguments,
+                "Command line: " + arguments.replace("console=ttyS0", "console=ttyS1"),
+                "Command line: " + arguments.replace("systemd.log_level=info", ""),
+            ):
+                source.write_text(text)
+                self.assertEqual(
+                    runner.project_serial(source, output)["kernelArgumentsStatus"],
+                    "FAIL",
+                )
+            output.unlink()
+            source.write_bytes(
+                raw
+                + b"x" * runner.MAX_PROJECTED_TEXT
+                + b"\n-----BEGIN OPENSSH PRIVATE KEY-----"
+            )
+            with self.assertRaises(runner.ReportRefused):
+                runner.project_serial(source, output)
+            self.assertFalse(output.exists())
+
     def qemu_fixture(self, root):
         mounts = "1 0 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n"
         before = {"loops": [], "mounts": host_devices.mountinfo(mounts)}
@@ -338,13 +377,19 @@ class PublicStormTests(unittest.TestCase):
                 )
                 if not missing_junit:
                     self.junit(Path(storm[storm.index("-j") + 1]), profile, fail)
+                serial = (
+                    Path(storm[storm.index("-j") + 1]).parent
+                    / "artifacts/install/serial.log"
+                )
+                serial.parent.mkdir(parents=True)
                 if refused_serial:
-                    serial = (
-                        Path(storm[storm.index("-j") + 1]).parent
-                        / "artifacts/install/serial.log"
-                    )
-                    serial.parent.mkdir(parents=True)
                     serial.write_bytes(b"-----BEGIN OPENSSH PRIVATE KEY-----")
+                else:
+                    serial.write_text(
+                        "Command line: console=ttyS0 "
+                        + " ".join(runner.public_cohort.INSTALLER_CONSOLE_ARGS)
+                        + "\n"
+                    )
                 observer = Path(argv[argv.index("--reports") + 1])
                 observer.mkdir()
                 (observer / "state.json").write_text(
@@ -381,7 +426,7 @@ class PublicStormTests(unittest.TestCase):
         with ExitStack() as stack:
             echoed = stack.enter_context(redirect_stdout(io.StringIO()))
             if refused_serial:
-                project_file = runner.project_file
+                project_serial = runner.project_serial
 
                 def check_before_projection(source, destination):
                     self.assertIn("case=install-os status=FAIL", echoed.getvalue())
@@ -389,11 +434,11 @@ class PublicStormTests(unittest.TestCase):
                         "STORM_OBSERVER scenario=base_vm-host exit_code=1",
                         echoed.getvalue(),
                     )
-                    return project_file(source, destination)
+                    return project_serial(source, destination)
 
                 stack.enter_context(
                     patch.object(
-                        runner, "project_file", side_effect=check_before_projection
+                        runner, "project_serial", side_effect=check_before_projection
                     )
                 )
             stack.enter_context(patch.object(runner, "build_tools"))

@@ -13,6 +13,52 @@ import ubuntu_input
 
 
 class PublicCohortTests(unittest.TestCase):
+    def test_installer_console_copy_changes_only_approved_arguments(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            source = root / "source"
+            (source / "base").mkdir(parents=True)
+            recipe = source / "base/baseimg.yaml"
+            original = (
+                b"os:\n  selinux:\n    mode: enforcing\n"
+                b"iso:\n  kernelCommandLine:\n    extraCommandLine:\n"
+                b"      - console=tty0\n      - console=ttyS0\n      - rd.luks=0\n"
+            )
+            recipe.write_bytes(original)
+            (source / "base/post-install.sh").write_bytes(b"unchanged")
+            receipt = runner.installer_debug_config(source, root / "generated")
+            changed = (root / "generated/base/baseimg.yaml").read_bytes()
+            self.assertEqual(recipe.read_bytes(), original)
+            self.assertEqual(
+                changed,
+                original
+                + "".join(
+                    f"      - {arg}\n" for arg in runner.INSTALLER_CONSOLE_ARGS
+                ).encode(),
+            )
+            self.assertEqual(
+                (root / "generated/base/post-install.sh").read_bytes(), b"unchanged"
+            )
+            self.assertEqual(
+                receipt["generatedSha256"],
+                runner.common.digest(root / "generated/base/baseimg.yaml"),
+            )
+            recipe.write_bytes(original.replace(b"\n", b"\r\n"))
+            runner.installer_debug_config(source, root / "crlf")
+            self.assertEqual(
+                (root / "crlf/base/baseimg.yaml").read_bytes(),
+                changed.replace(b"\n", b"\r\n"),
+            )
+            for content in (
+                original.replace(b"console=ttyS0", b"console=ttyS1"),
+                original + b"otherField: true\n",
+                changed,
+            ):
+                recipe.write_bytes(content)
+                with self.assertRaises(RuntimeError):
+                    runner.installer_debug_config(source, root / "unexpected")
+                self.assertFalse((root / "unexpected").exists())
+
     def test_installer_alone_selects_minimal_base_and_policy_gate_rejects_failures(
         self,
     ):
