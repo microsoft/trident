@@ -18,6 +18,8 @@ import source_only as common
 CORE = "mcr.microsoft.com/azurelinux/base/core"
 MAX_RPM_ARCHIVE = 512 * 1024**2
 MAX_IMAGE = 8 * 1024**3
+MAX_INSTALLER_LOG = 64 * 1024**2
+LOG_COLOR = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 RECIPES = (
     ("trident-installer", "trident-installer.iso", "iso"),
     ("trident-testimage", "trident-testimage_0.cosi", "cosi"),
@@ -43,6 +45,83 @@ class Runtime:
     read_cosi: Callable
     mic: str
     label: str
+
+
+def image_base(name):
+    return "minimal.vhdx" if name == "trident-installer" else "baremetal.vhdx"
+
+
+def installer_policy_log(stdout, stderr):
+    text = LOG_COLOR.sub("", stdout + "\n" + stderr)
+    if re.search(
+        r"\b(?:remov(?:ing|ed)|eras(?:ing|ed)|downgrad\w*)" r"[^\n]*\bselinux-policy\b",
+        text,
+        re.IGNORECASE,
+    ) or re.search(
+        r"\bsemodule[^\n]*\bfail\w*|\bfailed to resolve (?:AST|typeattributeset)\b",
+        text,
+        re.IGNORECASE,
+    ):
+        raise RuntimeError("Installer policy removal/downgrade or semodule failure")
+    packages = sorted(
+        set(
+            re.findall(
+                r"Installing/Updating:\s+"
+                r"(selinux-policy(?:-[a-z]+)*-[0-9][A-Za-z0-9_.:+-]*"
+                r"\.(?:noarch|x86_64))(?=\s|$)",
+                text,
+            )
+        )
+    )
+    if not any(re.match(r"selinux-policy-[0-9]", p) for p in packages) or not any(
+        p.startswith("selinux-policy-devel-") for p in packages
+    ):
+        raise RuntimeError(
+            "Installer log lacks policy and development RPM transactions"
+        )
+    return packages
+
+
+def verify_installer_policy(runtime, container):
+    gate = runtime.result["installerPolicyGate"] = {"status": "FAIL"}
+    runtime.persist()
+    records = [
+        record
+        for record in runtime.result["commands"].values()
+        if record["command"] == ["docker", "start", "-a", container]
+    ]
+    if len(records) != 1 or records[0]["status"] != "PASS":
+        raise RuntimeError("Installer command evidence is missing or ambiguous")
+    record = records[0]
+    streams = []
+    gate["streams"] = {}
+    for kind in ("stdout", "stderr"):
+        path = Path(record[kind])
+        info = path.lstat()
+        if (
+            path.parent != runtime.reports
+            or not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or info.st_size > MAX_INSTALLER_LOG
+            or common.digest(path) != record[kind + "Sha256"]
+        ):
+            raise RuntimeError(
+                "Installer log is not the bounded recorded command stream"
+            )
+        streams.append(path.read_text(encoding="utf-8", errors="strict"))
+        gate["streams"][kind] = {
+            "path": path.name,
+            "sha256": record[kind + "Sha256"],
+            "bytes": info.st_size,
+        }
+    gate["selinuxPolicyPackages"] = installer_policy_log(*streams)
+    gate["status"] = "PASS"
+    runtime.persist()
+    print(
+        "INSTALLER_POLICY_GATE PASS no-policy-downgrade-or-removal "
+        "no-semodule-failure packages=" + ",".join(gate["selinuxPolicyPackages"]),
+        flush=True,
+    )
 
 
 def mount_identities(kind, ledger, root):
@@ -576,6 +655,7 @@ def build(runtime):
     metadata = []
     for index, (name, filename, image_format) in enumerate(RECIPES):
         config = checkout / "tests/images" / name
+        base = image_base(name)
         expected = {
             "image": runtime.mic,
             "imageId": ledger["imageId"],
@@ -587,7 +667,7 @@ def build(runtime):
             "mounts": [
                 (str(config), "/inputs/config", False),
                 (
-                    str(checkout / "artifacts/baremetal.vhdx"),
+                    str(checkout / "artifacts" / base),
                     "/inputs/base.vhdx",
                     False,
                 ),
@@ -627,12 +707,15 @@ def build(runtime):
         value = runtime.inspect(container)
         if value["State"]["Running"] or value["State"]["ExitCode"] != 0:
             raise RuntimeError("Stock MIC customization failed")
+        if name == "trident-installer":
+            verify_installer_policy(runtime, container)
         destination = output / filename
         copy_output(runtime, container, "/tmp/" + filename, destination, MAX_IMAGE)
         result["images"][filename] = {
             "path": str(destination),
             "bytes": destination.stat().st_size,
             "sha256": public_bases.sha256(destination),
+            "base": base,
         }
         if image_format == "cosi":
             item = runtime.read_cosi(destination)
@@ -664,13 +747,14 @@ def build(runtime):
         raise RuntimeError("Stock recipes or private tracked source changed")
     result["stockRecipeBytesUnchanged"] = True
     result["stockRecipes"] = (
-        "Unmodified installer and regular configs; independent customizations as in stock build_clones"
+        "Unmodified configs; installer uses pinned minimal-os, regular COSIs use pinned baremetal"
     )
     result["wrapperDifferences"] = [
         "No host-root bind; exact readonly config/base binds and original privileged /dev access",
         "Writable RPM source, scratch and output inside exact owned MIC container layer",
         "Public core resolves once; private nonroot Cargo cache refetches public dependencies",
         "Only validated regular outputs copied into private DATA, never image payload upload",
+        "Installer base alone is minimal-os 3.0.20261116; policy log gate before Storm",
     ]
     result["cohortStatus"] = "PASS"
     runtime.persist()

@@ -707,6 +707,7 @@ class UbuntuInputTests(unittest.TestCase):
             "stock-storm-cleanup-failure",
             "stock-build-failure",
             "stock-image-failure",
+            "stock-policy-failure",
             "stock-device-failure",
             "stock-low-space",
             "stock-wrong-docker-root",
@@ -1070,6 +1071,15 @@ class UbuntuInputTests(unittest.TestCase):
                         if stock:
                             if kind.startswith("public-image-"):
                                 conversion_started = True
+                            if kind == "public-image-0":
+                                kwargs["stderr"].write(
+                                    "Installing/Updating: selinux-policy-2.20240226-14.azl3.noarch\n"
+                                    "Installing/Updating: selinux-policy-devel-2.20240226-14.azl3.noarch\n"
+                                )
+                                if mode == "stock-policy-failure":
+                                    kwargs["stderr"].write(
+                                        "/usr/sbin/semodule: Failed!\n"
+                                    )
                             if kind == "public-cargo-build":
                                 destination = (
                                     owned / "work/candidate/target/azl3/release"
@@ -1342,6 +1352,7 @@ class UbuntuInputTests(unittest.TestCase):
                         expected_error = {
                             "stock-build-failure": "Docker build completion is unverified",
                             "stock-image-failure": "Stock MIC customization failed",
+                            "stock-policy-failure": "semodule failure",
                             "stock-device-failure": "Host loop/mount state changed",
                             "stock-storm-failure": "Storm install fixture failure",
                             "stock-storm-cleanup-failure": "Guest cleanup fixture failure",
@@ -1388,6 +1399,13 @@ class UbuntuInputTests(unittest.TestCase):
                             self.assertTrue(saved["storm"]["guestCleaned"])
                         if mode == "stock-cohort":
                             self.assertEqual(first["cohortStatus"], "PASS")
+                            self.assertEqual(
+                                [item["base"] for item in first["images"].values()],
+                                ["minimal.vhdx", "baremetal.vhdx", "baremetal.vhdx"],
+                            )
+                            self.assertEqual(
+                                first["installerPolicyGate"]["status"], "PASS"
+                            )
                             self.assertEqual(len(created), 7)
                             self.assertEqual(removed, created)
                             self.assertEqual(len(first["images"]), 3)
@@ -1407,6 +1425,14 @@ class UbuntuInputTests(unittest.TestCase):
                                 )
                             )
                             self.assertIn("actualRustcVersion", first)
+                        elif mode == "stock-policy-failure":
+                            self.assertEqual(
+                                first["installerPolicyGate"]["status"], "FAIL"
+                            )
+                            self.assertNotIn("storm", first)
+                            self.assertEqual(first["images"], {})
+                            self.assertEqual(len(created), 5)
+                            self.assertEqual(removed, created)
                         elif mode == "stock-build-failure":
                             self.assertEqual(created, [])
                             self.assertEqual(removed, [])

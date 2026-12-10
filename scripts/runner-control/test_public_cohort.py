@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +13,79 @@ import ubuntu_input
 
 
 class PublicCohortTests(unittest.TestCase):
+    def test_installer_alone_selects_minimal_base_and_policy_gate_rejects_failures(
+        self,
+    ):
+        self.assertEqual(
+            [runner.image_base(name) for name, _, _ in runner.RECIPES],
+            ["minimal.vhdx", "baremetal.vhdx", "baremetal.vhdx"],
+        )
+        policy = "selinux-policy-2.20240226-14.azl3.noarch"
+        devel = "selinux-policy-devel-2.20240226-14.azl3.noarch"
+        clean = (
+            f"\x1b[36mDEBU\x1b[0m Installing/Updating: {policy}\n"
+            f"DEBU Installing/Updating: {devel}\n"
+        )
+        self.assertEqual(runner.installer_policy_log("", clean), [policy, devel])
+        for failure in (
+            "Removing: selinux-policy-2.20250213-7.azl3.noarch",
+            "Downgrading: selinux-policy 2.20240226-14",
+            "Removing: selinux-policy-modules-2.20250213-7.azl3.noarch",
+            "/usr/sbin/semodule:  Failed!",
+            "Failed to resolve AST",
+            "Failed to resolve typeattributeset statement at haproxy/cil:38",
+        ):
+            for stdout in (True, False):
+                with self.subTest(failure=failure, stdout=stdout):
+                    with self.assertRaises(RuntimeError):
+                        runner.installer_policy_log(
+                            failure if stdout else "",
+                            clean if stdout else clean + failure,
+                        )
+        for missing in ("", f"Package {policy} is already installed."):
+            with self.assertRaises(RuntimeError):
+                runner.installer_policy_log("", missing)
+
+    def test_installer_policy_gate_binds_full_streams_and_persists_failures(self):
+        with tempfile.TemporaryDirectory() as name:
+            reports = Path(name)
+            record = {
+                "command": ["docker", "start", "-a", "owned-installer"],
+                "status": "PASS",
+            }
+            for kind in ("stdout", "stderr"):
+                path = reports / ("installer." + kind)
+                path.write_text(
+                    (
+                        ""
+                        if kind == "stdout"
+                        else "Installing/Updating: selinux-policy-2.20240226-14.azl3.noarch\n"
+                        "Installing/Updating: selinux-policy-devel-2.20240226-14.azl3.noarch\n"
+                    ),
+                    encoding="utf-8",
+                )
+                record[kind] = str(path)
+                record[kind + "Sha256"] = runner.common.digest(path)
+            runtime = SimpleNamespace(
+                result={"commands": {"installer-start": record}},
+                reports=reports,
+                persist=lambda: None,
+            )
+            runner.verify_installer_policy(runtime, "owned-installer")
+            self.assertEqual(runtime.result["installerPolicyGate"]["status"], "PASS")
+            path = Path(record["stderr"])
+            path.write_text(path.read_text() + "\n/usr/sbin/semodule: Failed!\n")
+            with self.assertRaisesRegex(RuntimeError, "recorded command stream"):
+                runner.verify_installer_policy(runtime, "owned-installer")
+            self.assertEqual(runtime.result["installerPolicyGate"]["status"], "FAIL")
+            record["stderrSha256"] = runner.common.digest(path)
+            with self.assertRaisesRegex(RuntimeError, "semodule failure"):
+                runner.verify_installer_policy(runtime, "owned-installer")
+            self.assertEqual(runtime.result["installerPolicyGate"]["status"], "FAIL")
+            runtime.result["commands"] = {}
+            with self.assertRaisesRegex(RuntimeError, "missing or ambiguous"):
+                runner.verify_installer_policy(runtime, "owned-installer")
+
     def test_candidate_archive_and_bounded_copy_reject_unowned_shapes(self):
         for mode in ("normal", "escape", "symlink", "duplicate", "oversize", "empty"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as name:
