@@ -14,6 +14,9 @@ on:
       - scripts/runner-control/public_storm.py
       - scripts/runner-control/test_public_storm.py
       - scripts/runner-control/vm_host.py
+      - scripts/runner-control/host_devices.py
+      - scripts/runner-control/idle_control.py
+      - scripts/runner-control/test_idle_control.py
 permissions:
   contents: read
 jobs:
@@ -42,7 +45,7 @@ jobs:
         working-directory: diagnostics/scripts/runner-control
         env:
           STORM_SOURCE: ${{ github.workspace }}/source
-        run: python3 -m unittest test_public_cohort test_public_storm test_ubuntu_input test_public_bases test_docker_storage -v
+        run: python3 -m unittest test_public_cohort test_public_storm test_idle_control.CliTests test_ubuntu_input test_public_bases test_docker_storage -v
       - name: Select approved per-job Docker DATA storage before Docker use
         run: >-
           sudo -n python3 diagnostics/scripts/runner-control/docker_storage.py

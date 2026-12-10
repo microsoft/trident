@@ -31,6 +31,10 @@ PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 MAX_TEXT = 64 * 1024**2
 MAX_PROJECTED_TEXT = 256 * 1024
 MAX_PUBLIC_TOTAL = 32 * 1024**2
+QEMU_UNIT_CREATED = (
+    "Created symlink /etc/systemd/system/multi-user.target.wants/run-qemu.mount"
+    " -> /lib/systemd/system/run-qemu.mount."
+)
 
 
 def helpers(source, command):
@@ -147,6 +151,67 @@ def build_tools(runtime, checkout):
     runtime.persist()
 
 
+def prepare_host(runtime):
+    def command(name, argv):
+        if name != "vm-host-packages":
+            return runtime.command(name, argv)
+        before = runtime.host_devices("before-vm-host-packages")
+        runtime.verify_devices("beforeVmHostPackagesDeviceDelta", before)
+        text = runtime.command(name, argv)
+        key = next(reversed(runtime.result["commands"]))
+        after = runtime.host_devices("after-vm-host-packages")
+        runtime.result["storm"]["hostDependencyEvidence"] = {
+            "before": before,
+            "after": after,
+            "commandKey": key,
+        }
+        runtime.persist()
+        runtime.verify_devices("afterVmHostPackagesDeviceDelta", after)
+        return text
+
+    vm_host.prepare(runtime.root, runtime.env, command)
+
+
+def qemu_setup(runtime):
+    proof = runtime.result.get("storm", {}).get("hostDependencyEvidence")
+    if proof is None:
+        return None
+    record = runtime.result["commands"][proof["commandKey"]]
+    expected = [
+        "sudo",
+        "-n",
+        "env",
+        "NEEDRESTART_MODE=a",
+        "apt-get",
+        "-y",
+        "install",
+        *vm_host.PACKAGES,
+    ]
+    path = Path(record["stdout"])
+    if (
+        record["command"] != expected
+        or record["status"] != "PASS"
+        or record["exitCode"] != 0
+        or path.parent != runtime.reports
+        or path.resolve(strict=True) != path
+        or common.digest(path) != record["stdoutSha256"]
+    ):
+        raise RuntimeError(
+            "QEMU setup output differs from the approved dependency receipt"
+        )
+    return {
+        "before": proof["before"],
+        "after": proof["after"],
+        "unitEvidence": {
+            "created": QEMU_UNIT_CREATED in path.read_text().splitlines(),
+            "line": QEMU_UNIT_CREATED,
+            "commandKey": proof["commandKey"],
+            "stdoutSha256": record["stdoutSha256"],
+            "completed": record["completed"],
+        },
+    }
+
+
 def cleanup(runtime):
     state = runtime.result.get("storm", {})
     guest = state.get("guest")
@@ -218,7 +283,7 @@ def run(runtime):
     state["counts"] = counts(state)
     runtime.persist()
     # This is the already approved disposable-host setup, not an ADO input path.
-    vm_host.prepare(runtime.root, runtime.env, runtime.command)
+    prepare_host(runtime)
     runtime.env["LIBVIRT_DEFAULT_URI"] = "qemu:///system"
     image_dir = runtime.root / "storm-inputs"
     image_dir.mkdir(mode=0o700)

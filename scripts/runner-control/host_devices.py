@@ -33,7 +33,7 @@ def mountinfo(text):
     return mounts
 
 
-def compare(before, after, *, disposable_1es=False):
+def compare(before, after, *, disposable_1es=False, qemu_setup=None):
     old, new = before["mounts"], after["mounts"]
     added = {key: value for key, value in new.items() if key not in old}
     removed = {key: value for key, value in old.items() if key not in new}
@@ -42,8 +42,31 @@ def compare(before, after, *, disposable_1es=False):
         for key in old.keys() & new.keys()
         if old[key] != new[key]
     }
-    recorded, unexpected = {}, {}
+    recorded, unexpected, qemu_recorded = {}, {}, {}
+    qemu_mounts = {
+        key: value for key, value in added.items() if value["target"] == "/run/qemu"
+    }
     for key, value in added.items():
+        qemu_allowed = (
+            disposable_1es
+            and qemu_setup is not None
+            and len(qemu_mounts) == 1
+            and value["target"] == "/run/qemu"
+            and value["fstype"] == value["source"] == "tmpfs"
+            and value["root"] == "/"
+            and {"nosuid", "nodev"} <= set(value["options"].split(","))
+            and value["parent"] in new
+            and not any(
+                mount["target"] == "/run/qemu"
+                for mount in qemu_setup["before"]["mounts"].values()
+            )
+            and key not in qemu_setup["before"]["mounts"]
+            and qemu_setup["after"]["mounts"].get(key) == value
+            and qemu_setup["unitEvidence"]["created"]
+        )
+        if qemu_allowed:
+            qemu_recorded[key] = value
+            continue
         allowed = (
             disposable_1es
             and PSEUDO_MOUNTS.get(value["target"]) == value["fstype"]
@@ -62,6 +85,8 @@ def compare(before, after, *, disposable_1es=False):
         "changed": changed,
         "unexpectedAdded": unexpected,
         "recordedKernelPseudoFsAdded": recorded,
+        "recordedQemuRuntimeAdded": qemu_recorded,
+        "qemuUnitEvidence": qemu_setup["unitEvidence"] if qemu_recorded else None,
         "qualification": (
             "Exact kernel pseudo-fs additions are evidence on the approved disposable "
             "1ES pool, not attribution, sandboxing or proof of eventual VM disposal"

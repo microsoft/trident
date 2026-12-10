@@ -1465,7 +1465,16 @@ def main():
     actions.add_argument("--single-step", action="store_true")
     actions.add_argument("--observe-command", nargs=argparse.REMAINDER)
     parser.add_argument("--seconds", type=float)
-    args = parser.parse_args()
+    arguments = sys.argv[1:]
+    remainder = None
+    if "--observe-command" in arguments:
+        index = arguments.index("--observe-command")
+        # argparse otherwise treats a child's standalone -- as its own delimiter.
+        remainder = arguments[index + 1 :]
+        arguments = arguments[:index] + ["--observe-command"]
+    args = parser.parse_args(arguments)
+    if remainder is not None:
+        args.observe_command = remainder
     if not sys.platform.startswith("linux"):
         parser.error("runtime requires Linux; mocked tests are platform-independent")
     if args.runner_unit and not UNIT_PATTERN.fullmatch(args.runner_unit):

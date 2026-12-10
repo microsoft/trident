@@ -560,6 +560,11 @@ def main():
             result["beforeDevices"],
             snapshot,
             disposable_1es=result.get("disposable1es", False),
+            qemu_setup=(
+                public_storm.qemu_setup(cohort_runtime())
+                if args.run_stock_storm
+                else None
+            ),
         )
         result[name] = comparison
         persist()

@@ -10,11 +10,197 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 import public_storm as runner
+import host_devices
 
 SOURCE = Path(os.environ["STORM_SOURCE"]) if "STORM_SOURCE" in os.environ else None
 
 
 class PublicStormTests(unittest.TestCase):
+    def qemu_fixture(self, root):
+        mounts = "1 0 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n"
+        before = {"loops": [], "mounts": host_devices.mountinfo(mounts)}
+        after = {
+            "loops": [],
+            "mounts": host_devices.mountinfo(
+                mounts
+                + "2 1 0:45 / /run/qemu rw,nosuid,nodev,relatime - tmpfs tmpfs rw,mode=755,inode64\n"
+            ),
+        }
+        path = root / "packages.stdout"
+        path.write_text(runner.QEMU_UNIT_CREATED + "\n")
+        runtime = SimpleNamespace(
+            root=root,
+            reports=root,
+            env={},
+            persist=lambda: None,
+            result={
+                "storm": {
+                    "hostDependencyEvidence": {
+                        "before": before,
+                        "after": after,
+                        "commandKey": "packages",
+                    }
+                },
+                "commands": {
+                    "packages": {
+                        "command": [
+                            "sudo",
+                            "-n",
+                            "env",
+                            "NEEDRESTART_MODE=a",
+                            "apt-get",
+                            "-y",
+                            "install",
+                            *runner.vm_host.PACKAGES,
+                        ],
+                        "status": "PASS",
+                        "exitCode": 0,
+                        "stdout": str(path),
+                        "stdoutSha256": runner.common.digest(path),
+                        "completed": "2026-12-10T05:54:15+00:00",
+                    }
+                },
+            },
+        )
+        return runtime, before, after
+
+    def test_qemu_runtime_mount_requires_exact_package_evidence_and_no_other_deltas(
+        self,
+    ):
+        for mode in (
+            "allowed",
+            "wrong-fstype",
+            "missing-nosuid",
+            "missing-nodev",
+            "missing-unit-evidence",
+            "extra-mount",
+            "changed-mount",
+            "removed-mount",
+            "loop-change",
+            "existed-before-step",
+            "missing-receipt",
+            "default-mode",
+            "replaced-after-step",
+            "changed-options-after-step",
+            "duplicate-qemu-mount",
+        ):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                runtime, before, after = self.qemu_fixture(root)
+                if mode == "wrong-fstype":
+                    after["mounts"]["2"]["fstype"] = "ext4"
+                elif mode in ("missing-nosuid", "missing-nodev"):
+                    after["mounts"]["2"]["options"] = (
+                        "rw,nodev" if mode == "missing-nosuid" else "rw,nosuid"
+                    )
+                elif mode == "missing-unit-evidence":
+                    (root / "packages.stdout").write_text(
+                        "No unit created in this job\n"
+                    )
+                    runtime.result["commands"]["packages"]["stdoutSha256"] = (
+                        runner.common.digest(root / "packages.stdout")
+                    )
+                elif mode == "extra-mount":
+                    after["mounts"]["3"] = {
+                        **after["mounts"]["2"],
+                        "target": "/unapproved",
+                    }
+                elif mode == "changed-mount":
+                    after["mounts"]["1"]["source"] = "/dev/foreign"
+                elif mode == "removed-mount":
+                    after["mounts"].pop("1")
+                elif mode == "loop-change":
+                    after["loops"] = [{"name": "/dev/loop9"}]
+                elif mode == "existed-before-step":
+                    runtime.result["storm"]["hostDependencyEvidence"]["before"] = (
+                        copy.deepcopy(after)
+                    )
+                elif mode == "missing-receipt":
+                    runtime.result["storm"].clear()
+                elif mode in ("replaced-after-step", "changed-options-after-step"):
+                    after = copy.deepcopy(after)
+                    if mode == "replaced-after-step":
+                        after["mounts"]["2"]["device"] = "0:99"
+                    else:
+                        after["mounts"]["2"]["options"] += ",noexec"
+                elif mode == "duplicate-qemu-mount":
+                    after["mounts"]["3"] = copy.deepcopy(after["mounts"]["2"])
+                comparison = host_devices.compare(
+                    before,
+                    after,
+                    disposable_1es=mode != "default-mode",
+                    qemu_setup=runner.qemu_setup(runtime),
+                )
+                self.assertEqual(
+                    comparison["status"], "PASS" if mode == "allowed" else "FAIL"
+                )
+                if mode == "allowed":
+                    self.assertEqual(
+                        comparison["recordedQemuRuntimeAdded"],
+                        {"2": after["mounts"]["2"]},
+                    )
+                    self.assertTrue(comparison["qemuUnitEvidence"]["created"])
+
+    def test_qemu_output_receipt_rejects_modified_recorded_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime, _, _ = self.qemu_fixture(root)
+            (root / "packages.stdout").write_text("Different bytes\n")
+            with self.assertRaisesRegex(RuntimeError, "receipt"):
+                runner.qemu_setup(runtime)
+
+    def test_dependency_capture_brackets_the_package_step_without_moving_baseline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, before, after = self.qemu_fixture(Path(directory))
+            runtime.result["storm"].clear()
+            events = []
+
+            def snapshot(name):
+                events.append(name)
+                return before if name.startswith("before-") else after
+
+            def command(name, argv):
+                events.append(name)
+                return runner.QEMU_UNIT_CREATED
+
+            def verify(name, value):
+                events.append(name)
+                self.assertEqual(
+                    host_devices.compare(
+                        before,
+                        value,
+                        disposable_1es=True,
+                        qemu_setup=runner.qemu_setup(runtime),
+                    )["status"],
+                    "PASS",
+                )
+
+            runtime.host_devices, runtime.command, runtime.verify_devices = (
+                snapshot,
+                command,
+                verify,
+            )
+            with patch.object(
+                runner.vm_host,
+                "prepare",
+                side_effect=lambda root, env, invoke: invoke(
+                    "vm-host-packages",
+                    runtime.result["commands"]["packages"]["command"],
+                ),
+            ):
+                runner.prepare_host(runtime)
+            self.assertEqual(
+                events,
+                [
+                    "before-vm-host-packages",
+                    "beforeVmHostPackagesDeviceDelta",
+                    "vm-host-packages",
+                    "after-vm-host-packages",
+                    "afterVmHostPackagesDeviceDelta",
+                ],
+            )
+            self.assertEqual(set(before["mounts"]), {"1"})
+
     def test_selected_profiles_consume_the_staged_regular_image_in_frozen_source(self):
         if SOURCE is None:
             self.skipTest(

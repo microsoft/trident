@@ -931,6 +931,55 @@ class ControlTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
+    def test_exact_storm_argv_keeps_embedded_option_delimiter(self):
+        argv = [
+            "/mnt/storage/trident-source-tools-48479549350-1/work/candidate/bin/storm-trident",
+            "run",
+            "base_vm-host",
+            "-o",
+            "/mnt/storage/trident-source-tools-48479549350-1/storm-private/base_vm-host/artifacts",
+            "-j",
+            "/mnt/storage/trident-source-tools-48479549350-1/storm-private/base_vm-host/junit.xml",
+            "--",
+            "--pipeline-run",
+            "--test-ring",
+            "pr-e2e",
+            "--iso",
+            "/mnt/storage/trident-source-tools-48479549350-1/cohort/trident-installer.iso",
+            "--test-image-dir",
+            "/mnt/storage/trident-source-tools-48479549350-1/storm-inputs",
+            "--namespace",
+            "trident-public-48479549350-1-0",
+            "--network",
+            "192.168.0.0/24",
+            "--logstream-file",
+            "/mnt/storage/trident-source-tools-48479549350-1/storm-private/base_vm-host/logstream.jsonl",
+            "--tracestream-file",
+            "/mnt/storage/trident-source-tools-48479549350-1/storm-private/base_vm-host/tracestream.jsonl",
+        ]
+        with (
+            patch.object(
+                control.sys,
+                "argv",
+                [
+                    "idle_control.py",
+                    "--reports",
+                    "mock",
+                    "--seconds",
+                    "3000",
+                    "--command-cleanup-grace",
+                    "300",
+                    "--observe-command",
+                    *argv,
+                ],
+            ),
+            patch.object(control.sys, "platform", "linux"),
+            patch.object(control, "Control") as constructor,
+        ):
+            constructor.return_value.observe_command.return_value = 0
+            self.assertEqual(control.main(), 0)
+        constructor.return_value.observe_command.assert_called_once_with(argv, 3000)
+
     def test_cleanup_grace_cli_is_forwarded_before_command_remainder(self):
         with (
             patch.object(
