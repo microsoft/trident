@@ -224,6 +224,24 @@ impl CosiMetadata {
                 iter::once(&fs.file).chain(fs.verity.as_ref().map(|verity| &verity.file))
             })
     }
+
+    /// Returns every bundled extension with its declared kind.
+    pub(super) fn extension_images(
+        &self,
+    ) -> impl Iterator<Item = (ExtensionKind, &ExtensionImage)> {
+        self.extensions.iter().flat_map(|extensions| {
+            extensions
+                .sysexts
+                .iter()
+                .map(|extension| (ExtensionKind::Sysext, extension))
+                .chain(
+                    extensions
+                        .confexts
+                        .iter()
+                        .map(|extension| (ExtensionKind::Confext, extension)),
+                )
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -320,17 +338,37 @@ pub(crate) struct ImageFile {
 pub(super) struct Extensions {
     /// System extension images.
     #[serde(default)]
-    sysexts: Vec<ExtensionImage>,
+    pub(super) sysexts: Vec<ExtensionImage>,
 
     /// Configuration extension images.
     #[serde(default)]
-    confexts: Vec<ExtensionImage>,
+    pub(super) confexts: Vec<ExtensionImage>,
+}
+
+/// Extension kind declared by the containing metadata array.
+#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
+pub(super) enum ExtensionKind {
+    /// System extension image.
+    Sysext,
+
+    /// Configuration extension image.
+    Confext,
+}
+
+impl ExtensionKind {
+    /// Returns the stable metadata kind name.
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Sysext => "sysext",
+            Self::Confext => "confext",
+        }
+    }
 }
 
 /// Producer-declared desired activation policy for one extension.
 #[derive(Debug, Deserialize, Clone, Copy, Default, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
-enum ExtensionActivation {
+pub(super) enum ExtensionActivation {
     /// Permit the normal boot activation path to select the image.
     #[default]
     Automatic,
@@ -343,23 +381,23 @@ enum ExtensionActivation {
 #[allow(dead_code)]
 #[derive(Debug, Deserialize, Clone, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
-struct ExtensionImage {
+pub(super) struct ExtensionImage {
     /// Extension identity matching the DDI release metadata.
-    id: String,
+    pub(super) id: String,
 
     /// Compressed image member and delivery hash.
-    image: ImageFile,
+    pub(super) image: ImageFile,
 
     /// Content hash of the complete uncompressed DDI.
-    uncompressed_sha384: Sha384Hash,
+    pub(super) uncompressed_sha384: Sha384Hash,
 
     /// Optional requested destination for the uncompressed DDI.
     #[serde(default)]
-    path: Option<PathBuf>,
+    pub(super) path: Option<PathBuf>,
 
     /// Desired activation policy, defaulting to normal boot activation.
     #[serde(default)]
-    activation: ExtensionActivation,
+    pub(super) activation: ExtensionActivation,
 }
 
 #[derive(Debug, Deserialize, Clone, Eq, PartialEq)]

@@ -96,4 +96,13 @@ pub enum CosiMetadataErrorKind {
 
     #[error("Image file at path '{0}' has no corresponding partition")]
     V1_2ImageFileHasNoCorrespondingPartition(String),
+
+    #[error("Duplicate {kind} extension ID: '{id}'")]
+    V1_3DuplicateExtensionId { kind: String, id: String },
+
+    #[error("Extension image path collides with another declared payload: '{0}'")]
+    V1_3ExtensionImagePathCollision(String),
+
+    #[error("Duplicate extension destination path: '{0}'")]
+    V1_3DuplicateExtensionDestination(String),
 }
