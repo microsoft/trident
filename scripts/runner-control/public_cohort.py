@@ -1,0 +1,676 @@
+"""Stock public image recipes with private inputs and exact owned containers."""
+
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import stat
+import subprocess
+import tarfile
+import threading
+from typing import Callable
+
+import public_bases
+import source_only as common
+
+CORE = "mcr.microsoft.com/azurelinux/base/core"
+MAX_RPM_ARCHIVE = 512 * 1024**2
+MAX_IMAGE = 8 * 1024**3
+RECIPES = (
+    ("trident-installer", "trident-installer.iso", "iso"),
+    ("trident-testimage", "trident-testimage_0.cosi", "cosi"),
+    ("trident-testimage", "trident-testimage_1.cosi", "cosi"),
+)
+
+
+@dataclass
+class Runtime:
+    root: Path
+    source: Path
+    reports: Path
+    result: dict
+    ledger: dict
+    env: dict
+    command: Callable
+    create: Callable
+    inspect: Callable
+    persist: Callable
+    host_devices: Callable
+    verify_devices: Callable
+    copy_regular: Callable
+    read_cosi: Callable
+    mic: str
+    label: str
+
+
+def mount_identities(kind, ledger, root):
+    identities = {}
+    for path, target, writable in ledger["publicExpected"][kind]["mounts"]:
+        if path == "/dev":
+            continue
+        path = Path(path)
+        metadata = path.lstat()
+        if (
+            root not in path.parents
+            or path.resolve(strict=True) != path
+            or metadata.st_uid != os.getuid()
+            or metadata.st_dev != root.stat().st_dev
+            or not (stat.S_ISDIR(metadata.st_mode) or stat.S_ISREG(metadata.st_mode))
+            or (stat.S_ISREG(metadata.st_mode) and metadata.st_nlink != 1)
+        ):
+            raise RuntimeError("Public cohort bind is not canonical private DATA")
+        identities[str(path)] = [
+            metadata.st_dev,
+            metadata.st_ino,
+            metadata.st_uid,
+            metadata.st_mode,
+        ]
+    return identities
+
+
+def validate_container(value, ledger, container, label):
+    kind = ledger["kinds"][container]
+    expected = ledger["publicExpected"][kind]
+    config, host = value["Config"], value["HostConfig"]
+    actual_mounts = sorted(
+        (item["Source"], item["Destination"], item["RW"], item["Propagation"])
+        for item in value["Mounts"]
+    )
+    expected_mounts = sorted(
+        (path, target, writable, "rprivate")
+        for path, target, writable in expected["mounts"]
+    )
+    if (
+        value["Id"] != container
+        or value["Image"] != expected["imageId"]
+        or config["Image"] != expected["image"]
+        or config["Labels"].get(label) != ledger["owner"]
+        or (config.get("Cmd") or []) != ledger["commands"][container]
+        or config.get("Entrypoint") != expected["entrypoint"]
+        or config.get("User", "") != expected["user"]
+        or host["NetworkMode"] != expected["network"]
+        or host["Privileged"] != expected["privileged"]
+        or host["ReadonlyRootfs"] != expected["readonly"]
+        or host.get("PidMode", "") != ""
+        or host.get("IpcMode", "") != "private"
+        or actual_mounts != expected_mounts
+        or host.get("CapAdd")
+        or host.get("Devices")
+    ):
+        raise RuntimeError("Public cohort container differs from frozen authority")
+    if not expected["privileged"] and (
+        host.get("CapDrop") != ["ALL"]
+        or host.get("SecurityOpt") != ["no-new-privileges"]
+    ):
+        raise RuntimeError("Public cohort build lacks its unprivileged contract")
+    environment = dict(item.split("=", 1) for item in config.get("Env") or [])
+    if (
+        len(environment) != len(config.get("Env") or [])
+        or any(
+            environment.get(key) != value
+            for key, value in expected.get("environment", {}).items()
+        )
+        or ("workdir" in expected and config["WorkingDir"] != expected["workdir"])
+    ):
+        raise RuntimeError("Public cohort private build environment differs")
+
+
+def container_arguments(runtime, kind, expected, arguments):
+    runtime.ledger.setdefault("publicExpected", {})[kind] = expected
+    runtime.persist()
+    argv = [
+        "docker",
+        "create",
+        "--network",
+        expected["network"],
+        "--ipc",
+        "private",
+        "--label",
+        f"{runtime.label}={runtime.ledger['owner']}",
+    ]
+    if expected["privileged"]:
+        argv.append("--privileged")
+    else:
+        argv += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
+    if expected["readonly"]:
+        argv.append("--read-only")
+    if expected["user"]:
+        argv += ["--user", expected["user"]]
+    for path, target, writable in expected["mounts"]:
+        argv += [
+            "--mount",
+            f"type=bind,source={path},target={target},bind-propagation=rprivate"
+            + ("" if writable else ",readonly"),
+        ]
+    if expected.get("environment"):
+        for name, value in expected["environment"].items():
+            argv += ["--env", f"{name}={value}"]
+    if expected.get("workdir"):
+        argv += ["--workdir", expected["workdir"]]
+    if len(expected["entrypoint"] or []) != 1:
+        raise RuntimeError("Public cohort requires one exact image entrypoint")
+    argv += ["--entrypoint", expected["entrypoint"][0], expected["image"]]
+    return argv + arguments
+
+
+def image_identity(runtime, reference):
+    values = json.loads(
+        runtime.command(
+            "public-image-identity-" + str(len(runtime.result["commands"])),
+            ["docker", "image", "inspect", reference],
+        )
+    )
+    if len(values) != 1:
+        raise RuntimeError("Image reference is not singular")
+    value = values[0]
+    if (
+        not re.fullmatch(r"sha256:[0-9a-f]{64}", value["Id"])
+        or value["Architecture"] != "amd64"
+        or value["Os"] != "linux"
+        or value["Config"].get("Volumes")
+    ):
+        raise RuntimeError("Public builder image identity or platform differs")
+    return value
+
+
+def run_container(runtime, kind, expected, arguments):
+    container = runtime.create(
+        kind, container_arguments(runtime, kind, expected, arguments)
+    )
+    output = runtime.command(kind + "-start", ["docker", "start", "-a", container])
+    value = runtime.inspect(container)
+    if value["State"]["Running"] or value["State"]["ExitCode"] != 0:
+        raise RuntimeError(f"Public cohort operation failed: {kind}")
+    return container, output
+
+
+def remove_completed(runtime, kind, container):
+    value = runtime.inspect(container)
+    if value["State"]["Running"]:
+        raise RuntimeError("Cannot remove a running public cohort container")
+    runtime.verify_devices(kind + "DeviceDelta", runtime.host_devices(kind))
+    runtime.command(kind + "-remove", ["docker", "rm", container])
+    runtime.ledger["ids"].remove(container)
+    runtime.ledger.setdefault("removed", []).append(container)
+    runtime.persist()
+    runtime.verify_devices(
+        kind + "AfterRemovalDeviceDelta", runtime.host_devices(kind + "-removed")
+    )
+
+
+def copy_output(runtime, container, inside, destination, maximum):
+    runtime.inspect(container)
+    argv = ["docker", "cp", f"{container}:{inside}", "-"]
+    error_path = runtime.reports / (destination.name + ".copy.stderr")
+    record = {"command": argv, "status": "RUNNING", "stderr": error_path.name}
+    runtime.result.setdefault("outputCopies", {})[str(destination)] = record
+    runtime.persist()
+    try:
+        with error_path.open("x") as error:
+            process = subprocess.Popen(
+                argv, env=runtime.env, stdout=subprocess.PIPE, stderr=error
+            )
+            deadline = threading.Timer(120, process.kill)
+            deadline.start()
+            try:
+                with process.stdout:
+                    runtime.copy_regular(
+                        process.stdout, destination, destination.name, maximum
+                    )
+                record["exitCode"] = process.wait(timeout=10)
+                if record["exitCode"] != 0:
+                    raise RuntimeError("Public cohort output copy failed")
+            finally:
+                deadline.cancel()
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+        record.update(
+            status="PASS",
+            bytes=destination.stat().st_size,
+            sha256=public_bases.sha256(destination),
+        )
+    except Exception as error:
+        record.update(status="FAIL", error=repr(error))
+        raise
+    finally:
+        if error_path.exists():
+            record["stderrSha256"] = common.digest(error_path)
+        runtime.persist()
+
+
+def extract_rpms(archive_path, destination):
+    total, names, rpms = 0, set(), {}
+    destination.mkdir(mode=0o700)
+    with tarfile.open(archive_path, "r:gz") as archive:
+        for member in archive:
+            path = PurePosixPath(member.name)
+            if (
+                path.is_absolute()
+                or ".." in path.parts
+                or not path.parts
+                or path.parts[0] != "RPMS"
+                or path in names
+                or not (member.isdir() or member.isfile())
+                or member.sparse
+            ):
+                raise RuntimeError("Unexpected member in candidate RPM archive")
+            names.add(path)
+            target = destination.joinpath(*path.parts[1:])
+            if member.isdir():
+                target.mkdir(mode=0o700, parents=True, exist_ok=True)
+                continue
+            total += member.size
+            if (
+                path.suffix != ".rpm"
+                or not 0 < member.size <= MAX_RPM_ARCHIVE
+                or total > MAX_RPM_ARCHIVE
+            ):
+                raise RuntimeError("Candidate RPM payload exceeds its contract")
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with archive.extractfile(member) as source, target.open("xb") as output:
+                shutil.copyfileobj(source, output, 1024**2)
+            if target.stat().st_size != member.size:
+                raise RuntimeError("Candidate RPM payload is incomplete")
+            rpms[str(target)] = public_bases.sha256(target)
+    if not rpms:
+        raise RuntimeError("Candidate packaging produced no RPMs")
+    return rpms
+
+
+def verify_clones(metadata, version, release):
+    if len(metadata) != 2:
+        raise RuntimeError("Stock cohort requires two regular COSI images")
+    cohorts = []
+    for item in metadata:
+        identities = [image["fsUuid"] for image in item["images"]]
+        if (
+            not identities
+            or not all(identities)
+            or len(set(identities)) != len(identities)
+        ):
+            raise RuntimeError("COSI has missing or repeated filesystem identities")
+        cohorts.append(set(identities))
+        services = [
+            package
+            for package in item["osPackages"]
+            if package["name"] == "trident-service"
+        ]
+        if (
+            len(services) != 1
+            or services[0]["version"] != version
+            or services[0]["release"] != release
+        ):
+            raise RuntimeError("COSI does not contain exact candidate Trident RPM")
+    if (
+        cohorts[0] & cohorts[1]
+        or metadata[0]["osRelease"] != metadata[1]["osRelease"]
+        or metadata[0]["osPackages"] != metadata[1]["osPackages"]
+    ):
+        raise RuntimeError(
+            "COSI clones share identities or differ in OS/package cohort"
+        )
+
+
+def build(runtime):
+    root, result, ledger = runtime.root, runtime.result, runtime.ledger
+    checkout = root / "work" / "candidate"
+    result["phase"] = "stock-public-inputs"
+    runtime.persist()
+
+    def stage_command(name, argv):
+        output = runtime.command("public-input-" + name, argv)
+        path = runtime.reports / (name + ".log")
+        with path.open("x") as stream:
+            stream.write(output)
+        result.setdefault("stagingLogSha256", {})[path.name] = common.digest(path)
+        runtime.persist()
+
+    public_bases.stage_bases(
+        root, runtime.reports, stage_command, result, runtime.persist
+    )
+    runtime.command(
+        "public-checkout",
+        [
+            "git",
+            "clone",
+            "--no-checkout",
+            "--no-hardlinks",
+            "--single-branch",
+            str(runtime.source),
+            str(checkout),
+        ],
+    )
+    runtime.command(
+        "public-checkout-candidate",
+        ["git", "-C", str(checkout), "checkout", "--detach", common.CANDIDATE],
+    )
+    if (
+        runtime.command(
+            "public-checkout-head", ["git", "-C", str(checkout), "rev-parse", "HEAD"]
+        ).strip()
+        != common.CANDIDATE
+    ):
+        raise RuntimeError("Private checkout did not retain the frozen candidate")
+    (root / "artifacts").rename(checkout / "artifacts")
+    result["inputRelocation"] = {
+        "from": str(root / "artifacts"),
+        "to": str(checkout / "artifacts"),
+        "reason": "Same owned DATA device; stock recipe paths, no download fallback",
+    }
+    for item in result["inputs"].values():
+        old = item.get("targets", [item.get("target")])
+        relocated = []
+        for path in old:
+            destination = checkout / "artifacts" / Path(path).name
+            if (
+                destination.stat().st_size != item["bytes"]
+                or public_bases.sha256(destination) != item["sha256"]
+            ):
+                raise RuntimeError("Public input changed during owned relocation")
+            relocated.append(str(destination))
+        item["stagingTargets"] = old
+        if "targets" in item:
+            item["targets"] = relocated
+        else:
+            item["target"] = relocated[0]
+
+    def recipes():
+        return {
+            str(path.relative_to(checkout)): common.digest(path)
+            for name in ("trident-installer", "trident-testimage")
+            for path in (checkout / "tests/images" / name).rglob("*")
+            if path.is_file()
+        }
+
+    result["recipes"] = recipes()
+    runtime.command(
+        "public-cargo-configuration",
+        ["make", "-C", str(checkout), "OVERRIDE_RUST_FEED=true", ".cargo/config"],
+    )
+    cargo = checkout / ".cargo/config"
+    if re.search(r"^\s*replace-with\s*=", cargo.read_text(), re.M):
+        raise RuntimeError("Private checkout did not select existing public Cargo mode")
+    result["publicCargoConfigSha256"] = common.digest(cargo)
+    runtime.command("public-core-pull", ["docker", "pull", CORE + ":3.0"])
+    core = image_identity(runtime, CORE + ":3.0")
+    digests = [
+        value
+        for value in core["RepoDigests"]
+        if re.fullmatch(re.escape(CORE) + r"@sha256:[0-9a-f]{64}", value)
+    ]
+    if len(digests) != 1:
+        raise RuntimeError("Public core digest is not singular")
+    result["builderBase"] = {"reference": digests[0], "id": core["Id"]}
+    owner = ledger["owner"]
+    builder_tag, packager_tag = (
+        "trident-public-builder:" + owner,
+        "trident-public-packager:" + owner,
+    )
+    version = runtime.command(
+        "public-candidate-version",
+        ["python3", str(checkout / "scripts/get-version.py")],
+        cwd=checkout,
+    ).strip()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise RuntimeError("Candidate RPM version is not canonical")
+    release = f"dev.{os.environ['GITHUB_RUN_ID']}.v{common.CANDIDATE[:12]}.azl3"
+    result.update(rpmVersion=version, rpmRelease=release, phase="stock-candidate-build")
+    runtime.persist()
+    ledger["buildPending"] = "public-builder-build"
+    runtime.persist()
+    runtime.command(
+        "public-builder-build",
+        [
+            "docker",
+            "build",
+            "--tag",
+            builder_tag,
+            "--build-arg",
+            f"AZL_IMAGE={digests[0]}",
+            "--label",
+            "io.trident.source-revision=" + common.CANDIDATE,
+            "-f",
+            "packaging/docker/Dockerfile.azl-builder",
+            ".",
+        ],
+        cwd=checkout,
+    )
+    ledger.pop("buildPending")
+    runtime.persist()
+    builder = image_identity(runtime, builder_tag)
+    if (
+        builder["RootFS"]["Layers"][: len(core["RootFS"]["Layers"])]
+        != core["RootFS"]["Layers"]
+        or builder["Config"]["Labels"].get("io.trident.source-revision")
+        != common.CANDIDATE
+    ):
+        raise RuntimeError("Public builder has unexpected source/base ancestry")
+    result["builder"] = builder
+    private = checkout / ".agent"
+    for child in ("home", "cargo", "tmp"):
+        (private / child).mkdir(mode=0o700, parents=True)
+    build_expected = {
+        "image": builder["Id"],
+        "imageId": builder["Id"],
+        "entrypoint": ["/usr/bin/cargo"],
+        "user": f"{os.getuid()}:{os.getgid()}",
+        "network": "bridge",
+        "privileged": False,
+        "readonly": True,
+        "mounts": [(str(checkout), "/work", True)],
+        "workdir": "/work",
+        "environment": {
+            "HOME": "/work/.agent/home",
+            "CARGO_HOME": "/work/.agent/cargo",
+            "TMPDIR": "/work/.agent/tmp",
+            "CARGO_BUILD_JOBS": "4",
+            "TRIDENT_VERSION": f"{version}-{release}",
+        },
+    }
+    container, actual = run_container(
+        runtime, "public-cargo-version", build_expected, ["--version", "--verbose"]
+    )
+    result["actualCargoVersion"] = actual
+    remove_completed(runtime, "public-cargo-version", container)
+    container, actual = run_container(
+        runtime,
+        "public-rustc-version",
+        {**build_expected, "entrypoint": ["/usr/bin/rustc"]},
+        ["--version", "--verbose"],
+    )
+    result["actualRustcVersion"] = actual
+    remove_completed(runtime, "public-rustc-version", container)
+    container, _ = run_container(
+        runtime,
+        "public-cargo-build",
+        build_expected,
+        [
+            "build",
+            "--locked",
+            "--release",
+            "--target-dir",
+            "target/azl3",
+            "--features",
+            "dangerous-options,grpc-preview",
+            "-p",
+            "trident",
+            "-p",
+            "trident-acl-agent",
+            "-p",
+            "installer",
+        ],
+    )
+    remove_completed(runtime, "public-cargo-build", container)
+    (checkout / "bin").mkdir(exist_ok=True)
+    result["binaries"] = {}
+    for name in ("trident", "trident-acl-agent", "trident-installer"):
+        path = checkout / "target/azl3/release" / name
+        with path.open("rb") as stream:
+            header = stream.read(20)
+        if header[:5] != b"\x7fELF\x02" or header[18:20] != b"\x3e\x00":
+            raise RuntimeError("Candidate binary is not an amd64 ELF")
+        packaged = checkout / "bin" / name
+        shutil.copyfile(path, packaged)
+        packaged.chmod(0o755)
+        result["binaries"][name] = public_bases.sha256(path)
+    if image_identity(runtime, builder_tag)["Id"] != builder["Id"]:
+        raise RuntimeError("Builder tag changed before packaging")
+    ledger["buildPending"] = "public-packager-build"
+    runtime.persist()
+    runtime.command(
+        "public-packager-build",
+        [
+            "docker",
+            "build",
+            "--tag",
+            packager_tag,
+            "--build-arg",
+            f"AZL_IMAGE={builder_tag}",
+            "--build-arg",
+            f"TRIDENT_VERSION={version}-{release}",
+            "--build-arg",
+            f"RPM_VER={version}",
+            "--build-arg",
+            f"RPM_REL={release}",
+            "-f",
+            "packaging/docker/Dockerfile.azl",
+            ".",
+        ],
+        cwd=checkout,
+    )
+    ledger.pop("buildPending")
+    runtime.persist()
+    packager = image_identity(runtime, packager_tag)
+    if (
+        image_identity(runtime, builder_tag)["Id"] != builder["Id"]
+        or packager["RootFS"]["Layers"][: len(builder["RootFS"]["Layers"])]
+        != builder["RootFS"]["Layers"]
+    ):
+        raise RuntimeError("Packager no longer derives from exact public builder")
+    result["packager"] = packager
+    package_expected = {
+        **build_expected,
+        "image": packager["Id"],
+        "imageId": packager["Id"],
+        "entrypoint": ["/bin/true"],
+        "network": "none",
+        "mounts": [],
+        "environment": {},
+        "workdir": "/work",
+    }
+    package = runtime.create(
+        "public-rpm-copy",
+        container_arguments(runtime, "public-rpm-copy", package_expected, []),
+    )
+    archive = checkout / "bin/trident-rpms.tar.gz"
+    copy_output(runtime, package, "/work/trident-rpms.tar.gz", archive, MAX_RPM_ARCHIVE)
+    result["rpms"] = extract_rpms(archive, checkout / "bin/RPMS")
+    remove_completed(runtime, "public-rpm-copy", package)
+    result["phase"] = "stock-image-build"
+    output = root / "cohort"
+    output.mkdir(mode=0o700)
+    result["images"] = {}
+    metadata = []
+    for index, (name, filename, image_format) in enumerate(RECIPES):
+        config = checkout / "tests/images" / name
+        expected = {
+            "image": runtime.mic,
+            "imageId": ledger["imageId"],
+            "entrypoint": ledger["entrypoint"],
+            "user": ledger["imageUser"],
+            "network": "bridge",
+            "privileged": True,
+            "readonly": False,
+            "mounts": [
+                (str(config), "/inputs/config", False),
+                (
+                    str(checkout / "artifacts/baremetal.vhdx"),
+                    "/inputs/base.vhdx",
+                    False,
+                ),
+                ("/dev", "/dev", True),
+            ],
+        }
+        kind = f"public-image-{index}"
+        container = runtime.create(
+            kind,
+            container_arguments(
+                runtime,
+                kind,
+                expected,
+                [
+                    "--config-file",
+                    "/inputs/config/base/baseimg.yaml",
+                    "--log-level",
+                    "debug",
+                    "--build-dir",
+                    "/tmp/build",
+                    "--image-file",
+                    "/inputs/base.vhdx",
+                    "--output-image-format",
+                    image_format,
+                    "--output-image-file",
+                    "/tmp/" + filename,
+                    "--rpm-source",
+                    "/rpms",
+                ],
+            ),
+        )
+        runtime.command(
+            kind + "-copy-rpms",
+            ["docker", "cp", str(checkout / "bin/RPMS"), container + ":/rpms"],
+        )
+        runtime.command(kind + "-start", ["docker", "start", "-a", container])
+        value = runtime.inspect(container)
+        if value["State"]["Running"] or value["State"]["ExitCode"] != 0:
+            raise RuntimeError("Stock MIC customization failed")
+        destination = output / filename
+        copy_output(runtime, container, "/tmp/" + filename, destination, MAX_IMAGE)
+        result["images"][filename] = {
+            "path": str(destination),
+            "bytes": destination.stat().st_size,
+            "sha256": public_bases.sha256(destination),
+        }
+        if image_format == "cosi":
+            item = runtime.read_cosi(destination)
+            result["images"][filename]["metadata"] = item
+            metadata.append(item)
+        else:
+            with destination.open("rb") as stream:
+                stream.seek(0x8001)
+                if stream.read(5) != b"CD001":
+                    raise RuntimeError("Stock installer output is not an ISO9660 image")
+        remove_completed(runtime, kind, container)
+        runtime.persist()
+    verify_clones(metadata, version, release)
+    if (
+        recipes() != result["recipes"]
+        or common.digest(cargo) != result["publicCargoConfigSha256"]
+        or runtime.command(
+            "public-checkout-final-status",
+            [
+                "git",
+                "-C",
+                str(checkout),
+                "status",
+                "--porcelain",
+                "--untracked-files=no",
+            ],
+        ).strip()
+    ):
+        raise RuntimeError("Stock recipes or private tracked source changed")
+    result["stockRecipeBytesUnchanged"] = True
+    result["stockRecipes"] = (
+        "Unmodified installer and regular configs; independent customizations as in stock build_clones"
+    )
+    result["wrapperDifferences"] = [
+        "No host-root bind; exact readonly config/base binds and original privileged /dev access",
+        "Writable RPM source, scratch and output inside exact owned MIC container layer",
+        "Public core resolves once; private nonroot Cargo cache refetches public dependencies",
+        "Only validated regular outputs copied into private DATA, never image payload upload",
+    ]
+    result["cohortStatus"] = "PASS"
+    runtime.persist()

@@ -1,0 +1,204 @@
+import copy
+import io
+import os
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import public_cohort as runner
+import ubuntu_input
+
+
+class PublicCohortTests(unittest.TestCase):
+    def test_candidate_archive_and_bounded_copy_reject_unowned_shapes(self):
+        for mode in ("normal", "escape", "symlink", "duplicate", "oversize", "empty"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                archive_path = root / "trident-rpms.tar.gz"
+                member = tarfile.TarInfo(
+                    "../escape.rpm" if mode == "escape" else "./RPMS/x86_64/test.rpm"
+                )
+                member.size = 3
+                if mode == "symlink":
+                    member.type, member.linkname, member.size = (
+                        tarfile.SYMTYPE,
+                        "/foreign",
+                        0,
+                    )
+                with tarfile.open(archive_path, "w:gz") as archive:
+                    if mode != "empty":
+                        archive.addfile(member, io.BytesIO(b"rpm"))
+                        if mode == "duplicate":
+                            archive.addfile(member, io.BytesIO(b"rpm"))
+                with patch.object(
+                    runner, "MAX_RPM_ARCHIVE", 2 if mode == "oversize" else 4096
+                ):
+                    if mode == "normal":
+                        result = runner.extract_rpms(archive_path, root / "rpms")
+                        self.assertEqual(len(result), 1)
+                        self.assertEqual(
+                            (root / "rpms/x86_64/test.rpm").read_bytes(), b"rpm"
+                        )
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            runner.extract_rpms(archive_path, root / "rpms")
+                self.assertFalse((root / "escape.rpm").exists())
+        for maximum in (3, 2):
+            with tempfile.TemporaryDirectory() as name:
+                stream = io.BytesIO()
+                with tarfile.open(fileobj=stream, mode="w") as archive:
+                    member = tarfile.TarInfo("package.tar.gz")
+                    member.size = 3
+                    archive.addfile(member, io.BytesIO(b"rpm"))
+                stream.seek(0)
+                path = Path(name) / "package.tar.gz"
+                if maximum == 3:
+                    ubuntu_input.copy_regular(stream, path, path.name, maximum)
+                    self.assertEqual(path.read_bytes(), b"rpm")
+                else:
+                    with self.assertRaises(RuntimeError):
+                        ubuntu_input.copy_regular(stream, path, path.name, maximum)
+
+    def test_clone_cohort_checks_candidate_packages_and_disjoint_identities(self):
+        metadata = [
+            {
+                "images": [{"fsUuid": identity}],
+                "osRelease": {"ID": "azurelinux"},
+                "osPackages": [
+                    {
+                        "name": "trident-service",
+                        "version": "2.1.0",
+                        "release": "dev.1.azl3",
+                    }
+                ],
+            }
+            for identity in ("filesystem-a", "filesystem-b")
+        ]
+        runner.verify_clones(metadata, "2.1.0", "dev.1.azl3")
+        for mode in ("shared", "duplicate", "missing", "old-rpm", "packages", "os"):
+            with self.subTest(mode=mode):
+                changed = copy.deepcopy(metadata)
+                if mode == "shared":
+                    changed[1]["images"] = changed[0]["images"]
+                elif mode == "duplicate":
+                    changed[1]["images"] *= 2
+                elif mode == "missing":
+                    changed[1]["images"] = []
+                elif mode == "old-rpm":
+                    changed[1]["osPackages"][0]["release"] = "old"
+                elif mode == "packages":
+                    changed[1]["osPackages"].append({"name": "foreign"})
+                else:
+                    changed[1]["osRelease"]["ID"] = "different"
+                with self.assertRaises(RuntimeError):
+                    runner.verify_clones(changed, "2.1.0", "dev.1.azl3")
+
+    def test_frozen_container_rejects_authority_and_environment_changes(self):
+        container = "a" * 64
+        expected = {
+            "image": "sha256:" + "b" * 64,
+            "imageId": "sha256:" + "b" * 64,
+            "entrypoint": ["/usr/bin/cargo"],
+            "user": "1000:1000",
+            "network": "bridge",
+            "privileged": False,
+            "readonly": True,
+            "mounts": [("/owned/source", "/work", True)],
+            "workdir": "/work",
+            "environment": {"HOME": "/work/.agent/home"},
+        }
+        ledger = {
+            "kinds": {container: "public-build"},
+            "owner": "unique-owner",
+            "publicExpected": {"public-build": expected},
+            "commands": {container: ["build", "--locked"]},
+        }
+        value = {
+            "Id": container,
+            "Image": expected["imageId"],
+            "Config": {
+                "Image": expected["image"],
+                "Labels": {"owner": "unique-owner"},
+                "Cmd": ["build", "--locked"],
+                "Entrypoint": ["/usr/bin/cargo"],
+                "User": "1000:1000",
+                "WorkingDir": "/work",
+                "Env": ["HOME=/work/.agent/home"],
+            },
+            "HostConfig": {
+                "NetworkMode": "bridge",
+                "IpcMode": "private",
+                "Privileged": False,
+                "ReadonlyRootfs": True,
+                "CapDrop": ["ALL"],
+                "SecurityOpt": ["no-new-privileges"],
+            },
+            "Mounts": [
+                {
+                    "Source": "/owned/source",
+                    "Destination": "/work",
+                    "RW": True,
+                    "Propagation": "rprivate",
+                }
+            ],
+        }
+        runner.validate_container(value, ledger, container, "owner")
+        mutations = [
+            ("HostConfig", "Privileged", True),
+            ("HostConfig", "CapDrop", []),
+            ("HostConfig", "ReadonlyRootfs", False),
+            ("HostConfig", "NetworkMode", "host"),
+            ("HostConfig", "PidMode", "host"),
+            ("Config", "User", "0:0"),
+            ("Config", "WorkingDir", "/foreign"),
+            ("Config", "Env", ["HOME=/foreign"]),
+            ("Config", "Image", "unqualified:latest"),
+            ("Config", "Labels", {"owner": "foreign"}),
+        ]
+        for section, key, replacement in mutations:
+            with self.subTest(field=key):
+                changed = copy.deepcopy(value)
+                changed[section][key] = replacement
+                with self.assertRaises(RuntimeError):
+                    runner.validate_container(changed, ledger, container, "owner")
+        changed = copy.deepcopy(value)
+        changed["Mounts"][0]["Propagation"] = "rshared"
+        with self.assertRaises(RuntimeError):
+            runner.validate_container(changed, ledger, container, "owner")
+
+    def test_owned_bind_identity_rejects_symlink_and_hardlink_aliases(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            source = root / "source"
+            source.write_bytes(b"input")
+            ledger = {
+                "publicExpected": {
+                    "public-input": {"mounts": [(str(source), "/input", False)]}
+                }
+            }
+            actual = runner.mount_identities("public-input", ledger, root)
+            self.assertIn(str(source), actual)
+            alias = root / "alias"
+            alias.symlink_to(source)
+            ledger["publicExpected"]["public-input"]["mounts"][0] = (
+                str(alias),
+                "/input",
+                False,
+            )
+            with self.assertRaises(RuntimeError):
+                runner.mount_identities("public-input", ledger, root)
+            alias.unlink()
+            os.link(source, alias)
+            ledger["publicExpected"]["public-input"]["mounts"][0] = (
+                str(source),
+                "/input",
+                False,
+            )
+            with self.assertRaises(RuntimeError):
+                runner.mount_identities("public-input", ledger, root)
+
+
+if __name__ == "__main__":
+    unittest.main()

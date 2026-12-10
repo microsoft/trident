@@ -1,0 +1,67 @@
+name: Stock public test image cohort
+on:
+  push:
+    branches: [user/britel/runner-lifetime-control]
+    paths:
+      - .github/workflows/runner-public-cohort.yml
+      - scripts/runner-control/public_cohort.py
+      - scripts/runner-control/test_public_cohort.py
+      - scripts/runner-control/ubuntu_input.py
+      - scripts/runner-control/test_ubuntu_input.py
+permissions:
+  contents: read
+jobs:
+  build-cohort:
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[public-cohort-1]')
+    concurrency:
+      group: runner-lifetime-control
+      cancel-in-progress: false
+    runs-on: trident-github-runner-ubuntu2204-amd64
+    timeout-minutes: 90
+    env:
+      SOURCE_CANDIDATE: 2b1873e351324f4f99584cd0718f7a600de787a8
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostics
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_CANDIDATE }}
+          path: source
+          persist-credentials: false
+      - name: Check stock driver and shared lifecycle contracts
+        working-directory: diagnostics/scripts/runner-control
+        run: python3 -m unittest test_public_cohort test_ubuntu_input test_public_bases -v
+      - name: Build stock installer and regular COSI cohort from public inputs
+        run: >-
+          python3 diagnostics/scripts/runner-control/ubuntu_input.py
+          --source "$GITHUB_WORKSPACE/source"
+          --reports "$RUNNER_TEMP/trident-public-cohort-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --execute-reviewed-image-preparation --build-stock-cohort --disposable-1es
+      - name: Retry exact owned-container and descriptor-bound DATA cleanup
+        if: always()
+        run: >-
+          python3 diagnostics/scripts/runner-control/ubuntu_input.py
+          --source "$GITHUB_WORKSPACE/source"
+          --reports "$RUNNER_TEMP/trident-public-cohort-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --execute-reviewed-image-preparation --build-stock-cohort --disposable-1es
+          --cleanup-only
+      - name: Preserve bounded reports and logs only, never image payloads
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
+            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/containers.json
+            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/tooling-allocation.json
+            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/ubuntu-*-SHA256SUMS*
+            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/*.log
+            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/*.stdout
+            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/*.stderr
+            ${{ runner.temp }}/trident-public-cohort-${{ github.run_id }}-${{ github.run_attempt }}/cleanup-traversal-*.jsonl
+          if-no-files-found: error
+          retention-days: 14

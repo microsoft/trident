@@ -18,6 +18,7 @@ import uuid
 
 import coverage_replay as replay
 import host_devices as devices
+import public_cohort
 import source_only as common
 
 BASE_URL = "https://cloud-images.ubuntu.com/releases/server/24.04/release/"
@@ -243,16 +244,20 @@ def validate_container(value, ledger, container):
 
 
 def copy_cosi(stream, destination):
+    copy_regular(stream, destination, OUTPUT, MAX_OUTPUT)
+
+
+def copy_regular(stream, destination, expected_name, maximum):
     with tarfile.open(fileobj=stream, mode="r|") as archive:
         member = archive.next()
         if (
             member is None
-            or member.name != OUTPUT
+            or member.name != expected_name
             or not member.isfile()
             or member.sparse
         ):
             raise RuntimeError("Docker copy did not return the exact regular COSI")
-        if not 0 < member.size <= MAX_OUTPUT:
+        if not 0 < member.size <= maximum:
             raise RuntimeError("COSI exceeds bounded copy size")
         with archive.extractfile(member) as source, destination.open("xb") as target:
             shutil.copyfileobj(source, target, 1024**2)
@@ -332,6 +337,7 @@ def main():
         help="Record exact added kernel pseudo-filesystems on the approved disposable pool",
     )
     parser.add_argument("--cleanup-only", action="store_true")
+    parser.add_argument("--build-stock-cohort", action="store_true")
     args = parser.parse_args()
     if not args.execute_reviewed_image_preparation:
         raise SystemExit(
@@ -347,7 +353,12 @@ def main():
     ) or not re.fullmatch("[0-9a-f]{40}", control):
         raise RuntimeError("Run, attempt or control identity is not canonical")
     if (
-        reports.name != f"trident-ubuntu-input-{run_id}-{attempt}"
+        reports.name
+        != (
+            f"trident-public-cohort-{run_id}-{attempt}"
+            if args.build_stock_cohort
+            else f"trident-ubuntu-input-{run_id}-{attempt}"
+        )
         or reports.parent != Path(os.environ["RUNNER_TEMP"]).resolve()
     ):
         raise RuntimeError(
@@ -370,6 +381,7 @@ def main():
         "status": "BLOCKED",
         "phase": "prerequisites",
         "disposable1es": args.disposable_1es,
+        "stockCohort": args.build_stock_cohort,
         "cachePolicy": "Public pinned Docker image cache retained; no prune or image removal",
     }
     summary = reports / "summary.json"
@@ -404,6 +416,8 @@ def main():
         ) != (run_id, attempt, control, common.CANDIDATE):
             raise RuntimeError("Cleanup identity differs")
         before = result["before"]
+        if result.get("stockCohort", False) != args.build_stock_cohort:
+            raise RuntimeError("Cleanup image-preparation mode differs")
         env = {
             "PATH": os.environ["PATH"],
             "HOME": str(root / "home"),
@@ -477,8 +491,12 @@ def main():
                 ["docker", "inspect", container],
             )
         )[0]
-        validate_container(value, ledger, container)
-        if ledger["kinds"][container] in QEMU_KINDS:
+        kind = ledger["kinds"][container]
+        if kind.startswith("public-"):
+            public_cohort.validate_container(value, ledger, container, LABEL)
+        else:
+            validate_container(value, ledger, container)
+        if kind in QEMU_KINDS or kind.startswith("public-"):
             if (
                 mount_identities(ledger["kinds"][container])
                 != ledger["mountIdentities"][container]
@@ -487,6 +505,8 @@ def main():
         return value
 
     def mount_identities(kind):
+        if kind.startswith("public-"):
+            return public_cohort.mount_identities(kind, ledger, root)
         return {
             path: owned_mount_identity(Path(path), root, writable)
             for path, target, writable in qemu_mounts(kind, ledger)
@@ -530,14 +550,23 @@ def main():
 
     def create(kind, argv):
         # The unique label is durable before create, covering an interrupted ID receipt.
-        identities = mount_identities(kind) if kind in QEMU_KINDS else {}
+        identities = (
+            mount_identities(kind)
+            if kind in QEMU_KINDS or kind.startswith("public-")
+            else {}
+        )
         ledger["pending"] = {"kind": kind, "argv": argv, "mountIdentities": identities}
         persist()
         container = command(f"create-{kind}", argv).strip()
         if not re.fullmatch("[0-9a-f]{64}", container) or container in ledger["ids"]:
             raise RuntimeError("Docker create did not return one full container ID")
         ledger["ids"].append(container)
-        ledger["commands"][container] = argv[argv.index(MIC) + 1 :]
+        image = (
+            ledger["publicExpected"][kind]["image"]
+            if kind.startswith("public-")
+            else MIC
+        )
+        ledger["commands"][container] = argv[argv.index(image) + 1 :]
         ledger["kinds"][container] = kind
         ledger.setdefault("mountIdentities", {})[container] = identities
         ledger.pop("pending")
@@ -584,6 +613,8 @@ def main():
         if args.cleanup_only:
             return
         required = ("bash", "cat", "docker", "gpg", "losetup", "findmnt", "sudo")
+        if args.build_stock_cohort:
+            required += ("git", "make", "python3")
         missing = [name for name in required if shutil.which(name) is None]
         result["nativeToolPaths"] = {name: shutil.which(name) for name in required}
         result["missingNativeTools"] = missing
@@ -667,7 +698,9 @@ def main():
             result["dockerFreeBytes"] = shutil.disk_usage(
                 Path(info["DockerRootDir"])
             ).free
-            if result["dockerFreeBytes"] < MIN_DOCKER_FREE:
+            if result["dockerFreeBytes"] < (
+                32 * 1024**3 if args.build_stock_cohort else MIN_DOCKER_FREE
+            ):
                 problems.append("Docker filesystem has less than8GiB free")
         except (OSError, TypeError, KeyError, IndexError) as error:
             problems.append(
@@ -693,6 +726,56 @@ def main():
             DOCKER_HOST="unix:///var/run/docker.sock",
             DOCKER_CONFIG=str(root / "docker-config"),
         )
+        if args.build_stock_cohort:
+            result["scope"] = (
+                "Stock public MCR installer and two regular COSIs only; no ADO, policy derivation or guests"
+            )
+            result["wrapperDifferences"] = [
+                "Trusted privileged MIC, exact readonly config/base and original /dev scope; no host-root bind",
+                "Stock recipe contents, private nonroot candidate build and internal container scratch/output",
+            ]
+            command(
+                "public-mic-pull", ["docker", "pull", "--platform", "linux/amd64", MIC]
+            )
+            value = json.loads(
+                command("public-mic-identity", ["docker", "image", "inspect", MIC])
+            )[0]
+            if (
+                MIC not in value["RepoDigests"]
+                or value["Id"] != MIC_AMD64_ID
+                or value["Architecture"] != "amd64"
+                or value["Os"] != "linux"
+                or value["Config"].get("Volumes")
+            ):
+                raise RuntimeError("Pinned public MIC identity or platform differs")
+            ledger.update(
+                imageId=value["Id"],
+                imageUser=value["Config"]["User"],
+                entrypoint=value["Config"]["Entrypoint"],
+            )
+            persist()
+            public_cohort.build(
+                public_cohort.Runtime(
+                    root,
+                    source,
+                    reports,
+                    result,
+                    ledger,
+                    env,
+                    command,
+                    create,
+                    inspect,
+                    persist,
+                    host_devices,
+                    verify_devices,
+                    copy_regular,
+                    cosi_metadata,
+                    MIC,
+                    LABEL,
+                )
+            )
+            result["status"] = "PASS"
+            return
         metadata = {
             "SHA256SUMS": "0449a33b78dddb301a3ce2b80398984bc3e1f7880e27b86a31e58bdcbd3d3816",
             "SHA256SUMS.gpg": "68aae716a548e466e58afddd8b767c54c791f40f1d20d1d12e27c471edb535e5",
@@ -897,6 +980,10 @@ def main():
         result[phase + "PostStateVerified"] = result[phase + "PostState"] == before
         persist()
         try:
+            if ledger.get("buildPending"):
+                raise RuntimeError(
+                    "Docker build completion is unverified; retain private DATA"
+                )
             if ledger["ids"] or "pending" in ledger:
                 if "pending" in ledger:
                     discovered = command(
@@ -918,8 +1005,14 @@ def main():
                             "Ambiguous pending container receipt; no automatic deletion"
                         )
                     for container in unknown:
+                        kind = ledger["pending"]["kind"]
+                        image = (
+                            ledger["publicExpected"][kind]["image"]
+                            if kind.startswith("public-")
+                            else MIC
+                        )
                         ledger["commands"][container] = ledger["pending"]["argv"][
-                            ledger["pending"]["argv"].index(MIC) + 1 :
+                            ledger["pending"]["argv"].index(image) + 1 :
                         ]
                         ledger["kinds"][container] = ledger["pending"]["kind"]
                         ledger.setdefault("mountIdentities", {})[container] = ledger[

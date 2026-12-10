@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import tarfile
 import tempfile
@@ -12,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import ubuntu_input as runner
+import test_public_bases as staging_fixtures
 
 MOUNTINFO = (
     "1 0 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n"
@@ -698,7 +700,12 @@ class UbuntuInputTests(unittest.TestCase):
             "strict-pseudo-fs",
             "loop-delta",
             "owned-mount-delta",
+            "stock-cohort",
+            "stock-build-failure",
+            "stock-image-failure",
+            "stock-device-failure",
         ):
+            stock = mode.startswith("stock-")
             conversion_failure = mode == "conversion-failure"
             device_failure = mode in (
                 "strict-pseudo-fs",
@@ -713,7 +720,14 @@ class UbuntuInputTests(unittest.TestCase):
                 device.touch()
                 executable = temporary / "external-tool-fixture"
                 executable.write_bytes(b"fixture external executable")
-                reports = temporary / "trident-ubuntu-input-1-1"
+                reports = temporary / (
+                    "trident-public-cohort-1-1" if stock else "trident-ubuntu-input-1-1"
+                )
+                staging_root = temporary / "staging-fixture"
+                staging_root.mkdir()
+                _, _, _, stage_command, stage_patches = (
+                    staging_fixtures.PublicBasesTests().fixtures(staging_root)
+                )
                 owned = data / "trident-source-tools-1-1"
                 real_stat, real_lstat, real_fstat = Path.stat, Path.lstat, os.fstat
                 metadata = data.stat()
@@ -774,12 +788,74 @@ class UbuntuInputTests(unittest.TestCase):
                 copied = self.archive(
                     [(runner.OUTPUT, tarfile.REGTYPE, cosi)]
                 ).getvalue()
+                image_ids = {
+                    "core": "sha256:" + "1" * 64,
+                    "builder": "sha256:" + "2" * 64,
+                    "packager": "sha256:" + "3" * 64,
+                }
+
+                def copy_stream(argv):
+                    if not stock:
+                        return copied
+                    inside = argv[-2].split(":", 1)[1]
+                    filename = Path(inside).name
+                    if filename == "trident-rpms.tar.gz":
+                        buffer = io.BytesIO()
+                        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+                            member = tarfile.TarInfo(
+                                "./RPMS/x86_64/trident-service.rpm"
+                            )
+                            member.size = 3
+                            archive.addfile(member, io.BytesIO(b"rpm"))
+                        payload = buffer.getvalue()
+                    elif filename.endswith(".iso"):
+                        payload = b"\0" * 0x8001 + b"CD001"
+                    else:
+                        release = f"dev.1.v{runner.common.CANDIDATE[:12]}.azl3"
+                        payload = self.archive(
+                            [
+                                (
+                                    "metadata.json",
+                                    tarfile.REGTYPE,
+                                    json.dumps(
+                                        {
+                                            "images": [{"fsUuid": filename}],
+                                            "osRelease": {"ID": "azurelinux"},
+                                            "osPackages": [
+                                                {
+                                                    "name": "trident-service",
+                                                    "version": "2.1.0",
+                                                    "release": release,
+                                                }
+                                            ],
+                                        }
+                                    ).encode(),
+                                )
+                            ]
+                        ).getvalue()
+                    return self.archive(
+                        [(filename, tarfile.REGTYPE, payload)]
+                    ).getvalue()
 
                 def process(argv, **kwargs):
                     nonlocal conversion_started
                     calls.append(argv)
                     if argv[0] == "git":
-                        text = runner.common.CANDIDATE if argv[1] == "rev-parse" else ""
+                        if argv[1] == "clone":
+                            checkout = Path(argv[-1])
+                            checkout.mkdir()
+                            for recipe in ("trident-installer", "trident-testimage"):
+                                source = (
+                                    Path(__file__).resolve().parents[2]
+                                    / "tests/images"
+                                    / recipe
+                                )
+                                shutil.copytree(
+                                    source, checkout / "tests/images" / recipe
+                                )
+                        text = runner.common.CANDIDATE if "rev-parse" in argv else ""
+                        if hasattr(kwargs.get("stdout"), "write"):
+                            kwargs["stdout"].write(text)
                         return SimpleNamespace(returncode=0, stdout=text)
                     output = ""
                     if argv[:3] == ["docker", "context", "inspect"]:
@@ -809,7 +885,8 @@ class UbuntuInputTests(unittest.TestCase):
                             {
                                 "loopdevices": (
                                     [{"name": "/dev/loop9", "back-file": "/owned/a"}]
-                                    if conversion_started and mode == "loop-delta"
+                                    if conversion_started
+                                    and mode in ("loop-delta", "stock-device-failure")
                                     else []
                                 )
                             }
@@ -825,6 +902,43 @@ class UbuntuInputTests(unittest.TestCase):
                                     "- ext4 /dev/sdb rw\n"
                                 )
                     elif argv[:3] == ["docker", "image", "inspect"]:
+                        if stock and argv[-1] != runner.MIC:
+                            reference = argv[-1]
+                            key = (
+                                "core"
+                                if reference == runner.public_cohort.CORE + ":3.0"
+                                else (
+                                    "packager"
+                                    if "packager:" in reference
+                                    else "builder"
+                                )
+                            )
+                            output = json.dumps(
+                                [
+                                    {
+                                        "RepoDigests": [
+                                            runner.public_cohort.CORE
+                                            + "@sha256:"
+                                            + "4" * 64
+                                        ],
+                                        "Architecture": "amd64",
+                                        "Os": "linux",
+                                        "Id": image_ids[key],
+                                        "RootFS": {
+                                            "Layers": ["base"]
+                                            + ([] if key == "core" else ["builder"])
+                                            + (["package"] if key == "packager" else [])
+                                        },
+                                        "Config": {
+                                            "Labels": {
+                                                "io.trident.source-revision": runner.common.CANDIDATE
+                                            }
+                                        },
+                                    }
+                                ]
+                            )
+                            kwargs["stdout"].write(output)
+                            return SimpleNamespace(returncode=0)
                         output = json.dumps(
                             [
                                 {
@@ -846,6 +960,51 @@ class UbuntuInputTests(unittest.TestCase):
                         ledger = json.loads((reports / "containers.json").read_text())
                         selected = argv[-1]
                         kind = ledger["kinds"][selected]
+                        if stock:
+                            expected = ledger["publicExpected"][kind]
+                            value = copy.deepcopy(fixture_value)
+                            value.update(Id=selected, Image=expected["imageId"])
+                            value["Config"].update(
+                                Image=expected["image"],
+                                User=expected["user"],
+                                Entrypoint=expected["entrypoint"],
+                                Cmd=ledger["commands"][selected],
+                                Labels={runner.LABEL: ledger["owner"]},
+                                Env=[
+                                    f"{k}={v}"
+                                    for k, v in expected.get("environment", {}).items()
+                                ],
+                                WorkingDir=expected.get("workdir", ""),
+                            )
+                            value["HostConfig"].update(
+                                NetworkMode=expected["network"],
+                                ReadonlyRootfs=expected["readonly"],
+                                Privileged=expected["privileged"],
+                                CapDrop=[] if expected["privileged"] else ["ALL"],
+                                SecurityOpt=(
+                                    []
+                                    if expected["privileged"]
+                                    else ["no-new-privileges"]
+                                ),
+                            )
+                            value["Mounts"] = [
+                                {
+                                    "Source": path,
+                                    "Destination": target,
+                                    "RW": writable,
+                                    "Propagation": "rprivate",
+                                }
+                                for path, target, writable in expected["mounts"]
+                            ]
+                            value["State"]["ExitCode"] = (
+                                7
+                                if conversion_started
+                                and mode == "stock-image-failure"
+                                and kind == "public-image-0"
+                                else 0
+                            )
+                            kwargs["stdout"].write(json.dumps([value]))
+                            return SimpleNamespace(returncode=0)
                         qemu = kind in runner.QEMU_KINDS
                         value = copy.deepcopy(fixture_value)
                         value.update(Id=selected, Image=runner.MIC_AMD64_ID)
@@ -893,6 +1052,22 @@ class UbuntuInputTests(unittest.TestCase):
                     elif argv[:2] == ["docker", "start"]:
                         ledger = json.loads((reports / "containers.json").read_text())
                         kind = ledger["kinds"][argv[-1]]
+                        if stock:
+                            if kind.startswith("public-image-"):
+                                conversion_started = True
+                            if kind == "public-cargo-build":
+                                destination = (
+                                    owned / "work/candidate/target/azl3/release"
+                                )
+                                destination.mkdir(parents=True)
+                                for binary in (
+                                    "trident",
+                                    "trident-acl-agent",
+                                    "trident-installer",
+                                ):
+                                    (destination / binary).write_bytes(
+                                        b"\x7fELF\x02" + b"\0" * 13 + b"\x3e\0"
+                                    )
                         if kind == "convert":
                             conversion_started = True
                         if kind == "qemu-convert":
@@ -915,6 +1090,43 @@ class UbuntuInputTests(unittest.TestCase):
                         removed.append(argv[-1])
                     elif argv[0] == "gpg" and "--verify" in argv:
                         output = f"[GNUPG:] VALIDSIG {runner.SIGNER} fixture"
+                    elif stock and Path(argv[0]).name == "oras":
+                        stage_name = (
+                            "oras-version"
+                            if argv[1] == "version"
+                            else (
+                                "oras-baremetal"
+                                if "/baremetal@" in argv[2]
+                                else "oras-minimal-os"
+                            )
+                        )
+                        stage_command(stage_name, argv)
+                    elif stock and argv[0] == "make" and "--version" not in argv:
+                        config = owned / "work/candidate/.cargo/config"
+                        config.parent.mkdir()
+                        config.write_text("# existing public configuration\n")
+                    elif stock and argv[0] == "python3":
+                        output = "2.1.0\n"
+                    elif stock and argv[:2] == ["docker", "build"]:
+                        if (
+                            argv[argv.index("-f") + 1]
+                            == "packaging/docker/Dockerfile.azl"
+                        ):
+                            for binary in (
+                                "trident",
+                                "trident-acl-agent",
+                                "trident-installer",
+                            ):
+                                packaged = Path(kwargs["cwd"]) / "bin" / binary
+                                self.assertEqual(
+                                    stat.S_IMODE(packaged.stat().st_mode), 0o755
+                                )
+                        if mode == "stock-build-failure":
+                            return SimpleNamespace(returncode=7)
+                    elif stock and argv[:2] == ["docker", "cp"]:
+                        pass
+                    elif stock and argv[:2] == ["docker", "pull"]:
+                        pass
                     elif (
                         argv[-1] == "--version"
                         or argv[0] == "gpg"
@@ -936,7 +1148,7 @@ class UbuntuInputTests(unittest.TestCase):
                                 json.dumps({"filesystems": [filesystem]})
                             )
                         elif argv[:2] == ["docker", "cp"]:
-                            self.stdout = io.BytesIO(copied)
+                            self.stdout = io.BytesIO(copy_stream(argv))
                         else:
                             raise AssertionError(f"Unexpected external Popen:{argv}")
 
@@ -969,6 +1181,8 @@ class UbuntuInputTests(unittest.TestCase):
                 ]
                 if mode != "strict-pseudo-fs":
                     argv.append("--disposable-1es")
+                if stock:
+                    argv.append("--build-stock-cohort")
                 real_is_mount = Path.is_mount
                 with ExitStack() as stack:
                     stack.enter_context(patch.dict(os.environ, env))
@@ -1005,6 +1219,76 @@ class UbuntuInputTests(unittest.TestCase):
                     stack.enter_context(
                         patch.object(runner, "download_image", side_effect=download)
                     )
+                    if stock:
+                        for item in stage_patches:
+                            stack.enter_context(item)
+                        expected_error = {
+                            "stock-build-failure": "Docker build completion is unverified",
+                            "stock-image-failure": "Stock MIC customization failed",
+                            "stock-device-failure": "Host loop/mount state changed",
+                        }.get(mode)
+                        if expected_error:
+                            with self.assertRaisesRegex(RuntimeError, expected_error):
+                                runner.main()
+                        else:
+                            runner.main()
+                        first = json.loads((reports / "summary.json").read_text())
+                        self.assertEqual(
+                            first["allocation"]["setup"]["dataMount"]["status"], "PASS"
+                        )
+                        retained = mode in (
+                            "stock-build-failure",
+                            "stock-device-failure",
+                        )
+                        self.assertEqual(owned.exists(), retained)
+                        self.assertEqual(
+                            first["status"], "FAIL" if expected_error else "PASS"
+                        )
+                        with patch("sys.argv", argv + ["--cleanup-only"]):
+                            if retained:
+                                with self.assertRaisesRegex(
+                                    RuntimeError, expected_error
+                                ):
+                                    runner.main()
+                            else:
+                                runner.main()
+                        saved = json.loads((reports / "summary.json").read_text())
+                        self.assertEqual(saved["status"], first["status"])
+                        self.assertEqual(owned.exists(), retained)
+                        if mode == "stock-cohort":
+                            self.assertEqual(first["cohortStatus"], "PASS")
+                            self.assertEqual(len(created), 7)
+                            self.assertEqual(removed, created)
+                            self.assertEqual(len(first["images"]), 3)
+                            self.assertEqual(len(first["inputs"]), 4)
+                            self.assertEqual(
+                                saved["alwaysCleanup"], "Run-owned tooling absent"
+                            )
+                            self.assertTrue(
+                                all(
+                                    saved[phase + "Verified"]
+                                    for phase in (
+                                        "cleanupPostState",
+                                        "cleanupAfterState",
+                                        "alwaysCleanupPostState",
+                                        "alwaysCleanupAfterState",
+                                    )
+                                )
+                            )
+                            self.assertIn("actualRustcVersion", first)
+                        elif mode == "stock-build-failure":
+                            self.assertEqual(created, [])
+                            self.assertEqual(removed, [])
+                            self.assertEqual(
+                                json.loads((reports / "containers.json").read_text())[
+                                    "buildPending"
+                                ],
+                                "public-builder-build",
+                            )
+                        elif mode == "stock-device-failure":
+                            self.assertEqual(len(created), 5)
+                            self.assertEqual(removed, created[:4])
+                        continue
                     if device_failure:
                         with self.assertRaisesRegex(
                             RuntimeError, "Host loop/mount state changed"
