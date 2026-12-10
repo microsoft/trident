@@ -579,6 +579,130 @@ class PublicStormTests(unittest.TestCase):
                     ["refusal-manifest.json"],
                 )
 
+    def test_refused_stream_publishes_only_sanitized_text_with_exact_provenance(self):
+        data = (
+            b"\x1b[31mtrident ERROR\x1b[0m\0: failure\r\nlastError\tbad\xff\n"
+            b"\x1b]0;title\x07\x1bPignored VT payload\x1b\\okay\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reports, docker = root / "reports", root / "docker"
+            reports.mkdir()
+            docker.mkdir()
+            (reports / "console.stdout").write_bytes(data)
+            result = runner.publish(reports, docker)
+            published = reports / "published"
+            self.assertFalse((published / "cohort-console.stdout").exists())
+            text = (published / "cohort-console.stdout.sanitized.txt").read_text()
+            self.assertEqual(
+                text, "trident ERROR: failure\nlastError\tbad\ufffd\nokay\n"
+            )
+            manifest = json.loads((published / "publication-manifest.json").read_text())
+            entry = manifest["cohort-console.stdout.sanitized.txt"]
+            self.assertEqual(entry["bytes"], len(data))
+            self.assertEqual(entry["sha256"], runner.hashlib.sha256(data).hexdigest())
+            self.assertEqual(
+                entry["transforms"],
+                [
+                    "invalid-utf8-replaced-with-U+FFFD",
+                    "ansi-vt-sequences-removed",
+                    "c0-controls-except-LF-TAB-removed",
+                ],
+            )
+            self.assertEqual(entry["sanitizedBytes"], len(text.encode("utf-8")))
+            self.assertEqual(
+                entry["publishedSha256"],
+                runner.hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            )
+            self.assertEqual(result["status"], "FAIL")
+            self.assertEqual(result["refused"], 1)
+
+    def test_full_stream_secret_scan_blocks_sanitized_publication_and_all_echoes(self):
+        for secret in (
+            b"-----BE\0GIN OPENSSH PRI\x1b[31mVATE KEY-----",
+            b"-----BEGIN PGP PRIVATE KEY BLOCK-----",
+            b"password='fixture-credential'",
+            b"Authorization: Bearer fixture-credential",
+            b"ghp_" + b"A" * 36,
+            b"x" * runner.MAX_PROJECTED_TEXT + b"\nclient_secret=fixture-credential",
+        ):
+            with self.subTest(
+                secretPrefix=secret[:12]
+            ), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                reports, docker = root / "reports", root / "docker"
+                reports.mkdir()
+                docker.mkdir()
+                path = reports / "cleanup-1-guest-scenario.stdout"
+                path.write_bytes(b"trident ERROR useful detail\0\n" + secret)
+                with redirect_stdout(io.StringIO()) as output:
+                    result = runner.publish(reports, docker)
+                self.assertEqual(output.getvalue(), "")
+                published = reports / "published"
+                self.assertFalse((published / ("cohort-" + path.name)).exists())
+                self.assertFalse(
+                    (published / ("cohort-" + path.name + ".sanitized.txt")).exists()
+                )
+                self.assertEqual(result["status"], "FAIL")
+                self.assertTrue(
+                    set(result["files"][0]["rules"])
+                    & {"key-signature", "secret-signature"}
+                )
+                self.assertTrue(result["diagnostics"][0]["rules"])
+
+    def test_diagnostics_scan_before_projection_and_cap_across_both_streams(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reports, docker = root / "reports", root / "docker"
+            reports.mkdir()
+            docker.mkdir()
+            lines = [
+                "\x1b[31mtrident ERROR failure\x1b[0m\0",
+                "WARN trident warning",
+                "lastError: fixture",
+                "panic: fixture",
+                "thread main panicked at fixture",
+                "avc: fixture",
+                "access denied",
+            ] + ["trident WARN " + "x" * 5000] * 400
+            for suffix in ("stderr", "stdout"):
+                (reports / ("cleanup-1-guest-scenario." + suffix)).write_text(
+                    "\n".join(lines)
+                )
+            original = runner.project_file
+            with redirect_stdout(io.StringIO()) as output:
+
+                def project(source, destination):
+                    self.assertEqual(output.getvalue().count("STORM_DIAGNOSTIC "), 400)
+                    return original(source, destination)
+
+                with patch.object(runner, "project_file", side_effect=project):
+                    result = runner.publish(reports, docker)
+            emitted = output.getvalue().splitlines()
+            self.assertEqual(len(emitted), 400)
+            self.assertTrue(
+                all("\x1b" not in line and "\0" not in line for line in emitted)
+            )
+            self.assertTrue(all(len(line) < 4300 for line in emitted))
+            self.assertEqual(sum(r["matchedLines"] for r in result["diagnostics"]), 814)
+            self.assertEqual(sum(r["emittedLines"] for r in result["diagnostics"]), 400)
+
+    def test_ansi_obfuscated_key_in_valid_utf8_is_refused_without_raw_publication(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reports, docker = root / "reports", root / "docker"
+            reports.mkdir()
+            docker.mkdir()
+            (reports / "console.stdout").write_bytes(
+                b"-----BEGIN RSA PRI\x1b[0mVATE KEY-----"
+            )
+            result = runner.publish(reports, docker)
+            self.assertIn("key-signature", result["files"][0]["rules"])
+            self.assertEqual(
+                set(path.name for path in (reports / "published").iterdir()),
+                {"publication-manifest.json", "refusal-manifest.json"},
+            )
+
     def test_serial_refusal_survives_private_cleanup_without_masking_case_results(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

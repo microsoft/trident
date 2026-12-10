@@ -29,6 +29,34 @@ REGULAR_HOST = {
     "simple",
 }
 PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+OTHER_PRIVATE_KEY = re.compile(
+    rb"-----BEGIN PGP (?:PRIVATE|SECRET) KEY BLOCK-----"
+    rb"|PuTTY-User-Key-File-\d+:|openssh-key-v1"
+)
+SECRET = re.compile(
+    rb"(?i)\b(?:gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}"
+    rb"|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)\b"
+    rb"|\bauthorization[\"']?\s*[:=]\s*[\"']?(?:bearer|basic)\s+\S+"
+    rb"|\b(?:password(?:[_-]?hash)?|hashed[_-]?password|passwd|token|secret"
+    rb"|authorization|client[_-]?secret|access[_-]?token"
+    rb"|accountkey|sharedaccesssignature)[\"']?\s*[:=]\s*[\"']?"
+    rb"(?!(?:null|none|true|false)\b)[^\s\"',;}\]]+"
+    rb"|://[^/\s:@]+:[^/\s@]+@"
+    rb"|[?&](?:sig|token|access_token|client_secret|password)=[^&\s]+"
+)
+VT_ESCAPE = re.compile(
+    r"(?:\x1b\]|\x9d)[\s\S]*?(?:\x07|\x1b\\|\x9c|$)"
+    r"|(?:\x1b[P^_X]|[\x90\x98\x9e\x9f])[\s\S]*?(?:\x1b\\|\x9c|$)"
+    r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
+    r"|\x1b[ -/]*[0-~]|[\x80-\x9f]"
+)
+C0_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f]")
+DIAGNOSTIC_LINE = re.compile(
+    r"(?i)(?:trident.*\b(?:ERROR|WARN)\b|\b(?:ERROR|WARN)\b.*trident"
+    r"|lastError|\bpanic(?:ked)?\b|avc:|\bdenied\b)"
+)
+MAX_DIAGNOSTIC_LINES = 400
+MAX_DIAGNOSTIC_LINE_CHARS = 4096
 MAX_TEXT = 64 * 1024**2
 MAX_PROJECTED_TEXT = 256 * 1024
 MAX_PUBLIC_TOTAL = 32 * 1024**2
@@ -498,7 +526,7 @@ def run_profiles(runtime):
 
 class ReportRefused(RuntimeError):
     def __init__(self, data, rules):
-        super().__init__("Refusing binary or private-key material in report")
+        super().__init__("Refusing binary or secret material in report")
         self.record = {
             "bytes": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
@@ -506,13 +534,56 @@ class ReportRefused(RuntimeError):
         }
 
 
-def project_file(source, destination):
+def read_report(source):
     if source.is_symlink() or source.resolve(strict=True) != source:
         raise RuntimeError("Refusing report symlink")
     metadata = source.lstat()
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > MAX_TEXT:
         raise RuntimeError("Report is not bounded regular text")
-    data = source.read_bytes()
+    return source.read_bytes()
+
+
+def secret_rules(data):
+    rules = []
+    if PRIVATE_KEY.search(data) or OTHER_PRIVATE_KEY.search(data):
+        rules.append("key-signature")
+    if SECRET.search(data):
+        rules.append("secret-signature")
+    return rules
+
+
+def sanitized_text(data):
+    transforms = []
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = data.decode("utf-8", errors="replace")
+        transforms.append("invalid-utf8-replaced-with-U+FFFD")
+    text, removed = VT_ESCAPE.subn("", text)
+    if removed:
+        transforms.append("ansi-vt-sequences-removed")
+    text, removed = C0_CONTROL.subn("", text)
+    if removed:
+        transforms.append("c0-controls-except-LF-TAB-removed")
+    return text, transforms
+
+
+def write_projection(data, destination, structured=False):
+    projected = data
+    if not structured and len(data) > MAX_PROJECTED_TEXT:
+        half = MAX_PROJECTED_TEXT // 2
+        projected = (
+            data[:half] + b"\n[bounded projection; middle omitted]\n" + data[-half:]
+        )
+    destination.write_bytes(projected.decode("utf-8", errors="replace").encode("utf-8"))
+    return {
+        "publishedBytes": destination.stat().st_size,
+        "publishedSha256": common.digest(destination),
+    }
+
+
+def project_file(source, destination):
+    data = read_report(source)
     rules = []
     try:
         data.decode("utf-8")
@@ -520,32 +591,89 @@ def project_file(source, destination):
         rules.append("binary")
     if b"\0" in data and "binary" not in rules:
         rules.append("binary")
-    if PRIVATE_KEY.search(data):
-        rules.append("key-signature")
+    rules.extend(secret_rules(data))
+    rules = list(
+        dict.fromkeys(rules + secret_rules(sanitized_text(data)[0].encode("utf-8")))
+    )
     if rules:
         raise ReportRefused(data, rules)
-    projected = data
-    if (
-        source.suffix not in (".json", ".jsonl", ".xml")
-        and len(data) > MAX_PROJECTED_TEXT
-    ):
-        half = MAX_PROJECTED_TEXT // 2
-        projected = (
-            data[:half] + b"\n[bounded projection; middle omitted]\n" + data[-half:]
-        )
-    destination.write_bytes(projected.decode("utf-8", errors="replace").encode("utf-8"))
     return {
         "bytes": len(data),
-        "sha256": common.digest(source),
-        "publishedBytes": destination.stat().st_size,
-        "publishedSha256": common.digest(destination),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        **write_projection(
+            data, destination, structured=source.suffix in (".json", ".jsonl", ".xml")
+        ),
     }
+
+
+def project_sanitized_stream(source, destination, refusal):
+    if source.suffix not in (".stdout", ".stderr"):
+        raise RuntimeError("Sanitization is restricted to refused stdout/stderr")
+    data = read_report(source)
+    if (
+        len(data) != refusal["bytes"]
+        or hashlib.sha256(data).hexdigest() != refusal["sha256"]
+    ):
+        raise RuntimeError("Refused stream changed before sanitization")
+    text, transforms = sanitized_text(data)
+    sanitized = text.encode("utf-8")
+    rules = secret_rules(sanitized)
+    if rules:
+        raise ReportRefused(data, list(dict.fromkeys(refusal["rules"] + rules)))
+    if len(sanitized) > MAX_PROJECTED_TEXT:
+        transforms.append("bounded-middle-projection")
+    return {
+        **refusal,
+        "transforms": transforms,
+        "sanitizedBytes": len(sanitized),
+        "sanitizedSha256": hashlib.sha256(sanitized).hexdigest(),
+        **write_projection(sanitized, destination),
+    }
+
+
+def echo_diagnostics(reports):
+    records, emitted = [], 0
+    for path in sorted(reports.iterdir()):
+        if not re.fullmatch(r"[a-z0-9-]+guest-scenario\.(stdout|stderr)", path.name):
+            continue
+        data = read_report(path)
+        text, transforms = sanitized_text(data)
+        rules = secret_rules(text.encode("utf-8"))
+        record = {
+            "path": path.name,
+            "bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "transforms": transforms,
+            "rules": rules,
+            "status": "REFUSED" if rules else "SCANNED",
+            "matchedLines": None if rules else 0,
+            "emittedLines": 0,
+            "lineCap": MAX_DIAGNOSTIC_LINES,
+            "lineCharacterCap": MAX_DIAGNOSTIC_LINE_CHARS,
+        }
+        records.append(record)
+        if rules:
+            continue
+        for line in text.split("\n"):
+            if not DIAGNOSTIC_LINE.search(line):
+                continue
+            record["matchedLines"] += 1
+            if emitted >= MAX_DIAGNOSTIC_LINES:
+                continue
+            clipped = line[:MAX_DIAGNOSTIC_LINE_CHARS]
+            if len(line) > len(clipped):
+                clipped += " [line truncated]"
+            print(f"STORM_DIAGNOSTIC source={path.name} {clipped}", flush=True)
+            emitted += 1
+            record["emittedLines"] += 1
+    return records
 
 
 def publish(reports, docker_reports):
     if reports.is_symlink() or reports.resolve() != reports:
         raise RuntimeError("Reports root is not canonical")
     reports.mkdir(mode=0o700, exist_ok=True)
+    diagnostics = echo_diagnostics(reports)
     output = reports / "publishing"
     output.mkdir(mode=0o700)
     manifest, refused, generated = {}, [], []
@@ -575,11 +703,21 @@ def publish(reports, docker_reports):
             try:
                 manifest[name] = project_file(path, output / name)
             except ReportRefused as refusal:
-                refused.append({"path": f"{prefix}/{path.name}", **refusal.record})
+                record = {"path": f"{prefix}/{path.name}", **refusal.record}
+                refused.append(record)
                 if path.suffix == ".xml" or path.name == "summary.json":
                     critical = True
                     break
-                continue
+                if path.suffix not in (".stdout", ".stderr"):
+                    continue
+                name += ".sanitized.txt"
+                try:
+                    manifest[name] = project_sanitized_stream(
+                        path, output / name, refusal.record
+                    )
+                except ReportRefused as sanitized_refusal:
+                    record.update(sanitized_refusal.record)
+                    continue
             generated.append(output / name)
             if prefix == "cohort" and path.name == "storm-refusals.json":
                 records = json.loads((output / name).read_text())
@@ -594,7 +732,7 @@ def publish(reports, docker_reports):
                     or not re.fullmatch(r"[a-f0-9]{64}", record["sha256"])
                     or not record["rules"]
                     or any(
-                        rule not in ("binary", "key-signature")
+                        rule not in ("binary", "key-signature", "secret-signature")
                         for rule in record["rules"]
                     )
                     for record in records
@@ -614,6 +752,7 @@ def publish(reports, docker_reports):
         "refused": len(refused),
         "files": refused,
         "critical": critical,
+        "diagnostics": diagnostics,
     }
     if critical:
         for path in generated:
