@@ -206,6 +206,11 @@ Materialise base-image catalogue slots from their `source`. Default (no names): 
 `source` and whose file is missing. Naming a sourceless slot is an error; `--force` re-pulls present
 files. Requires a `baseImages:` catalogue in `tailor.yaml`.
 
+Pass `--notation-path <PATH>` and `--notation-cert <CRT>` together to verify downloaded
+OCI artifacts with Notation and the supplied trusted CA. Tailor uses an isolated strict
+policy, not the user's global policy. Omit both to skip signature verification; supplying
+only one is an error. Existing files are still skipped unless `--force` is specified.
+
 ## `tailor bases verify [names...]`
 
 Assert base-image slot files exist on disk, failing with the missing names and paths. Default scope is

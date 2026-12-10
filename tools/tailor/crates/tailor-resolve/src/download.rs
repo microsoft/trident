@@ -9,7 +9,7 @@
 use std::{
     fs::{self, File as StdFile},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use oci_client::{manifest::OciDescriptor, secrets::RegistryAuth};
@@ -23,7 +23,7 @@ use xz2::read::XzDecoder;
 use tailor_config::{Arch, BaseImageSource};
 use tailor_core::{BaseImageFetcher, FetchedBase, ResolveError};
 
-use crate::{azure_linux, oci};
+use crate::{azure_linux, notation::NotationVerifier, oci};
 
 const TITLE_ANNOTATION: &str = "org.opencontainers.image.title";
 const DECODE_BUFFER_SIZE: usize = 64 * 1024;
@@ -32,13 +32,22 @@ const XZ_MAGIC: [u8; 6] = *b"\xfd7zXZ\0";
 /// artifact is SPDX/signature metadata).
 const IMAGE_EXTENSIONS: [&str; 5] = ["vhdx", "vhd", "qcow2", "raw", "img"];
 
-/// Pulls catalogue slot files via `oci_client`. Stateless; the seam every base-image `download` uses.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct OciFetcher;
+/// Pulls catalogue slot files via `oci_client`, optionally verifying their Notation signatures.
+#[derive(Debug, Default, Clone)]
+pub struct OciFetcher {
+    notation: Option<NotationVerifier>,
+}
 
 impl OciFetcher {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// Require strict signature verification against the supplied CA before downloading a slot.
+    pub fn with_notation(tool: PathBuf, cert: PathBuf) -> Self {
+        Self {
+            notation: Some(NotationVerifier::new(tool, cert)),
+        }
     }
 }
 
@@ -57,6 +66,10 @@ impl BaseImageFetcher for OciFetcher {
             .pull_image_manifest(&image, &RegistryAuth::Anonymous)
             .await
             .map_err(|err| registry_error(&reference, err.to_string()))?;
+
+        if let Some(notation) = &self.notation {
+            notation.verify(&image, &source_digest).await?;
+        }
 
         let layer = select_image_layer(&manifest.layers, dest)
             .ok_or_else(|| registry_error(&reference, "manifest has no image layer".to_owned()))?;

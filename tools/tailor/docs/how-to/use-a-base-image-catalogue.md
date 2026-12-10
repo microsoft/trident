@@ -92,6 +92,30 @@ size describe the decompressed disk. Failed downloads or decoding leave an
 existing file unchanged. Raw image layers remain supported; no `oras` or `xz`
 executable is required.
 
+### Optional OCI signature verification
+
+Supply both a Notation executable and a trusted CA certificate to require
+signature verification for downloaded artifacts:
+
+```console
+$ tailor bases download minimal_os --notation-path /opt/notation/notation --notation-cert /path/to/microsoft-root.crt
+```
+
+For Microsoft-published images, the certificate is
+[Microsoft Supply Chain RSA Root CA 2022](https://www.microsoft.com/pkiops/certs/Microsoft%20Supply%20Chain%20RSA%20Root%20CA%202022.crt).
+Choose the certificate from a trusted source; the supplied CA determines which
+signers are accepted.
+
+Tailor creates a temporary, isolated Notation configuration with a strict policy
+for the source repository and the supplied certificate as its CA trust anchor.
+No global Notation setup or policy import is needed. It verifies the selected
+platform manifest by digest before downloading its disk layer. Verification
+failure stops the download and leaves an existing destination unchanged.
+
+Omit both options to download without signature verification; supplying only one
+is an argument error. Existing local files are still skipped unless `--force` is
+specified. `tailor bases verify` remains a file-presence check.
+
 ## 4. See which slots the matrix needs
 
 `tailor matrix --format json` tags each catalogue-backed cell with `baseImage`, so you download or

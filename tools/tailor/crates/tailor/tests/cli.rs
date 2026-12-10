@@ -1093,6 +1093,52 @@ fn matrix_ado_orders_catalogue_cells_instead_of_carrying_per_cell_metadata() {
 }
 
 #[test]
+fn bases_download_requires_both_notation_options_or_neither() {
+    for (option, value, required) in [
+        ("--notation-path", "notation", "--notation-cert"),
+        ("--notation-cert", "root.crt", "--notation-path"),
+    ] {
+        tailor()
+            .args(["bases", "download", option, value])
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains(required));
+    }
+}
+
+#[test]
+fn bases_download_preserves_existing_local_images_with_or_without_notation() {
+    let dir = TempDir::new().unwrap();
+    fs::copy(
+        fixtures().join("catalogue/tailor.yaml"),
+        dir.path().join("tailor.yaml"),
+    )
+    .unwrap();
+    fs::create_dir(dir.path().join("bases")).unwrap();
+    let image = dir.path().join("bases/baremetal.vhdx");
+    fs::write(&image, b"locally built image").unwrap();
+
+    for verify in [false, true] {
+        let mut cmd = tailor();
+        cmd.arg("--manifest")
+            .arg(dir.path().join("tailor.yaml"))
+            .args(["bases", "download", "baremetal"]);
+        if verify {
+            cmd.args([
+                "--notation-path",
+                "./missing-notation",
+                "--notation-cert",
+                "./missing.crt",
+            ]);
+        }
+        cmd.assert()
+            .success()
+            .stderr(predicate::str::contains("Present"));
+        assert_eq!(fs::read(&image).unwrap(), b"locally built image");
+    }
+}
+
+#[test]
 fn bases_verify_fails_when_a_referenced_slot_file_is_missing() {
     // The `host` image references `baremetal`, whose file is absent in the fixture → verify fails
     // with a hint to download.
