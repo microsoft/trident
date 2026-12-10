@@ -292,6 +292,53 @@ class DockerStorageTests(unittest.TestCase):
                     ]
                     self.assertEqual(events[-1]["event"], "error")
 
+    def test_fd_cleanup_only_accepts_exact_docker_backing_filesystem_device(self):
+        for mode in (
+            "allowed",
+            "wrong-path",
+            "outside-data",
+            "wrong-name",
+            "wrong-rdev",
+            "wrong-uid",
+            "wrong-gid",
+            "default",
+        ):
+            with self.subTest(mode=mode), self.fixture() as fixture:
+                _, data, reports, config, original, identities, _, roots = fixture
+                transaction = runner.Transaction(reports)
+                transaction.prepare()
+                relative = {
+                    "wrong-path": ("data", "other", "backingFsBlockDev"),
+                    "outside-data": ("volumes", "backingFsBlockDev"),
+                    "wrong-name": ("data", "volumes", "otherBlockDev"),
+                }.get(mode, ("data", "volumes", "backingFsBlockDev"))
+                node = transaction.root.joinpath(*relative)
+                node.parent.mkdir(parents=True, exist_ok=True)
+                node.write_bytes(b"synthetic backing device metadata")
+                identities[node.stat().st_ino] = {
+                    "st_mode": stat.S_IFBLK | 0o600,
+                    "st_rdev": data.stat().st_dev + (mode == "wrong-rdev"),
+                    "st_uid": 12345 if mode == "wrong-uid" else 0,
+                    "st_gid": 12345 if mode == "wrong-gid" else 0,
+                }
+                if mode == "allowed":
+                    runner.Transaction(reports).restore()
+                    self.assertFalse(transaction.root.exists())
+                elif mode == "default":
+                    with self.assertRaisesRegex(RuntimeError, "special cleanup node"):
+                        runner.common.remove_owned_contents(
+                            transaction.root, reports, transaction.state["allocation"]
+                        )
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "special cleanup node"):
+                        runner.Transaction(reports).restore()
+                    self.assertTrue(node.exists())
+                    self.assertTrue(transaction.state_path.exists())
+                    self.assertTrue((transaction.root / "owner-control-sha").exists())
+                if mode != "default":
+                    self.assertEqual(config.read_bytes(), original)
+                    self.assertEqual(roots[-1], "/var/lib/docker")
+
     def test_restore_refuses_unrelated_config_change_without_overwriting(self):
         with self.fixture() as fixture:
             _, _, reports, config, _, _, _, _ = fixture

@@ -227,9 +227,21 @@ def remove_owned_contents(root, reports, allocation, *, docker_tree=False):
                     and stat.S_ISCHR(expected.st_mode)
                     and expected.st_rdev == os.makedev(0, 0)
                 )
-                if not whiteout and not any(
-                    test(expected.st_mode)
-                    for test in (stat.S_ISDIR, stat.S_ISREG, stat.S_ISLNK)
+                # Docker's local-volume quota probe represents its backing filesystem.
+                backing_device = (
+                    docker_tree
+                    and relative.parts == ("data", "volumes", "backingFsBlockDev")
+                    and stat.S_ISBLK(expected.st_mode)
+                    and (expected.st_uid, expected.st_gid) == (0, 0)
+                    and expected.st_rdev == parent.st_dev
+                )
+                if (
+                    not whiteout
+                    and not backing_device
+                    and not any(
+                        test(expected.st_mode)
+                        for test in (stat.S_ISDIR, stat.S_ISREG, stat.S_ISLNK)
+                    )
                 ):
                     raise RuntimeError(f"Refusing special cleanup node: {relative}")
                 path_fd = os.open(name, os.O_PATH | flags, dir_fd=parent_descriptor)
