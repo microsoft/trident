@@ -405,6 +405,7 @@ mod tests {
             bootloader: None,
             disk: Some(disk_info),
             compression: None,
+            extensions: None,
         };
 
         let cosi = create_test_cosi(metadata, Some(raw_gpt));
@@ -529,6 +530,7 @@ mod tests {
             bootloader: None,
             disk: Some(disk_info),
             compression: None,
+            extensions: None,
         };
 
         let cosi = create_test_cosi(metadata, Some(raw_gpt));
@@ -605,6 +607,7 @@ mod tests {
             bootloader: None,
             disk: Some(disk_info),
             compression: None,
+            extensions: None,
         };
 
         let cosi = create_test_cosi(metadata, Some(raw_gpt));
@@ -653,6 +656,7 @@ mod tests {
             bootloader: None,
             disk: Some(disk_info),
             compression: None,
+            extensions: None,
         };
 
         let cosi = create_test_cosi(metadata, None);
@@ -756,6 +760,7 @@ mod tests {
             bootloader: None,
             disk: Some(disk_info),
             compression: None,
+            extensions: None,
         };
 
         let cosi = create_test_cosi(metadata, Some(raw_gpt));
@@ -888,6 +893,7 @@ mod tests {
             bootloader: None,
             disk: Some(disk_info),
             compression: None,
+            extensions: None,
         };
 
         let cosi = create_test_cosi(metadata, Some(raw_gpt));
@@ -962,6 +968,7 @@ mod tests {
             bootloader: None,
             disk: Some(disk_info),
             compression: None,
+            extensions: None,
         };
 
         let cosi = create_test_cosi(metadata, Some(raw_gpt));
