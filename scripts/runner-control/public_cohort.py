@@ -25,6 +25,7 @@ INSTALLER_CONSOLE_ARGS = (
     "systemd.journald.forward_to_console=1",
     "systemd.journald.max_level_console=debug",
     "systemd.log_level=info",
+    "modules-load=virtio_net",
 )
 RECIPES = (
     ("trident-installer", "trident-installer.iso", "iso"),
@@ -793,7 +794,7 @@ def build(runtime):
         "Public core resolves once; private nonroot Cargo cache refetches public dependencies",
         "Only validated regular outputs copied into private DATA, never image payload upload",
         "Installer base alone is minimal-os 3.0.20261116; policy log gate before Storm",
-        "Private installer config copy adds only three approved console-journal arguments",
+        "Private installer config copy adds three console-journal arguments and modules-load=virtio_net",
     ]
     result["cohortStatus"] = "PASS"
     runtime.persist()

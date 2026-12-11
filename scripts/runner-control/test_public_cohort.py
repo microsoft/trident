@@ -33,7 +33,13 @@ class PublicCohortTests(unittest.TestCase):
                 changed,
                 original
                 + "".join(
-                    f"      - {arg}\n" for arg in runner.INSTALLER_CONSOLE_ARGS
+                    f"      - {arg}\n"
+                    for arg in (
+                        "systemd.journald.forward_to_console=1",
+                        "systemd.journald.max_level_console=debug",
+                        "systemd.log_level=info",
+                        "modules-load=virtio_net",
+                    )
                 ).encode(),
             )
             self.assertEqual(

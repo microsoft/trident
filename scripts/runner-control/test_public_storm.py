@@ -42,6 +42,7 @@ class PublicStormTests(unittest.TestCase):
                 arguments,
                 "Command line: " + arguments.replace("console=ttyS0", "console=ttyS1"),
                 "Command line: " + arguments.replace("systemd.log_level=info", ""),
+                "Command line: " + arguments.replace("modules-load=virtio_net", ""),
             ):
                 source.write_text(text)
                 self.assertEqual(
