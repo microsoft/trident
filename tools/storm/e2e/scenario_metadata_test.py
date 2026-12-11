@@ -13,7 +13,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests/e2e_tests/he
 
 from scenario_metadata import (
     eligibility,
-    execution_secure_boot,
     executions,
     installer_iso_name,
     marker_instructions,
@@ -260,6 +259,8 @@ class ScenarioMetadataTests(unittest.TestCase):
                             ]
                         )
                         self.assertEqual(list(matrix), names)
+                        for row in matrix.values():
+                            self.assertEqual(row["executionSecureBoot"], "true")
 
     def test_installer_binding_preserves_split_and_rejects_split_container(self):
         self.assertEqual(
@@ -274,10 +275,3 @@ class ScenarioMetadataTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             installer_iso_name("split", "container", "azl4")
-
-    def test_execution_boot_policy_does_not_weaken_native_base_or_split(self):
-        for configuration in ["base", "split", "root-verity"]:
-            self.assertTrue(execution_secure_boot(configuration, "azl3"))
-        self.assertTrue(execution_secure_boot("base", "azl4"))
-        self.assertTrue(execution_secure_boot("split", "azl4"))
-        self.assertFalse(execution_secure_boot("root-verity", "azl4"))
