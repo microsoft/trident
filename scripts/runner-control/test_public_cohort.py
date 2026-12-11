@@ -21,6 +21,9 @@ class PublicCohortTests(unittest.TestCase):
             recipe = source / "base/baseimg.yaml"
             original = (
                 b"os:\n  selinux:\n    mode: enforcing\n"
+                b"  additionalFiles:\n"
+                b"    - source: files/getty@.service\n"
+                b"      destination: /usr/lib/systemd/system/getty@.service\n"
                 b"iso:\n  kernelCommandLine:\n    extraCommandLine:\n"
                 b"      - console=tty0\n      - console=ttyS0\n      - rd.luks=0\n"
             )
@@ -31,7 +34,18 @@ class PublicCohortTests(unittest.TestCase):
             self.assertEqual(recipe.read_bytes(), original)
             self.assertEqual(
                 changed,
-                original
+                original.replace(
+                    b"  additionalFiles:\n",
+                    b"  additionalFiles:\n"
+                    b"    - destination: /etc/systemd/network/99-karhu-test-dhcp.network\n"
+                    b'      permissions: "0644"\n'
+                    b"      content: |\n"
+                    b"        [Match]\n"
+                    b"        Name=en* eth*\n"
+                    b"        [Network]\n"
+                    b"        DHCP=yes\n",
+                    1,
+                )
                 + "".join(
                     f"      - {arg}\n"
                     for arg in (
@@ -49,6 +63,15 @@ class PublicCohortTests(unittest.TestCase):
                 receipt["generatedSha256"],
                 runner.common.digest(root / "generated/base/baseimg.yaml"),
             )
+            self.assertEqual(
+                receipt["addedNetworkFile"],
+                {
+                    "destination": "/etc/systemd/network/99-karhu-test-dhcp.network",
+                    "permissions": "0644",
+                    "content": "[Match]\nName=en* eth*\n[Network]\nDHCP=yes\n",
+                    "ownership": "root:root (inline file created by root-run Image Customizer)",
+                },
+            )
             recipe.write_bytes(original.replace(b"\n", b"\r\n"))
             runner.installer_debug_config(source, root / "crlf")
             self.assertEqual(
@@ -59,6 +82,10 @@ class PublicCohortTests(unittest.TestCase):
                 original.replace(b"console=ttyS0", b"console=ttyS1"),
                 original + b"otherField: true\n",
                 changed,
+                original.replace(b"  additionalFiles:", b"  otherFiles:"),
+                original.replace(
+                    b"files/getty@.service", b"files/99-karhu-test-dhcp.network"
+                ),
             ):
                 recipe.write_bytes(content)
                 with self.assertRaises(RuntimeError):

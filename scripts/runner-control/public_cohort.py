@@ -27,6 +27,15 @@ INSTALLER_CONSOLE_ARGS = (
     "systemd.log_level=info",
     "modules-load=virtio_net",
 )
+INSTALLER_DHCP_FILE = (
+    "    - destination: /etc/systemd/network/99-karhu-test-dhcp.network\n"
+    '      permissions: "0644"\n'
+    "      content: |\n"
+    "        [Match]\n"
+    "        Name=en* eth*\n"
+    "        [Network]\n"
+    "        DHCP=yes\n"
+)
 RECIPES = (
     ("trident-installer", "trident-installer.iso", "iso"),
     ("trident-testimage", "trident-testimage_0.cosi", "cosi"),
@@ -63,17 +72,33 @@ def installer_debug_config(source, destination):
     original = recipe.read_bytes()
     newline = b"\r\n" if b"\r\n" in original else b"\n"
     anchor = b"      - rd.luks=0" + newline
+    files_anchor = (
+        b"  additionalFiles:"
+        + newline
+        + b"    - source: files/getty@.service"
+        + newline
+    )
     if (
         not original.endswith(anchor)
         or original.count(anchor) != 1
         or original.count(b"      - console=ttyS0" + newline) != 1
         or any(arg.encode() in original for arg in INSTALLER_CONSOLE_ARGS)
+        or original.count(files_anchor) != 1
+        or b"99-karhu-test-dhcp.network" in original
     ):
         raise RuntimeError("Installer kernel command-line recipe shape changed")
     shutil.copytree(source, destination, symlinks=True)
     generated = destination / "base/baseimg.yaml"
     generated.write_bytes(
-        original
+        original.replace(
+            files_anchor,
+            b"  additionalFiles:"
+            + newline
+            + INSTALLER_DHCP_FILE.encode().replace(b"\n", newline)
+            + b"    - source: files/getty@.service"
+            + newline,
+            1,
+        )
         + b"".join(
             b"      - " + arg.encode() + newline for arg in INSTALLER_CONSOLE_ARGS
         )
@@ -82,6 +107,12 @@ def installer_debug_config(source, destination):
         "sourceSha256": hashlib.sha256(original).hexdigest(),
         "generatedSha256": common.digest(generated),
         "addedKernelArguments": list(INSTALLER_CONSOLE_ARGS),
+        "addedNetworkFile": {
+            "destination": "/etc/systemd/network/99-karhu-test-dhcp.network",
+            "permissions": "0644",
+            "content": "[Match]\nName=en* eth*\n[Network]\nDHCP=yes\n",
+            "ownership": "root:root (inline file created by root-run Image Customizer)",
+        },
     }
 
 
@@ -795,6 +826,7 @@ def build(runtime):
         "Only validated regular outputs copied into private DATA, never image payload upload",
         "Installer base alone is minimal-os 3.0.20261116; policy log gate before Storm",
         "Private installer config copy adds three console-journal arguments and modules-load=virtio_net",
+        "Private installer config adds only root-owned 0644 99-karhu-test-dhcp.network via inline additionalFiles",
     ]
     result["cohortStatus"] = "PASS"
     runtime.persist()
