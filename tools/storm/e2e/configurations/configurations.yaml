@@ -182,7 +182,6 @@ root-verity-azl4:
     container: pr-e2e
   configuration: root-verity
   distro: azl4
-  secureBoot: false
 simple:
   vm:
     host: pr-e2e
