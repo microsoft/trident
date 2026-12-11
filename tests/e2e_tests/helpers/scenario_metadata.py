@@ -161,13 +161,6 @@ def select_executions(schedule, hardware, runtime, purpose, distro):
     return selected
 
 
-def execution_secure_boot(configuration, distro):
-    """Preserve root4's existing boot setting without weakening native base/split."""
-    return not (
-        distro == "azl4" and configuration in ("root-verity", "root-verity-azl4")
-    )
-
-
 def installer_iso_name(configuration, runtime, distro):
     if distro not in DISTROS:
         raise ValueError(f"Unknown distro: {distro}")

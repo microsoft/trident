@@ -1,12 +1,52 @@
 package scenario
 
 import (
+	"fmt"
+	"os"
 	"testing"
 
 	"tridenttools/pkg/hostconfig"
 	"tridenttools/storm/e2e/testrings"
 	"tridenttools/storm/utils/trident"
+
+	"gopkg.in/yaml.v3"
 )
+
+func TestRootVeritySecureBootParity(t *testing.T) {
+	raw, err := os.ReadFile("../configurations/configurations.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var configurations map[string]TridentE2EHostConfigParams
+	if err := yaml.Unmarshal(raw, &configurations); err != nil {
+		t.Fatal(err)
+	}
+	hc, err := hostconfig.NewHostConfigFromYaml([]byte("storage: {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"root-verity", "root-verity-azl4"} {
+		params, ok := configurations[name]
+		if !ok {
+			t.Fatalf("missing root-verity scenario %q", name)
+		}
+		for _, runtime := range []trident.RuntimeType{trident.RuntimeTypeHost, trident.RuntimeTypeContainer} {
+			for _, enabled := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/secure-boot=%t", name, runtime, enabled), func(t *testing.T) {
+					s, err := NewTridentE2EScenario(name, nil, hc, params,
+						HardwareTypeVM, runtime, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					s.args.SecureBoot = enabled
+					if got := s.secureBootEnabled(); got != enabled {
+						t.Fatalf("Secure Boot = %t, want pipeline selection %t", got, enabled)
+					}
+				})
+			}
+		}
+	}
+}
 
 func TestDistroAndSecureBootDefaults(t *testing.T) {
 	hc, err := hostconfig.NewHostConfigFromYaml([]byte("storage: {}\n"))

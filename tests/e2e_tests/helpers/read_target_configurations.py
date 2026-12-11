@@ -6,7 +6,6 @@ from pathlib import Path
 import yaml
 
 from scenario_metadata import (
-    execution_secure_boot,
     installer_iso_name,
     select_executions,
 )
@@ -63,9 +62,7 @@ def main():
             "configuration": record.configuration,
             "distro": record.distro,
             "executionName": record.name,
-            "executionSecureBoot": str(
-                execution_secure_boot(record.configuration, record.distro)
-            ).lower(),
+            "executionSecureBoot": "true",
             "installerISOName": installer_iso_name(
                 record.configuration, record.runtime, record.distro
             ),
