@@ -151,14 +151,12 @@ stages:
         jobs:
           - template: stages/testing_servicing/generate-ssh-keys.yml
 
-  - ${{ if gt(length(parameters.testDistros), 0) }}:
+  - ${{ each distro in parameters.testDistros }}:
       - template: stages/build_docker_image/trident-container.yml
         parameters:
           dependsOnStage: ${{ parameters.baseImageArtifactStage }}
+          distro: ${{ distro }}
 
-  # Build Trident installer ISO (host)
-          distro: ${{ iif(containsValue(parameters.testDistros, 'azl3'), 'azl3', 'azl4') }}
-  - ${{ each distro in parameters.testDistros }}:
       - ${{ if or(eq(parameters.stageType, 'ci'), parameters.forceFunctionalTestImageRebuild, and(eq(distro, 'azl4'), in(parameters.stageType, 'pr-e2e', 'pre', 'full-validation'))) }}:
           - template: stages/build_image/build-image.yml
             parameters:
