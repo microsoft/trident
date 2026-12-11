@@ -3,14 +3,6 @@ rpmSources:
 config:
   os:
     additionalFiles:
-      - destination: /etc/systemd/network/05-installer-dhcp.network
-        source: ../common/files/05-installer-dhcp.network
-      - destination: /etc/cloud/cloud.cfg.d/99-installer-networking.cfg
-        source: ../common/files/99-installer-networking.cfg
-      - destination: /etc/systemd/system/systemd-networkd-wait-online.service.d/10-installer-wait-online.conf
-        source: ../common/files/10-installer-wait-online.conf
-      - destination: /etc/systemd/system/trident-container.service.d/10-installer-network-online.conf
-        source: ../common/files/10-installer-network-online.conf
       - destination: /usr/share/selinux/packages/containerd-mmap-fix.cil
         source: ../common/files/installer-container-containerd-mmap-fix.cil
     packages:
@@ -21,10 +13,6 @@ config:
         - squashfs-tools
         - tar
         - vim
-    services:
-      enable:
-        - systemd-networkd
-        - systemd-networkd-wait-online
   scripts:
     postCustomization:
       - content:
