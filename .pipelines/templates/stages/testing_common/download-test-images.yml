@@ -1,4 +1,11 @@
 parameters:
+  - name: distro
+    type: string
+    default: azl3
+    values:
+      - azl3
+      - azl4
+
   - name: installerISO
     displayName: "Image used for the installer, source of Trident (container vs host)"
     type: string
@@ -116,7 +123,7 @@ steps:
         displayName: "Download Trident container"
         inputs:
           buildType: current
-          artifactName: "trident-docker-image"
+          artifactName: "trident-docker-image${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}"
           patterns: "**/trident-container.tar.gz"
           targetPath: "${{ parameters.tridentSourceDirectory }}/${{ parameters.tridentTargetDirectory }}"
 
