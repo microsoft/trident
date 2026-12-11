@@ -4,8 +4,9 @@ use anyhow::{ensure, Context, Error};
 use const_format::formatcp;
 use log::trace;
 use serde::{Deserialize, Deserializer};
+use trident_api::error::{InternalError, ReportError, TridentError};
 
-use crate::path;
+use crate::{container, path};
 
 /// Absolute path to the /etc/os-release file.
 pub const OS_RELEASE_PATH: &str = "/etc/os-release";
@@ -167,6 +168,18 @@ impl OsRelease {
         Ok(Self::parse(
             &std::fs::read_to_string(OS_RELEASE_PATH)
                 .context(formatcp!("Failed to read '{OS_RELEASE_PATH}'"))?,
+        ))
+    }
+
+    /// Reads the serviced host's OS identity rather than the runtime container's.
+    pub fn read_host() -> Result<Self, TridentError> {
+        if container::is_running_in_container()? {
+            Self::read_root(container::get_host_root_path()?)
+        } else {
+            Self::read()
+        }
+        .structured(InternalError::Internal(
+            "Failed to read host OS release information",
         ))
     }
 
