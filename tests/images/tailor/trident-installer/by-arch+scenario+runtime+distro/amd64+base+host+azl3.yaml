@@ -4,6 +4,14 @@ rpmSources:
 config:
   os:
     additionalFiles:
+      - destination: /etc/systemd/network/05-installer-dhcp.network
+        source: ../common/files/05-installer-dhcp.network
+      - destination: /etc/cloud/cloud.cfg.d/99-installer-networking.cfg
+        source: ../common/files/99-installer-networking.cfg
+      - destination: /etc/systemd/system/systemd-networkd-wait-online.service.d/10-installer-wait-online.conf
+        source: ../common/files/10-installer-wait-online.conf
+      - destination: /etc/systemd/system/trident-install.service.d/10-installer-network-online.conf
+        source: ../common/files/10-installer-network-online.conf
       - destination: /usr/lib/systemd/system/trident-install.service
         source: ../common/files/installer-host-trident-install.service
     packages:
@@ -13,3 +21,7 @@ config:
         - selinux-policy
         - selinux-policy-devel
         - audit
+    services:
+      enable:
+        - systemd-networkd
+        - systemd-networkd-wait-online
