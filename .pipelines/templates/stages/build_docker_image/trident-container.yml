@@ -11,8 +11,8 @@ parameters:
       - azl4
 
 stages:
-  - stage: BuildTridentContainerImage
-    displayName: Build Docker Image
+  - stage: BuildTridentContainerImage${{ iif(eq(parameters.distro, 'azl4'), '_azl4', '') }}
+    displayName: Build Docker Image (${{ parameters.distro }})
     dependsOn:
       - GetTridentBinaries_rpms_amd64
       - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -26,7 +26,7 @@ stages:
 
         variables:
           ob_outputDirectory: "/tmp/trident-docker-image"
-          ob_artifactBaseName: "trident-docker-image"
+          ob_artifactBaseName: "trident-docker-image${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}"
 
         steps:
           - template: ../common_tasks/checkout_trident.yml

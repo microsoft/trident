@@ -79,7 +79,7 @@ stages:
           - BuildingTools
           - ${{ if eq(parameters.imageStage, '') }}:
               - ${{ if eq(parameters.runtimeEnv, 'container') }}:
-                  - BuildTridentContainerImage
+                  - BuildTridentContainerImage${{ iif(eq(parameters.distro, 'azl4'), '_azl4', '') }}
                   - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_container_installer', 'TridentTestImg_trident_container_azl4_installer') }}
                   - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_container_testimage', 'TridentTestImg_trident_container_testimage_azl4') }}
                   - ${{ iif(eq(parameters.distro, 'azl3'), 'TridentTestImg_trident_container_verity_testimage', 'TridentTestImg_trident_container_verity_testimage_azl4') }}
@@ -202,6 +202,7 @@ stages:
           # Download all test images
           - template: ../testing_common/download-test-images.yml
             parameters:
+              distro: ${{ parameters.distro }}
               installerISO: ${{ variables.INSTALLER_ISO_NAME }}
               tridentTestImage: ${{ variables.IMAGE_NAME }}
               tridentTestImageVerity: ${{ variables.VERITY_IMAGE_NAME }}
