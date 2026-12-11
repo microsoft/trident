@@ -13,6 +13,7 @@ RUN tdnf -y install \
     util-linux \
     dosfstools \
     efibootmgr \
+    efivar \
     lsof \
     # Explicitly suggested by Trident specfile
     netplan \
