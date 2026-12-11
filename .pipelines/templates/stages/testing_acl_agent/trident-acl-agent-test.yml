@@ -56,6 +56,7 @@ stages:
   - stage: BuildImagesAclAgent
     displayName: Build Base and Update Images for trident-acl-agent
     dependsOn:
+      - BuildingTools
       - PrepareSSHKeys
       - GetTridentBinaries_rpms_amd64
       - ${{ if ne(parameters.dependsOnStage, '') }}:
