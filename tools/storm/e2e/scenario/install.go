@@ -64,7 +64,7 @@ func (s *TridentE2EScenario) installOs(tc storm.TestCase) error {
 		WaitForProvisioning: true,
 		HostConfigFile:      tempHostConfigFilePath,
 		CertificateFile:     signingCert,
-		EnableSecureBoot:    true,
+		EnableSecureBoot:    s.args.SecureBoot,
 	}
 
 	timeoutCtx, cancel := context.WithTimeout(tc.Context(), time.Duration(s.args.VmWaitForLoginTimeout)*time.Second)
@@ -171,8 +171,8 @@ func (s *TridentE2EScenario) checkTridentViaSshAfterInstall(tc storm.TestCase) e
 // signingCertFile returns the image signing certificate to enroll into the VM's
 // EFI variables, or "" when there is none.
 //
-// UKI/usr-verity images boot their kernel directly through firmware Secure
-// Boot, so they need the certificate enrolled; it ships alongside the usrverity
+// With Secure Boot enabled, UKI/usr-verity images need the certificate enrolled
+// to boot their kernel through firmware; it ships alongside the usrverity
 // test image. Enrolling it is harmless for grub-based images, so the caller
 // passes the path unconditionally and a grub-based configuration whose
 // artifacts do not include one simply proceeds without it - rather than the
@@ -183,6 +183,10 @@ func (s *TridentE2EScenario) checkTridentViaSshAfterInstall(tc storm.TestCase) e
 // that cannot verify its own kernel, which surfaces much later as an
 // unexplained boot timeout.
 func (s *TridentE2EScenario) signingCertFile() (string, error) {
+	if !s.args.SecureBoot {
+		return "", nil
+	}
+
 	if s.args.CertFile == "" {
 		if s.configParams.IsUki {
 			return "", fmt.Errorf("--signing-cert is required for UKI configurations, which boot through firmware Secure Boot")

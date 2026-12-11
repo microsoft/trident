@@ -68,6 +68,7 @@ type TridentE2EScenario struct {
 	args struct {
 		IsoPath               string             `name:"iso" help:"Path to the ISO to use for OS installation." required:"true"`
 		PipelineRun           bool               `name:"pipeline-run" help:"Indicates whether the scenario is being run in a pipeline context. This will, among other things, install dependencies."`
+		SecureBoot            bool               `name:"secure-boot" help:"Enable Secure Boot for the test VM and OS installation." default:"true"`
 		TestImageDir          string             `short:"i" name:"test-image-dir" help:"Directory containing the test images to use for OS installation." default:"./artifacts/test-image"`
 		LogstreamFile         string             `name:"logstream-file" help:"File to write logstream to." default:"logstream-full.log"`
 		TracestreamFile       string             `name:"tracestream-file" help:"File to write tracestream to."`
@@ -204,6 +205,10 @@ func (s *TridentE2EScenario) HardwareType() HardwareType {
 
 func (s *TridentE2EScenario) RuntimeType() trident.RuntimeType {
 	return s.runtime
+}
+
+func (s *TridentE2EScenario) HasEncryption() bool {
+	return s.originalConfig.HasEncryption()
 }
 
 func (s *TridentE2EScenario) RegisterTestCases(r storm.TestRegistrar) error {
