@@ -16,16 +16,20 @@ class VerificationTests(unittest.TestCase):
         self.artifacts = self.workspace / "artifacts"
         self.artifacts.mkdir()
 
-    def plan(self, appliance=True):
+    def plan(self, appliance=True, flavor=None):
         if appliance:
-            images = ["appliance"]
-            names = [
-                "appliance_net_amd64_cosi.cosi",
-                "appliance_min_amd64_raw.raw.zst",
+            cells = [
+                {"image": "appliance", "slug": "appliance_net_amd64_cosi"},
+                {"image": "appliance", "slug": "appliance_min_amd64_raw"},
             ]
+            if flavor is not None:
+                cells = [cell for cell in cells if f"_{flavor}_" in cell["slug"]]
         else:
-            images = ["base-os", "derived"]
-            names = ["base-os_amd64_raw.raw", "derived_amd64_cosi.cosi"]
+            cells = [
+                {"image": "base-os", "slug": "base-os_amd64_raw"},
+                {"image": "derived", "slug": "derived_amd64_cosi"},
+            ]
+        names = [verify.EXPECTED_ARTIFACTS[cell["slug"]] for cell in cells]
         for name in names:
             data = (
                 verify.ZSTD_MAGIC + b"synthetic frame"
@@ -34,7 +38,7 @@ class VerificationTests(unittest.TestCase):
             )
             (self.artifacts / name).write_bytes(data)
         return {
-            "cells": [{"image": image} for image in images],
+            "cells": cells,
             "steps": [{"output": f"artifacts/{name}"} for name in names],
         }
 
@@ -65,10 +69,25 @@ class VerificationTests(unittest.TestCase):
                 else:
                     run.assert_not_called()
 
+    def test_split_appliance_coordinates_verify_only_their_own_artifacts(self):
+        for flavor in ["net", "min"]:
+            with self.subTest(flavor=flavor), patch("verify.subprocess.run") as run:
+                plan = self.plan(flavor=flavor)
+                verify.verify_artifacts(plan, self.workspace, owner=os.getuid())
+                self.assertEqual(run.call_count, int(flavor == "min"))
+                for step in plan["steps"]:
+                    (self.workspace / step["output"]).unlink()
+
+    def test_producer_and_consumer_cannot_be_split(self):
+        plan = self.plan(appliance=False)
+        plan["cells"].pop()
+        with self.assertRaisesRegex(RuntimeError, "must stay together"):
+            verify.verify_artifacts(plan, self.workspace, owner=os.getuid())
+
     def test_unexpected_images_or_planned_outputs_fail(self):
         plan = self.plan()
-        plan["cells"] = [{"image": "unexpected"}]
-        with self.assertRaisesRegex(RuntimeError, "unexpected job images"):
+        plan["cells"] = [{"image": "unexpected", "slug": "unexpected"}]
+        with self.assertRaisesRegex(RuntimeError, "unexpected job cells"):
             verify.verify_artifacts(plan, self.workspace, owner=os.getuid())
         plan = self.plan()
         plan["steps"].pop()
