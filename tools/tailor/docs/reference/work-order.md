@@ -96,4 +96,7 @@ All scheduled cells of an image stay together. For example, `base-os` and `deriv
 when `derived` depends on `base-os`; an unrelated `appliance` image forms a separate group.
 `--max-jobs` can combine independent groups into fewer jobs, but never splits a group.
 
+Prefer [`${slug}`](image-yaml.md#unique-build-identifiers-with-slug) in auxiliary filenames to
+distinguish every output cell.
+
 See [Build work orders](../how-to/build-work-orders.md) and the [CLI reference](cli.md).

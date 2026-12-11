@@ -34,6 +34,10 @@ use `.vhd`; both `cosi` and `baremetal-image` use `.cosi`. Select a producer out
 not extension. `baremetal-image` retains its VHD-compatible contents; sharing the `.cosi` extension
 does not change the format passed to Image Customizer.
 
+For recipe-defined outputs such as package manifests, prefer
+[`${slug}`](image-yaml.md#unique-build-identifiers-with-slug) in the filename so each format
+writes a distinct file.
+
 ## Optional outputs
 
 Keep an intermediate format available without building it by default:
