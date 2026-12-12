@@ -564,9 +564,8 @@ go.sum: go.mod
 .PHONY: go-tools
 go-tools: bin/netlaunch bin/netlisten bin/miniproxy bin/virtdeploy bin/isopatch bin/mkcosi bin/storm-trident bin/rcp-agent
 
-bin/netlaunch: tools/cmd/netlaunch/* tools/go.sum tools/pkg/* tools/pkg/netlaunch/*
+bin/netlaunch: tools/cmd/netlaunch/* tools/go.sum tools/pkg/* tools/pkg/netlaunch/* proto/go/go.mod proto/go/go.sum $(shell find proto/go -name '*.go')
 	@mkdir -p bin
-	cd tools && go generate pkg/tridentgrpc/grpc.go
 	cd tools && go build -o ../bin/netlaunch ./cmd/netlaunch
 
 bin/netlisten: tools/cmd/netlisten/* tools/go.sum tools/pkg/*
@@ -587,15 +586,10 @@ bin/mkcosi: tools/cmd/mkcosi/* tools/go.sum tools/pkg/* tools/cmd/mkcosi/**/*
 	cd tools && go build -o ../bin/mkcosi ./cmd/mkcosi
 
 # Include embedded configurations so edits invalidate the binary.
-bin/storm-trident: tools/cmd/storm-trident/main.go tools/go.mod tools/go.sum $(shell find tools/storm tools/pkg -name '*.go' 2>/dev/null) $(shell find tools/storm/e2e/configurations -type f 2>/dev/null)
+bin/storm-trident: tools/cmd/storm-trident/main.go tools/go.mod tools/go.sum proto/go/go.mod proto/go/go.sum $(shell find proto/go -name '*.go') $(shell find tools/storm tools/pkg -name '*.go' 2>/dev/null) $(shell find tools/storm/e2e/configurations -type f 2>/dev/null)
 	@mkdir -p bin
-	# storm-trident transitively depends on the gRPC stubs and the RCP TLS
-	# certs, both of which are gitignored, so a fresh checkout has neither.
-	# Generate them here rather than relying on another target (e.g.
-	# bin/netlaunch) having run first, so this target stands alone. Cert
-	# generation is skipped when the files already exist.
+	# RCP certificates remain local build inputs; wire bindings are checked in.
 	cd tools && go generate pkg/rcp/tlscerts/certs.go
-	cd tools && go generate pkg/tridentgrpc/grpc.go
 	cd tools && go build -o ../bin/storm-trident ./cmd/storm-trident/main.go
 
 bin/virtdeploy: tools/cmd/virtdeploy/* tools/go.sum tools/pkg/* tools/pkg/virtdeploy/*
