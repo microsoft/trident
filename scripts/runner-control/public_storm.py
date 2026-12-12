@@ -30,6 +30,45 @@ REGULAR_HOST = {
     "raid-resync-small",
     "simple",
 }
+# Approved Storm selections on the regular-host cohort. The default reproduces the
+# original pr-e2e admission; encrypted-host-ci is the approved I19 discriminator
+# (encrypted-swap first as the passing control) and records failures instead of
+# stopping, because the failure itself is the evidence.
+DEFAULT_BATCH = "pr-e2e-regular"
+BATCHES = {
+    DEFAULT_BATCH: {
+        "ring": "pr-e2e",
+        "configurations": frozenset(REGULAR_HOST),
+        "first": "base",
+        "required": "base_vm-host",
+        "scenarioSeconds": SCENARIO_SECONDS,
+        "stopOnFailure": True,
+        "requireAll": False,
+        "expected": (24, 579),
+    },
+    "encrypted-host-ci": {
+        "ring": "ci",
+        "configurations": frozenset(
+            {"encrypted-swap", "encrypted-partition", "encrypted-raid"}
+        ),
+        "first": "encrypted-swap",
+        "required": None,
+        # Local karhu-ubuntu runs: failing scenarios took ~640 s including the
+        # 600 s login wait and OnFailure disk capture; the control took ~120 s.
+        "scenarioSeconds": 900,
+        "stopOnFailure": False,
+        "requireAll": True,
+        "expected": (30, 729),
+    },
+}
+
+
+def selected_names(batch):
+    return sorted(
+        (name + "_vm-host" for name in batch["configurations"]),
+        key=lambda name: (name != batch["first"] + "_vm-host", name),
+    )
+
 PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 OTHER_PRIVATE_KEY = re.compile(
     rb"-----BEGIN PGP (?:PRIVATE|SECRET) KEY BLOCK-----"
@@ -121,6 +160,9 @@ def apply_junit(path, profile):
     expected = Counter((profile["scenario"], name) for name in profile["cases"])
     if Counter((case.get("classname"), case.get("name")) for case in cases) != expected:
         raise RuntimeError("Storm JUnit differs from the frozen registered cases")
+    # Validate every case before committing any, so a rejected report never
+    # leaves partial outcomes behind.
+    staged = {}
     for case in cases:
         name, status = case.get("name"), case.get("status")
         failure, error, skip = (
@@ -146,11 +188,12 @@ def apply_junit(path, profile):
             r"\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", duration
         ):
             duration = "UNKNOWN"
-        profile["cases"][name] = {
+        staged[name] = {
             "status": status,
             "reason": reason,
             "durationSeconds": duration,
         }
+    profile["cases"].update(staged)
 
 
 def echo_results(state):
@@ -281,10 +324,7 @@ def cleanup(runtime):
     guest = state.get("guest")
     if not guest or not guest["armed"]:
         return
-    names = sorted(
-        (name + "_vm-host" for name in REGULAR_HOST),
-        key=lambda name: (name != "base_vm-host", name),
-    )
+    names = selected_names(BATCHES[state.get("batch", DEFAULT_BATCH)])
     if guest["scenario"] not in names or guest["namespace"] != (
         f"trident-public-{runtime.result['run']}-{runtime.result['attempt']}-"
         f"{names.index(guest['scenario'])}"
@@ -321,20 +361,27 @@ def run(runtime):
 
 
 def run_profiles(runtime):
+    batch_name = runtime.result.get("stormBatch", DEFAULT_BATCH)
+    batch = BATCHES[batch_name]
+    ring = batch["ring"]
     state = runtime.result["storm"] = {
         "status": "RUNNING",
+        "batch": batch_name,
         "profiles": {},
-        "scope": "pr-e2e, amd64, regular-host inputs",
-        "expectedScenarios": 24,
-        "expectedCases": 579,
+        "scope": f"{ring}, amd64, regular-host inputs, batch {batch_name}",
+        "expectedScenarios": batch["expected"][0],
+        "expectedCases": batch["expected"][1],
     }
     runtime.persist()
     checkout = runtime.root / "work/candidate"
     build_tools(runtime, checkout)
     module = helpers(checkout, runtime.command)
     module.check_cli(runtime.reports)
-    catalog = json.loads((runtime.reports / "storm-pr-e2e-catalog.json").read_text())
-    profiles = module.verify_catalog(catalog, "pr-e2e")
+    catalog = json.loads((runtime.reports / f"storm-{ring}-catalog.json").read_text())
+    profiles = module.verify_catalog(catalog, ring)
+    selected = selected_names(batch)
+    if not set(selected) <= set(profiles):
+        raise RuntimeError("Batch selects a scenario missing from the native catalog")
     for name, profile in profiles.items():
         state["profiles"][name] = {
             "scenario": name,
@@ -346,10 +393,13 @@ def run_profiles(runtime):
                 for case in profile["cases"]
             },
         }
-        if profile["runtime"] != "host" or profile["configuration"] not in REGULAR_HOST:
+        if name not in selected:
             for case in state["profiles"][name]["cases"].values():
                 case["reason"] = (
                     "Requires a different stock image variant; follow-up held"
+                    if profile["runtime"] != "host"
+                    or profile["configuration"] not in REGULAR_HOST
+                    else f"Not selected by approved batch {batch_name}"
                 )
     state["counts"] = counts(state)
     runtime.persist()
@@ -367,20 +417,12 @@ def run_profiles(runtime):
         shutil.copyfile(images[stock]["path"], target)
         if common.digest(target) != images[stock]["sha256"]:
             raise RuntimeError("Storm input copy differs from stock cohort")
-    selected = sorted(
-        (
-            name
-            for name, profile in profiles.items()
-            if profile["runtime"] == "host" and profile["configuration"] in REGULAR_HOST
-        ),
-        key=lambda name: (name != "base_vm-host", name),
-    )
     for index, name in enumerate(selected):
         remaining_seconds = (
             int(runtime.result["stormDeadline"] - time.monotonic()) - CLEANUP_SECONDS
         )
-        scenario_seconds = min(SCENARIO_SECONDS, remaining_seconds)
-        if scenario_seconds < (600 if index == 0 else SCENARIO_SECONDS):
+        scenario_seconds = min(batch["scenarioSeconds"], remaining_seconds)
+        if scenario_seconds < (600 if index == 0 else batch["scenarioSeconds"]):
             for remaining in selected[index:]:
                 for case in state["profiles"][remaining]["cases"].values():
                     case["reason"] = (
@@ -429,7 +471,7 @@ def run_profiles(runtime):
             "--",
             "--pipeline-run",
             "--test-ring",
-            "pr-e2e",
+            ring,
             "--iso",
             images["trident-installer.iso"]["path"],
             "--test-image-dir",
@@ -469,8 +511,16 @@ def run_profiles(runtime):
                 f"exit_code={observation['command_observation']['exit_code']}",
                 flush=True,
             )
+            junit_error = None
             try:
                 apply_junit(raw / "junit.xml", state["profiles"][name])
+            except (OSError, ET.ParseError, RuntimeError) as error:
+                # A timed-out or killed Storm may leave no usable JUnit. Only the
+                # fail-and-continue batch records this as an unverified failure.
+                if batch["stopOnFailure"]:
+                    raise
+                junit_error = f"{type(error).__name__}: {error}"[:512]
+                state["profiles"][name]["junitError"] = junit_error
             finally:
                 echo_results({"profiles": {name: state["profiles"][name]}})
             projected = ET.Element("testsuite", name=name)
@@ -493,7 +543,10 @@ def run_profiles(runtime):
             ET.ElementTree(projected).write(
                 runtime.reports / f"storm-{name}.junit.xml", encoding="utf-8"
             )
-            state["profiles"][name]["rawJunitSha256"] = common.digest(raw / "junit.xml")
+            if not junit_error:
+                state["profiles"][name]["rawJunitSha256"] = common.digest(
+                    raw / "junit.xml"
+                )
             state["counts"] = counts(state)
             runtime.persist()
             serial = raw / "artifacts/install/serial.log"
@@ -520,18 +573,25 @@ def run_profiles(runtime):
                 }
                 runtime.persist()
             outcomes = state["profiles"][name]["cases"]
-            if (
-                observation["command_observation"]["exit_code"] != 0
-                or observation["command_observation"].get("group_cleanup")
-                != "verified_gone"
+            if observation["command_observation"].get("group_cleanup") != "verified_gone":
+                raise RuntimeError(
+                    f"Storm process group not verified gone: {name}; stop, no successor"
+                )
+            failed = (
+                junit_error is not None
+                or observation["command_observation"]["exit_code"] != 0
                 or outcomes["install-os"]["status"] != "PASS"
                 or any(
                     case["status"] not in ("PASS", "SKIP") for case in outcomes.values()
                 )
-            ):
+            )
+            if failed and batch["stopOnFailure"]:
                 raise RuntimeError(
                     f"Real Storm failure or incomplete scenario: {name}; stop, no successor"
                 )
+            if failed:
+                state.setdefault("failedScenarios", []).append(name)
+                runtime.persist()
             if state["profiles"][name]["serial"].get("kernelArgumentsStatus") != "PASS":
                 raise RuntimeError("Installer console kernel arguments not verified")
         finally:
@@ -539,9 +599,20 @@ def run_profiles(runtime):
     state["counts"] = counts(state)
     state["status"] = "PARTIAL" if state["counts"]["notRun"] else "PASS"
     runtime.persist()
-    if not state["profiles"]["base_vm-host"].get("attempted"):
+    if batch["required"] and not state["profiles"][batch["required"]].get("attempted"):
         raise RuntimeError(
-            "No time remained to admit the required base_vm-host scenario"
+            f"No time remained to admit the required {batch['required']} scenario"
+        )
+    if batch["requireAll"]:
+        skipped = [name for name in selected if not state["profiles"][name].get("attempted")]
+        if skipped:
+            raise RuntimeError(
+                "Incomplete batch; scenarios not admitted: " + ", ".join(skipped)
+            )
+    if state.get("failedScenarios"):
+        raise RuntimeError(
+            "Batch completed with failing scenarios: "
+            + ", ".join(state["failedScenarios"])
         )
 
 

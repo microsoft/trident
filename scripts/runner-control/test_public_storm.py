@@ -399,15 +399,19 @@ class PublicStormTests(unittest.TestCase):
                     urls, ["url: http://NETLAUNCH_HOST_ADDRESS/files/regular.cosi"]
                 )
 
-    def catalog(self, module):
+    def catalog(self, module, ring="pr-e2e"):
         profiles = []
+        container_exclusions = ("memory-constraint-combined", "split") + (
+            ("raid-small",) if ring == "pr-e2e" else ()
+        )
         for runtime in ("host", "container"):
             for config in module.CI_CONFIGURATIONS:
                 if (
                     runtime == "host"
+                    and ring == "pr-e2e"
                     and config in module.PR_HOST_EXCLUSIONS
                     or runtime == "container"
-                    and config in ("memory-constraint-combined", "split", "raid-small")
+                    and config in container_exclusions
                 ):
                     continue
                 cases = (
@@ -439,7 +443,7 @@ class PublicStormTests(unittest.TestCase):
                         "cases": list(cases),
                     }
                 )
-        return {"schemaVersion": 1, "testRing": "pr-e2e", "scenarios": profiles}
+        return {"schemaVersion": 1, "testRing": ring, "scenarios": profiles}
 
     def junit(self, path, profile, fail=None):
         root = ET.Element("testsuite")
@@ -466,7 +470,16 @@ class PublicStormTests(unittest.TestCase):
                 )
         ET.ElementTree(root).write(path)
 
-    def execute(self, root, fail=None, missing_junit=False, refused_serial=False):
+    def execute(
+        self,
+        root,
+        fail=None,
+        missing_junit=False,
+        refused_serial=False,
+        batch=None,
+        fail_scenarios=None,
+        clock=None,
+    ):
         if SOURCE is None:
             self.skipTest(
                 "Requires STORM_SOURCE pointing at the frozen candidate checkout"
@@ -485,12 +498,17 @@ class PublicStormTests(unittest.TestCase):
             path.write_bytes(name.encode())
             images[name] = {"path": str(path), "sha256": runner.common.digest(path)}
         result = {"run": "42", "attempt": "1", "images": images, "stormDeadline": 10000}
+        if batch:
+            result["stormBatch"] = batch
+        ring = runner.BATCHES[batch or runner.DEFAULT_BATCH]["ring"]
         calls, cleaned = [], []
         module = runner.helpers(SOURCE, lambda *args, **kwargs: "")
-        catalog = self.catalog(module)
+        catalogs = {name: self.catalog(module, name) for name in ("pr-e2e", "ci")}
+        catalog = catalogs[ring]
 
         def check_cli(destination):
-            (destination / "storm-pr-e2e-catalog.json").write_text(json.dumps(catalog))
+            for name, value in catalogs.items():
+                (destination / f"storm-{name}-catalog.json").write_text(json.dumps(value))
 
         def command(name, argv, **kwargs):
             calls.append((name, argv))
@@ -500,7 +518,7 @@ class PublicStormTests(unittest.TestCase):
                 self.assertTrue(result["storm"]["guest"]["armed"])
                 storm = argv[argv.index("--observe-command") + 1 :]
                 self.assertIn("--pipeline-run", storm)
-                self.assertEqual(storm[storm.index("--test-ring") + 1], "pr-e2e")
+                self.assertEqual(storm[storm.index("--test-ring") + 1], ring)
                 for forbidden in (
                     "--installer-loop-diagnostics",
                     "--dump-ssh-key",
@@ -511,8 +529,13 @@ class PublicStormTests(unittest.TestCase):
                 profile = next(
                     p for p in catalog["scenarios"] if p["scenario"] == storm[2]
                 )
-                if not missing_junit:
-                    self.junit(Path(storm[storm.index("-j") + 1]), profile, fail)
+                failing = fail if fail_scenarios is None or storm[2] in fail_scenarios else None
+                if not (
+                    missing_junit is True
+                    or isinstance(missing_junit, set)
+                    and storm[2] in missing_junit
+                ):
+                    self.junit(Path(storm[storm.index("-j") + 1]), profile, failing)
                 serial = (
                     Path(storm[storm.index("-j") + 1]).parent
                     / "artifacts/install/serial.log"
@@ -532,7 +555,7 @@ class PublicStormTests(unittest.TestCase):
                     json.dumps(
                         {
                             "command_observation": {
-                                "exit_code": 1 if fail else 0,
+                                "exit_code": 1 if failing else 0,
                                 "group_cleanup": "verified_gone",
                             },
                         }
@@ -589,11 +612,22 @@ class PublicStormTests(unittest.TestCase):
             stack.enter_context(patch.object(runner.vm_host, "prepare"))
             stack.enter_context(patch.object(runner, "cleanup", side_effect=cleanup))
             stack.enter_context(
-                patch.object(runner.time, "monotonic", side_effect=[0, 10000])
+                patch.object(
+                    runner.time,
+                    "monotonic",
+                    **(
+                        {"side_effect": clock}
+                        if clock
+                        else {"return_value": 0}
+                        if batch
+                        else {"side_effect": [0, 10000]}
+                    ),
+                )
             )
             if fail or missing_junit:
-                with self.assertRaises((RuntimeError, FileNotFoundError)):
+                with self.assertRaises((RuntimeError, FileNotFoundError)) as raised:
                     runner.run(runtime)
+                self.last_error = raised.exception
             else:
                 runner.run(runtime)
         self.last_echo = echoed.getvalue()
@@ -652,6 +686,130 @@ class PublicStormTests(unittest.TestCase):
         )
         self.assertEqual(cleaned, ["base_vm-host"])
         self.assertEqual(sum(name == "guest-scenario" for name, _ in calls), 1)
+
+    def test_encrypted_batch_runs_control_first_and_records_every_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state, calls, cleaned = self.execute(
+                Path(directory),
+                fail="install-os",
+                batch="encrypted-host-ci",
+                fail_scenarios={"encrypted-partition_vm-host", "encrypted-raid_vm-host"},
+            )
+        order = [
+            "encrypted-swap_vm-host",
+            "encrypted-partition_vm-host",
+            "encrypted-raid_vm-host",
+        ]
+        self.assertEqual(cleaned, order)
+        self.assertEqual(sum(name == "guest-scenario" for name, _ in calls), 3)
+        self.assertEqual(state["batch"], "encrypted-host-ci")
+        self.assertEqual(state["failedScenarios"], order[1:])
+        self.assertEqual(
+            state["profiles"]["encrypted-swap_vm-host"]["cases"]["install-os"]["status"],
+            "PASS",
+        )
+        for name in order[1:]:
+            self.assertEqual(
+                state["profiles"][name]["cases"]["install-os"]["status"], "FAIL"
+            )
+        self.assertEqual(state["counts"]["scenarios"], 30)
+        self.assertEqual(state["counts"]["cases"], 729)
+        self.assertEqual(self.last_echo.count("STORM_CASE "), 729)
+        self.assertIn(
+            "Not selected by approved batch encrypted-host-ci",
+            state["profiles"]["base_vm-host"]["cases"]["install-os"]["reason"],
+        )
+        self.assertIn(
+            "different stock image",
+            state["profiles"]["root-verity_vm-host"]["cases"]["install-os"]["reason"],
+        )
+
+    def test_encrypted_batch_all_pass_completes_without_required_base(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state, _, cleaned = self.execute(
+                Path(directory), batch="encrypted-host-ci"
+            )
+        self.assertEqual(len(cleaned), 3)
+        self.assertNotIn("failedScenarios", state)
+        self.assertFalse(state["profiles"]["base_vm-host"].get("attempted"))
+
+    def test_encrypted_batch_continues_after_missing_junit_as_unverified(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state, calls, cleaned = self.execute(
+                Path(directory),
+                batch="encrypted-host-ci",
+                missing_junit={"encrypted-partition_vm-host"},
+            )
+        self.assertEqual(len(cleaned), 3)
+        self.assertEqual(state["failedScenarios"], ["encrypted-partition_vm-host"])
+        self.assertIn("junitError", state["profiles"]["encrypted-partition_vm-host"])
+        self.assertEqual(
+            state["profiles"]["encrypted-raid_vm-host"]["cases"]["install-os"]["status"],
+            "PASS",
+        )
+        self.assertEqual(state["counts"]["unverified"], 11)
+
+    def test_encrypted_batch_without_time_for_all_scenarios_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state, _, cleaned = self.execute(
+                Path(directory),
+                batch="encrypted-host-ci",
+                clock=[0, 9000, 9000],
+                fail="never-matches",
+            )
+        self.assertIn("Incomplete batch", str(self.last_error))
+        self.assertIn("encrypted-raid_vm-host", str(self.last_error))
+        self.assertEqual(cleaned, ["encrypted-swap_vm-host"])
+
+    def test_rejected_junit_leaves_no_partial_outcomes(self):
+        profile = {
+            "scenario": "encrypted-raid_vm-host",
+            "cases": {
+                name: {"status": "UNKNOWN", "reason": "admitted"}
+                for name in ("install-os", "validate-install")
+            },
+        }
+        before = json.loads(json.dumps(profile))
+        root = ET.Element("testsuite")
+        ET.SubElement(
+            root,
+            "testcase",
+            classname=profile["scenario"],
+            name="install-os",
+            status="PASS",
+            time="1",
+        )
+        ET.SubElement(
+            root,
+            "testcase",
+            classname=profile["scenario"],
+            name="validate-install",
+            status="WEIRD",
+            time="1",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "junit.xml"
+            ET.ElementTree(root).write(path)
+            with self.assertRaisesRegex(RuntimeError, "Unrecognized"):
+                runner.apply_junit(path, profile)
+        self.assertEqual(profile, before)
+
+    def test_batch_cleanup_uses_the_batch_namespace_order(self):
+        state = {
+            "batch": "encrypted-host-ci",
+            "guest": {
+                "armed": True,
+                "scenario": "base_vm-host",
+                "namespace": "trident-public-42-1-0",
+                "before": {"domain": [], "pool": []},
+            },
+        }
+        runtime = SimpleNamespace(result={"run": "42", "attempt": "1", "storm": state})
+        with patch.object(runner, "helpers") as helpers, self.assertRaisesRegex(
+            RuntimeError, "authority"
+        ):
+            runner.cleanup(runtime)
+        helpers.assert_not_called()
 
     def test_missing_junit_is_unverified_not_falsely_not_run_or_passed(self):
         with tempfile.TemporaryDirectory() as directory:

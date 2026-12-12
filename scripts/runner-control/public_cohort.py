@@ -36,6 +36,9 @@ INSTALLER_DHCP_FILE = (
     "        [Network]\n"
     "        DHCP=yes\n"
 )
+# Approved 2026-12-11: minimal-os lacks cryptsetup, the only Trident Dependency
+# binary that the baremetal base provides and the installer recipe relies on.
+INSTALLER_PACKAGES = ("cryptsetup",)
 RECIPES = (
     ("trident-installer", "trident-installer.iso", "iso"),
     ("trident-testimage", "trident-testimage_0.cosi", "cosi"),
@@ -87,6 +90,9 @@ def installer_debug_config(source, destination):
         or b"99-karhu-test-dhcp.network" in original
     ):
         raise RuntimeError("Installer kernel command-line recipe shape changed")
+    package_anchor = b"      - selinux-policy-devel" + newline
+    if original.count(package_anchor) != 1 or b"      - cryptsetup" + newline in original:
+        raise RuntimeError("Installer package recipe shape changed")
     shutil.copytree(source, destination, symlinks=True)
     generated = destination / "base/baseimg.yaml"
     generated.write_bytes(
@@ -98,7 +104,7 @@ def installer_debug_config(source, destination):
             + b"    - source: files/getty@.service"
             + newline,
             1,
-        )
+        ).replace(package_anchor, package_anchor + b"".join(b"      - " + package.encode() + newline for package in INSTALLER_PACKAGES), 1)
         + b"".join(
             b"      - " + arg.encode() + newline for arg in INSTALLER_CONSOLE_ARGS
         )
@@ -107,6 +113,7 @@ def installer_debug_config(source, destination):
         "sourceSha256": hashlib.sha256(original).hexdigest(),
         "generatedSha256": common.digest(generated),
         "addedKernelArguments": list(INSTALLER_CONSOLE_ARGS),
+        "addedPackages": list(INSTALLER_PACKAGES),
         "addedNetworkFile": {
             "destination": "/etc/systemd/network/99-karhu-test-dhcp.network",
             "permissions": "0644",
@@ -827,6 +834,7 @@ def build(runtime):
         "Installer base alone is minimal-os 3.0.20261116; policy log gate before Storm",
         "Private installer config copy adds three console-journal arguments and modules-load=virtio_net",
         "Private installer config adds only root-owned 0644 99-karhu-test-dhcp.network via inline additionalFiles",
+        "Private installer config adds only the cryptsetup package after selinux-policy-devel",
     ]
     result["cohortStatus"] = "PASS"
     runtime.persist()

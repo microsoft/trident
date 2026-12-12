@@ -341,7 +341,14 @@ def main():
     parser.add_argument("--cleanup-only", action="store_true")
     parser.add_argument("--build-stock-cohort", action="store_true")
     parser.add_argument("--run-stock-storm", action="store_true")
+    parser.add_argument(
+        "--storm-batch",
+        choices=sorted(public_storm.BATCHES),
+        default=public_storm.DEFAULT_BATCH,
+    )
     args = parser.parse_args()
+    if args.storm_batch != public_storm.DEFAULT_BATCH and not args.run_stock_storm:
+        raise RuntimeError("A Storm batch selection requires --run-stock-storm")
     if args.run_stock_storm and (
         not args.build_stock_cohort or not args.disposable_1es
     ):
@@ -400,6 +407,7 @@ def main():
         "disposable1es": args.disposable_1es,
         "stockCohort": args.build_stock_cohort,
         "stockStorm": args.run_stock_storm,
+        "stormBatch": args.storm_batch,
         "stormDeadline": time.monotonic() + public_storm.JOB_WORK_SECONDS,
         "cachePolicy": "Public pinned Docker image cache retained; no prune or image removal",
     }

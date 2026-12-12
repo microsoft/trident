@@ -20,7 +20,8 @@ class PublicCohortTests(unittest.TestCase):
             (source / "base").mkdir(parents=True)
             recipe = source / "base/baseimg.yaml"
             original = (
-                b"os:\n  selinux:\n    mode: enforcing\n"
+                b"os:\n  packages:\n    install:\n      - selinux-policy-devel\n"
+                b"  selinux:\n    mode: enforcing\n"
                 b"  additionalFiles:\n"
                 b"    - source: files/getty@.service\n"
                 b"      destination: /usr/lib/systemd/system/getty@.service\n"
@@ -44,6 +45,10 @@ class PublicCohortTests(unittest.TestCase):
                     b"        Name=en* eth*\n"
                     b"        [Network]\n"
                     b"        DHCP=yes\n",
+                    1,
+                ).replace(
+                    b"      - selinux-policy-devel\n",
+                    b"      - selinux-policy-devel\n      - cryptsetup\n",
                     1,
                 )
                 + "".join(
@@ -72,6 +77,7 @@ class PublicCohortTests(unittest.TestCase):
                     "ownership": "root:root (inline file created by root-run Image Customizer)",
                 },
             )
+            self.assertEqual(receipt["addedPackages"], ["cryptsetup"])
             recipe.write_bytes(original.replace(b"\n", b"\r\n"))
             runner.installer_debug_config(source, root / "crlf")
             self.assertEqual(
@@ -85,6 +91,11 @@ class PublicCohortTests(unittest.TestCase):
                 original.replace(b"  additionalFiles:", b"  otherFiles:"),
                 original.replace(
                     b"files/getty@.service", b"files/99-karhu-test-dhcp.network"
+                ),
+                original.replace(b"      - selinux-policy-devel\n", b""),
+                original.replace(
+                    b"      - selinux-policy-devel\n",
+                    b"      - selinux-policy-devel\n      - cryptsetup\n",
                 ),
             ):
                 recipe.write_bytes(content)

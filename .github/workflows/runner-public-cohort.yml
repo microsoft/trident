@@ -62,6 +62,7 @@ jobs:
           --reports "$RUNNER_TEMP/trident-public-cohort-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --execute-reviewed-image-preparation --build-stock-cohort --disposable-1es
           ${{ contains(github.event.head_commit.message, '[public-storm-1]') && '--run-stock-storm' || '' }}
+          ${{ contains(github.event.head_commit.message, '[storm-batch-b1]') && '--storm-batch encrypted-host-ci' || '' }}
       - name: Retry exact owned-container and descriptor-bound DATA cleanup
         if: always() && (steps.cohort.outcome == 'success' || steps.cohort.outcome == 'failure' || steps.cohort.outcome == 'cancelled')
         run: >-
@@ -70,6 +71,7 @@ jobs:
           --reports "$RUNNER_TEMP/trident-public-cohort-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --execute-reviewed-image-preparation --build-stock-cohort --disposable-1es
           ${{ contains(github.event.head_commit.message, '[public-storm-1]') && '--run-stock-storm' || '' }}
+          ${{ contains(github.event.head_commit.message, '[storm-batch-b1]') && '--storm-batch encrypted-host-ci' || '' }}
           --cleanup-only
       - name: Restore original Docker configuration and remove exact owned DATA
         if: always()
