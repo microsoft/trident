@@ -1,8 +1,0 @@
-rpmSources:
-  - ../../../../artifacts/rpm-overrides/azl3/amd64
-config:
-  os:
-    packages:
-      install:
-        - moby-cli
-        - dnf
