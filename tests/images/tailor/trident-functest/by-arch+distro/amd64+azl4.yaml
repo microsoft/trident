@@ -1,0 +1,57 @@
+base:
+  $set:
+    ref: azl4_minimal_os
+config:
+  os:
+    additionalFiles:
+      - destination: /usr/lib/systemd/network/99-live-ethernet-dhcp.network
+        source: ../common/files/10-live-ethernet-dhcp.network
+    packages:
+      install:
+        - dnf5
+        - efibootmgr
+        - iproute
+        - iptables-nft
+        - lsof
+        - mdadm
+        - netplan
+        - openssh-server
+        - tpm2-tools
+        - vim
+        - audit
+        - device-mapper
+        - dosfstools
+        - lvm2
+        - veritysetup
+        - ntfs-3g
+        - ntfsprogs
+        - attr
+        - cloud-init
+        - cryptsetup
+        - efivar
+        - grub2-efi-x64
+        - grub2-efi-x64-modules
+        - grub2-tools
+        - grub2-tools-efi
+        - netplan-default-backend-networkd
+        - policycoreutils
+        - selinux-policy
+        - shim
+        - sudo
+        - systemd-networkd
+        - systemd-resolved
+        - systemd-sysext
+        - systemd-confext
+        - systemd-dissect
+    services:
+      enable:
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-configure.service
+  previewFeatures:
+    - preview-distro-version
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/azl4-rebuild-initrd.yaml
+        interpreter: /bin/bash

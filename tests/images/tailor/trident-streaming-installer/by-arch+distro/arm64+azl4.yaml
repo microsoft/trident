@@ -1,0 +1,12 @@
+base:
+  $set:
+    ref: azl4_minimal_os_arm64
+rpmSources:
+  - ../../../../bin/RPMS/azl4/arm64
+config:
+  iso:
+    kernelCommandLine:
+      extraCommandLine:
+        - console=ttyAMA0
+        - rd.luks=0
+        - selinux=1

@@ -4,10 +4,13 @@ matrix:
     - amd64
   distro:
     - azl3
+    - azl4
 selectors:
   include:
     - arch: amd64
       distro: azl3
+    - arch: amd64
+      distro: azl4
 base:
   ref: baremetal
 outputs:
@@ -32,23 +35,6 @@ config:
     packages:
       install:
         - curl
-        - dnf
-        - efibootmgr
-        - iproute
-        - iptables
-        - lsof
-        - mdadm
-        - netplan
-        - openssh-server
-        - tpm2-tools
-        - vim
-        - audit
-        - device-mapper
-        - dosfstools
-        - lvm2
-        - veritysetup
-        - ntfs-3g
-        - ntfsprogs
     selinux:
       mode: permissive
     services:
