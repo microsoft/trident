@@ -32,7 +32,7 @@ to stage the inputs for the selected recipes:
   supporting assets using the same instructions.
 
 Acquire the base required by the guide, not an arbitrary catalogue image.
-Servicing, rollback and ACL-agent tests share the genuine
+For AZL3, servicing, rollback and ACL-agent tests share the genuine
 [qemu_guest download](Servicing-Tests.md#4-download-the-qemu_guest-base-image);
 other base inputs and signed-image tools are documented in the
 [Tailor image-build guide](https://github.com/microsoft/trident/blob/main/tests/images/tailor/README.md#building-images-directly).
@@ -80,7 +80,7 @@ See [E2E Tests](E2E-Tests.md) for full setup and run instructions.
 ## Servicing and Rollback Testing
 
 Servicing and rollback tests use pre-built VM images (defined in
-`tests/images/tailor/trident-vm-testimage/`) to test multi-update workflows and
+`tests/images/tailor/trident-vm-testimage/image.yaml`) to test multi-update workflows and
 manual rollback chains without using `netlaunch` or an installer ISO.
 
 - [Servicing Tests](Servicing-Tests.md) — multi-update loop with optional

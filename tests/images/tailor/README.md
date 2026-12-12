@@ -173,6 +173,17 @@ plan or successful image build does not establish a VM test pass.
 
 ### Azure Linux 4
 
-AZL4 definitions use source-less `azl4_minimal_os` and
-`azl4_minimal_os_arm64` catalogue slots. Stage the genuine matching disks
-at their declared paths; the following pipeline layer adds public acquisition.
+Both AZL4 catalogue slots use the official multi-architecture minimal-OS OCI
+source. Tailor selects the architecture, verifies the registry payload and
+decodes XZ into the declared local VHDX path.
+
+```bash
+bin/tailor --manifest "$manifest" bases download azl4_minimal_os
+# For ARM64:
+bin/tailor --manifest "$manifest" bases download azl4_minimal_os_arm64
+```
+
+Existing files are reused locally; add `--force` to refresh them, as CI does.
+
+Use `distro=azl4` in the same family selectors and stage AZL4 RPMs in
+`bin/RPMS/azl4/<arch>`. ACL remains AZL3-only and still uses genuine ACL-T inputs.

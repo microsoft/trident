@@ -27,6 +27,7 @@ type StormAcrScriptSet struct {
 
 // runArgs are the facts about a run that both commands need.
 type runArgs struct {
+	Distro                string `default:"azl3" enum:"azl3,azl4" help:"Execution distro"`
 	Config                string `required:"" help:"Trident configuration's name (e.g. 'extensions')"`
 	DeploymentEnvironment string `required:"" help:"Deployment environment" enum:"virtualMachine,bareMetal"`
 	RuntimeEnv            string `required:"" help:"Runtime environment (host or container)"`
@@ -60,7 +61,7 @@ func (s *PushScript) Run(suite core.SuiteContext) error {
 	}
 
 	ctx := context.Background()
-	tagBase := TagBase(s.BuildId, s.Config, s.DeploymentEnvironment)
+	tagBase := TagBase(s.BuildId, s.Config, s.DeploymentEnvironment, s.Distro)
 	var firstRef string
 	for i, path := range plan.Files {
 		tag := fmt.Sprintf("%s.%d", tagBase, i+1)
@@ -109,7 +110,7 @@ func (s *DeleteScript) Run(core.SuiteContext) error {
 	}
 
 	ctx := context.Background()
-	tagBase := TagBase(s.BuildId, s.Config, s.DeploymentEnvironment)
+	tagBase := TagBase(s.BuildId, s.Config, s.DeploymentEnvironment, s.Distro)
 
 	// Delete every tag the push would have created, not every tag it did:
 	// cleanup also runs after a run that died partway through pushing. An

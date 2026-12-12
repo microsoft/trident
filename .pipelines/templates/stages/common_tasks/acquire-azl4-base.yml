@@ -1,0 +1,29 @@
+parameters:
+  - name: tridentSourceDirectory
+    type: string
+  - name: architecture
+    type: string
+    values: [amd64, arm64]
+  - name: tailorImage
+    type: string
+  - name: tailorSelect
+    type: string
+
+steps:
+  - bash: |
+      set -euo pipefail
+      tailor="$PWD/artifacts/tailor-tool/tailor"
+      chmod +x "$tailor"
+      slot=$("$tailor" --manifest tests/images/tailor/tailor.yaml matrix "$TAILOR_IMAGE" \
+        -s "$TAILOR_SELECT" --format json | jq -er 'map(.baseImage) | unique | select(length == 1) | .[0]')
+      case "$ARCHITECTURE:$slot" in
+        amd64:azl4_minimal_os|arm64:azl4_minimal_os_arm64) ;;
+        *) echo "Unexpected AZL4 slot for $ARCHITECTURE: $slot" >&2; exit 1 ;;
+      esac
+      "$tailor" --manifest tests/images/tailor/tailor.yaml bases download "$slot" --force
+    workingDirectory: ${{ parameters.tridentSourceDirectory }}
+    displayName: Download AZL4 base with Tailor
+    env:
+      ARCHITECTURE: ${{ parameters.architecture }}
+      TAILOR_IMAGE: ${{ parameters.tailorImage }}
+      TAILOR_SELECT: ${{ parameters.tailorSelect }}
