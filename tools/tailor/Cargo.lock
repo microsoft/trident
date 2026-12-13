@@ -1996,6 +1996,7 @@ dependencies = [
  "hex",
  "oci-client",
  "semver",
+ "serde_json",
  "sha2",
  "tailor-config",
  "tailor-core",

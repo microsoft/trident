@@ -3,6 +3,7 @@
 mod azure_linux;
 mod download;
 mod local;
+mod notation;
 mod oci;
 mod resolver;
 mod toolchain;

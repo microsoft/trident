@@ -763,15 +763,21 @@ async fn bases(workspace: &Workspace, what: &BasesCommand) -> Result<(), AppErro
             print_bases(&summarize(&catalogue, &workspace.root));
             Ok(())
         }
-        BasesCommand::Download { names, force } => {
-            let reports = download(
-                &catalogue,
-                &workspace.root,
-                &OciFetcher::new(),
-                names,
-                *force,
-            )
-            .await?;
+        BasesCommand::Download {
+            names,
+            force,
+            notation_path,
+            notation_cert,
+        } => {
+            let fetcher = match (notation_path, notation_cert) {
+                (Some(tool), Some(cert)) => OciFetcher::with_notation(tool.clone(), cert.clone()),
+                (None, None) => OciFetcher::new(),
+                _ => return Err(AppError::Message(
+                    "--notation-path and --notation-cert must be supplied together or omitted together"
+                        .to_owned(),
+                )),
+            };
+            let reports = download(&catalogue, &workspace.root, &fetcher, names, *force).await?;
             for report in &reports {
                 status(report.outcome.verb(), &describe_artifact(&report.path));
             }
