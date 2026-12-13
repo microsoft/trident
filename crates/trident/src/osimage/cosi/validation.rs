@@ -224,6 +224,45 @@ impl CosiMetadata {
             }
         }
 
+        if self.version >= KnownMetadataVersion::V1_3 {
+            let mut payload_paths = self
+                .filesystem_image_files()
+                .map(|image| image.path.as_path())
+                .collect::<HashSet<_>>();
+            if let Some(disk) = &self.disk {
+                payload_paths.extend(
+                    disk.gpt_regions
+                        .iter()
+                        .map(|region| region.image.path.as_path()),
+                );
+            }
+
+            let mut extension_ids = HashSet::new();
+            let mut destinations = HashSet::new();
+            for (kind, extension) in self.extension_images() {
+                if !extension_ids.insert((kind, extension.id.as_str())) {
+                    return mk_err(CosiMetadataErrorKind::V1_3DuplicateExtensionId {
+                        kind: kind.name().to_string(),
+                        id: extension.id.clone(),
+                    });
+                }
+
+                if !payload_paths.insert(extension.image.path.as_path()) {
+                    return mk_err(CosiMetadataErrorKind::V1_3ExtensionImagePathCollision(
+                        extension.image.path.display().to_string(),
+                    ));
+                }
+
+                if let Some(path) = &extension.path {
+                    if !destinations.insert(path) {
+                        return mk_err(CosiMetadataErrorKind::V1_3DuplicateExtensionDestination(
+                            path.display().to_string(),
+                        ));
+                    }
+                }
+            }
+        }
+
         Ok(())
     }
 }
@@ -775,5 +814,107 @@ mod tests {
                 }
             }));
         parse_and_validate(unknown_region_type).unwrap();
+    }
+
+    #[test]
+    fn test_cosi_1_3_extension_collisions() {
+        let extension = |id: &str, source: &str, path: &str| {
+            json!({
+                "id": id,
+                "image": {
+                    "path": source,
+                    "compressedSize": 100,
+                    "uncompressedSize": 200,
+                    "sha384": SAMPLE_SHA384
+                },
+                "uncompressedSha384": SAMPLE_SHA384,
+                "path": path
+            })
+        };
+
+        let base = json!({
+            "version": "1.3",
+            "osArch": "amd64",
+            "osRelease": "ID=azurelinux\nVERSION_ID=3.0\n",
+            "images": [],
+            "osPackages": [],
+            "bootloader": {"type": "grub"},
+            "disk": {
+                "type": "gpt",
+                "size": 1048576,
+                "lbaSize": 512,
+                "gptRegions": [{
+                    "type": "primary-gpt",
+                    "image": {
+                        "path": "images/primary-gpt.raw.zst",
+                        "compressedSize": 4096,
+                        "uncompressedSize": 17408,
+                        "sha384": SAMPLE_SHA384
+                    }
+                }]
+            },
+            "compression": {"maxWindowLog": 27},
+            "extensions": {
+                "sysexts": [extension(
+                    "tools",
+                    "images/extensions/tools.raw.zst",
+                    "/var/lib/extensions/tools.raw"
+                )],
+                "confexts": [extension(
+                    "tools",
+                    "images/extensions/defaults.raw.zst",
+                    "/var/lib/confexts/defaults.raw"
+                )]
+            }
+        });
+
+        parse_and_validate(base.clone()).unwrap();
+
+        let mut duplicate_id = base.clone();
+        duplicate_id["extensions"]["sysexts"]
+            .as_array_mut()
+            .unwrap()
+            .push(extension(
+                "tools",
+                "images/extensions/other.raw.zst",
+                "/var/lib/extensions/other.raw",
+            ));
+        assert_validate_err_kind(
+            duplicate_id,
+            CosiMetadataErrorKind::V1_3DuplicateExtensionId {
+                kind: "sysext".to_string(),
+                id: "tools".to_string(),
+            },
+        );
+
+        let mut source_collision = base.clone();
+        source_collision["extensions"]["confexts"][0]["image"]["path"] =
+            json!("images/extensions/tools.raw.zst");
+        assert_validate_err_kind(
+            source_collision,
+            CosiMetadataErrorKind::V1_3ExtensionImagePathCollision(
+                "images/extensions/tools.raw.zst".to_string(),
+            ),
+        );
+
+        let mut disk_collision = base.clone();
+        disk_collision["extensions"]["sysexts"][0]["image"]["path"] =
+            json!("images/primary-gpt.raw.zst");
+        assert_validate_err_kind(
+            disk_collision,
+            CosiMetadataErrorKind::V1_3ExtensionImagePathCollision(
+                "images/primary-gpt.raw.zst".to_string(),
+            ),
+        );
+
+        let mut destination_collision = base;
+        destination_collision["extensions"]["confexts"][0]["path"] =
+            json!("/var/lib/extensions/tools.raw");
+        assert_validate_err_kind(
+            destination_collision,
+            CosiMetadataErrorKind::V1_3DuplicateExtensionDestination(
+                "/var/lib/extensions/tools.raw".to_string(),
+            ),
+        );
     }
 }
