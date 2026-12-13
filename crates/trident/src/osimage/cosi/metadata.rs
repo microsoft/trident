@@ -44,11 +44,17 @@ pub(super) enum KnownMetadataVersion {
     ///
     /// Introduces the efitreeloader/MSHV/systemd-boot bootloader type and
     /// bundled extension metadata.
+    #[allow(dead_code)]
     V1_3,
+
+    /// COSI metadata specification version 1.4.
+    ///
+    /// Introduces producer-declared extension activation policy.
+    V1_4,
 }
 
 pub(super) const LATEST_RECOGNIZED_METADATA_VERSION: KnownMetadataVersion =
-    KnownMetadataVersion::V1_3;
+    KnownMetadataVersion::V1_4;
 
 impl KnownMetadataVersion {
     pub(super) fn as_version(&self) -> MetadataVersion {
@@ -57,6 +63,7 @@ impl KnownMetadataVersion {
             Self::V1_1 => MetadataVersion { major: 1, minor: 1 },
             Self::V1_2 => MetadataVersion { major: 1, minor: 2 },
             Self::V1_3 => MetadataVersion { major: 1, minor: 3 },
+            Self::V1_4 => MetadataVersion { major: 1, minor: 4 },
         }
     }
 }
@@ -320,6 +327,18 @@ pub(super) struct Extensions {
     confexts: Vec<ExtensionImage>,
 }
 
+/// Producer-declared desired activation policy for one extension.
+#[derive(Debug, Deserialize, Clone, Copy, Default, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+enum ExtensionActivation {
+    /// Permit the normal boot activation path to select the image.
+    #[default]
+    Automatic,
+
+    /// Retain the image without automatic boot activation.
+    Explicit,
+}
+
 /// One bundled extension DDI described by COSI metadata.
 #[allow(dead_code)]
 #[derive(Debug, Deserialize, Clone, Eq, PartialEq)]
@@ -337,6 +356,10 @@ struct ExtensionImage {
     /// Optional requested destination for the uncompressed DDI.
     #[serde(default)]
     path: Option<PathBuf>,
+
+    /// Desired activation policy, defaulting to normal boot activation.
+    #[serde(default)]
+    activation: ExtensionActivation,
 }
 
 #[derive(Debug, Deserialize, Clone, Eq, PartialEq)]
@@ -620,6 +643,7 @@ mod tests {
         parse_version(r#""1.0""#, 1, 0);
         parse_version(r#""1.1""#, 1, 1);
         parse_version(r#""1.3""#, 1, 3);
+        parse_version(r#""1.4""#, 1, 4);
         parse_version(r#""2.0""#, 2, 0);
         parse_version(r#""2.1""#, 2, 1);
     }
@@ -728,12 +752,76 @@ mod tests {
         assert_eq!(sysext.image.sha384.as_str(), SAMPLE_SHA384);
         assert_eq!(sysext.uncompressed_sha384.as_str(), SAMPLE_SHA384);
         assert_eq!(sysext.path, None);
+        assert_eq!(sysext.activation, ExtensionActivation::Automatic);
 
         assert_eq!(confext.id, "node-defaults");
         assert_eq!(
             confext.path.as_deref(),
             Some(Path::new("/var/lib/confexts/node-defaults.raw"))
         );
+        assert_eq!(confext.activation, ExtensionActivation::Automatic);
+    }
+
+    #[test]
+    fn test_cosi_1_4_extension_activation_deserialization() {
+        let extension = |id: &str, activation: Option<&str>| {
+            let mut value = json!({
+                "id": id,
+                "image": {
+                    "path": format!("images/extensions/{id}.raw.zst"),
+                    "compressedSize": 4096,
+                    "uncompressedSize": 16384,
+                    "sha384": SAMPLE_SHA384
+                },
+                "uncompressedSha384": SAMPLE_SHA384,
+                "futureExtensionField": true
+            });
+
+            if let Some(activation) = activation {
+                value["activation"] = json!(activation);
+            }
+
+            value
+        };
+        let mut value = minimal_metadata();
+        value["version"] = json!("1.4");
+        value["extensions"] = json!({
+            "sysexts": [
+                extension("default", None),
+                extension("automatic", Some("automatic")),
+                extension("explicit", Some("explicit"))
+            ]
+        });
+
+        let metadata: CosiMetadata = serde_json::from_value(value).unwrap();
+        let sysexts = metadata.extensions.unwrap().sysexts;
+
+        assert_eq!(sysexts[0].activation, ExtensionActivation::Automatic);
+        assert_eq!(sysexts[1].activation, ExtensionActivation::Automatic);
+        assert_eq!(sysexts[2].activation, ExtensionActivation::Explicit);
+    }
+
+    #[test]
+    fn test_cosi_1_4_extension_activation_rejects_invalid_values() {
+        for activation in [json!("future"), json!(true), Value::Null] {
+            let mut value = minimal_metadata();
+            value["version"] = json!("1.4");
+            value["extensions"] = json!({
+                "sysexts": [{
+                    "id": "node-tools",
+                    "image": {
+                        "path": "images/extensions/node-tools.raw.zst",
+                        "compressedSize": 4096,
+                        "uncompressedSize": 16384,
+                        "sha384": SAMPLE_SHA384
+                    },
+                    "uncompressedSha384": SAMPLE_SHA384,
+                    "activation": activation
+                }]
+            });
+
+            serde_json::from_value::<CosiMetadata>(value).unwrap_err();
+        }
     }
 
     #[test]

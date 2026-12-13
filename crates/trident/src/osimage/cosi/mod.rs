@@ -877,7 +877,8 @@ mod tests {
         super::validate_cosi_metadata_version(&MetadataVersion { major: 1, minor: 1 }).unwrap();
         super::validate_cosi_metadata_version(&MetadataVersion { major: 1, minor: 2 }).unwrap();
         super::validate_cosi_metadata_version(&KnownMetadataVersion::V1_3.as_version()).unwrap();
-        super::validate_cosi_metadata_version(&MetadataVersion { major: 1, minor: 4 }).unwrap();
+        super::validate_cosi_metadata_version(&KnownMetadataVersion::V1_4.as_version()).unwrap();
+        super::validate_cosi_metadata_version(&MetadataVersion { major: 1, minor: 5 }).unwrap();
 
         // Test unsupported versions
         super::validate_cosi_metadata_version(&MetadataVersion { major: 0, minor: 0 }).unwrap_err();
