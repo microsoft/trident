@@ -8,6 +8,8 @@ use log::trace;
 use regex::Regex;
 use uuid::Uuid;
 
+mod search;
+
 /// Represents the GRUB configuration file. Support simple validation and
 /// retrieving and updating values. Temporary solution until we switch to more
 /// structured configuration.
@@ -267,6 +269,18 @@ impl GrubConfig {
                 "Unable to find search command in '{}'",
                 &self.path.display()
             )
+        }
+
+        Ok(())
+    }
+
+    /// Preserves legacy search matching before trying an unambiguous token-based fallback.
+    pub fn update_search_with_fallback(&mut self, uuid: &Uuid) -> Result<(), Error> {
+        if let Err(error) = self.update_search(uuid) {
+            let Some(range) = search::find_root_search_uuid(&self.contents) else {
+                return Err(error);
+            };
+            self.contents.replace_range(range, &uuid.to_string());
         }
 
         Ok(())
@@ -1013,6 +1027,67 @@ mod tests {
         assert!(!grub_config.contents.contains("deadbeef"));
         // Must not accidentally insert --no-floppy.
         assert!(!grub_config.contents.contains("--no-floppy"));
+    }
+
+    #[test]
+    fn test_update_search_fallback_preserves_other_content() {
+        let old_uuid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        let new_uuid = Uuid::parse_str("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb").unwrap();
+        let contents = format!(
+            "set title=\"unchanged\"\r\n\tsearch\t--set=root --future-flag --fs-uuid {old_uuid} \r\n"
+        );
+        let mut grub_config = GrubConfig {
+            path: PathBuf::new(),
+            contents: contents.clone(),
+            linux_command_line: None,
+        };
+
+        grub_config.update_search(&new_uuid).unwrap_err();
+        assert_eq!(grub_config.contents, contents);
+        grub_config.update_search_with_fallback(&new_uuid).unwrap();
+        assert_eq!(
+            grub_config.contents,
+            contents.replace(old_uuid, &new_uuid.to_string())
+        );
+        let updated = grub_config.contents.clone();
+        grub_config.update_search_with_fallback(&new_uuid).unwrap();
+        assert_eq!(grub_config.contents, updated);
+    }
+
+    #[test]
+    fn test_update_search_retains_legacy_priority() {
+        let old_uuid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        let new_uuid = Uuid::parse_str("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb").unwrap();
+        let first = format!("search --fs-uuid --set=root {old_uuid}\n");
+        let mut grub_config = GrubConfig {
+            path: PathBuf::new(),
+            contents: format!("{first}search -n -u {old_uuid} -s\n"),
+            linux_command_line: None,
+        };
+
+        grub_config.update_search_with_fallback(&new_uuid).unwrap();
+        assert_eq!(
+            grub_config.contents,
+            format!("{first}search -n -u {new_uuid} -s\n")
+        );
+    }
+
+    #[test]
+    fn test_update_search_ambiguous_fallback_keeps_contents() {
+        let old_uuid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        let new_uuid = Uuid::parse_str("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb").unwrap();
+        let contents = format!("search --set=root --fs-uuid --device-id {new_uuid} {old_uuid}\n");
+        let mut grub_config = GrubConfig {
+            path: PathBuf::new(),
+            contents: contents.clone(),
+            linux_command_line: None,
+        };
+
+        let error = grub_config
+            .update_search_with_fallback(&new_uuid)
+            .unwrap_err();
+        assert_eq!(error.to_string(), "Unable to find search command in ''");
+        assert_eq!(grub_config.contents, contents);
     }
 
     #[test]

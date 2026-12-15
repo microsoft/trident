@@ -32,6 +32,11 @@ pub fn is_azl3() -> Result<bool, Error> {
     Ok(OsRelease::read()?.get_distro().is_azl3())
 }
 
+/// Returns whether the host is running Azure Linux 4.
+pub fn is_azl4() -> Result<bool, Error> {
+    Ok(OsRelease::read()?.get_distro().is_azl4())
+}
+
 /// Returns whether the host is running the ACL image.
 pub fn is_acl() -> Result<bool, Error> {
     Ok(OsRelease::read()?.get_distro().is_acl())
@@ -74,11 +79,6 @@ pub fn read_key(path: impl AsRef<Path>, key: &str) -> Option<String> {
         return (!value.is_empty()).then_some(value);
     }
     None
-}
-
-/// Returns whether the host is running Azure Linux 4.
-pub fn is_azl4() -> Result<bool, Error> {
-    Ok(OsRelease::read()?.get_distro().is_azl4())
 }
 
 /// Represents the contents of the /etc/os-release file.

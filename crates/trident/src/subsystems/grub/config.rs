@@ -25,14 +25,22 @@ use crate::engine::{boot::get_update_esp_dir_name, storage::verity, EngineContex
 
 /// Updates the boot filesystem UUID on the search command inside the GRUB
 /// config.
-fn update_grub_config_esp(grub_config_path: &Path, boot_fs_uuid: &Uuid) -> Result<(), Error> {
+fn update_grub_config_esp(
+    grub_config_path: &Path,
+    boot_fs_uuid: &Uuid,
+    image_distro: &Distro,
+) -> Result<(), Error> {
     debug!(
         "Updating ESP GRUB config at path '{}' with UUID '{}'",
         grub_config_path.display(),
         boot_fs_uuid
     );
     let mut grub_config = GrubConfig::read(grub_config_path)?;
-    grub_config.update_search(boot_fs_uuid)?;
+    if image_distro.is_azl4() {
+        grub_config.update_search_with_fallback(boot_fs_uuid)?;
+    } else {
+        grub_config.update_search(boot_fs_uuid)?;
+    }
     grub_config.write()
 }
 
@@ -65,10 +73,11 @@ pub(super) fn update_configs(ctx: &EngineContext) -> Result<(), Error> {
 
     // Update GRUB config on the boot device (volume holding /boot)
     // Prefer image metadata while preserving the legacy AZL3 compatibility case.
-    match grub_config_distro(
+    let image_distro = grub_config_distro(
         ctx.image.as_ref().map(|image| image.os_release()),
         &ctx.host_os_release,
-    ) {
+    );
+    match image_distro {
         Distro::AzureLinux(AzureLinuxRelease::AzL3 | AzureLinuxRelease::AzL4) => {
             update_grub_config(ctx, &root_device_path, &boot_grub_config_path)?;
         }
@@ -84,7 +93,7 @@ pub(super) fn update_configs(ctx: &EngineContext) -> Result<(), Error> {
         .join(get_update_esp_dir_name(ctx).context("Failed to get update install ID")?)
         .join(GRUB2_CONFIG_FILENAME);
 
-    update_grub_config_esp(&bootentry_config_path, &boot_uuid).context(format!(
+    update_grub_config_esp(&bootentry_config_path, &boot_uuid, &image_distro).context(format!(
         "Failed to update GRUB config at path '{}'",
         bootentry_config_path.display()
     ))
@@ -251,6 +260,32 @@ fn update_grub_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_esp_search_fallback_only_for_azl4_image() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("grub.cfg");
+        let old_uuid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        let new_uuid = Uuid::parse_str("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb").unwrap();
+        let contents = format!("search --set=root --future-flag --fs-uuid {old_uuid}\n");
+
+        for release in [AzureLinuxRelease::AzL3, AzureLinuxRelease::AzL4] {
+            fs::write(&path, &contents).unwrap();
+            let result = update_grub_config_esp(&path, &new_uuid, &Distro::AzureLinux(release));
+
+            if release == AzureLinuxRelease::AzL4 {
+                result.unwrap();
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    contents.replace(old_uuid, &new_uuid.to_string())
+                );
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.to_string().contains("Unable to find search command"));
+                assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+            }
+        }
+    }
 
     #[test]
     fn test_grub_config_distro_preserves_versionless_azl3() {
