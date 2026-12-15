@@ -111,10 +111,10 @@ fn update_grub_config(
     root_device_path: &Path,
     boot_grub_config_path: &Path,
 ) -> Result<(), Error> {
-    // For azl 3.0, we need to disable cloud-init's network configuration when Trident is
-    // configuring the network. This is done by setting the 'network-config' kernel parameter
-    // to 'disabled'.
-    if ctx.spec.os.netplan.is_some() {
+    let is_azl4 = ctx.image_distro().is_azl4();
+    // AZL3 sources /etc/default/grub.d/*.cfg, while AZL4's native defaults do not.
+    // Keep AZL3's drop-in; AZL4 applies the flag through BootConfig below.
+    if ctx.spec.os.netplan.is_some() && !is_azl4 {
         info!("Disabling default cloud-init network config");
         let mut disable_default_cloud_init_network = GrubMkConfigScript::new("prefer-netplan");
         disable_default_cloud_init_network.add_kv_param("network-config", "disabled");
@@ -237,6 +237,7 @@ fn update_grub_config(
         overlays,
         verity,
         root_device: Some(root_device_str.to_string()),
+        disable_cloud_init_networking: is_azl4 && ctx.spec.os.netplan.is_some(),
     };
 
     osmodifier::modify_boot(&osmod_ctx, &config)

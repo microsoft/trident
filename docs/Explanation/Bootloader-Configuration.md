@@ -83,6 +83,17 @@ be:
 Within the bootloader paths, Trident will copy EFI files (like `boot<ARCH>.efi`
 and `grub<ARCH>.efi`) and the `grub.cfg` from the COSI ESP image.
 
+### GRUB and Netplan
+
+During GRUB servicing, Trident sets `network-config=disabled` when `os.netplan`
+is configured, preventing cloud-init from competing with Trident's network
+configuration.
+
+Azure Linux 3.0 sources `/etc/default/grub.d/*.cfg`, so Trident uses its
+`prefer-netplan.cfg` drop-in. Azure Linux 4.0's native GRUB defaults do not source
+these drop-ins. Trident therefore sets the flag directly in `GRUB_CMDLINE_LINUX`
+in `/etc/default/grub` through the boot modifier before regenerating GRUB/BLS.
+
 ### systemd-boot Bootloader
 
 Trident will copy and rename the UKI EFI file from the COSI ESP image, where
