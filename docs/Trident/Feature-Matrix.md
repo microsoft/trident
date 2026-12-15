@@ -15,8 +15,12 @@ Legend:
 
 ## Servicing Features
 
+Operating-system support is subject to the feature-specific limitations below.
+
 | Category        | Feature                                 | Install | VM-Init | Update | Stream Disk |
 | --------------- | --------------------------------------- | ------- | ------- | ------ | ----------- |
+| OS              | Azure Linux 3.0                         | ✅       | ✅       | ✅      | ✅           |
+| OS              | Azure Linux 4.0 [6]                     | ☑️       | ☑️       | ☑️      | ☑️           |
 | 🚀 Runtime       | Native binary                           | ✅       | ✅       | ✅      | ✅           |
 | 🚀 Runtime       | Containerized                           | ✅       | ❌       | ✅      | ✅           |
 | 🚀 Runtime       | gRPC API                                | 🔜       | ❌       | ✅      | ✅           |
@@ -71,6 +75,14 @@ _Notes:_
 - [4] Currently, different sets of PCRs are valid, depending on the type of the
   target OS image. Please reference the [PCRs API](../Reference/Host-Configuration/API-Reference/Encryption.md) for details.
 - [5] This feature cannot be used in conjunction with root-verity.
+- [6] Azure Linux 4.0 support is in preview. During GRUB servicing with
+  Boot Loader Specification (BLS) entries, Trident requires exactly one
+  non-recovery entry with usable kernel options. Trident synchronizes only
+  selected kernel arguments from BLS entries into `/etc/default/grub`.
+  Other arguments specified only in BLS entries may be overwritten during
+  GRUB regeneration. Configure these additional arguments in
+  `GRUB_CMDLINE_LINUX` or `GRUB_CMDLINE_LINUX_DEFAULT` in `/etc/default/grub`
+  if they must persist through servicing.
 
 ## Out-of-Band Features
 
