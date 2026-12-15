@@ -181,8 +181,6 @@ pub fn add_extra_cmdline(ctx: &OsModifierContext, extra: &[String]) -> Result<()
 mod tests {
     use super::*;
 
-    use indoc::formatdoc;
-
     #[test]
     fn test_unquote() {
         assert_eq!(unquote(r#""hello world""#), "hello world");
@@ -512,10 +510,10 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(
                 &path,
-                formatdoc! {r#"
-                    GRUB_CMDLINE_LINUX="{initial}"
-                    GRUB_CMDLINE_LINUX_DEFAULT="{initial}"
-                "#},
+                format!(
+                    "GRUB_CMDLINE_LINUX=\"{initial}\"\n\
+                     GRUB_CMDLINE_LINUX_DEFAULT=\"{initial}\"\n"
+                ),
             )
             .unwrap();
 
@@ -530,10 +528,10 @@ mod tests {
 
                 assert_eq!(
                     fs::read_to_string(&path).unwrap(),
-                    formatdoc! {r#"
-                        GRUB_CMDLINE_LINUX="{initial} selinux=1"
-                        GRUB_CMDLINE_LINUX_DEFAULT="{initial} console=tty0"
-                    "#}
+                    format!(
+                        "GRUB_CMDLINE_LINUX=\"{initial} selinux=1\"\n\
+                         GRUB_CMDLINE_LINUX_DEFAULT=\"{initial} console=tty0\"\n"
+                    )
                 );
             }
         }
