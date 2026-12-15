@@ -62,7 +62,7 @@ or stream an OS image.
 | 📝 OS Config     | Initrd regeneration (UKI)               | ❌       | ❌       | ❌          | ❌              | ❌           |
 | 📦 Extensions    | Sysexts and confexts                     | ✅[8]    | ❌       | ✅[8]       | ✅[8]           | ❌           |
 | 🛡️ Security      | SELinux Configuration                   | ✅[8]    | ❌       | ✅[8]       | ❌              | ❌           |
-| 🪛 Customization | User provided-scripts                   | ✅       | ❌       | ✅          | ✅              | 🔜           |
+| 🪛 Customization | User provided-scripts                   | ✅       | ❌       | ✅          | ❌              | 🔜           |
 | 🛠️ Development   | Static Host Configuration validation    | ✅[11]   | ➖       | ✅[11]      | ✅[11]          | ❌           |
 | 🛠️ Development   | Debugging log                           | ✅       | ✅       | ✅          | ✅              | ✅           |
 
