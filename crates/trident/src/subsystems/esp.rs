@@ -441,12 +441,14 @@ fn copy_file_artifacts(
                 )?;
             }
         }
-    } else if ctx.image_distro().is_azl3() {
+    } else if !ctx.image_distro().is_azl4() {
         // AZL3 ships two GRUB variants: grub2-efi-binary (prefix-relative
         // config lookup) and grub2-efi-binary-noprefix (root-device-relative
         // config lookup). Trident's A/B update path requires the noprefix
         // variant. If the image shipped the wrong one, fail early rather
         // than producing an unbootable machine.
+        // Keep this check for legacy images without VERSION_ID; only explicit
+        // AZL4 images can use native GRUB without the noprefix variant.
         ensure!(
             grub_noprefix
                 || ctx
