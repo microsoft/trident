@@ -10,7 +10,7 @@ use std::fs;
 
 use anyhow::{bail, Context, Error};
 use log::{debug, info, trace};
-use osutils::dependencies::Dependency;
+use osutils::{dependencies::Dependency, osrelease::OsRelease};
 
 use crate::constants::SYNC_ARG_NAMES;
 use crate::OsModifierContext;
@@ -41,14 +41,7 @@ pub fn extract_boot_args_from_grub_cfg(
 
     // Find the non-recovery linux command lines.
     // Go expects exactly one; error otherwise.
-    let linux_lines = match find_non_recovery_linux_lines(&content) {
-        Ok(lines) => lines,
-        Err(_) if content.contains("blscfg") => {
-            debug!("grub.cfg uses BLS (blscfg); reading boot args from BLS entries");
-            extract_options_from_bls_entries(ctx)?
-        }
-        Err(e) => return Err(e),
-    };
+    let linux_lines = find_non_recovery_linux_lines(ctx, &content)?;
     if linux_lines.len() != 1 {
         bail!(
             "expected 1 non-recovery linux line, found {}",
@@ -236,6 +229,9 @@ fn checked_depth(depth: usize, closes: usize) -> Result<usize, Error> {
 /// (case-sensitive, matching the Go implementation), and collects the
 /// arguments portion of each `linux` line inside non-recovery blocks.
 ///
+/// If no inline entries are found on AZL4, reads non-recovery BLS entries
+/// instead. Malformed grub.cfg errors are propagated without falling back.
+///
 /// Returns all matches; callers decide whether to require exactly one.
 ///
 /// # Submenu handling
@@ -250,7 +246,10 @@ fn checked_depth(depth: usize, closes: usize) -> Result<usize, Error> {
 /// This goes beyond the Go implementation's `FindNonRecoveryLinuxLine`,
 /// which does not track submenus and would return >1 line on multi-kernel
 /// systems.
-fn find_non_recovery_linux_lines(content: &str) -> Result<Vec<String>, Error> {
+fn find_non_recovery_linux_lines(
+    ctx: &OsModifierContext,
+    content: &str,
+) -> Result<Vec<String>, Error> {
     let mut depth: usize = 0;
     let mut in_top_level_menuentry = false;
     let mut in_submenu = false;
@@ -310,6 +309,10 @@ fn find_non_recovery_linux_lines(content: &str) -> Result<Vec<String>, Error> {
     }
 
     if linux_lines.is_empty() {
+        if OsRelease::read_root(&ctx.root)?.get_distro().is_azl4() {
+            debug!("No inline linux entries found; reading boot args from AZL4 BLS entries");
+            return extract_options_from_bls_entries(ctx);
+        }
         bail!("no linux line found in non-recovery menuentry");
     }
 
@@ -336,7 +339,21 @@ pub fn run_grub_mkconfig(ctx: &OsModifierContext) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::tempdir;
+
+    use tempfile::{tempdir, TempDir};
+
+    fn context_for_distro(tmp: &TempDir, version: &str) -> OsModifierContext {
+        let ctx = OsModifierContext {
+            root: tmp.path().to_path_buf(),
+        };
+        fs::create_dir_all(ctx.path("/etc")).unwrap();
+        fs::write(
+            ctx.path("/etc/os-release"),
+            format!("ID=azurelinux\nVERSION_ID={version}\n"),
+        )
+        .unwrap();
+        ctx
+    }
 
     // ---------------------------------------------------------------
     // Helper: write a grub.cfg in a temp dir and call the public API
@@ -346,9 +363,7 @@ mod tests {
         let grub_dir = tmp.path().join("boot/grub2");
         std::fs::create_dir_all(&grub_dir).unwrap();
         std::fs::write(grub_dir.join("grub.cfg"), content).unwrap();
-        let ctx = OsModifierContext {
-            root: tmp.path().to_path_buf(),
-        };
+        let ctx = context_for_distro(&tmp, "3.0");
         extract_boot_args_from_grub_cfg(&ctx)
     }
 
@@ -534,7 +549,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(lines.len(), 1);
         let result = &lines[0];
         assert!(result.contains("root=/dev/sda2"));
@@ -551,7 +568,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("root=/dev/sda1"));
     }
@@ -559,7 +578,13 @@ mod tests {
     #[test]
     fn test_no_linux_line_errors() {
         let grub_cfg = "set timeout=5\n";
-        assert!(find_non_recovery_linux_lines(grub_cfg).is_err());
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let error = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "no linux line found in non-recovery menuentry"
+        );
     }
 
     #[test]
@@ -569,7 +594,13 @@ mod tests {
                 linux /boot/vmlinuz root=/dev/sda1 single
             }
         "#};
-        assert!(find_non_recovery_linux_lines(grub_cfg).is_err());
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let error = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "no linux line found in non-recovery menuentry"
+        );
     }
 
     #[test]
@@ -583,7 +614,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(
             lines.len(),
             2,
@@ -602,7 +635,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(lines.len(), 2);
     }
 
@@ -614,7 +649,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert!(lines[0].starts_with("/boot/vmlinuz"));
         assert!(lines[0].contains("selinux=1"));
     }
@@ -623,7 +660,9 @@ mod tests {
     fn test_tab_indented_grub_cfg() {
         let grub_cfg = "menuentry 'Linux' {\n\tlinux /boot/vmlinuz root=/dev/sda2 selinux=1\n\tinitrd /boot/initrd.img\n}\n";
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("root=/dev/sda2"));
     }
@@ -639,7 +678,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(lines.len(), 1);
         assert!(!lines[0].contains("single"));
     }
@@ -652,7 +693,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(
             lines.len(),
             1,
@@ -679,7 +722,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("selinux=0"));
         assert!(lines[0].contains("root=$rootdevice"));
@@ -696,7 +741,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("root=/dev/sda1"));
     }
@@ -710,7 +757,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("root=/dev/sda1"));
     }
@@ -736,7 +785,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(
             lines.len(),
             1,
@@ -773,7 +824,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(
             lines.len(),
             1,
@@ -798,7 +851,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("root=/dev/sda2"));
     }
@@ -813,7 +868,9 @@ mod tests {
             }
         "#};
 
-        assert!(find_non_recovery_linux_lines(grub_cfg).is_err());
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        assert!(find_non_recovery_linux_lines(&ctx, grub_cfg).is_err());
     }
 
     #[test]
@@ -824,7 +881,9 @@ mod tests {
             }
         "#};
 
-        let lines = find_non_recovery_linux_lines(grub_cfg).unwrap();
+        let tmp = tempdir().unwrap();
+        let ctx = context_for_distro(&tmp, "3.0");
+        let lines = find_non_recovery_linux_lines(&ctx, grub_cfg).unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("root=/dev/sda1"));
     }
@@ -847,10 +906,10 @@ mod tests {
     // ======================= BLS entry support =======================
 
     #[test]
-    fn test_extract_bls_fallback() {
+    fn test_extract_bls_fallback_without_blscfg() {
         let tmp = tempdir().unwrap();
 
-        // Write a BLS-style grub.cfg (contains blscfg, no inline linux lines)
+        // BLS selection follows the target distro, not a grub.cfg substring.
         let grub_dir = tmp.path().join("boot/grub2");
         std::fs::create_dir_all(&grub_dir).unwrap();
         std::fs::write(
@@ -858,7 +917,6 @@ mod tests {
             indoc::indoc! {r#"
                 set timeout=5
                 load_env -f /boot/grub2/grubenv
-                blscfg
             "#},
         )
         .unwrap();
@@ -878,9 +936,7 @@ mod tests {
         )
         .unwrap();
 
-        let ctx = OsModifierContext {
-            root: tmp.path().to_path_buf(),
-        };
+        let ctx = context_for_distro(&tmp, "4.0");
 
         let (args, root_device) = extract_boot_args_from_grub_cfg(&ctx).unwrap();
         assert_eq!(root_device, Some("/dev/sda2".to_string()));
@@ -905,9 +961,7 @@ mod tests {
         )
         .unwrap();
 
-        let ctx = OsModifierContext {
-            root: tmp.path().to_path_buf(),
-        };
+        let ctx = context_for_distro(&tmp, "4.0");
         let (args, root_device) = extract_boot_args_from_grub_cfg(&ctx).unwrap();
         assert_eq!(root_device.as_deref(), Some("/dev/sda2"));
         assert_eq!(args, ["roothash=abc123", "selinux=0", "selinux=1"]);
@@ -966,9 +1020,7 @@ mod tests {
         )
         .unwrap();
 
-        let ctx = OsModifierContext {
-            root: tmp.path().to_path_buf(),
-        };
+        let ctx = context_for_distro(&tmp, "4.0");
 
         let (args, root_device) = extract_boot_args_from_grub_cfg(&ctx).unwrap();
         assert_eq!(root_device, Some("/dev/sda2".to_string()));
@@ -993,9 +1045,7 @@ mod tests {
             )
             .unwrap();
         }
-        let ctx = OsModifierContext {
-            root: tmp.path().to_path_buf(),
-        };
+        let ctx = context_for_distro(&tmp, "4.0");
 
         let error = extract_boot_args_from_grub_cfg(&ctx).unwrap_err();
         assert_eq!(
@@ -1016,9 +1066,7 @@ mod tests {
         let bls_dir = tmp.path().join("boot/loader/entries");
         std::fs::create_dir_all(&bls_dir).unwrap();
 
-        let ctx = OsModifierContext {
-            root: tmp.path().to_path_buf(),
-        };
+        let ctx = context_for_distro(&tmp, "4.0");
 
         let result = extract_boot_args_from_grub_cfg(&ctx);
         assert!(result.is_err());
@@ -1026,6 +1074,72 @@ mod tests {
         assert!(
             err_msg.contains("no non-recovery BLS entry found"),
             "Error should mention no BLS entries, got: {err_msg}"
+        );
+    }
+
+    #[test]
+    fn test_extract_bls_selection_preserves_inline_entries_and_errors() {
+        for (version, content, expected) in [
+            (
+                "3.0",
+                "blscfg\n",
+                Err("no linux line found in non-recovery menuentry"),
+            ),
+            (
+                "4.0",
+                "menuentry 'Linux' {\n linux /vmlinuz root=/dev/inline\n}\nblscfg\n",
+                Ok("/dev/inline"),
+            ),
+            (
+                "4.0",
+                "}\nblscfg\n",
+                Err("malformed grub.cfg: unbalanced braces (more '}' than '{')"),
+            ),
+        ] {
+            let tmp = tempdir().unwrap();
+            let ctx = context_for_distro(&tmp, version);
+            fs::create_dir_all(ctx.path("/boot/grub2")).unwrap();
+            fs::write(ctx.path("/boot/grub2/grub.cfg"), content).unwrap();
+            fs::create_dir_all(ctx.path(BLS_ENTRIES_DIR)).unwrap();
+            fs::write(
+                ctx.path("/boot/loader/entries/linux.conf"),
+                "title Linux\noptions root=/dev/bls selinux=1\n",
+            )
+            .unwrap();
+
+            let result = extract_boot_args_from_grub_cfg(&ctx);
+            match expected {
+                Ok(root) => {
+                    let (args, root_device) = result.unwrap();
+                    assert_eq!(root_device.as_deref(), Some(root));
+                    assert!(args.is_empty());
+                }
+                Err(message) => {
+                    assert_eq!(result.unwrap_err().to_string(), message);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_extract_bls_requires_target_os_release() {
+        let tmp = tempdir().unwrap();
+        let ctx = OsModifierContext {
+            root: tmp.path().to_path_buf(),
+        };
+        fs::create_dir_all(ctx.path("/boot/grub2")).unwrap();
+        fs::write(ctx.path("/boot/grub2/grub.cfg"), "blscfg\n").unwrap();
+        fs::create_dir_all(ctx.path(BLS_ENTRIES_DIR)).unwrap();
+        fs::write(
+            ctx.path("/boot/loader/entries/linux.conf"),
+            "title Linux\noptions root=/dev/bls\n",
+        )
+        .unwrap();
+
+        let error = extract_boot_args_from_grub_cfg(&ctx).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("Failed to read '{}'", ctx.path("/etc/os-release").display())
         );
     }
 }
