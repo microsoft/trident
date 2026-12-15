@@ -52,6 +52,21 @@ config:
     - preview-distro-version
   scripts:
     postCustomization:
+      - content: |
+          # These tests boot with GRUB but exercise systemd-pcrlock directly.
+          # Its UKI boot-phase definitions invalidate PCR11 predictions when
+          # those measurements never occur; PCR11 should remain zero here.
+          # Production Trident only supports PCR7 sealing for GRUB, so this
+          # helper-test cleanup is not needed by supported GRUB deployments.
+          # UKI images must retain these definitions.
+          rm -f \
+              /usr/lib/pcrlock.d/750-enter-initrd.pcrlock \
+              /usr/lib/pcrlock.d/800-leave-initrd.pcrlock \
+              /usr/lib/pcrlock.d/850-sysinit.pcrlock \
+              /usr/lib/pcrlock.d/900-ready.pcrlock \
+              /usr/lib/pcrlock.d/950-shutdown.pcrlock \
+              /usr/lib/pcrlock.d/990-final.pcrlock
+        interpreter: /bin/bash
       - content:
           $include: ../common/scripts/azl4-rebuild-initrd.yaml
         interpreter: /bin/bash
