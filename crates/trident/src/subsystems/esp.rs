@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Context, Error};
-use log::{debug, trace, warn};
+use log::{debug, trace};
 use reqwest::Url;
 use tempfile::{NamedTempFile, TempDir};
 
@@ -23,9 +23,9 @@ use osutils::{
 use trident_api::{
     config::UefiFallbackMode,
     constants::{
-        internal_params::DISABLE_GRUB_NOPREFIX_CHECK, AB_VOLUME_A_NAME, AB_VOLUME_B_NAME,
-        AZURE_LINUX_INSTALL_ID_PREFIX, EFI_DEFAULT_BIN_DIRECTORY, EFI_DEFAULT_BIN_RELATIVE_PATH,
-        ESP_EFI_DIRECTORY, GRUB2_CONFIG_FILENAME, GRUB2_CONFIG_RELATIVE_PATH,
+        internal_params::DISABLE_GRUB_NOPREFIX_CHECK, EFI_DEFAULT_BIN_DIRECTORY,
+        EFI_DEFAULT_BIN_RELATIVE_PATH, ESP_EFI_DIRECTORY, GRUB2_CONFIG_FILENAME,
+        GRUB2_CONFIG_RELATIVE_PATH,
     },
     error::{InvalidInputError, ReportError, ServicingError, TridentError, TridentResultExt},
     status::{AbVolumeSelection, ServicingState, ServicingType},
@@ -719,77 +719,6 @@ fn copy_boot_files(
     Ok(no_prefix)
 }
 
-/// Search EFI vendor directories for a specific binary.
-///
-/// UEFI convention: each OS vendor installs its bootloader under
-/// `EFI/<vendor>/` (e.g., `EFI/fedora/`, `EFI/azurelinux/`).
-/// This function searches all subdirectories of the EFI directory
-/// for the specified binary, skipping BOOT and all Trident-managed slots.
-///
-/// Vendor dirs are iterated in sorted (lexicographic) order so the
-/// selection is reproducible across builds when more than one vendor
-/// directory contains a candidate. `read_dir` order alone is
-/// filesystem-dependent (ext4 returns hash order, FAT returns
-/// directory-entry order), which would produce irreproducible ESP
-/// images on cross-builds and break attestation/PCR lock for the
-/// selected bootloader.
-fn find_efi_binary_in_vendor_dirs(efi_dir: &Path, binary_name: &str) -> Option<PathBuf> {
-    let entries = match std::fs::read_dir(efi_dir) {
-        Ok(e) => e,
-        Err(e) => {
-            debug!("Cannot read EFI directory '{}': {}", efi_dir.display(), e);
-            return None;
-        }
-    };
-
-    // Materialize entries first so we can sort, and so a per-entry
-    // iterator error is logged instead of silently dropped.
-    let mut paths: Vec<PathBuf> = Vec::new();
-    for entry in entries {
-        match entry {
-            Ok(e) => paths.push(e.path()),
-            Err(e) => warn!(
-                "Failed to read entry under EFI directory '{}': {}",
-                efi_dir.display(),
-                e
-            ),
-        }
-    }
-    paths.sort();
-
-    for path in paths {
-        if !path.is_dir() {
-            continue;
-        }
-
-        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            let name = name.to_ascii_uppercase();
-            let is_managed_slot = name
-                .strip_prefix(AZURE_LINUX_INSTALL_ID_PREFIX)
-                .and_then(|suffix| {
-                    suffix
-                        .strip_suffix(AB_VOLUME_A_NAME)
-                        .or_else(|| suffix.strip_suffix(AB_VOLUME_B_NAME))
-                })
-                .is_some_and(|index| index.bytes().all(|byte| byte.is_ascii_digit()));
-            if name == EFI_DEFAULT_BIN_DIRECTORY || is_managed_slot {
-                continue;
-            }
-        }
-
-        let candidate = path.join(binary_name);
-        if candidate.exists() && candidate.is_file() {
-            debug!(
-                "Found GRUB EFI executable in vendor directory: '{}'",
-                candidate.display()
-            );
-            return Some(candidate);
-        }
-    }
-
-    None
-}
-
 /// Generates a list of filepaths to the boot files that need to be copied to implement file-based
 /// update of ESP, relative to the mounted directory.
 ///
@@ -839,7 +768,7 @@ fn generate_boot_filepaths(
     // Priority order:
     //   1. EFI/BOOT/grubx64-noprefix.efi (AZL3 noprefix package)
     //   2. EFI/BOOT/grubx64.efi (standard UEFI fallback location)
-    //   3. EFI/*/grubx64.efi (AZL4 vendor directories only)
+    //   3. EFI/azurelinux/grubx64.efi (AZL4 only)
     let efi_dir = Path::new(temp_mount_dir).join(ESP_EFI_DIRECTORY);
     let grub_efi_noprefix_path = efi_dir
         .join(EFI_DEFAULT_BIN_DIRECTORY)
@@ -855,8 +784,12 @@ fn generate_boot_filepaths(
     } else if grub_efi_default_path.exists() && grub_efi_default_path.is_file() {
         grub_efi_default_path
     } else if distro.is_azl4() && !uses_efitreeloader {
-        find_efi_binary_in_vendor_dirs(&efi_dir, GRUB_EFI)
-            .context("Failed to find GRUB EFI executable in default or vendor directories")?
+        let vendor_path = efi_dir.join("azurelinux").join(GRUB_EFI);
+        ensure!(
+            vendor_path.is_file(),
+            "Failed to find GRUB EFI executable in EFI/BOOT or EFI/azurelinux"
+        );
+        vendor_path
     } else {
         bail!("Failed to find GRUB EFI executable");
     };
@@ -2456,50 +2389,42 @@ mod tests {
     }
 
     #[test]
-    fn test_find_efi_binary_in_vendor_dirs() {
-        // Vendor-dir discovery success path.
-        let efi_dir = TempDir::new().unwrap();
-        let vendor = efi_dir.path().join("azurelinux");
-        fs::create_dir(&vendor).unwrap();
-        let binary = vendor.join(GRUB_EFI);
-        File::create(&binary).unwrap();
+    fn test_generate_boot_filepaths_rejects_other_vendors() {
+        let distro = Distro::AzureLinux(AzureLinuxRelease::AzL4);
+        for vendor in ["debian", "fedora"] {
+            for is_uki in [false, true] {
+                let source = TempDir::new().unwrap();
+                let boot = source.path().join(EFI_DEFAULT_BIN_RELATIVE_PATH);
+                fs::create_dir_all(&boot).unwrap();
+                fs::write(boot.join(BOOT_EFI), b"shim").unwrap();
+                fs::write(boot.join(GRUB2_CONFIG_FILENAME), b"configuration").unwrap();
+                let unrelated = source.path().join("EFI").join(vendor).join(GRUB_EFI);
+                fs::create_dir_all(unrelated.parent().unwrap()).unwrap();
+                fs::write(&unrelated, b"unrelated loader").unwrap();
 
-        let found = find_efi_binary_in_vendor_dirs(efi_dir.path(), GRUB_EFI)
-            .expect("vendor binary not found");
-        assert_eq!(found, binary);
-    }
+                assert_eq!(
+                    generate_boot_filepaths(source.path(), is_uki, None, distro)
+                        .unwrap_err()
+                        .to_string(),
+                    "Failed to find GRUB EFI executable in EFI/BOOT or EFI/azurelinux"
+                );
 
-    #[test]
-    fn test_find_efi_binary_in_vendor_dirs_is_deterministic() {
-        // When multiple vendor dirs contain the binary, we pick the
-        // lexicographically-first one so the choice is reproducible
-        // across builds. read_dir alone is filesystem-order dependent.
-        let efi_dir = TempDir::new().unwrap();
-        for vendor in ["fedora", "azurelinux", "AZLA", "AZLB", "AZL2A", "azl12b"] {
-            let dir = efi_dir.path().join(vendor);
-            fs::create_dir(&dir).unwrap();
-            File::create(dir.join(GRUB_EFI)).unwrap();
+                let azurelinux = source.path().join("EFI/azurelinux").join(GRUB_EFI);
+                fs::create_dir_all(azurelinux.parent().unwrap()).unwrap();
+                fs::write(&azurelinux, b"AZL4 loader").unwrap();
+                let paths = generate_boot_filepaths(source.path(), is_uki, None, distro).unwrap();
+                assert!(paths.contains(&azurelinux));
+                assert!(!paths.contains(&unrelated));
+
+                for binary in [GRUB_EFI, GRUB_NOPREFIX_EFI] {
+                    let default = boot.join(binary);
+                    fs::write(&default, b"default loader").unwrap();
+                    let paths =
+                        generate_boot_filepaths(source.path(), is_uki, None, distro).unwrap();
+                    assert!(paths.contains(&default));
+                    assert!(!paths.contains(&azurelinux));
+                }
+            }
         }
-
-        let found = find_efi_binary_in_vendor_dirs(efi_dir.path(), GRUB_EFI)
-            .expect("vendor binary not found");
-        assert_eq!(found, efi_dir.path().join("azurelinux").join(GRUB_EFI));
-    }
-
-    #[test]
-    fn test_find_efi_binary_in_vendor_dirs_skips_reserved_dirs() {
-        let efi_dir = TempDir::new().unwrap();
-        for name in [
-            "BOOT", "boot", "AZLA", "azla", "AZLB", "AzLb", "AZL2A", "AZL2B", "azl12a", "AzL12b",
-        ] {
-            let dir = efi_dir.path().join(name);
-            fs::create_dir(&dir).unwrap();
-            File::create(dir.join(GRUB_EFI)).unwrap();
-        }
-
-        assert!(
-            find_efi_binary_in_vendor_dirs(efi_dir.path(), GRUB_EFI).is_none(),
-            "reserved directories should be skipped by vendor-dir discovery"
-        );
     }
 }
