@@ -331,7 +331,7 @@ stages:
           distro: ${{ distro }}
           stageSuffix: ${{ iif(eq(distro, 'azl3'), '', '_azl4') }}
           baseimgAzlVersion: ${{ iif(eq(distro, 'azl3'), '3.0', '4.0') }}
-  - ${{ if gt(length(parameters.testDistros), 0) }}:
+  - ${{ if containsValue(parameters.testDistros, 'azl3') }}:
       - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
           - template: stages/testing_acl/vm_testing.yml
 

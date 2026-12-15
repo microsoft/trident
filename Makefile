@@ -506,8 +506,16 @@ artifacts/trident-functest.qcow2: bin/tailor FORCE
 	cp --reflink=auto artifacts/trident-functest_amd64_azl3_qcow2.qcow2 "$@"
 
 artifacts/trident-functest-azl4.qcow2: bin/tailor FORCE
-	bin/tailor -vv --manifest tests/images/tailor/tailor.yaml build trident-functest \
-		-s arch=amd64,distro=azl4 --output-dir artifacts
+	@set -eu; \
+	workspace=$$(mktemp -d tests/images/.functional-azl4.XXXXXX); \
+	trap 'rm -rf "$$workspace"' EXIT; \
+	cp -a tests/images/tailor/. "$$workspace/"; \
+	sed -i \
+		-e 's|container: mcr.microsoft.com/azurelinux/imagecustomizer|container: imagecustomizer|' \
+		-e 's|tag: latest|tag: dev|' \
+		-e 's|pull: missing|pull: never|' "$$workspace/tailor.yaml"; \
+	bin/tailor -vv --manifest "$$workspace/tailor.yaml" build trident-functest \
+		-s arch=amd64,distro=azl4 --output-dir artifacts; \
 	cp --reflink=auto artifacts/trident-functest_amd64_azl4_qcow2.qcow2 "$@"
 
 .PHONY: functional-test
