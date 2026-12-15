@@ -79,6 +79,11 @@ Requires:       systemd >= 255
 Requires:       systemd-udev
 Requires:       (%{name}-selinux = %{version}-%{release} if selinux-policy-%{selinuxtype})
 
+%if "%{trident_azl_major}" == "4"
+# AZL4 packages the efivar CLI separately from the libraries used by efibootmgr.
+Requires:       efivar
+%endif
+
 # Optional dependencies for various optional features
 
 # For network configuration (os.network, managementOs.network)

@@ -136,7 +136,10 @@ fn extract_options_from_bls_entries(ctx: &OsModifierContext) -> Result<Vec<Strin
                 .strip_prefix("options")
                 .filter(|v| v.starts_with(char::is_whitespace))
             {
-                options.push(value.trim());
+                let value = value.trim();
+                if !value.is_empty() {
+                    options.push(value);
+                }
             }
         }
 
@@ -1075,6 +1078,30 @@ mod tests {
             err_msg.contains("no non-recovery BLS entry found"),
             "Error should mention no BLS entries, got: {err_msg}"
         );
+    }
+
+    #[test]
+    fn test_extract_bls_requires_nonempty_options() {
+        for options in ["", "options\n", "options \n", "options\t \noptions \n"] {
+            let tmp = tempdir().unwrap();
+            let ctx = context_for_distro(&tmp, "4.0");
+            fs::create_dir_all(ctx.path("/boot/grub2")).unwrap();
+            fs::write(ctx.path("/boot/grub2/grub.cfg"), "blscfg\n").unwrap();
+            fs::create_dir_all(ctx.path(BLS_ENTRIES_DIR)).unwrap();
+            fs::write(
+                ctx.path("/boot/loader/entries/linux.conf"),
+                format!("title Linux\nlinux /vmlinuz\n{options}"),
+            )
+            .unwrap();
+
+            let error = extract_boot_args_from_grub_cfg(&ctx).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("no non-recovery BLS entry found"),
+                "options={options:?}: {error}"
+            );
+        }
     }
 
     #[test]

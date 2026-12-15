@@ -175,7 +175,11 @@ fn retry_offline_disk_discovery(
         Err(error) => format!("{error:#}"),
     };
     warn!("Retrying lsblk with direct blkid property probing: {reason}");
-    retry().context("Failed to retry lsblk with direct blkid property probing")
+    let devices = retry().context("Failed to retry lsblk with direct blkid property probing")?;
+    if !has_offline_disk_metadata(&devices) {
+        bail!("lsblk retry returned incomplete image disk UUID or partition metadata");
+    }
+    Ok(devices)
 }
 
 fn generate_host_status(
@@ -764,7 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn test_offline_disk_discovery_retries_incomplete_azl4_output() {
+    fn test_offline_disk_discovery_requires_complete_azl4_retry() {
         let recovered: LsBlkOutput = serde_json::from_str(LSBLK).unwrap();
         for field in [
             "ptuuid",
@@ -793,12 +797,24 @@ mod tests {
                 _ => unreachable!(),
             }
             let result = retry_offline_disk_discovery(
-                Ok(incomplete),
+                Ok(incomplete.clone()),
                 || Ok(true),
                 || Ok(recovered.blockdevices.clone()),
             )
             .unwrap();
             assert_eq!(result, recovered.blockdevices, "{field}");
+
+            let error = retry_offline_disk_discovery(
+                Ok(incomplete.clone()),
+                || Ok(true),
+                || Ok(incomplete),
+            )
+            .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "lsblk retry returned incomplete image disk UUID or partition metadata",
+                "{field}"
+            );
         }
     }
 
