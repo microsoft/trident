@@ -52,8 +52,8 @@ or stream an OS image.
 | 💽 Storage       | Partition adoption                      | ☑️       | ❌       | ✅[3]       | ❌              | ❌           |
 | 💽 Storage       | Software RAID                           | ✅       | ❌       | ✅[3]       | ➖              | ❌           |
 | 💽 Storage       | ESP redundancy                          | ✅       | ❌       | ✅[3]       | ➖              | ❌           |
-| 💽 Storage       | Encryption with Secure Boot PCR sealing | ⚠️[4]    | ❌       | ✅[3][4]    | ➖              | ❌           |
-| 💽 Storage       | Encryption with OS PCR sealing          | 🔜[4]    | ❌       | ✅[3][4]    | ➖              | ❌           |
+| 💽 Storage       | Encryption with Secure Boot PCR sealing | ✅[4]    | ❌       | ✅[3][4]    | ➖              | ❌           |
+| 💽 Storage       | Encryption with OS PCR sealing          | ✅[4]    | ❌       | ✅[3][4]    | ➖              | ❌           |
 | 📝 OS Config     | Network configuration                   | ✅       | ❌       | ✅          | ✅[7]           | ❌           |
 | 📝 OS Config     | Hostname configuration                  | ✅[5]    | ❌       | ✅[5]       | ❌              | ❌           |
 | 📝 OS Config     | User configuration                      | ✅[5]    | ❌       | ✅[5]       | ❌              | ❌           |
@@ -85,11 +85,10 @@ _Notes:_
 - [3] A system installed with these features can be updated, but the features
   themselves cannot be activated during an A/B update. Runtime updates do not
   reconfigure the disk layout, boot chain, or encryption.
-- [4] Grub images support PCR 7 sealing. UKI clean installs initially use a PCR 0
-  bootstrap policy, not the requested PCR 4/7/11 policy; UKI A/B updates generate
-  the policy for the selected PCRs. Selecting PCR 7 for UKI requires Secure Boot
-  enabled and Trident running outside a container. See the
-  [Encryption API](../Reference/Host-Configuration/API-Reference/Encryption.md).
+- [4] See [Encryption](../Reference/Host-Configuration/API-Reference/Encryption.md)
+  for requirements and supported PCRs, and
+  [Create an Encrypted Volume](../How-To-Guides/Create-an-Encrypted-Volume.md)
+  for setup instructions.
 - [5] This feature cannot be used in conjunction with root-verity.
 - [6] Install, stage, and finalize RPCs are available in `v1preview` when
   Trident is built with `grpc-preview`.
@@ -97,12 +96,8 @@ _Notes:_
 - [8] Sysexts and confexts cannot be combined with SELinux enforcing mode;
   disabled mode is recommended. These entries cover Host Configuration
   extensions, not COSI-bundled extension deployment.
-- [9] File-based MSHV servicing requires x86-64 ACL UKI images with compatible
-  efitreeloader boot files and COSI bootloader metadata. TPM/PCR-bound encryption
-  and transitions between ordinary and MSHV boot layouts are unsupported.
-  A/B updates require OverlayFS indexing disabled. VM-Init seeds a missing
-  slot boot directory, without MSHV-specific completeness validation. See
-  [MSHV](../Explanation/MSHV.md).
+- [9] Requires an x86-64 ACL UKI image. See [MSHV](../Explanation/MSHV.md)
+  for requirements and limitations.
 - [10] Host Configuration disk selectors support `smallest-fit` and
   `tiered-smallest-fit` during installation. Partition adoption requires an
   explicit device. See the
