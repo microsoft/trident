@@ -66,6 +66,31 @@ and the canonical Azure Linux base provider.
    `make functional-test` performs this step automatically.
    The image configuration is defined in `tests/images/tailor/trident-functest/image.yaml`.
 
+### Azure Linux 4
+
+The public AZL4 base uses the `nosymfollow` fstab option, which released Image
+Customizer does not yet support. Until the
+[upstream fix](https://github.com/microsoft/azure-linux-image-tools/pull/1040)
+is released, build the patched IC container next to the Trident checkout:
+
+```bash
+git clone --branch user/bfjelds/ic-nosymfollow \
+  https://github.com/microsoft/azure-linux-image-tools.git ../azure-linux-image-tools
+make imagecustomizer-dev-amd64
+make bin/tailor
+bin/tailor --manifest tests/images/tailor/tailor.yaml bases download azl4_minimal_os
+make functional-test DISTRO=azl4
+```
+
+If the sibling Image Customizer checkout already exists, use a checkout containing
+the linked fix rather than cloning over it. Building IC requires its documented
+[build prerequisites](https://github.com/microsoft/azure-linux-image-tools).
+
+The AZL4 Make target uses the resulting local `imagecustomizer:dev` container
+without pulling it. It applies the same temporary toolchain selection as the
+pipeline builders to an isolated copy of the Tailor workspace; the committed
+manifest and AZL3 defaults are unchanged.
+
 ## Building Test Dependencies
 
 These dependencies are built automatically by `make functional-test`, but you
