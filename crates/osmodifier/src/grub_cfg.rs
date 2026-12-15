@@ -6,7 +6,7 @@
 //! Used by the `update_default_grub` flow to extract boot args from the
 //! generated grub.cfg and sync them back to /etc/default/grub.
 
-use std::fs;
+use std::{fs, io, path::PathBuf};
 
 use anyhow::{bail, Context, Error};
 use log::{debug, info, trace};
@@ -105,14 +105,15 @@ fn find_grub_cfg(ctx: &OsModifierContext) -> Result<std::path::PathBuf, Error> {
 /// `options` lines. The caller requires exactly one non-recovery entry.
 fn extract_options_from_bls_entries(ctx: &OsModifierContext) -> Result<Vec<String>, Error> {
     let entries_dir = ctx.path(BLS_ENTRIES_DIR);
-    let mut conf_files: Vec<std::path::PathBuf> = fs::read_dir(&entries_dir)
-        .with_context(|| format!("Failed to read BLS entries dir '{}'", entries_dir.display()))?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|ext| ext == "conf"))
-        .collect();
-
-    conf_files.sort();
+    let entries = fs::read_dir(&entries_dir)
+        .with_context(|| format!("Failed to read BLS entries dir '{}'", entries_dir.display()))?;
+    let conf_files = collect_bls_entry_paths(entries.map(|entry| entry.map(|entry| entry.path())))
+        .with_context(|| {
+            format!(
+                "Failed to enumerate BLS entries dir '{}'",
+                entries_dir.display()
+            )
+        })?;
     let mut linux_lines = Vec::new();
 
     for conf_path in &conf_files {
@@ -174,6 +175,18 @@ fn extract_options_from_bls_entries(ctx: &OsModifierContext) -> Result<Vec<Strin
         );
     }
     Ok(linux_lines)
+}
+
+fn collect_bls_entry_paths(
+    entries: impl IntoIterator<Item = io::Result<PathBuf>>,
+) -> io::Result<Vec<PathBuf>> {
+    let mut paths = entries.into_iter().collect::<io::Result<Vec<_>>>()?;
+    paths.retain(|path| {
+        path.extension()
+            .is_some_and(|extension| extension == "conf")
+    });
+    paths.sort();
+    Ok(paths)
 }
 
 /// Return the first whitespace-delimited word from a line, or None if the
@@ -907,6 +920,18 @@ mod tests {
     }
 
     // ======================= BLS entry support =======================
+
+    #[test]
+    fn test_bls_entry_scan_propagates_errors_after_a_usable_entry() {
+        let error = collect_bls_entry_paths([
+            Ok(PathBuf::from("first.conf")),
+            Err(io::Error::other("directory iteration failed")),
+            Ok(PathBuf::from("second.conf")),
+        ])
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert_eq!(error.to_string(), "directory iteration failed");
+    }
 
     #[test]
     fn test_extract_bls_fallback_without_blscfg() {

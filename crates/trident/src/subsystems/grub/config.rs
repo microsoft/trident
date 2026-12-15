@@ -9,7 +9,7 @@ use osutils::{
     blkid,
     grub::GrubConfig,
     grub_mkconfig::GrubMkConfigScript,
-    osrelease::{AzureLinuxRelease, Distro},
+    osrelease::{AzureLinuxRelease, Distro, OsRelease},
 };
 use trident_api::{
     config::Selinux,
@@ -64,8 +64,11 @@ pub(super) fn update_configs(ctx: &EngineContext) -> Result<(), Error> {
     let boot_grub_config_path = Path::new(ROOT_MOUNT_POINT_PATH).join(GRUB2_CONFIG_RELATIVE_PATH);
 
     // Update GRUB config on the boot device (volume holding /boot)
-    // Use the *image* distro (the OS being installed), not the host (MOS ISO).
-    match ctx.image_distro() {
+    // Prefer image metadata while preserving the legacy AZL3 compatibility case.
+    match grub_config_distro(
+        ctx.image.as_ref().map(|image| image.os_release()),
+        &ctx.host_os_release,
+    ) {
         Distro::AzureLinux(AzureLinuxRelease::AzL3 | AzureLinuxRelease::AzL4) => {
             update_grub_config(ctx, &root_device_path, &boot_grub_config_path)?;
         }
@@ -85,6 +88,21 @@ pub(super) fn update_configs(ctx: &EngineContext) -> Result<(), Error> {
         "Failed to update GRUB config at path '{}'",
         bootentry_config_path.display()
     ))
+}
+
+/// Preserves versionless AZL3 image compatibility without masking explicit versions.
+fn grub_config_distro(image: Option<&OsRelease>, host: &OsRelease) -> Distro {
+    let Some(image) = image else {
+        return host.get_distro();
+    };
+    if image.version_id.is_none()
+        && host.get_distro().is_azl3()
+        && image.id == host.id
+        && image.variant_id == host.variant_id
+    {
+        return Distro::AzureLinux(AzureLinuxRelease::AzL3);
+    }
+    image.get_distro()
 }
 
 /// Updates the GRUB config for Azure Linux (3.0 and 4.0) using OS modifier.
@@ -227,6 +245,57 @@ fn update_grub_config(
     debug!("Finished updating GRUB config for Azure Linux 3.0 with OS modifier");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_grub_config_distro_preserves_versionless_azl3() {
+        let host = OsRelease {
+            id: Some("azurelinux".to_string()),
+            version_id: Some("3.0".to_string()),
+            ..Default::default()
+        };
+        let image = OsRelease {
+            version_id: None,
+            ..host.clone()
+        };
+        let expected = Distro::AzureLinux(AzureLinuxRelease::AzL3);
+        assert_eq!(grub_config_distro(Some(&image), &host), expected);
+        assert_eq!(grub_config_distro(None, &host), expected);
+    }
+
+    #[test]
+    fn test_grub_config_distro_does_not_mask_image_metadata() {
+        let azl4 = Distro::AzureLinux(AzureLinuxRelease::AzL4);
+        let unknown_azl = Distro::AzureLinux(AzureLinuxRelease::Other);
+        for (version, id, variant, host_version, expected) in [
+            (Some("4.0"), "azurelinux", None, "3.0", azl4),
+            (Some("5.0"), "azurelinux", None, "3.0", unknown_azl),
+            (None, "ubuntu", None, "3.0", Distro::Ubuntu),
+            (None, "azurelinux", Some("different"), "3.0", unknown_azl),
+            (None, "azurelinux", None, "4.0", unknown_azl),
+        ] {
+            let host = OsRelease {
+                id: Some("azurelinux".to_string()),
+                version_id: Some(host_version.to_string()),
+                ..Default::default()
+            };
+            let image = OsRelease {
+                id: Some(id.to_string()),
+                version_id: version.map(str::to_string),
+                variant_id: variant.map(str::to_string),
+                ..Default::default()
+            };
+            assert_eq!(
+                grub_config_distro(Some(&image), &host),
+                expected,
+                "image={image:?}, host={host:?}"
+            );
+        }
+    }
 }
 
 #[cfg(feature = "functional-test")]
