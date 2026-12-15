@@ -180,15 +180,9 @@ steps:
 
   - template: common/mic-download-template.yaml@platform-pipelines
     parameters:
+      buildType: ${{ parameters.micBuildType }}
       arch: ${{ parameters.micArchitecture }}
-      # Use IC main until a release includes nosymfollow support.
-      # https://github.com/microsoft/azure-linux-image-tools/pull/1040
-      ${{ if and(eq(parameters.baseimgAzureLinuxVersion, '4.0'), in(parameters.micVersion, '', '*.*.*')) }}:
-        buildType: dev
-        micVersion: main
-      ${{ else }}:
-        buildType: ${{ parameters.micBuildType }}
-        micVersion: ${{ parameters.micVersion }}
+      micVersion: ${{ parameters.micVersion }}
 
   - ${{ each baseimgType in parameters.baseimgTypes }}:
     - ${{ if or(contains(baseimgType, 'gb200'), contains(baseimgType, 'ubuntu')) }}:
@@ -308,6 +302,6 @@ steps:
       tailorPath: artifacts/tailor-tool/tailor
       tailorImage: ${{ parameters.tailorImage }}
       tailorSelect: ${{ parameters.tailorSelect }}
-      micBuildType: ${{ iif(and(eq(parameters.baseimgAzureLinuxVersion, '4.0'), in(parameters.micVersion, '', '*.*.*')), 'dev', parameters.micBuildType) }}
+      micBuildType: ${{ parameters.micBuildType }}
       stageRcpAgent: ${{ parameters.stageRcpAgent }}
       stageSshKeys: ${{ or(parameters.useStagedSshKeys, parameters.generateSshKeys) }}
