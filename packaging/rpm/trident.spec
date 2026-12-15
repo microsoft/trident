@@ -11,22 +11,22 @@
 
 %global selinuxtype targeted
 
-# Select the SELinux policy's AZL3/AZL4 compatibility rules from the native
-# RPM target macros, not from the installed policy headers. Accept either
-# %%{azl} or %%{azurelinux}; if both exist, they must agree. Prefer %%{azl}
-# when available, and fail rather than guess for missing/unsupported targets.
+# Select SELinux compatibility from the native RPM target, not policy headers.
 %if "%{?azl}" != "" && "%{?azurelinux}" != "" && "%{?azl}" != "%{?azurelinux}"
+# Do not hide a conflicting target by preferring one macro spelling.
 %{error:Conflicting native Azure Linux target macros: azl=%{?azl}, azurelinux=%{?azurelinux}}
 %endif
+
 %if "%{?azl}" != ""
+# Prefer %%{azl} when both native macros are defined and agree.
 %global trident_azl_major %{azl}
-%else
-%if "%{?azurelinux}" != ""
+%elif "%{?azurelinux}" != ""
+# Native builders may expose only the %%{azurelinux} spelling.
 %global trident_azl_major %{azurelinux}
 %else
 %{error:Native Azure Linux target macros azl or azurelinux must select major 3 or 4}
 %endif
-%endif
+
 %if "%{trident_azl_major}" != "3" && "%{trident_azl_major}" != "4"
 %{error:Unsupported Azure Linux target major %{trident_azl_major}; expected 3 or 4}
 %endif
