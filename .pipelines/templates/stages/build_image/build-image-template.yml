@@ -120,9 +120,15 @@ steps:
 
   - template: common/mic-download-template.yaml@platform-pipelines
     parameters:
-      buildType: ${{ parameters.micBuildType }}
       arch: ${{ parameters.architecture }}
-      micVersion: ${{ parameters.micVersion }}
+      # Temporary AZL4 nosymfollow workaround; remove once released IC supports it.
+      # https://github.com/microsoft/azure-linux-image-tools/pull/1040
+      ${{ if and(eq(parameters.azureLinuxVersion, '4.0'), in(parameters.micVersion, '', '*.*.*')) }}:
+        buildType: dev
+        micVersion: user/bfjelds/ic-nosymfollow
+      ${{ else }}:
+        buildType: ${{ parameters.micBuildType }}
+        micVersion: ${{ parameters.micVersion }}
 
 # Note: DHCP packages are not being installed in this image template.
 # If needed use template download-dhcp.yml on test-images.
@@ -198,6 +204,6 @@ steps:
       tailorPath: artifacts/tailor-tool/tailor
       tailorImage: ${{ parameters.tailorImage }}
       tailorSelect: ${{ parameters.tailorSelect }}
-      micBuildType: ${{ parameters.micBuildType }}
+      micBuildType: ${{ iif(and(eq(parameters.azureLinuxVersion, '4.0'), in(parameters.micVersion, '', '*.*.*')), 'dev', parameters.micBuildType) }}
       clones: ${{ parameters.clones }}
       publishSigningCertificate: ${{ contains(parameters.tailorImage, 'usrverity') }}
