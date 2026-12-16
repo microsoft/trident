@@ -41,7 +41,10 @@ class PublicBasesTests(unittest.TestCase):
             }
             for name in ("baremetal", "minimal-os")
         }
-        ubuntu = {version: info(qcow) for version in ("22.04", "24.04")}
+        ubuntu = {
+            version: {**info(qcow), "release": "release-20260101"}
+            for version in ("22.04", "24.04")
+        }
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w:gz") as package:
             member = tarfile.TarInfo("oras")
@@ -208,6 +211,8 @@ class PublicBasesTests(unittest.TestCase):
                 if ubuntu:
                     self.assertTrue(fetched)
                     self.assertTrue(gpg)
+                    # I25: never the rotating releases/<ver>/release/ alias.
+                    self.assertTrue(all("/release-20260101/" in url for url in fetched))
                     self.assertEqual(len(result["inputs"]), 4)
                 else:
                     self.assertEqual(fetched, [])

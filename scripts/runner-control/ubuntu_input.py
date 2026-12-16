@@ -22,7 +22,8 @@ import public_cohort
 import public_storm
 import source_only as common
 
-BASE_URL = "https://cloud-images.ubuntu.com/releases/server/24.04/release/"
+# Dated directory: releases/24.04/release/ rotates and broke the pin (I25).
+BASE_URL = "https://cloud-images.ubuntu.com/releases/server/24.04/release-20261017/"
 IMAGE_NAME = "ubuntu-24.04-server-cloudimg-amd64.img"
 IMAGE_BYTES = 621284352
 IMAGE_SHA256 = "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94"

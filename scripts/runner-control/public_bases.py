@@ -40,12 +40,15 @@ MCR = {
         "targets": ["qemu_guest.vhdx", "minimal.vhdx"],
     },
 }
+# Pinned images stay published in these dated directories after release/ rotates.
 UBUNTU = {
     "22.04": {
+        "release": "release-20261109",
         "sha256": "77d19e53656f87c95f1f6c6be59c789083b3f77fa08f9d88011ee04085c61f87",
         "bytes": 717777408,
     },
     "24.04": {
+        "release": "release-20261017",
         "sha256": "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94",
         "bytes": 621284352,
     },
@@ -298,7 +301,8 @@ def stage_bases(root, reports, command, result, save, ubuntu=True):
     for version, pin in UBUNTU.items():
         work = downloads / ("ubuntu-" + version)
         work.mkdir()
-        base = f"https://cloud-images.ubuntu.com/releases/server/{version}/release/"
+        # Dated directories never rotate; releases/<ver>/release/ does (I25).
+        base = f"https://cloud-images.ubuntu.com/releases/server/{version}/{pin['release']}/"
         for name in ("SHA256SUMS", "SHA256SUMS.gpg"):
             download(base + name, work / name, 1024 * 1024)
         name = f"ubuntu-{version}-server-cloudimg-amd64.img"
