@@ -101,8 +101,8 @@ fn find_grub_cfg(ctx: &OsModifierContext) -> Result<std::path::PathBuf, Error> {
 /// Read boot arguments from BLS (Boot Loader Spec) entries.
 ///
 /// Scans `{root}/boot/loader/entries/*.conf`, skips entries whose title
-/// contains "rescue" or "recovery" (case-insensitive), and collects their
-/// `options` lines. The caller requires exactly one non-recovery entry.
+/// contains "rescue" or "recovery" (case-insensitive), and reads their first
+/// `options` record. The caller requires exactly one non-recovery entry.
 fn extract_options_from_bls_entries(ctx: &OsModifierContext) -> Result<Vec<String>, Error> {
     let entries_dir = ctx.path(BLS_ENTRIES_DIR);
     let entries = fs::read_dir(&entries_dir)
@@ -121,12 +121,11 @@ fn extract_options_from_bls_entries(ctx: &OsModifierContext) -> Result<Vec<Strin
             .with_context(|| format!("Failed to read BLS entry '{}'", conf_path.display()))?;
 
         let mut title = None;
-        let mut options = Vec::new();
+        let mut options = None;
 
         for line in content.lines() {
-            // BLS entries may be indented; trim leading whitespace and require a
-            // whitespace delimiter after the key so we do not match keys like
-            // "titlebar" or pick up an empty value.
+            // BLS entries may be indented; require a key boundary so we do not
+            // match keys like "titlebar".
             let line = line.trim_start();
             if let Some(value) = line
                 .strip_prefix("title")
@@ -135,12 +134,10 @@ fn extract_options_from_bls_entries(ctx: &OsModifierContext) -> Result<Vec<Strin
                 title = Some(value.trim().to_string());
             } else if let Some(value) = line
                 .strip_prefix("options")
-                .filter(|v| v.starts_with(char::is_whitespace))
+                .filter(|v| v.is_empty() || v.starts_with(char::is_whitespace))
             {
-                let value = value.trim();
-                if !value.is_empty() {
-                    options.push(value);
-                }
+                // Match AZL4 GRUB's blscfg: only the first options record is used.
+                options.get_or_insert(value.trim());
             }
         }
 
@@ -156,8 +153,7 @@ fn extract_options_from_bls_entries(ctx: &OsModifierContext) -> Result<Vec<Strin
             }
         }
 
-        if !options.is_empty() {
-            let opts = options.join(" ");
+        if let Some(opts) = options.filter(|value| !value.is_empty()) {
             debug!(
                 "Found BLS entry '{}': options = {opts}",
                 conf_path.display()
@@ -972,7 +968,7 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_bls_combines_options_before_sync() {
+    fn test_extract_bls_uses_first_options_record_before_sync() {
         let tmp = tempdir().unwrap();
         let grub_dir = tmp.path().join("boot/grub2");
         fs::create_dir_all(&grub_dir).unwrap();
@@ -984,7 +980,7 @@ mod tests {
             bls_dir.join("azl4.conf"),
             "title Azure Linux 4.0\n\
              options root=/dev/sda2 roothash=abc123 selinux=0\n\
-             options\tselinux=1\n\
+             options\tselinux=1 root=/dev/ignored enforcing=1\n\
              options \n",
         )
         .unwrap();
@@ -992,7 +988,7 @@ mod tests {
         let ctx = context_for_distro(&tmp, "4.0");
         let (args, root_device) = extract_boot_args_from_grub_cfg(&ctx).unwrap();
         assert_eq!(root_device.as_deref(), Some("/dev/sda2"));
-        assert_eq!(args, ["roothash=abc123", "selinux=0", "selinux=1"]);
+        assert_eq!(args, ["roothash=abc123", "selinux=0"]);
 
         let defaults_dir = tmp.path().join("etc/default");
         fs::create_dir_all(&defaults_dir).unwrap();
@@ -1007,7 +1003,7 @@ mod tests {
             defaults
                 .get_variable(crate::constants::GRUB_VAR_CMDLINE_LINUX)
                 .as_deref(),
-            Some("quiet roothash=abc123 selinux=0 selinux=1")
+            Some("quiet roothash=abc123 selinux=0")
         );
     }
 
@@ -1107,7 +1103,15 @@ mod tests {
 
     #[test]
     fn test_extract_bls_requires_nonempty_options() {
-        for options in ["", "options\n", "options \n", "options\t \noptions \n"] {
+        for options in [
+            "",
+            "options\n",
+            "options \n",
+            "options\t \noptions \n",
+            "options\noptions root=/dev/sda2 selinux=1\n",
+            "options \noptions root=/dev/sda2 selinux=1\n",
+            "options\t \noptions root=/dev/sda2 selinux=1\n",
+        ] {
             let tmp = tempdir().unwrap();
             let ctx = context_for_distro(&tmp, "4.0");
             fs::create_dir_all(ctx.path("/boot/grub2")).unwrap();
