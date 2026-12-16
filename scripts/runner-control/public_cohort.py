@@ -480,7 +480,7 @@ def build(runtime):
         runtime.persist()
 
     public_bases.stage_bases(
-        root, runtime.reports, stage_command, result, runtime.persist
+        root, runtime.reports, stage_command, result, runtime.persist, ubuntu=False
     )
     runtime.command(
         "public-checkout",

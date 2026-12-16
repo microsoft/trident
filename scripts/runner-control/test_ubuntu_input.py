@@ -1409,7 +1409,7 @@ class UbuntuInputTests(unittest.TestCase):
                             self.assertEqual(len(created), 7)
                             self.assertEqual(removed, created)
                             self.assertEqual(len(first["images"]), 3)
-                            self.assertEqual(len(first["inputs"]), 4)
+                            self.assertEqual(sorted(first["inputs"]), ["baremetal", "minimal-os"])
                             self.assertEqual(
                                 saved["alwaysCleanup"], "Run-owned tooling absent"
                             )

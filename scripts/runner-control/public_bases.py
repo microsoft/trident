@@ -177,8 +177,12 @@ def private_oras(root):
     return executable
 
 
-def stage_bases(root, reports, command, result, save):
-    """Keep inputs under the caller's owned DATA root for stock image recipes."""
+def stage_bases(root, reports, command, result, save, ubuntu=True):
+    """Keep inputs under the caller's owned DATA root for stock image recipes.
+
+    Ubuntu cloud images are only needed by the direct-streaming route; the
+    stock cohort skips them so a rotated upstream release cannot block it.
+    """
     artifacts = root / "artifacts"
     artifacts.mkdir()
     downloads = root / "public-inputs"
@@ -272,6 +276,10 @@ def stage_bases(root, reports, command, result, save):
             "sbomSignature": "SBOM and signature file digests verified; no signature trust claim",
         }
         save()
+    if not ubuntu:
+        result["ubuntuInputs"] = "Not staged: stock cohort uses only MCR bases"
+        save()
+        return artifacts
     key = Path(__file__).parent / "inputs/ubuntu-2404/key.asc"
     if sha256(key) != KEY_SHA256:
         raise RuntimeError("Canonical public signing key pin differs")

@@ -185,6 +185,44 @@ class PublicBasesTests(unittest.TestCase):
                     with self.assertRaises(FileExistsError):
                         runner.stage_bases(root, reports, command, {}, lambda: None)
 
+    def test_stock_cohort_skips_ubuntu_while_default_route_fetches_it(self):
+        for ubuntu in (False, True):
+            with self.subTest(ubuntu=ubuntu), tempfile.TemporaryDirectory() as name:
+                root, reports, calls, command, patches = self.fixtures(
+                    Path(name), "normal"
+                )
+                with ExitStack() as stack:
+                    for item in patches:
+                        stack.enter_context(item)
+                    downloads = stack.enter_context(
+                        patch.object(runner, "download", wraps=runner.download)
+                    )
+                    result = {}
+                    artifacts = runner.stage_bases(
+                        root, reports, command, result, lambda: None, ubuntu=ubuntu
+                    )
+                urls = [str(args[0]) for args, _ in downloads.call_args_list]
+                fetched = [url for url in urls if "cloud-images.ubuntu.com" in url]
+                gpg = [argv for argv in calls if argv and argv[0] == "gpg"]
+                names = sorted(path.name for path in artifacts.iterdir())
+                if ubuntu:
+                    self.assertTrue(fetched)
+                    self.assertTrue(gpg)
+                    self.assertEqual(len(result["inputs"]), 4)
+                else:
+                    self.assertEqual(fetched, [])
+                    self.assertEqual(gpg, [])
+                    self.assertEqual(sorted(result["inputs"]), ["baremetal", "minimal-os"])
+                    self.assertEqual(
+                        names, ["baremetal.vhdx", "minimal.vhdx", "qemu_guest.vhdx"]
+                    )
+                    self.assertFalse((root / "public-inputs/gnupg").exists())
+
+    def test_cohort_build_requests_mcr_only_staging(self):
+        source = Path(runner.__file__).with_name("public_cohort.py").read_text()
+        call = source[source.index("public_bases.stage_bases(") :]
+        self.assertIn("ubuntu=False", call[: call.index(")")])
+
     def test_download_length_hash_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name) / "image"
