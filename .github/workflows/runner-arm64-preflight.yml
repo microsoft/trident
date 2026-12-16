@@ -1,0 +1,45 @@
+name: ARM64 runner preflight
+# Read-only first job on the never-used ARM64 1ES pool. Reports what the host
+# offers (arch, kernel, KVM, disk, Docker) before any build or VM work is planned.
+on:
+  push:
+    branches: [user/britel/runner-lifetime-control]
+    paths:
+      - .github/workflows/runner-arm64-preflight.yml
+permissions:
+  contents: read
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[arm64-preflight-1]')
+    concurrency:
+      group: runner-arm64
+      cancel-in-progress: false
+    runs-on: trident-github-runner-ubuntu2204-arm64
+    timeout-minutes: 20
+    steps:
+      - name: Report host facts without changing the host
+        run: |
+          set -u
+          out="$RUNNER_TEMP/arm64-preflight-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$out"
+          section() { echo "== $1"; shift; timeout 30 "$@" 2>&1 || echo "(exit $?)"; echo; }
+          {
+            section uname uname -a
+            section os-release cat /etc/os-release
+            section cpu sh -c 'lscpu; grep -m1 -E "^(Features|flags)" /proc/cpuinfo'
+            section memory free -g
+            section kvm sh -c 'ls -l /dev/kvm; test -r /dev/kvm -a -w /dev/kvm && echo kvm-rw || echo kvm-not-rw; lsmod | grep -i kvm; cat /sys/module/kvm/parameters/* 2>/dev/null | head; dmesg 2>/dev/null | grep -i kvm | tail -5'
+            section kvm-ok sh -c 'command -v kvm-ok && kvm-ok'
+            section virt-host sh -c 'command -v qemu-system-aarch64 virsh virt-install; ls /usr/share/AAVMF /usr/share/qemu-efi-aarch64 2>/dev/null'
+            section disk sh -c 'lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT; df -h / /mnt/storage /var/lib/docker; findmnt /mnt/storage'
+            section docker sh -c 'docker version --format "{{json .}}"; docker info --format "{{.Architecture}} {{.OperatingSystem}} {{.DockerRootDir}} {{.Driver}} {{.CgroupVersion}}"; docker buildx version'
+            section user id
+            section tools sh -c 'for t in python3 git make gpg zstd qemu-img oras go cargo; do printf "%s " $t; command -v $t || echo missing; done'
+            section binfmt ls /proc/sys/fs/binfmt_misc
+          } 2>&1 | tee "$out/preflight.txt"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: arm64-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/arm64-preflight-${{ github.run_id }}-${{ github.run_attempt }}/preflight.txt
+          retention-days: 14
