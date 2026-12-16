@@ -57,13 +57,34 @@ COSIS = {
     "container-verity": ("trident-verity-testimage", "base/baseimg-container.yaml", "trident-container-verity-testimage", "verity", False),
 }
 CONTAINER_ARCHIVE = "trident-container.tar.gz"
+# Rollback/servicing VM flavors as the pipeline builds them (testing_servicing/
+# vm-testing.yml): a QCOW2 base from the Makefile rule config and two update
+# COSIs from the testimages config. qemu_guest.vhdx is the approved MCR
+# minimal-os substitution.
+VM_FLAVORS = {
+    "qemu": ("base/baseimg-grub-verity.yaml", "base/updateimg-grub-verity.yaml", "trident-vm-grub-verity-testimage"),
+    "uki": ("base/baseimg-usr-verity.yaml", "base/baseimg-usr-verity.yaml", "trident-vm-usr-verity-testimage"),
+}
+VM_RECIPE = "trident-vm-testimage"
+VM_SSH_KEY = "base/files/id_rsa.pub"
 DEFAULT_COHORT = {"installer": "overlay", "cosis": ["regular"], "containerArchive": False}
 
 
 def recipes_for(cohort):
     """Ordered (recipe, config, base, output, format, kind) builds for a cohort."""
-    recipe, config, base, iso = INSTALLERS[cohort["installer"]]
-    builds = [(recipe, config, base, iso, "iso", "installer-" + cohort["installer"])]
+    builds = []
+    if cohort.get("installer"):
+        recipe, config, base, iso = INSTALLERS[cohort["installer"]]
+        builds.append((recipe, config, base, iso, "iso", "installer-" + cohort["installer"]))
+    for flavor in cohort.get("vm", []):
+        base_config, update_config, prefix = VM_FLAVORS[flavor]
+        builds.append(
+            (VM_RECIPE, base_config, "qemu_guest.vhdx", prefix + ".qcow2", "qcow2", f"vm-{flavor}-base")
+        )
+        builds += [
+            (VM_RECIPE, update_config, "qemu_guest.vhdx", f"{prefix}_{index}.cosi", "cosi", f"vm-{flavor}-update")
+            for index in (0, 1)
+        ]
     for kind in cohort["cosis"]:
         recipe, config, prefix, _, _ = COSIS[kind]
         builds += [
@@ -498,6 +519,30 @@ def verify_clones(metadata, version, release, host_rpm=True):
         )
 
 
+def vm_config(runtime, source, destination):
+    """Private copy of the VM recipe with a run-owned SSH public key.
+
+    The Makefile copies artifacts/id_rsa.pub into the recipe the same way; the
+    candidate tree stays unmodified and the private key never leaves DATA.
+    """
+    keys = runtime.root / "vm-ssh"
+    keys.mkdir(mode=0o700)
+    runtime.command(
+        "vm-ssh-key",
+        ["ssh-keygen", "-q", "-t", "rsa", "-b", "2048", "-N", "", "-C", "trident-vm-test", "-f", str(keys / "id_rsa")],
+    )
+    if (source / VM_SSH_KEY).exists() or (source / VM_SSH_KEY).is_symlink():
+        raise RuntimeError("Candidate VM recipe unexpectedly contains an SSH key")
+    shutil.copytree(source, destination, symlinks=True)
+    shutil.copyfile(keys / "id_rsa.pub", destination / VM_SSH_KEY)
+    return {
+        "sourceDirectory": str(source),
+        "addedFile": VM_SSH_KEY,
+        "publicKeySha256": common.digest(keys / "id_rsa.pub"),
+        "privateKey": str(keys / "id_rsa"),
+    }
+
+
 def build_container_archive(runtime, checkout, output, core_reference, version, release):
     """Build the candidate runtime image and save it for container installers.
 
@@ -817,6 +862,10 @@ def build(runtime):
         builds
     ):
         config = checkout / "tests/images" / name
+        if build_kind.startswith("vm-") and not (root / "vm-config").exists():
+            result["vmConfig"] = vm_config(runtime, config, root / "vm-config")
+        if build_kind.startswith("vm-"):
+            config = root / "vm-config"
         if build_kind == "installer-overlay":
             generated = root / "installer-console-config"
             result["installerConsoleConfig"] = installer_debug_config(config, generated)
@@ -884,7 +933,11 @@ def build(runtime):
             "base": base,
             "kind": build_kind,
         }
-        if image_format == "cosi":
+        if image_format == "qcow2":
+            with destination.open("rb") as stream:
+                if stream.read(4) != b"QFI\xfb":
+                    raise RuntimeError("VM base output is not a QCOW2 image")
+        elif image_format == "cosi":
             item = runtime.read_cosi(destination)
             result["images"][filename]["metadata"] = item
             metadata.setdefault(build_kind, []).append(item)
@@ -899,6 +952,8 @@ def build(runtime):
         verify_clones(
             metadata.get(cosi_kind, []), version, release, host_rpm=COSIS[cosi_kind][4]
         )
+    for flavor in cohort.get("vm", []):
+        verify_clones(metadata.get(f"vm-{flavor}-update", []), version, release)
     if cohort["containerArchive"]:
         build_container_archive(runtime, checkout, output, digests[0], version, release)
     if (
@@ -922,7 +977,7 @@ def build(runtime):
     result["stockRecipes"] = (
         "Unmodified configs; installer uses pinned minimal-os, COSIs use pinned baremetal"
         if overlay
-        else f"Unmodified stock configs on pinned baremetal; {cohort['installer']} installer has no private overlay"
+        else "Unmodified stock configs on pinned public bases; no private installer overlay"
     )
     result["wrapperDifferences"] = [
         "No host-root bind; exact readonly config/base binds and original privileged /dev access",

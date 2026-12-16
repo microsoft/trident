@@ -810,7 +810,7 @@ class PublicStormTests(unittest.TestCase):
                 self.assertTrue(
                     all(scenario.endswith("_vm-container") == container for scenario in selected)
                 )
-                if module:
+                if module and batch.get("kind") != "vm":
                     catalog = {
                         p["scenario"] for p in self.catalog(module, batch["ring"])["scenarios"]
                     }
@@ -835,6 +835,119 @@ class PublicStormTests(unittest.TestCase):
             ["regular.cosi", "regular_v2.cosi", "trident-container.tar.gz", "verity.cosi", "verity_v2.cosi"],
         )
         self.assertNotIn("failedScenarios", state)
+
+    def test_vm_flags_match_pipeline_templates(self):
+        mic = "mcr.microsoft.com/azurelinux/imagecustomizer@sha256:" + "0" * 64
+        self.assertEqual(
+            runner.vm_flags("rollback", "qemu", mic),
+            ["--verbose", "--secure-boot", "--uki", "--image-customizer-image", mic,
+             "--skip-extension-testing", "--skip-runtime-updates", "--skip-netplan-runtime-testing"],
+        )
+        self.assertEqual(
+            runner.vm_flags("rollback", "uki", mic),
+            ["--verbose", "--uki", "--image-customizer-image", mic],
+        )
+        self.assertEqual(
+            runner.vm_flags("servicing", "qemu", mic),
+            ["--verbose", "--secure-boot", "--retry-count", "3", "--rollback-retry-count", "3", "--rollback"],
+        )
+        self.assertNotIn("--secure-boot", runner.vm_flags("servicing", "uki", mic))
+        builds = runner.public_cohort.recipes_for(runner.BATCHES["VM"]["cohort"])
+        self.assertEqual(
+            [(b[1], b[2], b[3], b[4]) for b in builds],
+            [
+                ("base/baseimg-grub-verity.yaml", "qemu_guest.vhdx", "trident-vm-grub-verity-testimage.qcow2", "qcow2"),
+                ("base/updateimg-grub-verity.yaml", "qemu_guest.vhdx", "trident-vm-grub-verity-testimage_0.cosi", "cosi"),
+                ("base/updateimg-grub-verity.yaml", "qemu_guest.vhdx", "trident-vm-grub-verity-testimage_1.cosi", "cosi"),
+                ("base/baseimg-usr-verity.yaml", "qemu_guest.vhdx", "trident-vm-usr-verity-testimage.qcow2", "qcow2"),
+                ("base/baseimg-usr-verity.yaml", "qemu_guest.vhdx", "trident-vm-usr-verity-testimage_0.cosi", "cosi"),
+                ("base/baseimg-usr-verity.yaml", "qemu_guest.vhdx", "trident-vm-usr-verity-testimage_1.cosi", "cosi"),
+            ],
+        )
+
+    def test_vm_config_places_key_in_real_candidate_recipe_layout(self):
+        if SOURCE is None:
+            self.skipTest("Requires STORM_SOURCE pointing at the frozen candidate checkout")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def command(name, argv, **kwargs):
+                key = Path(argv[argv.index("-f") + 1])
+                key.write_text("private")
+                key.with_suffix(".pub").write_text("ssh-rsa AAAA trident-vm-test")
+                return ""
+
+            runtime = SimpleNamespace(root=root, command=command)
+            source = SOURCE / "tests/images" / runner.public_cohort.VM_RECIPE
+            receipt = runner.public_cohort.vm_config(runtime, source, root / "vm-config")
+            placed = root / "vm-config" / runner.public_cohort.VM_SSH_KEY
+            self.assertEqual(placed.read_text(), "ssh-rsa AAAA trident-vm-test")
+            self.assertFalse((source / runner.public_cohort.VM_SSH_KEY).exists())
+            for flavor in runner.public_cohort.VM_FLAVORS.values():
+                for config in flavor[:2]:
+                    self.assertTrue((root / "vm-config" / config).is_file())
+            self.assertEqual(receipt["addedFile"], "base/files/id_rsa.pub")
+    def vm_cleanup_fixture(self, root, pool_target, leftover=()):
+        before = {"domain": [], "network": ["default"], "pool": ["default"]}
+        live = {"domain": [runner.VM_NAME], "network": ["default"], "pool": ["default", "inputs"]}
+        containers = {"owned1", *leftover}
+        calls = []
+
+        def command(name, argv, **kwargs):
+            calls.append((name, argv))
+            if name == "vm-containers":
+                return "\n".join(sorted(containers))
+            if name == "vm-container-remove":
+                containers.discard(argv[-1])
+            if name == "vm-undefine":
+                live["domain"] = []
+            if name == "vm-pool-xml":
+                return f"<pool><name>inputs</name><target><path>{pool_target}</path></target></pool>"
+            if name == "vm-pool-undefine":
+                live["pool"] = ["default"]
+            return ""
+
+        module = SimpleNamespace(functional=SimpleNamespace(inventory=lambda: json.loads(json.dumps(live))))
+        runtime = SimpleNamespace(
+            root=root, source=root, command=command, persist=lambda: None,
+            result={"storm": {"vmGuest": {"before": before, "armed": True, "cleaned": False,
+                                          "containersBefore": ["owned1"]}}},
+        )
+        return runtime, module, calls
+
+    def test_vm_cleanup_removes_only_owned_vm_pool_and_fixed_serial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = root / "storm-private/rollback-qemu"
+            (raw / "inputs").mkdir(parents=True)
+            serial = root / "fixed-serial.log"
+            serial.write_text("login:")
+            runtime, module, calls = self.vm_cleanup_fixture(root, raw / "inputs", leftover=["storm-ic"])
+            with patch.object(runner, "helpers", return_value=module), patch.object(runner, "VM_SERIAL", serial):
+                runner.vm_cleanup(runtime, raw)
+            names = [name for name, _ in calls]
+            self.assertEqual(runtime.result["storm"]["vmGuest"]["reapedContainers"], ["storm-ic"])
+            self.assertEqual(
+                names,
+                ["vm-containers", "vm-container-remove", "vm-containers", "vm-destroy", "vm-undefine", "vm-pool-xml", "vm-pool-destroy", "vm-pool-undefine",
+                 "vm-serial-copy", "vm-serial-remove", "vm-owner-restore"],
+            )
+            self.assertTrue(runtime.result["storm"]["vmGuest"]["cleaned"])
+            chown = dict(calls)["vm-owner-restore"]
+            self.assertEqual(chown[-1], str((root / "storm-private").resolve()))
+            self.assertIn("-h", chown)
+
+    def test_vm_cleanup_refuses_pool_outside_owned_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "storm-private").mkdir()
+            runtime, module, calls = self.vm_cleanup_fixture(root, "/var/lib/libvirt/images")
+            with patch.object(runner, "helpers", return_value=module), patch.object(
+                runner, "VM_SERIAL", root / "absent.log"
+            ), self.assertRaisesRegex(RuntimeError, "Unowned libvirt pool"):
+                runner.vm_cleanup(runtime)
+            self.assertNotIn("vm-pool-undefine", [name for name, _ in calls])
+            self.assertFalse(runtime.result["storm"]["vmGuest"]["cleaned"])
 
     def test_batch_cleanup_uses_the_batch_namespace_order(self):
         state = {

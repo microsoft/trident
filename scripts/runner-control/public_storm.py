@@ -125,6 +125,49 @@ BATCHES = {
 }
 
 
+# Rollback/servicing on QEMU exactly as testing_rollback/ and testing_servicing/
+# testing-template.yml invoke them: run under sudo, --secure-boot only for the
+# non-UKI flavor, servicing with rollbackTesting=true and 3 iterations.
+VM_NAME = "trident-vm-verity-test"
+SYSEXT_SECONDS = 600
+VM_SERIAL = Path(f"/tmp/{VM_NAME}.log")
+VM_CASES = {
+    "rollback": ["prepare-qcow2", "deploy-vm", "check-deployment", "multi-rollback",
+                 "skip-to-ab-rollback", "split-rollback", "collect-logs", "cleanup-vm"],
+    "servicing": ["publish-sig-image", "deploy-vm", "check-deployment", "update-loop",
+                  "rollback", "collect-logs", "cleanup-vm"],
+}
+BATCHES["VM"] = {
+    "kind": "vm",
+    "ring": None,
+    "runs": [
+        ["rollback", "qemu", 900],
+        ["servicing", "qemu", 900],
+        ["rollback", "uki", 900],
+        ["servicing", "uki", 900],
+    ],
+    "cohort": {"installer": None, "cosis": [], "containerArchive": False, "vm": ["qemu", "uki"]},
+    "required": None,
+    "stopOnFailure": False,
+    "requireAll": True,
+    "expected": (4, 30),
+}
+BATCHES["VM"]["scenarios"] = [[f"{kind}-{flavor}", seconds] for kind, flavor, seconds in BATCHES["VM"]["runs"]]
+
+
+def vm_flags(kind, flavor, mic):
+    flags = ["--verbose"]
+    if flavor != "uki":
+        flags.append("--secure-boot")
+    if kind == "rollback":
+        flags += ["--uki", "--image-customizer-image", mic]
+        if flavor == "qemu":
+            flags += ["--skip-extension-testing", "--skip-runtime-updates", "--skip-netplan-runtime-testing"]
+    else:
+        flags += ["--retry-count", "3", "--rollback-retry-count", "3", "--rollback"]
+    return flags
+
+
 def selected_names(batch):
     return [name for name, _ in batch["scenarios"]]
 
@@ -384,6 +427,9 @@ def qemu_setup(runtime):
 
 def cleanup(runtime):
     state = runtime.result.get("storm", {})
+    if state.get("vmGuest"):
+        vm_cleanup(runtime)
+        return
     guest = state.get("guest")
     if not guest or not guest["armed"]:
         return
@@ -418,7 +464,10 @@ def cleanup(runtime):
 
 def run(runtime):
     try:
-        run_profiles(runtime)
+        if BATCHES[runtime.result.get("stormBatch", DEFAULT_BATCH)].get("kind") == "vm":
+            run_vm(runtime)
+        else:
+            run_profiles(runtime)
     finally:
         echo_results(runtime.result.get("storm", {}))
 
@@ -696,6 +745,207 @@ def run_profiles(runtime):
             + ", ".join(state["failedScenarios"])
         )
 
+
+def vm_cleanup(runtime, raw=None):
+    """Remove only the run's VM, pools under owned DATA and the fixed serial log."""
+    state = runtime.result["storm"]
+    guest = state["vmGuest"]
+    # The frozen source survives DATA deletion, so cleanup-only retries can load it.
+    module = helpers(runtime.source, runtime.command)
+    before = guest["before"]
+    if guest.get("cleaned"):
+        if module.functional.inventory() != before:
+            raise RuntimeError("Guest inventory changed after verified VM cleanup")
+        return
+    # Storm's prepare-qcow2 runs the Image Customizer with docker run --rm, outside
+    # the driver ledger; a killed run can leave it alive, so reap exactly the
+    # containers that appeared during the run before touching ownership.
+    present = set(runtime.command("vm-containers", ["docker", "ps", "-aq", "--no-trunc"]).split())
+    foreign = sorted(present - set(guest.get("containersBefore", [])))
+    guest["reapedContainers"] = foreign
+    for container in foreign:
+        runtime.command("vm-container-remove", ["docker", "rm", "-f", container], required=False)
+    remaining = set(runtime.command("vm-containers", ["docker", "ps", "-aq", "--no-trunc"]).split())
+    if remaining != set(guest.get("containersBefore", [])):
+        raise RuntimeError("Storm-created containers remain after VM run")
+    virsh = ["sudo", "-n", "virsh", "-c", "qemu:///system"]
+    if VM_NAME in module.functional.inventory()["domain"]:
+        runtime.command("vm-destroy", [*virsh, "destroy", VM_NAME], required=False)
+        runtime.command("vm-undefine", [*virsh, "undefine", "--nvram", VM_NAME])
+    owned = (runtime.root / "storm-private").resolve()
+    current = module.functional.inventory()
+    for pool in sorted(set(current["pool"]) - set(before["pool"])):
+        xml = runtime.command("vm-pool-xml", [*virsh, "pool-dumpxml", pool])
+        target = Path(ET.fromstring(xml).findtext("target/path") or "/")
+        if owned not in target.resolve().parents:
+            raise RuntimeError(f"Unowned libvirt pool appeared during VM run: {pool}")
+        runtime.command("vm-pool-destroy", [*virsh, "pool-destroy", pool], required=False)
+        runtime.command("vm-pool-undefine", [*virsh, "pool-undefine", pool])
+    if set(module.functional.inventory()["network"]) != set(before["network"]):
+        raise RuntimeError("Libvirt networks changed during VM run")
+    if module.functional.inventory() != before:
+        raise RuntimeError("Guest inventory differs after VM cleanup")
+    if VM_SERIAL.is_symlink() or (VM_SERIAL.exists() and not VM_SERIAL.is_file()):
+        raise RuntimeError("Fixed VM serial path is not a regular file")
+    if VM_SERIAL.exists():
+        if raw is not None:
+            runtime.command("vm-serial-copy", ["sudo", "-n", "cp", "--", str(VM_SERIAL), str(raw / "vm-serial.log")])
+        runtime.command("vm-serial-remove", ["sudo", "-n", "rm", "-f", "--", str(VM_SERIAL)])
+    # Storm runs under sudo as in the pipeline; return its outputs in the
+    # run-owned tree to the job user so descriptor-bound DATA cleanup applies.
+    if owned.exists():
+        runtime.command(
+            "vm-owner-restore",
+            ["sudo", "-n", "chown", "-R", "-h", f"{os.getuid()}:{os.getgid()}", "--", str(owned)],
+        )
+    guest.update(cleaned=True, armed=False)
+    runtime.persist()
+
+
+def run_vm(runtime):
+    batch = BATCHES["VM"]
+    state = runtime.result["storm"] = {
+        "status": "RUNNING",
+        "batch": "VM",
+        "profiles": {},
+        "scope": "QEMU rollback and servicing, amd64, pipeline-equivalent flags",
+        "expectedScenarios": batch["expected"][0],
+        "expectedCases": batch["expected"][1],
+    }
+    for kind, flavor, _ in batch["runs"]:
+        state["profiles"][f"{kind}-{flavor}"] = {
+            "scenario": kind,
+            "flavor": flavor,
+            "cases": {
+                case: {"status": "NOT_RUN", "reason": "Not reached before admission stopped"}
+                for case in VM_CASES[kind]
+            },
+        }
+    state["counts"] = counts(state)
+    runtime.persist()
+    checkout = runtime.root / "work/candidate"
+    build_tools(runtime, checkout)
+    module = helpers(checkout, runtime.command)
+    prepare_host(runtime)
+    runtime.env["LIBVIRT_DEFAULT_URI"] = "qemu:///system"
+    before = module.functional.inventory()
+    if before["domain"] or set(before["pool"]) - {"default"} or "default" not in before["network"]:
+        raise RuntimeError(f"VM host is not fresh: {before}")
+    if VM_SERIAL.exists() or VM_SERIAL.is_symlink():
+        raise RuntimeError("Fixed VM serial path already exists on a fresh host")
+    state["vmGuest"] = {
+        "before": before,
+        "armed": False,
+        "cleaned": True,
+        "containersBefore": sorted(
+            runtime.command("vm-containers", ["docker", "ps", "-aq", "--no-trunc"]).split()
+        ),
+    }
+    runtime.persist()
+    storm = checkout / "bin/storm-trident"
+    key = Path(runtime.result["vmConfig"]["privateKey"])
+    images = runtime.result["images"]
+    failed = []
+    for kind, flavor, budget in batch["runs"]:
+        name = f"{kind}-{flavor}"
+        profile = state["profiles"][name]
+        sysext = kind == "rollback" and flavor == "uki"
+        remaining = int(runtime.result["stormDeadline"] - time.monotonic()) - CLEANUP_SECONDS
+        if remaining < budget + (SYSEXT_SECONDS if sysext else 0):
+            for item in batch["runs"][[f"{k}-{f}" for k, f, _ in batch["runs"]].index(name):]:
+                for case in state["profiles"][f"{item[0]}-{item[1]}"]["cases"].values():
+                    case["reason"] = "Insufficient time within the approved 90-minute job"
+            break
+        raw = runtime.root / "storm-private" / name
+        inputs = raw / "inputs"
+        inputs.mkdir(mode=0o700, parents=True)
+        (raw / "tmp").mkdir(mode=0o700)
+        # Storm starts update servers from the relative path bin/netlisten.
+        (raw / "bin").mkdir(mode=0o700)
+        shutil.copy2(checkout / "bin/netlisten", raw / "bin/netlisten")
+        root_env = ["sudo", "-n", "env", f"TMPDIR={raw / 'tmp'}", "timeout", "-k", "60"]
+        prefix = public_cohort.VM_FLAVORS[flavor][2]
+        copies = [(prefix + ".qcow2", inputs / (prefix + ".qcow2"))]
+        if kind == "rollback":
+            copies.append((prefix + "_0.cosi", inputs / (prefix + ".cosi")))
+        else:
+            for index, side in ((0, "update-a"), (1, "update-b")):
+                (inputs / side).mkdir(mode=0o700)
+                copies.append((f"{prefix}_{index}.cosi", inputs / side / (prefix + ".cosi")))
+        for stock, target in copies:
+            shutil.copyfile(images[stock]["path"], target)
+            if common.digest(target) != images[stock]["sha256"]:
+                raise RuntimeError("VM input copy differs from stock cohort")
+        profile["attempted"] = True
+        for case in profile["cases"].values():
+            case.update(status="UNKNOWN", reason="Command admitted; no verified JUnit yet")
+        state["vmGuest"].update(armed=True, cleaned=False, run=name)
+        state["counts"] = counts(state)
+        runtime.persist()
+        try:
+            if sysext:
+                runtime.command(
+                    "vm-sysext",
+                    [*root_env, str(SYSEXT_SECONDS), str(storm), "script", "build-extension-images",
+                     "--build-sysexts", "--num-clones", "3"],
+                    cwd=inputs,
+                    timeout=SYSEXT_SECONDS + 120,
+                )
+            argv = [
+                *root_env, str(budget),
+                str(storm), "run", kind, "-j", str(raw / "junit.xml"), "--",
+                *vm_flags(kind, flavor, runtime.mic),
+                "--artifacts-dir", str(inputs),
+                "--output-path", str(raw / "output"),
+                "--platform", "qemu",
+                "--ssh-private-key-path", str(key),
+                "--ssh-public-key-path", str(key) + ".pub",
+                "--force-cleanup",
+            ]
+            runtime.command("vm-scenario", argv, cwd=raw, required=False, timeout=budget + 180)
+            record = next(reversed(runtime.result["commands"].values()))
+            profile["command"] = {"exitCode": record.get("exitCode"), "timedOut": record.get("timedOut", False)}
+            print(f"STORM_OBSERVER scenario={name} exit_code={record.get('exitCode')}", flush=True)
+        finally:
+            vm_cleanup(runtime, raw)
+        junit_error = None
+        try:
+            apply_junit(raw / "junit.xml", profile)
+        except (OSError, ET.ParseError, RuntimeError) as error:
+            junit_error = f"{type(error).__name__}: {error}"[:512]
+            profile["junitError"] = junit_error
+        finally:
+            echo_results({"profiles": {name: profile}})
+        projected = ET.Element("testsuite", name=name)
+        for case_name, outcome in profile["cases"].items():
+            case = ET.SubElement(projected, "testcase", classname=name, name=case_name,
+                                 status=outcome["status"], time=outcome.get("durationSeconds", "UNKNOWN"))
+            if outcome["status"] != "PASS":
+                ET.SubElement(case, "failure" if outcome["status"] in ("FAIL", "ERROR") else "skipped",
+                              message=(outcome["reason"] or "")[:4096])
+        ET.ElementTree(projected).write(runtime.reports / f"storm-{name}.junit.xml", encoding="utf-8")
+        serial = raw / "vm-serial.log"
+        if serial.exists():
+            try:
+                profile["serial"] = project_serial(serial, runtime.reports / f"storm-{name}-serial.log")
+            except ReportRefused as refusal:
+                profile["serial"] = {"status": "REFUSED", **refusal.record}
+        if (
+            junit_error
+            or profile.get("command", {}).get("exitCode") != 0
+            or any(c["status"] not in ("PASS", "SKIP") for c in profile["cases"].values())
+        ):
+            failed.append(name)
+            state["failedScenarios"] = failed
+        state["counts"] = counts(state)
+        runtime.persist()
+    state["status"] = "PARTIAL" if state["counts"]["notRun"] else "PASS"
+    runtime.persist()
+    skipped = [f"{k}-{f}" for k, f, _ in batch["runs"] if not state["profiles"][f"{k}-{f}"].get("attempted")]
+    if skipped:
+        raise RuntimeError("Incomplete batch; scenarios not admitted: " + ", ".join(skipped))
+    if failed:
+        raise RuntimeError("Batch completed with failing scenarios: " + ", ".join(failed))
 
 class ReportRefused(RuntimeError):
     def __init__(self, data, rules):
