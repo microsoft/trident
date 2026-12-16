@@ -21,6 +21,7 @@ config:
         - selinux-policy-devel
         - setools-console
         - policycoreutils
+        - efivar
         - cryptsetup
         - systemd-udev
         - dnf5
