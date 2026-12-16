@@ -275,6 +275,9 @@ stages:
               fi
 
               cat << EOF > $(TRIDENT_SOURCE_DIR)/baremetal-netlaunch.yaml
+              isoHttps:
+                listenPort: 4001
+                selfSigned: true
               netlaunch:
                 bmc:
                   ip: "$(baremetal_controller.bmc_ip)"

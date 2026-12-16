@@ -267,6 +267,18 @@ func RunNetlaunch(ctx context.Context, config *NetLaunchConfig) error {
 			return err
 		}
 	} else {
+		bmcISOURL := iso_location
+		if config.ISOHTTPS != nil {
+			httpsURL, closeHTTPS, err := startISOHTTPS(
+				*config.ISOHTTPS, announceIp, iso, isoLogFunc,
+			)
+			if err != nil {
+				return err
+			}
+			defer closeHTTPS()
+			bmcISOURL = httpsURL
+		}
+
 		if config.Netlaunch.Bmc != nil && config.Netlaunch.Bmc.SerialOverSsh != nil {
 			serial, err := config.Netlaunch.Bmc.ListenForSerialOutput(ctx)
 			if err != nil {
@@ -303,8 +315,8 @@ func RunNetlaunch(ctx context.Context, config *NetLaunchConfig) error {
 			return fmt.Errorf("failed to turn off machine: %w", err)
 		}
 
-		log.WithField("url", iso_location).Info("Setting virtual media to ISO")
-		if _, err = client.SetVirtualMedia(bmcCtx, string(redfish.CDMediaType), iso_location); err != nil {
+		log.WithField("url", bmcISOURL).Info("Setting virtual media to ISO")
+		if _, err = client.SetVirtualMedia(bmcCtx, string(redfish.CDMediaType), bmcISOURL); err != nil {
 			return fmt.Errorf("failed to set virtual media: %w", err)
 		}
 

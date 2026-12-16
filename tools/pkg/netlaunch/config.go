@@ -38,6 +38,9 @@ type NetLaunchConfig struct {
 	// Configuration for overriding ISO content.
 	Iso IsoConfig `yaml:"iso,omitempty"`
 
+	// Optionally serve the ISO over a separate HTTPS listener for BMC virtual media.
+	ISOHTTPS *ISOHTTPSConfig `yaml:"isoHttps,omitempty"`
+
 	// Path to the ISO file that will be used for the netlaunch.
 	IsoPath string `yaml:"isoPath,omitempty"`
 
@@ -62,6 +65,18 @@ type NetLaunchConfig struct {
 
 	// Whether to wait for the VM to be provisioned before exiting.
 	WaitForProvisioning bool `yaml:"waitForProvisioning,omitempty"`
+}
+
+type ISOHTTPSConfig struct {
+	// Zero selects an available port.
+	ListenPort uint16 `yaml:"listenPort,omitempty"`
+
+	CertFile string `yaml:"certFile,omitempty"`
+	KeyFile  string `yaml:"keyFile,omitempty"`
+
+	// Generate a fresh, 24-hour certificate instead of loading files.
+	// The BMC must accept self-signed certificates; its trust settings are unchanged.
+	SelfSigned bool `yaml:"selfSigned,omitempty"`
 }
 
 // Configuration for netlaunch reverse-connect proxy.
