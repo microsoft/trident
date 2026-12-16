@@ -71,6 +71,7 @@ DS_JOB_SECONDS = 50 * 60  # DirectStreamingTesting job timeoutInMinutes: 50
 DS_PORT = "4000"  # netlaunchPort
 DS_PREFIX = "virtdeploy-"
 DS_FIXED_LOGS = ("/tmp/netlaunch.log", "/tmp/netlaunch-trace.jsonl", "/tmp/serial.log")
+
 VIRSH = ("sudo", "-n", "virsh", "-c", "qemu:///system")
 # Repo binaries the stock recipes embed (baseimg-direct-streaming.yaml).
 GO_TOOLS_FOR_IMAGES = ("rcp-agent",)
@@ -126,6 +127,47 @@ def select_images(names=None):
     if unknown:
         raise ValueError(f"Unknown arm64 images: {unknown}")
     return tuple(spec for spec in IMAGES if spec[0] in names)
+
+
+NETLAUNCH_STOPPED = re.compile(r"INFO\[(\d+)\]\s+netlaunch stopped")
+ERROR_LINE = re.compile(r"\b(ERRO|FATA|level=error|level=fatal)\b|error:", re.I)
+
+
+STORM_TMP_PATHS = (
+    re.compile(r"Using Trident config file: (/tmp/host-config-[0-9]+\.yaml)\b"),
+    re.compile(r"VM serial log file path: (/tmp/virtdeploy-vm-[0-9]+-serial[0-9]+\.log)\b"),
+)
+
+
+def storm_tmp_paths(storm_log_text):
+    """Exact /tmp files this Storm run reported creating; nothing is matched by glob."""
+    return sorted({match[1] for pattern in STORM_TMP_PATHS for match in pattern.finditer(storm_log_text)})
+
+
+def netlaunch_observation(storm_log_text):
+    """Netlaunch runs in-process in Storm; its stop time and error lines come from Storm's log."""
+    stopped = NETLAUNCH_STOPPED.search(storm_log_text)
+    errors = [line.strip()[:300] for line in storm_log_text.splitlines() if ERROR_LINE.search(line)][:10]
+    return {"netlaunchStoppedAtSeconds": int(stopped[1]) if stopped else None, "errorLines": errors}
+
+
+def echo_tail(path, label, lines=200):
+    """Print a sanitized, secret-scanned tail to the job log so the cause survives collection failures."""
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        print(f"DS_EVIDENCE {label}: unreadable ({error!r})", flush=True)
+        return
+    # Scan the whole file, raw and sanitized, before choosing the tail: a key header
+    # outside the tail would otherwise let key-body lines through.
+    full, _ = public_storm.sanitized_text(data)
+    if b"\x00" in data or public_storm.secret_rules(data) or public_storm.secret_rules(full.encode()):
+        print(f"DS_EVIDENCE {label}: refused (binary or secret signature)", flush=True)
+        return
+    text = "\n".join(full.splitlines()[-lines:])
+    print(f"::group::DS_EVIDENCE {label} (last {lines} lines)", flush=True)
+    print(text, flush=True)
+    print("::endgroup::", flush=True)
 
 
 def ds_collisions(inventory):
@@ -459,6 +501,7 @@ class Build:
             self.persist()
             return
         self.result["dsBaseline"] = baseline
+        self.result["dsTmpBaseline"] = self.tmp_artifacts()
         self.persist()
         out = self.root / "out"
         # libvirt-qemu and netlaunch need search access to the ISO and COSIs only.
@@ -496,7 +539,11 @@ class Build:
                 exit_code = self.result["steps"][-1]["exitCode"]
                 seconds = round(time.time() - started)
                 entry.update(exitCode=exit_code, seconds=seconds, log=log.name,
-                             overPipelineJobBudget=seconds > DS_JOB_SECONDS)
+                             overPipelineJobBudget=seconds > DS_JOB_SECONDS,
+                             **netlaunch_observation(log.read_text(errors="replace")))
+                entry["tmpArtifacts"] = storm_tmp_paths(log.read_text(errors="replace"))
+                if exit_code != 0 and entry["netlaunchStoppedAtSeconds"] is not None:
+                    entry["netlaunchExitedWhileStormWaiting"] = True
                 if exit_code == 0:
                     entry["status"] = "PASS"
                 elif exit_code in (124, 137):
@@ -510,49 +557,93 @@ class Build:
             self.persist()
         self.revoke_search()
 
+    def tmp_artifacts(self):
+        """Storm's fixed /tmp logs plus the exact /tmp paths its logs reported (never globbed)."""
+        reported = [path for entry in self.result.get("directStreaming", {}).values()
+                    for path in entry.get("tmpArtifacts", [])]
+        candidates = [*DS_FIXED_LOGS, *reported]
+        return sorted({path for path in candidates if Path(path).exists() or Path(path).is_symlink()})
+
     def ds_cleanup(self, scenario_logs=None, label="cleanup"):
-        """Remove only virtdeploy resources absent from the pre-run inventory."""
+        """Collect evidence first, then remove only resources absent from the pre-run baseline."""
         baseline = self.result.get("dsBaseline")
         if baseline is None:
             return
+        problems = []
+
+        def attempt(description, action):
+            try:
+                action()
+            except Exception as error:
+                problems.append(f"{description}: {error!r}")
+
+        new_tmp = [path for path in self.tmp_artifacts() if path not in self.result.get("dsTmpBaseline", [])]
+        if scenario_logs is not None:
+            scenario_logs.mkdir(parents=True, exist_ok=True)
+            for path in new_tmp:
+                attempt(f"copy {path}", lambda path=path: subprocess.run(
+                    ["sudo", "-n", "cp", "--", path, str(scenario_logs / Path(path).name)],
+                    check=True, capture_output=True, timeout=120))
+        ds_logs = self.root / "ds-logs"
+        if ds_logs.exists():
+            attempt("ds-logs ownership", lambda: subprocess.run(
+                ["sudo", "-n", "chown", "-R", "-h", f"{os.getuid()}:{os.getgid()}", "--", str(ds_logs)],
+                check=True, capture_output=True, timeout=300))
+        if scenario_logs is not None:
+            for path in new_tmp:
+                if path.endswith((".log", ".jsonl")):
+                    echo_tail(scenario_logs / Path(path).name, f"{label} {Path(path).name}")
+        if scenario_logs is not None and scenario_logs.exists():
+            for path in sorted(scenario_logs.rglob("*")):
+                if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_LOG_TAIL:
+                    attempt(f"publish {path.name}", lambda path=path: shutil.copyfile(
+                        path, self.logs / f"ds-{label}-{path.name}.log"))
+
+        def virsh(*argv, check=True):
+            process = subprocess.run([*VIRSH, *argv], capture_output=True, text=True, timeout=120)
+            if check and process.returncode != 0:
+                raise RuntimeError(f"virsh {' '.join(argv)}: exit {process.returncode}: {process.stderr.strip()[:300]}")
+            return process.stdout
+
         current = self.inventory()
         for domain in sorted(set(current["domain"]) - set(baseline["domain"])):
             if not domain.startswith(DS_PREFIX):
-                raise RuntimeError(f"Unexpected libvirt domain appeared: {domain}")
-            subprocess.run([*VIRSH, "destroy", domain], capture_output=True, timeout=120)
-            self.command(f"ds-{label}-undefine", [*VIRSH, "undefine", "--nvram", domain], timeout=120)
+                problems.append(f"Unexpected libvirt domain appeared: {domain}")
+                continue
+            virsh("destroy", domain, check=False)
+            attempt(f"undefine {domain}", lambda domain=domain: virsh("undefine", "--nvram", domain))
         for pool in sorted(set(current["pool"]) - set(baseline["pool"])):
             if pool == "default":
                 # virtdeploy defines it over /var/lib/libvirt/images; never delete that directory.
-                subprocess.run([*VIRSH, "pool-destroy", pool], capture_output=True, timeout=120)
-                self.command(f"ds-{label}-pool-undefine", [*VIRSH, "pool-undefine", pool], timeout=120)
+                virsh("pool-destroy", pool, check=False)
+                attempt("undefine pool default", lambda: virsh("pool-undefine", pool))
                 continue
             if not pool.startswith(DS_PREFIX):
-                raise RuntimeError(f"Unexpected libvirt pool appeared: {pool}")
-            for volume in self.output([*VIRSH, "vol-list", pool, "--name"]).split():
-                self.command(f"ds-{label}-vol-delete", [*VIRSH, "vol-delete", volume, "--pool", pool], timeout=120)
-            subprocess.run([*VIRSH, "pool-destroy", pool], capture_output=True, timeout=120)
-            self.command(f"ds-{label}-pool-delete", [*VIRSH, "pool-delete", pool], timeout=120)
-            self.command(f"ds-{label}-pool-undefine", [*VIRSH, "pool-undefine", pool], timeout=120)
+                problems.append(f"Unexpected libvirt pool appeared: {pool}")
+                continue
+            virsh("pool-start", pool, check=False)  # vol-list needs an active pool
+            volumes = []
+            attempt(f"list volumes {pool}", lambda pool=pool: volumes.extend(virsh("vol-list", pool, "--name").split()))
+            for volume in volumes:
+                attempt(f"delete volume {volume}", lambda volume=volume, pool=pool: virsh("vol-delete", volume, "--pool", pool))
+            virsh("pool-destroy", pool, check=False)
+            attempt(f"delete pool {pool}", lambda pool=pool: virsh("pool-delete", pool))
+            attempt(f"undefine pool {pool}", lambda pool=pool: virsh("pool-undefine", pool))
         for network in sorted(set(current["network"]) - set(baseline["network"])):
             if not network.startswith(DS_PREFIX):
-                raise RuntimeError(f"Unexpected libvirt network appeared: {network}")
-            subprocess.run([*VIRSH, "net-destroy", network], capture_output=True, timeout=120)
-            self.command(f"ds-{label}-net-undefine", [*VIRSH, "net-undefine", network], timeout=120)
+                problems.append(f"Unexpected libvirt network appeared: {network}")
+                continue
+            virsh("net-destroy", network, check=False)
+            attempt(f"undefine network {network}", lambda network=network: virsh("net-undefine", network))
+        for path in new_tmp:
+            attempt(f"remove {path}", lambda path=path: subprocess.run(
+                ["sudo", "-n", "rm", "-f", "--", path], check=True, capture_output=True, timeout=120))
         if self.inventory() != baseline:
-            raise RuntimeError("libvirt inventory differs from the pre-run baseline after cleanup")
-        for path in DS_FIXED_LOGS:
-            if scenario_logs is not None and Path(path).is_file():
-                subprocess.run(["sudo", "-n", "cp", "--", path, str(scenario_logs / Path(path).name)],
-                               capture_output=True, timeout=120)
-            subprocess.run(["sudo", "-n", "rm", "-f", "--", path], capture_output=True, timeout=120)
-        if scenario_logs is not None and scenario_logs.exists():
-            self.command(f"ds-{label}-logs-owner",
-                         ["sudo", "-n", "chown", "-R", "-h", f"{os.getuid()}:{os.getgid()}", "--", str(scenario_logs)])
-            for path in sorted(scenario_logs.rglob("*")):
-                if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_LOG_TAIL:
-                    shutil.copyfile(path, self.logs / f"ds-{label}-{path.name}.log")
-
+            problems.append("libvirt inventory differs from the pre-run baseline after cleanup")
+        self.result.setdefault("dsCleanup", {})[label] = problems or "PASS"
+        self.persist()
+        if problems:
+            raise RuntimeError("; ".join(problems))
     def grant_search(self, directories):
         granted = self.result.setdefault("searchGrant", [])
         for directory in directories:
