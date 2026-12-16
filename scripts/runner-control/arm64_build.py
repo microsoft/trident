@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import time
@@ -58,6 +59,19 @@ IMAGES = (
     ("ubuntu-direct-streaming-testimage-2404-arm64", None, None, "ubuntu-24.04", "baremetal-image", False, False),
 )
 SUFFIX = {"iso": ".iso", "cosi": ".cosi", "baremetal-image": ".cosi"}
+# netlaunch-testing.yml: one scenario per DS image, all using the DS installer ISO.
+DS_INSTALLER = "trident-direct-streaming-installer-arm64"
+DS_SCENARIOS = (
+    ("azurelinux", "azurelinux-direct-streaming-testimage-arm64"),
+    ("ubuntu-22.04", "ubuntu-direct-streaming-testimage-2204-arm64"),
+    ("ubuntu-24.04", "ubuntu-direct-streaming-testimage-2404-arm64"),
+)
+DS_STEP_SECONDS = 40 * 60  # "Deploy direct streaming ISO" step timeoutInMinutes: 40
+DS_JOB_SECONDS = 50 * 60  # DirectStreamingTesting job timeoutInMinutes: 50
+DS_PORT = "4000"  # netlaunchPort
+DS_PREFIX = "virtdeploy-"
+DS_FIXED_LOGS = ("/tmp/netlaunch.log", "/tmp/netlaunch-trace.jsonl", "/tmp/serial.log")
+VIRSH = ("sudo", "-n", "virsh", "-c", "qemu:///system")
 # Repo binaries the stock recipes embed (baseimg-direct-streaming.yaml).
 GO_TOOLS_FOR_IMAGES = ("rcp-agent",)
 AARCH64_ELF = b"\xb7\x00"
@@ -114,6 +128,11 @@ def select_images(names=None):
     return tuple(spec for spec in IMAGES if spec[0] in names)
 
 
+def ds_collisions(inventory):
+    names = [name for kind in ("domain", "network", "pool") for name in inventory[kind] if name.startswith(DS_PREFIX)]
+    return names + (["pool:default"] if "default" in inventory["pool"] else [])
+
+
 def config_binding(checkout, vm_config, spec):
     """Mount root and config path for a recipe.
 
@@ -152,9 +171,14 @@ def ic_arguments(owner, image_format, filename, config_file=None, rpms=False):
 
 
 class Build:
-    def __init__(self, source, reports, images=None):
+    def __init__(self, source, reports, images=None, direct_streaming=False):
         self.source, self.reports = source, reports
         self.images = select_images(images)
+        self.direct_streaming = direct_streaming
+        if direct_streaming:
+            missing = {DS_INSTALLER, *(image for _, image in DS_SCENARIOS)} - {spec[0] for spec in self.images}
+            if missing:
+                raise ValueError(f"Direct streaming needs these images selected: {sorted(missing)}")
         run, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
         self.owner = f"{run}-{attempt}"
         self.root = common.tooling_root()
@@ -409,6 +433,148 @@ class Build:
         self.result["goToolsStaged"] = staged
         self.persist()
 
+    def inventory(self):
+        def names(*argv):
+            return sorted(line.strip() for line in self.output([*VIRSH, *argv]).splitlines() if line.strip())
+
+        return {
+            "domain": names("list", "--all", "--name"),
+            "network": names("net-list", "--all", "--name"),
+            "pool": names("pool-list", "--all", "--name"),
+        }
+
+    def run_direct_streaming(self):
+        ds = self.result["directStreaming"] = {
+            os_name: {"status": "NOT_RUN", "image": image} for os_name, image in DS_SCENARIOS
+        }
+        images = self.result["images"]
+        iso = images.get(DS_INSTALLER, {}).get("path")
+        baseline = self.inventory()
+        # virt-deploy deletes and recreates colliding resources (including pool
+        # volumes), so only a namespace-free host is safe to hand to it.
+        collisions = ds_collisions(baseline)
+        if collisions:
+            for entry in ds.values():
+                entry.update(status="BLOCKED", error=f"Pre-existing libvirt resources virt-deploy would replace: {collisions}")
+            self.persist()
+            return
+        self.result["dsBaseline"] = baseline
+        self.persist()
+        out = self.root / "out"
+        # libvirt-qemu and netlaunch need search access to the ISO and COSIs only.
+        self.grant_search([self.root, out])
+        logs = self.root / "ds-logs"
+        logs.mkdir(exist_ok=True)
+        env_prefix = ["env", "LIBVIRT_DEFAULT_URI=qemu:///system"]
+        for os_name, image in DS_SCENARIOS:
+            entry = ds[os_name]
+            cosi = images.get(image, {}).get("path")
+            if not iso or not cosi:
+                entry.update(status="BLOCKED", error="Installer ISO or COSI did not build")
+                continue
+            started = time.time()
+            try:
+                self.command(
+                    f"ds-{os_name}-virt-deploy",
+                    [*env_prefix, "python3", "./tools/virt-deploy", "create", "--mem", "12", "--disks", "32,32", "--arm"],
+                    cwd=self.source, timeout=900,
+                )
+                digest = self.output(["python3", "./scripts/cosi-sha384.py", cosi], cwd=self.source).strip()
+                scenario_logs = logs / os_name
+                scenario_logs.mkdir()
+                log = self.command(
+                    f"ds-{os_name}-storm",
+                    ["sudo", "-n", "timeout", "-k", "60", str(DS_STEP_SECONDS), "./bin/storm-trident",
+                     "helper", "direct-streaming", "-a",
+                     "--log-dir", str(scenario_logs),
+                     "--netlaunch-config-file", "./tools/vm-netlaunch.yaml",
+                     "--cosi-file", cosi, "--cosi-metadata-sha384", digest,
+                     "--iso-file", iso, "--port", DS_PORT, "--enable-secure-boot",
+                     "--timeout-in-seconds", "2400"],
+                    cwd=self.source, timeout=DS_STEP_SECONDS + 180, check=False,
+                )
+                exit_code = self.result["steps"][-1]["exitCode"]
+                seconds = round(time.time() - started)
+                entry.update(exitCode=exit_code, seconds=seconds, log=log.name,
+                             overPipelineJobBudget=seconds > DS_JOB_SECONDS)
+                if exit_code == 0:
+                    entry["status"] = "PASS"
+                elif exit_code in (124, 137):
+                    entry.update(status="FAIL", error="TCG run exceeded the pipeline's 40-minute step timeout")
+                else:
+                    entry.update(status="FAIL", error=f"storm-trident helper direct-streaming exit {exit_code}")
+            except Exception as error:
+                entry.update(status="FAIL", error=repr(error), seconds=round(time.time() - started))
+            finally:
+                self.ds_cleanup(logs / os_name, os_name)
+            self.persist()
+        self.revoke_search()
+
+    def ds_cleanup(self, scenario_logs=None, label="cleanup"):
+        """Remove only virtdeploy resources absent from the pre-run inventory."""
+        baseline = self.result.get("dsBaseline")
+        if baseline is None:
+            return
+        current = self.inventory()
+        for domain in sorted(set(current["domain"]) - set(baseline["domain"])):
+            if not domain.startswith(DS_PREFIX):
+                raise RuntimeError(f"Unexpected libvirt domain appeared: {domain}")
+            subprocess.run([*VIRSH, "destroy", domain], capture_output=True, timeout=120)
+            self.command(f"ds-{label}-undefine", [*VIRSH, "undefine", "--nvram", domain], timeout=120)
+        for pool in sorted(set(current["pool"]) - set(baseline["pool"])):
+            if pool == "default":
+                # virtdeploy defines it over /var/lib/libvirt/images; never delete that directory.
+                subprocess.run([*VIRSH, "pool-destroy", pool], capture_output=True, timeout=120)
+                self.command(f"ds-{label}-pool-undefine", [*VIRSH, "pool-undefine", pool], timeout=120)
+                continue
+            if not pool.startswith(DS_PREFIX):
+                raise RuntimeError(f"Unexpected libvirt pool appeared: {pool}")
+            for volume in self.output([*VIRSH, "vol-list", pool, "--name"]).split():
+                self.command(f"ds-{label}-vol-delete", [*VIRSH, "vol-delete", volume, "--pool", pool], timeout=120)
+            subprocess.run([*VIRSH, "pool-destroy", pool], capture_output=True, timeout=120)
+            self.command(f"ds-{label}-pool-delete", [*VIRSH, "pool-delete", pool], timeout=120)
+            self.command(f"ds-{label}-pool-undefine", [*VIRSH, "pool-undefine", pool], timeout=120)
+        for network in sorted(set(current["network"]) - set(baseline["network"])):
+            if not network.startswith(DS_PREFIX):
+                raise RuntimeError(f"Unexpected libvirt network appeared: {network}")
+            subprocess.run([*VIRSH, "net-destroy", network], capture_output=True, timeout=120)
+            self.command(f"ds-{label}-net-undefine", [*VIRSH, "net-undefine", network], timeout=120)
+        if self.inventory() != baseline:
+            raise RuntimeError("libvirt inventory differs from the pre-run baseline after cleanup")
+        for path in DS_FIXED_LOGS:
+            if scenario_logs is not None and Path(path).is_file():
+                subprocess.run(["sudo", "-n", "cp", "--", path, str(scenario_logs / Path(path).name)],
+                               capture_output=True, timeout=120)
+            subprocess.run(["sudo", "-n", "rm", "-f", "--", path], capture_output=True, timeout=120)
+        if scenario_logs is not None and scenario_logs.exists():
+            self.command(f"ds-{label}-logs-owner",
+                         ["sudo", "-n", "chown", "-R", "-h", f"{os.getuid()}:{os.getgid()}", "--", str(scenario_logs)])
+            for path in sorted(scenario_logs.rglob("*")):
+                if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_LOG_TAIL:
+                    shutil.copyfile(path, self.logs / f"ds-{label}-{path.name}.log")
+
+    def grant_search(self, directories):
+        granted = self.result.setdefault("searchGrant", [])
+        for directory in directories:
+            directory.mkdir(exist_ok=True)
+            info = directory.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                raise RuntimeError(f"Refusing search grant on foreign path: {directory}")
+            mode = stat.S_IMODE(info.st_mode)
+            granted.append({"path": str(directory), "mode": mode})
+            self.persist()
+            os.chmod(directory, mode | stat.S_IXOTH)
+
+    def revoke_search(self):
+        for item in reversed(self.result.get("searchGrant", [])):
+            path = Path(item["path"])
+            if path.exists() and not path.is_symlink():
+                os.chmod(path, item["mode"])
+                if stat.S_IMODE(path.lstat().st_mode) != item["mode"]:
+                    raise RuntimeError(f"Search grant not revoked: {path}")
+        self.result["searchGrant"] = []
+        self.persist()
+
     def vm_config(self, checkout):
         config = self.root / "vm-config"
         shutil.copytree(checkout / "tests/images/trident-vm-testimage", config, symlinks=True)
@@ -443,7 +609,11 @@ class Build:
                 entry.update(details, status="PASS" if ok else "FAIL")
                 if not ok:
                     entry["error"] = "Output does not validate as the requested format"
-                destination.unlink()
+                if self.direct_streaming and entry["status"] == "PASS":
+                    destination.chmod(0o644)
+                    entry["path"] = str(destination)
+                else:
+                    destination.unlink()
             else:
                 entry.update(status="FAIL", error=f"Image Customizer exit {exit_code}")
         finally:
@@ -494,9 +664,12 @@ class Build:
             except Exception as error:
                 self.result["images"][name] = {"status": "FAIL", "error": repr(error)}
             self.persist()
+        if self.direct_streaming:
+            self.run_direct_streaming()
         if self.output(["git", "-C", str(checkout), "status", "--porcelain", "--untracked-files=no"]).strip():
             raise RuntimeError("Candidate tracked source changed during the build")
         statuses = [item["status"] for item in self.result["images"].values()]
+        statuses += [item["status"] for item in self.result.get("directStreaming", {}).values()]
         self.result["status"] = (
             "PASS" if self.result["rpmStatus"] == "PASS" and set(statuses) == {"PASS"} else "FAIL"
         )
@@ -512,6 +685,14 @@ class Build:
                 problems.append("owned containers remain")
         except (OSError, subprocess.SubprocessError) as error:
             problems.append("owned container inventory unavailable: " + repr(error))
+        try:
+            self.ds_cleanup()
+        except Exception as error:
+            problems.append("direct-streaming libvirt cleanup: " + repr(error))
+        try:
+            self.revoke_search()
+        except Exception as error:
+            problems.append("search grant revoke: " + repr(error))
         baseline = self.result.get("loopBaseline")
         if baseline is None:
             self.result["loopCleanup"] = "No baseline recorded before any build step; nothing detached"
@@ -563,6 +744,7 @@ def main():
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--action", choices=("build", "cleanup", "publish"), default="build")
     parser.add_argument("--images", type=lambda value: [item for item in value.split(",") if item])
+    parser.add_argument("--direct-streaming", action="store_true")
     args = parser.parse_args()
     if args.action == "publish":
         publish(args.reports)
@@ -575,7 +757,7 @@ def main():
         build.cleanup()
         return
     (args.reports / "logs").mkdir(parents=True, exist_ok=True)
-    build = Build(args.source, args.reports, args.images)
+    build = Build(args.source, args.reports, args.images, args.direct_streaming)
     try:
         build.run()
     except Exception as error:
@@ -585,6 +767,8 @@ def main():
     print(json.dumps({k: build.result.get(k) for k in ("status", "rpmStatus", "error")}))
     for name, item in build.result["images"].items():
         print(f"IMAGE {name}: {item['status']} {item.get('error', '')}")
+    for name, item in build.result.get("directStreaming", {}).items():
+        print(f"DIRECT-STREAMING {name}: {item['status']} {item.get('seconds', '')}s {item.get('error', '')}")
     if build.result["status"] != "PASS":
         raise SystemExit(1)
 

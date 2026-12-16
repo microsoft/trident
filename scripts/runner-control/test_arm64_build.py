@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import arm64_build
 
@@ -55,6 +56,75 @@ class Arm64BuildTests(unittest.TestCase):
         self.assertEqual(arm64_build.select_images(None), arm64_build.IMAGES)
         with self.assertRaises(ValueError):
             arm64_build.select_images(["nope-arm64"])
+
+    def ds_build(self, directory, live):
+        (Path(directory) / "reports").mkdir()
+        with patch.dict(os.environ, GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1"):
+            build = arm64_build.Build(Path(directory), Path(directory) / "reports")
+        build.logs.mkdir(parents=True, exist_ok=True)
+        calls = []
+
+        def output(argv, cwd=None):
+            verb = argv[len(arm64_build.VIRSH)]
+            if verb == "list":
+                return "\n".join(live["domain"])
+            if verb == "net-list":
+                return "\n".join(live["network"])
+            if verb == "pool-list":
+                return "\n".join(live["pool"])
+            if verb == "vol-list":
+                return "disk0.qcow2\ndisk1.qcow2"
+            raise AssertionError(argv)
+
+        def command(name, argv, cwd=None, timeout=3600, check=True):
+            calls.append(argv)
+            verb = argv[len(arm64_build.VIRSH)] if argv[:2] == ["sudo", "-n"] and "virsh" in argv else None
+            if verb == "undefine":
+                live["domain"].remove(argv[-1])
+            if verb == "pool-undefine":
+                live["pool"].remove(argv[-1])
+            if verb == "net-undefine":
+                live["network"].remove(argv[-1])
+
+        build.output, build.command = output, command
+        return build, calls
+
+    def test_ds_cleanup_removes_only_new_virtdeploy_resources(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(arm64_build.subprocess, "run") as run:
+            live = {"domain": ["virtdeploy-vm-0"], "network": ["default", "virtdeploy-network"],
+                    "pool": ["default", "virtdeploy-pool"]}
+            build, calls = self.ds_build(directory, live)
+            build.result["dsBaseline"] = {"domain": [], "network": ["default"], "pool": []}
+            build.ds_cleanup()
+            self.assertEqual(live, {"domain": [], "network": ["default"], "pool": []})
+            deleted = [argv[-1] for argv in calls if "pool-delete" in argv]
+            self.assertEqual(deleted, ["virtdeploy-pool"])
+            self.assertEqual(len([argv for argv in calls if "vol-delete" in argv]), 2)
+            removed = [argv[-1] for argv in (c.args[0] for c in run.call_args_list) if "rm" in argv]
+            self.assertEqual(removed, list(arm64_build.DS_FIXED_LOGS))
+
+    def test_ds_cleanup_refuses_foreign_resources(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(arm64_build.subprocess, "run"):
+            live = {"domain": ["someone-else"], "network": ["default"], "pool": []}
+            build, calls = self.ds_build(directory, live)
+            build.result["dsBaseline"] = {"domain": [], "network": ["default"], "pool": []}
+            with self.assertRaisesRegex(RuntimeError, "Unexpected libvirt domain"):
+                build.ds_cleanup()
+            self.assertEqual(calls, [])
+
+    def test_ds_collisions_cover_virtdeploy_namespace_and_default_pool(self):
+        clean = {"domain": ["other"], "network": ["default"], "pool": []}
+        self.assertEqual(arm64_build.ds_collisions(clean), [])
+        dirty = {"domain": ["virtdeploy-vm-0"], "network": ["default", "virtdeploy-network"], "pool": ["default"]}
+        self.assertEqual(
+            arm64_build.ds_collisions(dirty),
+            ["virtdeploy-vm-0", "virtdeploy-network", "pool:default"],
+        )
+
+    def test_direct_streaming_requires_its_images(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1"):
+            with self.assertRaisesRegex(ValueError, "Direct streaming needs"):
+                arm64_build.Build(Path(directory), Path(directory) / "r", [arm64_build.DS_INSTALLER], True)
 
     def test_customize_uses_entrypoint_default_with_config_and_rpms(self):
         argv = arm64_build.ic_arguments("1-1", "cosi", "x.cosi", "base/baseimg.yaml", True)

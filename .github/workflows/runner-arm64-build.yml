@@ -1,4 +1,4 @@
-name: ARM64 native RPM and test-image build
+name: ARM64 native RPM, test-image build and direct-streaming E2E
 # ARM step 2: native arm64 Trident RPMs and stock arm64 test images on the
 # ARM64 1ES pool. Job-scoped Docker install, same Docker DATA transaction as amd64.
 on:
@@ -12,12 +12,12 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[arm64-build-4]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[arm64-ds-1]')
     concurrency:
       group: runner-arm64
       cancel-in-progress: false
     runs-on: trident-github-runner-ubuntu2204-arm64
-    timeout-minutes: 240
+    timeout-minutes: 300
     env:
       SOURCE_CANDIDATE: 2b1873e351324f4f99584cd0718f7a600de787a8
       PYTHONDONTWRITEBYTECODE: "1"
@@ -50,6 +50,31 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get $apt_opts install -y --no-install-recommends docker.io docker-buildx
           dpkg-query -W -f '${Package} ${Version} ${Architecture}\n' docker.io docker-buildx containerd runc | tee "$REPORTS/logs/host-packages.log"
           sudo usermod -aG docker "$USER"
+      - name: Install approved job-scoped virtdeploy prerequisites (netlaunch-prep.yml)
+        # libvirt-daemon-system, python3-libvirt: netlaunch-prep.yml:23,25; virtinst: via virt-manager there;
+        # qemu-efi-aarch64: netlaunch-testing.yml:105; ovmf: netlaunch-prep.yml:26 (virt-deploy create.py:317 copies OVMF_VARS_4M.ms.fd even for --arm); python3-jinja2, python3-netifaces: netlaunch-prep.yml:28-31;
+        # virt-firmware==26.2: netlaunch-prep.yml:38-39 (same pin as amd64 vm_host.py).
+        run: |
+          set -eux
+          apt_opts="-o Acquire::Retries=5 -o DPkg::Lock::Timeout=300"
+          pkgs="libvirt-daemon-system virtinst qemu-efi-aarch64 ovmf python3-libvirt python3-jinja2 python3-netifaces"
+          command -v pip3 >/dev/null || pkgs="$pkgs python3-pip"
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get $apt_opts install -y $pkgs
+          sudo -E pip3 install --retries 5 --timeout 60 virt-firmware==26.2
+          dpkg-query -W -f '${Package} ${Version} ${Architecture}\n' $pkgs qemu-system-arm | tee -a "$REPORTS/logs/host-packages.log"
+          pip3 show virt-firmware | head -2 | tee -a "$REPORTS/logs/host-packages.log"
+          # netlaunch-prep.yml "Configure libvirt access"
+          sudo usermod -a -G libvirt "$USER"
+          sudo mkdir -p /etc/systemd/system/libvirtd.socket.d
+          printf '[Socket]\nSocketMode=0666\n' | sudo tee /etc/systemd/system/libvirtd.socket.d/mode.conf
+          sudo systemctl daemon-reload
+          sudo systemctl stop libvirtd.service
+          sudo systemctl restart libvirtd.socket
+          sudo systemctl start libvirtd.service
+          # netlaunch-testing.yml "Creating virt-deploy VM": disable virtlogd rollover
+          echo "max_size = 0" | sudo tee -a /etc/libvirt/virtlogd.conf
+          sudo systemctl restart virtlogd.socket
+          sudo virsh -c qemu:///system net-list --all | tee "$REPORTS/logs/libvirt-networks.log"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0, as copilot-setup-steps.yml
         with:
           go-version: "1.25.x"
@@ -86,12 +111,13 @@ jobs:
           sudo -n python3 diagnostics/scripts/runner-control/docker_storage.py
           --action prepare --reports "$DOCKER_REPORTS"
           --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --control "$GITHUB_SHA"
-      # Rerun only the 3 images that failed on harness bugs in run 49899124822 (5 passed there).
-      - name: Build arm64 RPMs and stock arm64 test images
+      # DS inputs (installer ISO + 3 DS images), then netlaunch-testing.yml per scenario under TCG.
+      - name: Build arm64 DS inputs and run direct-streaming E2E (TCG)
         run: >-
           sg docker -c "python3 diagnostics/scripts/runner-control/arm64_build.py
           --source '$GITHUB_WORKSPACE/source' --reports '$REPORTS'
-          --images trident-direct-streaming-installer-arm64,trident-vm-grub-testimage-arm64,trident-vm-grub-verity-testimage-arm64"
+          --images trident-direct-streaming-installer-arm64,azurelinux-direct-streaming-testimage-arm64,ubuntu-direct-streaming-testimage-2204-arm64,ubuntu-direct-streaming-testimage-2404-arm64
+          --direct-streaming"
       - name: Remove owned build containers and the exact owned build DATA root
         if: always()
         run: >-
