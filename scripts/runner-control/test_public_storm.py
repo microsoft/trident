@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import tempfile
 import subprocess
@@ -971,6 +972,28 @@ class PublicStormTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "foreign path"):
                     runner.grant_guest_search(runtime, [root])
             self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+
+    def test_vm_batches_expected_counts_match_their_runs(self):
+        for name in ("VM", "VM-S"):
+            batch = runner.BATCHES[name]
+            cases = sum(len(runner.VM_CASES[kind]) for kind, _, _ in batch["runs"])
+            self.assertEqual(batch["expected"], (len(batch["runs"]), cases), name)
+        self.assertEqual({kind for kind, _, _ in runner.BATCHES["VM-S"]["runs"]}, {"servicing"})
+        self.assertEqual({flavor for _, flavor, _ in runner.BATCHES["VM-S"]["runs"]}, {"qemu", "uki"})
+
+    def test_vm_relative_inputs_cover_storm_cwd_paths(self):
+        source = os.environ.get("STORM_SOURCE")
+        if not source:
+            self.skipTest("STORM_SOURCE not set")
+        source = Path(source)
+        for relative in runner.VM_RELATIVE_INPUTS:
+            if not relative.startswith("bin/"):
+                self.assertTrue((source / relative).is_file(), relative)
+        update = (source / "tools/storm/servicing/tests/update.go").read_text()
+        script = re.search(r'triggerRollbackScript := "([^"]+)"', update)[1]
+        self.assertIn(script, runner.VM_RELATIVE_INPUTS)
+        netlisten = (source / "tools/storm/utils/netlisten/netlisten.go").read_text()
+        self.assertIn(re.search(r'cmdPath := "([^"]+)"', netlisten)[1], runner.VM_RELATIVE_INPUTS)
 
     def test_vm_cleanup_refuses_pool_outside_owned_data(self):
         with tempfile.TemporaryDirectory() as directory:

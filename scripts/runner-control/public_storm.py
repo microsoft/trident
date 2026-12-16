@@ -152,7 +152,14 @@ BATCHES["VM"] = {
     "requireAll": True,
     "expected": (4, 30),
 }
-BATCHES["VM"]["scenarios"] = [[f"{kind}-{flavor}", seconds] for kind, flavor, seconds in BATCHES["VM"]["runs"]]
+# Servicing-only rerun after the rollback profiles qualified (run 49909891983).
+BATCHES["VM-S"] = {
+    **BATCHES["VM"],
+    "runs": [run for run in BATCHES["VM"]["runs"] if run[0] == "servicing"],
+    "expected": (2, 14),
+}
+for _name in ("VM", "VM-S"):
+    BATCHES[_name]["scenarios"] = [[f"{kind}-{flavor}", seconds] for kind, flavor, seconds in BATCHES[_name]["runs"]]
 
 
 def vm_flags(kind, flavor, mic):
@@ -783,6 +790,12 @@ def revoke_guest_search(runtime):
     guest["searchGrant"] = []
     runtime.persist()
 
+VM_RELATIVE_INPUTS = (
+    "bin/netlisten",
+    ".pipelines/templates/stages/testing_common/scripts/trigger-rollback.sh",
+)
+
+
 def vm_cleanup(runtime, raw=None):
     """Remove only the run's VM, pools under owned DATA and the fixed serial log."""
     state = runtime.result["storm"]
@@ -841,10 +854,11 @@ def vm_cleanup(runtime, raw=None):
 
 
 def run_vm(runtime):
-    batch = BATCHES["VM"]
+    batch_name = runtime.result.get("stormBatch", "VM")
+    batch = BATCHES[batch_name]
     state = runtime.result["storm"] = {
         "status": "RUNNING",
-        "batch": "VM",
+        "batch": batch_name,
         "profiles": {},
         "scope": "QEMU rollback and servicing, amd64, pipeline-equivalent flags",
         "expectedScenarios": batch["expected"][0],
@@ -898,9 +912,15 @@ def run_vm(runtime):
         inputs = raw / "inputs"
         inputs.mkdir(mode=0o700, parents=True)
         (raw / "tmp").mkdir(mode=0o700)
-        # Storm starts update servers from the relative path bin/netlisten.
-        (raw / "bin").mkdir(mode=0o700)
-        shutil.copy2(checkout / "bin/netlisten", raw / "bin/netlisten")
+        # Storm resolves these repo-relative paths from its CWD (the pipeline runs it
+        # from the repo root): bin/netlisten for update servers and, for servicing,
+        # the rollback trigger script it scp's to the guest (servicing/tests/update.go:455).
+        for relative in VM_RELATIVE_INPUTS:
+            target = raw / relative
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            shutil.copy2(checkout / relative, target)
+            if common.digest(target) != common.digest(checkout / relative):
+                raise RuntimeError(f"Staged repo-relative VM input differs: {relative}")
         root_env = ["sudo", "-n", "env", f"TMPDIR={raw / 'tmp'}", "timeout", "-k", "60"]
         prefix = public_cohort.VM_FLAVORS[flavor][2]
         copies = [(prefix + ".qcow2", inputs / (prefix + ".qcow2"))]
