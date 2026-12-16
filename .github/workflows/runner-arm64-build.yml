@@ -1,0 +1,84 @@
+name: ARM64 native RPM and test-image build
+# ARM step 2: native arm64 Trident RPMs and stock arm64 test images on the
+# ARM64 1ES pool. Job-scoped Docker install, same Docker DATA transaction as amd64.
+on:
+  push:
+    branches: [user/britel/runner-lifetime-control]
+    paths:
+      - .github/workflows/runner-arm64-build.yml
+      - scripts/runner-control/arm64_build.py
+      - scripts/runner-control/test_arm64_build.py
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[arm64-build-1]')
+    concurrency:
+      group: runner-arm64
+      cancel-in-progress: false
+    runs-on: trident-github-runner-ubuntu2204-arm64
+    timeout-minutes: 240
+    env:
+      SOURCE_CANDIDATE: 2b1873e351324f4f99584cd0718f7a600de787a8
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Set job report paths
+        run: |
+          echo "REPORTS=$RUNNER_TEMP/trident-arm64-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+          echo "DOCKER_REPORTS=$RUNNER_TEMP/trident-docker-storage-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostics
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_CANDIDATE }}
+          path: source
+          persist-credentials: false
+      - name: Check ARM64 build driver
+        working-directory: diagnostics/scripts/runner-control
+        run: python3 -m unittest test_arm64_build test_docker_storage -v
+      - name: Install approved job-scoped Docker packages from the Ubuntu archive
+        # docker.io: the pipeline's 1ES images preinstall Docker (release.yml "Start Docker").
+        # docker-buildx: mirrors release.yml:36 `tdnf install -y moby-buildx`.
+        run: |
+          set -eux
+          mkdir -p "$REPORTS/logs"
+          apt_opts="-o Acquire::Retries=5 -o DPkg::Lock::Timeout=300"
+          sudo apt-get $apt_opts update
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get $apt_opts install -y --no-install-recommends docker.io docker-buildx
+          dpkg-query -W -f '${Package} ${Version} ${Architecture}\n' docker.io docker-buildx containerd runc | tee "$REPORTS/logs/host-packages.log"
+          sudo usermod -aG docker "$USER"
+      - name: Select approved per-job Docker DATA storage before Docker use
+        run: >-
+          sudo -n python3 diagnostics/scripts/runner-control/docker_storage.py
+          --action prepare --reports "$DOCKER_REPORTS"
+          --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --control "$GITHUB_SHA"
+      - name: Build arm64 RPMs and stock arm64 test images
+        run: >-
+          sg docker -c "python3 diagnostics/scripts/runner-control/arm64_build.py
+          --source '$GITHUB_WORKSPACE/source' --reports '$REPORTS'"
+      - name: Remove owned build containers and the exact owned build DATA root
+        if: always()
+        run: >-
+          sg docker -c "python3 diagnostics/scripts/runner-control/arm64_build.py
+          --source '$GITHUB_WORKSPACE/source' --reports '$REPORTS' --action cleanup"
+      - name: Restore original Docker configuration and remove exact owned DATA
+        if: always()
+        run: >-
+          sudo -n python3 diagnostics/scripts/runner-control/docker_storage.py
+          --action restore --reports "$DOCKER_REPORTS"
+          --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --control "$GITHUB_SHA"
+      - name: Project bounded text reports, rejecting keys and image payloads
+        if: always()
+        run: |
+          python3 diagnostics/scripts/runner-control/arm64_build.py --source "$GITHUB_WORKSPACE/source" --reports "$REPORTS" --action publish
+          cp "$DOCKER_REPORTS/summary.json" "$REPORTS/published/docker-storage-summary.json" || true
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trident-arm64-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trident-arm64-build-${{ github.run_id }}-${{ github.run_attempt }}/published/
+          if-no-files-found: error
+          retention-days: 14
