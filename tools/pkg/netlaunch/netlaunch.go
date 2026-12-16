@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bmc-toolbox/bmclib/v2"
 	"github.com/google/uuid"
 	log "github.com/sirupsen/logrus"
 	"github.com/stmcginnis/gofish/redfish"
@@ -283,11 +282,11 @@ func RunNetlaunch(ctx context.Context, config *NetLaunchConfig) error {
 			port = *config.Netlaunch.Bmc.Port
 		}
 
-		client := bmclib.NewClient(
+		client := newBMCClient(
 			config.Netlaunch.Bmc.Ip,
 			config.Netlaunch.Bmc.Username,
 			config.Netlaunch.Bmc.Password,
-			bmclib.WithRedfishPort(port),
+			port,
 		)
 
 		bmcCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
