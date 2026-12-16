@@ -49,13 +49,21 @@ def main() -> int:
     parser.add_argument("--max-parallel", type=int, required=True)
     args = parser.parse_args()
 
+    agent_name = os.environ.get("AGENTNAME") or os.environ.get("AGENT_NAME", "")
+    print(f"Agent name: {agent_name!r}")
+    print(f"Max parallel: {args.max_parallel}")
+
     try:
         addresses = resolve_target_network(os.environ, args.max_parallel)
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1
 
+    index = agent_name.rpartition(" ")[2] if args.max_parallel != 1 else "unindexed"
+    print(f"Target index: {index}")
+
     for name, value in addresses.items():
+        print(f"Resolved {name}: {value!r}")
         # Escape logging-command data so values cannot introduce extra commands.
         escaped = value.replace("%", "%AZP25").replace("\r", "%0D").replace("\n", "%0A")
         print(f"##vso[task.setvariable variable={name}]{escaped}")
