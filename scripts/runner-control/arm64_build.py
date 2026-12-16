@@ -58,6 +58,8 @@ IMAGES = (
     ("ubuntu-direct-streaming-testimage-2404-arm64", None, None, "ubuntu-24.04", "baremetal-image", False, False),
 )
 SUFFIX = {"iso": ".iso", "cosi": ".cosi", "baremetal-image": ".cosi"}
+# Repo binaries the stock recipes embed (baseimg-direct-streaming.yaml).
+GO_TOOLS_FOR_IMAGES = ("rcp-agent",)
 AARCH64_ELF = b"\xb7\x00"
 MAX_LOG_TAIL = 4 * 1024**2
 
@@ -101,6 +103,33 @@ def output_kind(path, image_format):
     return ok, {"osArch": metadata.get("osArch"), "payloads": len(payloads)}
 
 
+def select_images(names=None):
+    """Return the IMAGES subset to build, in table order; None selects all."""
+    if not names:
+        return IMAGES
+    known = {spec[0] for spec in IMAGES}
+    unknown = sorted(set(names) - known)
+    if unknown:
+        raise ValueError(f"Unknown arm64 images: {unknown}")
+    return tuple(spec for spec in IMAGES if spec[0] in names)
+
+
+def config_binding(checkout, vm_config, spec):
+    """Mount root and config path for a recipe.
+
+    Stock recipes reference repo files relative to themselves (the DS installer
+    uses ../../../../bin/rcp-agent), so the whole read-only checkout is mounted
+    and the config path keeps its tests/images/<recipe>/ prefix, matching the
+    stock builder's host-root bind.
+    """
+    _, recipe, config_file, *_, needs_ssh = spec
+    if not recipe:
+        return None, None
+    if needs_ssh:
+        return vm_config, config_file
+    return checkout, f"tests/images/{recipe}/{config_file}"
+
+
 def ic_arguments(owner, image_format, filename, config_file=None, rpms=False):
     argv = ["docker", "create", "--privileged", "--label", f"{LABEL}={owner}"]
     argv += ["--mount", "type=bind,source=/dev,target=/dev,bind-propagation=rprivate"]
@@ -123,8 +152,9 @@ def ic_arguments(owner, image_format, filename, config_file=None, rpms=False):
 
 
 class Build:
-    def __init__(self, source, reports):
+    def __init__(self, source, reports, images=None):
         self.source, self.reports = source, reports
+        self.images = select_images(images)
         run, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
         self.owner = f"{run}-{attempt}"
         self.root = common.tooling_root()
@@ -235,7 +265,10 @@ class Build:
         gnupg.mkdir(mode=0o700)
         gpg = ["gpg", "--no-options", "--no-autostart", "--batch", "--homedir", str(gnupg), "--no-auto-key-retrieve"]
         self.command("canonical-key", gpg + ["--import", str(key)])
+        needed = {spec[3] for spec in self.images}
         for version, pin in UBUNTU.items():
+            if "ubuntu-" + version not in needed:
+                continue
             folder = work / ("ubuntu-" + version)
             folder.mkdir()
             base = f"https://cloud-images.ubuntu.com/releases/server/{version}/{pin['release']}/"
@@ -358,6 +391,24 @@ class Build:
         self.persist()
         return checkout / "bin/RPMS"
 
+    def stage_go_tools(self, checkout):
+        """Stage this job's own arm64 Go tools, as the pipeline downloads BuildingTools_arm64."""
+        staged = {}
+        for name in GO_TOOLS_FOR_IMAGES:
+            source = self.source / "bin" / name
+            if not source.is_file() or source.is_symlink():
+                continue
+            with source.open("rb") as stream:
+                if not elf_is_aarch64(stream.read(20)):
+                    raise RuntimeError(f"Go tool {name} is not an aarch64 ELF")
+            target = checkout / "bin" / name
+            target.parent.mkdir(exist_ok=True)
+            shutil.copyfile(source, target)
+            target.chmod(0o755)
+            staged[name] = public_bases.sha256(target)
+        self.result["goToolsStaged"] = staged
+        self.persist()
+
     def vm_config(self, checkout):
         config = self.root / "vm-config"
         shutil.copytree(checkout / "tests/images/trident-vm-testimage", config, symlinks=True)
@@ -370,9 +421,9 @@ class Build:
         return config
 
     def image(self, checkout, bases, rpms, spec, vm_config):
-        name, recipe, config_file, base, image_format, needs_rpms, needs_ssh = spec
+        name, _, _, base, image_format, needs_rpms, _ = spec
         filename = name + SUFFIX[image_format]
-        config = vm_config if needs_ssh else (checkout / "tests/images" / recipe if recipe else None)
+        config, config_file = config_binding(checkout, vm_config, spec)
         argv = ic_arguments(self.owner, image_format, filename, config_file, needs_rpms)
         argv = [part.format(base=bases[base], config=config) for part in argv]
         container = self.output(argv).strip()
@@ -422,15 +473,23 @@ class Build:
         except Exception as error:
             rpms = None
             self.result.update(rpmStatus="FAIL", rpmError=repr(error))
-        vm_config = None
-        for spec in IMAGES:
+        self.stage_go_tools(checkout)
+        vm_config, vm_error = None, None
+        self.result["selectedImages"] = [spec[0] for spec in self.images]
+        if any(spec[6] for spec in self.images):
+            try:
+                vm_config = self.vm_config(checkout)
+            except Exception as error:
+                vm_error = repr(error)
+        for spec in self.images:
             name, needs_rpms, needs_ssh = spec[0], spec[5], spec[6]
             if needs_rpms and rpms is None:
                 self.result["images"][name] = {"status": "BLOCKED", "error": "arm64 RPM build failed"}
                 continue
+            if needs_ssh and vm_error:
+                self.result["images"][name] = {"status": "FAIL", "error": "VM recipe copy failed: " + vm_error}
+                continue
             try:
-                if needs_ssh and vm_config is None:
-                    vm_config = self.vm_config(checkout)
                 self.result["images"][name] = self.image(checkout, bases, rpms, spec, vm_config)
             except Exception as error:
                 self.result["images"][name] = {"status": "FAIL", "error": repr(error)}
@@ -503,6 +562,7 @@ def main():
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--action", choices=("build", "cleanup", "publish"), default="build")
+    parser.add_argument("--images", type=lambda value: [item for item in value.split(",") if item])
     args = parser.parse_args()
     if args.action == "publish":
         publish(args.reports)
@@ -515,7 +575,7 @@ def main():
         build.cleanup()
         return
     (args.reports / "logs").mkdir(parents=True, exist_ok=True)
-    build = Build(args.source, args.reports)
+    build = Build(args.source, args.reports, args.images)
     try:
         build.run()
     except Exception as error:

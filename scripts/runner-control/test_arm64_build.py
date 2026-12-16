@@ -1,7 +1,7 @@
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import tarfile
 import tempfile
 import unittest
@@ -26,6 +26,35 @@ class Arm64BuildTests(unittest.TestCase):
         self.assertFalse(arm64_build.mic_identity_ok({**good, "Id": "sha256:" + "0" * 64}))
         self.assertFalse(arm64_build.mic_identity_ok({**good, "Id": manifest, "Architecture": "amd64"}))
         self.assertFalse(arm64_build.mic_identity_ok({**good, "Id": manifest, "RepoDigests": []}))
+
+    def test_config_binding_resolves_repo_relative_recipe_inputs(self):
+        specs = {spec[0]: spec for spec in arm64_build.IMAGES}
+        checkout, vm = Path("/work/candidate"), Path("/work/vm-config")
+        root, path = arm64_build.config_binding(checkout, vm, specs["trident-direct-streaming-installer-arm64"])
+        self.assertEqual(root, checkout)
+        self.assertEqual(path, "tests/images/trident-installer/base/baseimg-direct-streaming.yaml")
+        # The recipe's ../../../../bin/rcp-agent must stay inside the mounted checkout.
+        inside = PurePosixPath("/inputs/config") / PurePosixPath(path).parent / "../../../../bin/rcp-agent"
+        self.assertEqual(os.path.normpath(str(inside)), "/inputs/config/bin/rcp-agent")
+        self.assertEqual(
+            arm64_build.config_binding(checkout, vm, specs["trident-vm-grub-testimage-arm64"]),
+            (vm, "base/updateimg-grub.yaml"),
+        )
+        self.assertEqual(
+            arm64_build.config_binding(checkout, vm, specs["ubuntu-direct-streaming-testimage-2404-arm64"]),
+            (None, None),
+        )
+        self.assertIn("rcp-agent", arm64_build.GO_TOOLS_FOR_IMAGES)
+
+    def test_image_selection_keeps_table_order_and_rejects_unknown(self):
+        names = ["trident-vm-grub-verity-testimage-arm64", "trident-direct-streaming-installer-arm64"]
+        self.assertEqual(
+            [spec[0] for spec in arm64_build.select_images(names)],
+            ["trident-direct-streaming-installer-arm64", "trident-vm-grub-verity-testimage-arm64"],
+        )
+        self.assertEqual(arm64_build.select_images(None), arm64_build.IMAGES)
+        with self.assertRaises(ValueError):
+            arm64_build.select_images(["nope-arm64"])
 
     def test_customize_uses_entrypoint_default_with_config_and_rpms(self):
         argv = arm64_build.ic_arguments("1-1", "cosi", "x.cosi", "base/baseimg.yaml", True)

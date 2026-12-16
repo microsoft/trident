@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[arm64-build-2]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[arm64-build-4]')
     concurrency:
       group: runner-arm64
       cancel-in-progress: false
@@ -39,28 +39,6 @@ jobs:
       - name: Check ARM64 build driver
         working-directory: diagnostics/scripts/runner-control
         run: umask 022 && python3 -m unittest test_arm64_build test_docker_storage -v
-      - name: Inventory and recover only the Docker DATA root left by ARM run 49895903589
-        # Authority is that root's own transaction.json (run 49895903589 attempt 1,
-        # control 1a1d79c); restore refuses any identity mismatch and records ABSENT
-        # when the pool reimaged the VM.
-        run: |
-          set -u
-          recovery="$RUNNER_TEMP/recovery/trident-docker-storage-49895903589-1"
-          mkdir -p "$recovery" "$REPORTS/logs"
-          {
-            echo "== data roots"; sudo -n ls -ld /mnt/storage/trident-* 2>&1 || true
-            echo "== daemon.json"; sudo -n ls -l /etc/docker/daemon.json 2>&1 || true
-            echo "== docker units"; systemctl is-failed docker.service docker.socket 2>&1 || true
-          } | tee "$REPORTS/logs/recovery-inventory.log"
-          if sudo -n python3 diagnostics/scripts/runner-control/docker_storage.py \
-            --action restore --reports "$recovery" \
-            --run 49895903589 --attempt 1 --control 1a1d79c25a31c1aa6cc6ee7adea627c1d1a5ec9c; then
-            status=0
-          else
-            status=$?
-          fi
-          cp "$recovery/summary.json" "$REPORTS/logs/recovery-summary.log" || true
-          exit $status
       - name: Install approved job-scoped Docker packages from the Ubuntu archive
         # docker.io: the pipeline's 1ES images preinstall Docker (release.yml "Start Docker").
         # docker-buildx: mirrors release.yml:36 `tdnf install -y moby-buildx`.
@@ -108,10 +86,12 @@ jobs:
           sudo -n python3 diagnostics/scripts/runner-control/docker_storage.py
           --action prepare --reports "$DOCKER_REPORTS"
           --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --control "$GITHUB_SHA"
+      # Rerun only the 3 images that failed on harness bugs in run 49899124822 (5 passed there).
       - name: Build arm64 RPMs and stock arm64 test images
         run: >-
           sg docker -c "python3 diagnostics/scripts/runner-control/arm64_build.py
-          --source '$GITHUB_WORKSPACE/source' --reports '$REPORTS'"
+          --source '$GITHUB_WORKSPACE/source' --reports '$REPORTS'
+          --images trident-direct-streaming-installer-arm64,trident-vm-grub-testimage-arm64,trident-vm-grub-verity-testimage-arm64"
       - name: Remove owned build containers and the exact owned build DATA root
         if: always()
         run: >-
