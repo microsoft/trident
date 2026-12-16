@@ -267,22 +267,25 @@ mod tests {
         let path = directory.path().join("grub.cfg");
         let old_uuid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
         let new_uuid = Uuid::parse_str("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb").unwrap();
-        let contents = format!("search --set=root --future-flag --fs-uuid {old_uuid}\n");
+        for contents in [
+            format!("search --set=root --future-flag --fs-uuid {old_uuid}\n"),
+            format!("search --fs-uuid --set=root {old_uuid}\n"),
+        ] {
+            for release in [AzureLinuxRelease::AzL3, AzureLinuxRelease::AzL4] {
+                fs::write(&path, &contents).unwrap();
+                let result = update_grub_config_esp(&path, &new_uuid, &Distro::AzureLinux(release));
 
-        for release in [AzureLinuxRelease::AzL3, AzureLinuxRelease::AzL4] {
-            fs::write(&path, &contents).unwrap();
-            let result = update_grub_config_esp(&path, &new_uuid, &Distro::AzureLinux(release));
-
-            if release == AzureLinuxRelease::AzL4 {
-                result.unwrap();
-                assert_eq!(
-                    fs::read_to_string(&path).unwrap(),
-                    contents.replace(old_uuid, &new_uuid.to_string())
-                );
-            } else {
-                let error = result.unwrap_err();
-                assert!(error.to_string().contains("Unable to find search command"));
-                assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+                if release == AzureLinuxRelease::AzL4 {
+                    result.unwrap();
+                    assert_eq!(
+                        fs::read_to_string(&path).unwrap(),
+                        contents.replace(old_uuid, &new_uuid.to_string())
+                    );
+                } else {
+                    let error = result.unwrap_err();
+                    assert!(error.to_string().contains("Unable to find search command"));
+                    assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+                }
             }
         }
     }

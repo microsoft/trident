@@ -234,17 +234,13 @@ impl GrubConfig {
 
     /// Update the search command in the GRUB config.
     ///
-    /// Three variants of the GRUB stub `search` line exist in practice:
+    /// Two legacy GRUB stub `search` forms are supported:
     ///
     /// 1. The upstream legacy form: `search -n -u <UUID> -s`
     /// 2. AZL3 / standard form: `search --no-floppy --fs-uuid --set=root <UUID>`
-    /// 3. AZL4 / Fedora-based form: `search --fs-uuid --set=root <UUID>`
-    ///    (`--no-floppy` is a Mariner-specific convention; Fedora's grub2
-    ///    scripts don't emit it, and it's redundant on EFI machines.)
     pub fn update_search(&mut self, uuid: &Uuid) -> Result<(), Error> {
         let re = Regex::new(r"(?m)^(\s*)search -n -u [\w-]+ -s$").unwrap();
         let re2 = Regex::new(r"(?m)^(\s*)search --no-floppy --fs-uuid --set=root [\w-]+$").unwrap();
-        let re3 = Regex::new(r"(?m)^(\s*)search --fs-uuid --set=root [\w-]+$").unwrap();
 
         if re.is_match(&self.contents) {
             self.contents = re
@@ -255,13 +251,6 @@ impl GrubConfig {
                 .replace(
                     &self.contents,
                     &format!("${{1}}search --no-floppy --fs-uuid --set=root {uuid}"),
-                )
-                .to_string();
-        } else if re3.is_match(&self.contents) {
-            self.contents = re3
-                .replace(
-                    &self.contents,
-                    &format!("${{1}}search --fs-uuid --set=root {uuid}"),
                 )
                 .to_string();
         } else {
@@ -1019,7 +1008,7 @@ mod tests {
         };
 
         let new_uuid = Uuid::parse_str("9e6a9d2c-b7fe-4359-ac45-18b505e29d8c").unwrap();
-        grub_config.update_search(&new_uuid).unwrap();
+        grub_config.update_search_with_fallback(&new_uuid).unwrap();
 
         assert!(grub_config
             .contents
@@ -1027,6 +1016,31 @@ mod tests {
         assert!(!grub_config.contents.contains("deadbeef"));
         // Must not accidentally insert --no-floppy.
         assert!(!grub_config.contents.contains("--no-floppy"));
+    }
+
+    #[test]
+    fn test_update_search_ambiguous_azl4_form_keeps_contents() {
+        let source_uuid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        for (index, second_uuid) in [source_uuid, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"]
+            .into_iter()
+            .enumerate()
+        {
+            let contents = format!(
+                "search --fs-uuid --set=root {source_uuid}\n\
+                 search --fs-uuid --set=root {second_uuid}\n\
+                 configfile ($root)/boot/grub2/grub.cfg\n"
+            );
+            let mut grub_config = GrubConfig {
+                path: PathBuf::new(),
+                contents: contents.clone(),
+                linux_command_line: None,
+            };
+
+            grub_config
+                .update_search_with_fallback(&Uuid::new_v4())
+                .unwrap_err();
+            assert!(grub_config.contents == contents, "case {index}");
+        }
     }
 
     #[test]

@@ -148,7 +148,7 @@ mod tests {
     fn rejects_ambiguous_or_unsupported_searches() {
         let uuid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
         let other_uuid = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
-        for command in [
+        for (index, command) in [
             format!("search --fs-uuid --set=root --device-id {other_uuid} {uuid}"),
             format!("search --fs-uuid --set=root {uuid}\nsearch -u {other_uuid} -s"),
             format!("search --fs-uuid --set=other {uuid}"),
@@ -161,8 +161,11 @@ mod tests {
             format!("search --fs-uuid --set=root {uuid}; configfile next.cfg"),
             format!("# search --fs-uuid --set=root {uuid}"),
             "search --fs-uuid --set=root $boot_uuid".to_owned(),
-        ] {
-            assert_eq!(find_root_search_uuid(&command), None, "{command}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(find_root_search_uuid(&command), None, "case {index}");
         }
     }
 }
