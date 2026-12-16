@@ -54,6 +54,14 @@ jobs:
           --action prepare
           --reports "$RUNNER_TEMP/trident-docker-storage-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --control "$GITHUB_SHA"
+      - name: Select the approved Storm batch from the commit marker
+        env:
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          batch=$(printf '%s' "$HEAD_MESSAGE" | grep -o '\[storm-batch=[A-Za-z0-9-]*\]' | head -n 1 | sed 's/^\[storm-batch=//; s/\]$//')
+          if [ -z "$batch" ] && printf '%s' "$HEAD_MESSAGE" | grep -qF '[storm-batch-b1]'; then batch=encrypted-host-ci; fi
+          echo "STORM_BATCH=${batch:-pr-e2e-regular}" >> "$GITHUB_ENV"
+          echo "Selected Storm batch: ${batch:-pr-e2e-regular}"
       - name: Build stock installer and regular COSI cohort from public inputs
         id: cohort
         run: >-
@@ -62,7 +70,7 @@ jobs:
           --reports "$RUNNER_TEMP/trident-public-cohort-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --execute-reviewed-image-preparation --build-stock-cohort --disposable-1es
           ${{ contains(github.event.head_commit.message, '[public-storm-1]') && '--run-stock-storm' || '' }}
-          ${{ contains(github.event.head_commit.message, '[storm-batch-b1]') && '--storm-batch encrypted-host-ci' || '' }}
+          --storm-batch "$STORM_BATCH"
       - name: Retry exact owned-container and descriptor-bound DATA cleanup
         if: always() && (steps.cohort.outcome == 'success' || steps.cohort.outcome == 'failure' || steps.cohort.outcome == 'cancelled')
         run: >-
@@ -71,7 +79,7 @@ jobs:
           --reports "$RUNNER_TEMP/trident-public-cohort-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --execute-reviewed-image-preparation --build-stock-cohort --disposable-1es
           ${{ contains(github.event.head_commit.message, '[public-storm-1]') && '--run-stock-storm' || '' }}
-          ${{ contains(github.event.head_commit.message, '[storm-batch-b1]') && '--storm-batch encrypted-host-ci' || '' }}
+          --storm-batch "$STORM_BATCH"
           --cleanup-only
       - name: Restore original Docker configuration and remove exact owned DATA
         if: always()

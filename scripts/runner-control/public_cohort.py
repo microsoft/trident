@@ -1,6 +1,7 @@
 """Stock public image recipes with private inputs and exact owned containers."""
 
 from dataclasses import dataclass
+import gzip
 import hashlib
 import json
 import os
@@ -39,10 +40,42 @@ INSTALLER_DHCP_FILE = (
 # Approved 2026-12-11: minimal-os lacks cryptsetup, the only Trident Dependency
 # binary that the baremetal base provides and the installer recipe relies on.
 INSTALLER_PACKAGES = ("cryptsetup",)
-RECIPES = (
-    ("trident-installer", "trident-installer.iso", "iso"),
-    ("trident-testimage", "trident-testimage_0.cosi", "cosi"),
-    ("trident-testimage", "trident-testimage_1.cosi", "cosi"),
+# Installer variants: recipe dir, config, base, output ISO. Only "overlay" uses
+# the approved minimal-os test-prep copy; split and container recipes do not
+# install selinux-policy-devel, so they build stock from baremetal.
+INSTALLERS = {
+    "overlay": ("trident-installer", "base/baseimg.yaml", "minimal.vhdx", "trident-installer.iso"),
+    "split": ("trident-installer", "base/baseimg-split.yaml", "baremetal.vhdx", "trident-split-installer.iso"),
+    "container": ("trident-container-installer", "base/baseimg.yaml", "baremetal.vhdx", "trident-container-installer.iso"),
+}
+# COSI variants: recipe dir, config, output prefix, Storm staging name, and
+# whether the image carries the host Trident RPM.
+COSIS = {
+    "regular": ("trident-testimage", "base/baseimg.yaml", "trident-testimage", "regular", True),
+    "verity": ("trident-verity-testimage", "base/baseimg.yaml", "trident-verity-testimage", "verity", True),
+    "container-regular": ("trident-container-testimage", "base/baseimg.yaml", "trident-container-testimage", "regular", False),
+    "container-verity": ("trident-verity-testimage", "base/baseimg-container.yaml", "trident-container-verity-testimage", "verity", False),
+}
+CONTAINER_ARCHIVE = "trident-container.tar.gz"
+DEFAULT_COHORT = {"installer": "overlay", "cosis": ["regular"], "containerArchive": False}
+
+
+def recipes_for(cohort):
+    """Ordered (recipe, config, base, output, format, kind) builds for a cohort."""
+    recipe, config, base, iso = INSTALLERS[cohort["installer"]]
+    builds = [(recipe, config, base, iso, "iso", "installer-" + cohort["installer"])]
+    for kind in cohort["cosis"]:
+        recipe, config, prefix, _, _ = COSIS[kind]
+        builds += [
+            (recipe, config, "baremetal.vhdx", f"{prefix}_{index}.cosi", "cosi", kind)
+            for index in (0, 1)
+        ]
+    return builds
+
+
+RECIPES = tuple(
+    (name, filename, image_format)
+    for name, _, _, filename, image_format, _ in recipes_for(DEFAULT_COHORT)
 )
 
 
@@ -431,7 +464,7 @@ def extract_rpms(archive_path, destination):
     return rpms
 
 
-def verify_clones(metadata, version, release):
+def verify_clones(metadata, version, release, host_rpm=True):
     if len(metadata) != 2:
         raise RuntimeError("Stock cohort requires two regular COSI images")
     cohorts = []
@@ -449,7 +482,7 @@ def verify_clones(metadata, version, release):
             for package in item["osPackages"]
             if package["name"] == "trident-service"
         ]
-        if (
+        if host_rpm and (
             len(services) != 1
             or services[0]["version"] != version
             or services[0]["release"] != release
@@ -463,6 +496,57 @@ def verify_clones(metadata, version, release):
         raise RuntimeError(
             "COSI clones share identities or differ in OS/package cohort"
         )
+
+
+def build_container_archive(runtime, checkout, output, core_reference, version, release):
+    """Build the candidate runtime image and save it for container installers.
+
+    The container installer service loads files/trident-container.tar.gz and
+    runs trident/trident:latest, so the tag is fixed by the stock recipe.
+    """
+    result, ledger = runtime.result, runtime.ledger
+    tag = "trident/trident:latest"
+    ledger["buildPending"] = "public-runtime-image-build"
+    runtime.persist()
+    runtime.command(
+        "public-runtime-image-build",
+        [
+            "docker",
+            "build",
+            "--tag",
+            tag,
+            "--build-arg",
+            f"AZL_IMAGE={core_reference}",
+            "--label",
+            "io.trident.source-revision=" + common.CANDIDATE,
+            "-f",
+            "packaging/docker/Dockerfile.runtime",
+            ".",
+        ],
+        cwd=checkout,
+    )
+    ledger.pop("buildPending")
+    runtime.persist()
+    image = image_identity(runtime, tag)
+    if image["Config"]["Labels"].get("io.trident.source-revision") != common.CANDIDATE:
+        raise RuntimeError("Runtime image lacks the candidate source label")
+    tar = output / "trident-container.tar"
+    runtime.command("public-runtime-image-save", ["docker", "save", "--output", str(tar), tag])
+    archive = output / CONTAINER_ARCHIVE
+    with tar.open("rb") as source, gzip.open(archive, "xb", compresslevel=6) as out:
+        shutil.copyfileobj(source, out, 1024 * 1024)
+    tar.unlink()
+    if archive.stat().st_size > MAX_IMAGE:
+        raise RuntimeError("Runtime image archive exceeds the bounded size")
+    result["images"][CONTAINER_ARCHIVE] = {
+        "path": str(archive),
+        "bytes": archive.stat().st_size,
+        "sha256": public_bases.sha256(archive),
+        "imageId": image["Id"],
+        "rpm": f"trident-{version}-{release}",
+        "kind": "container-archive",
+    }
+    runtime.persist()
 
 
 def build(runtime):
@@ -528,10 +612,14 @@ def build(runtime):
         else:
             item["target"] = relocated[0]
 
+    cohort = result.get("cohort", DEFAULT_COHORT)
+    builds = recipes_for(cohort)
+    recipe_dirs = sorted({name for name, *_ in builds})
+
     def recipes():
         return {
             str(path.relative_to(checkout)): common.digest(path)
-            for name in ("trident-installer", "trident-testimage")
+            for name in recipe_dirs
             for path in (checkout / "tests/images" / name).rglob("*")
             if path.is_file()
         }
@@ -724,11 +812,12 @@ def build(runtime):
     output = root / "cohort"
     output.mkdir(mode=0o700)
     result["images"] = {}
-    metadata = []
-    for index, (name, filename, image_format) in enumerate(RECIPES):
+    metadata = {}
+    for index, (name, config_file, base, filename, image_format, build_kind) in enumerate(
+        builds
+    ):
         config = checkout / "tests/images" / name
-        base = image_base(name)
-        if name == "trident-installer":
+        if build_kind == "installer-overlay":
             generated = root / "installer-console-config"
             result["installerConsoleConfig"] = installer_debug_config(config, generated)
             config = generated
@@ -760,7 +849,7 @@ def build(runtime):
                 expected,
                 [
                     "--config-file",
-                    "/inputs/config/base/baseimg.yaml",
+                    "/inputs/config/" + config_file,
                     "--log-level",
                     "debug",
                     "--build-dir",
@@ -784,7 +873,7 @@ def build(runtime):
         value = runtime.inspect(container)
         if value["State"]["Running"] or value["State"]["ExitCode"] != 0:
             raise RuntimeError("Stock MIC customization failed")
-        if name == "trident-installer":
+        if build_kind == "installer-overlay":
             verify_installer_policy(runtime, container)
         destination = output / filename
         copy_output(runtime, container, "/tmp/" + filename, destination, MAX_IMAGE)
@@ -793,11 +882,12 @@ def build(runtime):
             "bytes": destination.stat().st_size,
             "sha256": public_bases.sha256(destination),
             "base": base,
+            "kind": build_kind,
         }
         if image_format == "cosi":
             item = runtime.read_cosi(destination)
             result["images"][filename]["metadata"] = item
-            metadata.append(item)
+            metadata.setdefault(build_kind, []).append(item)
         else:
             with destination.open("rb") as stream:
                 stream.seek(0x8001)
@@ -805,7 +895,12 @@ def build(runtime):
                     raise RuntimeError("Stock installer output is not an ISO9660 image")
         remove_completed(runtime, kind, container)
         runtime.persist()
-    verify_clones(metadata, version, release)
+    for cosi_kind in cohort["cosis"]:
+        verify_clones(
+            metadata.get(cosi_kind, []), version, release, host_rpm=COSIS[cosi_kind][4]
+        )
+    if cohort["containerArchive"]:
+        build_container_archive(runtime, checkout, output, digests[0], version, release)
     if (
         recipes() != result["recipes"]
         or common.digest(cargo) != result["publicCargoConfigSha256"]
@@ -823,18 +918,28 @@ def build(runtime):
     ):
         raise RuntimeError("Stock recipes or private tracked source changed")
     result["stockRecipeBytesUnchanged"] = True
+    overlay = cohort["installer"] == "overlay"
     result["stockRecipes"] = (
-        "Unmodified configs; installer uses pinned minimal-os, regular COSIs use pinned baremetal"
+        "Unmodified configs; installer uses pinned minimal-os, COSIs use pinned baremetal"
+        if overlay
+        else f"Unmodified stock configs on pinned baremetal; {cohort['installer']} installer has no private overlay"
     )
     result["wrapperDifferences"] = [
         "No host-root bind; exact readonly config/base binds and original privileged /dev access",
         "Writable RPM source, scratch and output inside exact owned MIC container layer",
         "Public core resolves once; private nonroot Cargo cache refetches public dependencies",
-        "Only validated regular outputs copied into private DATA, never image payload upload",
-        "Installer base alone is minimal-os 3.0.20261116; policy log gate before Storm",
-        "Private installer config copy adds three console-journal arguments and modules-load=virtio_net",
-        "Private installer config adds only root-owned 0644 99-karhu-test-dhcp.network via inline additionalFiles",
-        "Private installer config adds only the cryptsetup package after selinux-policy-devel",
+        "Only validated outputs copied into private DATA, never image payload upload",
     ]
+    if overlay:
+        result["wrapperDifferences"] += [
+            "Installer base alone is minimal-os 3.0.20261116; policy log gate before Storm",
+            "Private installer config copy adds three console-journal arguments and modules-load=virtio_net",
+            "Private installer config adds only root-owned 0644 99-karhu-test-dhcp.network via inline additionalFiles",
+            "Private installer config adds only the cryptsetup package after selinux-policy-devel",
+        ]
+    if cohort["containerArchive"]:
+        result["wrapperDifferences"].append(
+            "Runtime image built from candidate Dockerfile.runtime with the pinned public core digest"
+        )
     result["cohortStatus"] = "PASS"
     runtime.persist()

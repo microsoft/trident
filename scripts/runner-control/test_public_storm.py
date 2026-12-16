@@ -489,11 +489,11 @@ class PublicStormTests(unittest.TestCase):
         cohort = root / "cohort"
         cohort.mkdir()
         images = {}
-        for name in (
-            "trident-installer.iso",
-            "trident-testimage_0.cosi",
-            "trident-testimage_1.cosi",
-        ):
+        batch_cohort = runner.BATCHES[batch or runner.DEFAULT_BATCH]["cohort"]
+        names = [item[3] for item in runner.public_cohort.recipes_for(batch_cohort)]
+        if batch_cohort["containerArchive"]:
+            names.append(runner.public_cohort.CONTAINER_ARCHIVE)
+        for name in names:
             path = cohort / name
             path.write_bytes(name.encode())
             images[name] = {"path": str(path), "sha256": runner.common.digest(path)}
@@ -793,6 +793,48 @@ class PublicStormTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Unrecognized"):
                 runner.apply_junit(path, profile)
         self.assertEqual(profile, before)
+
+    def test_every_batch_names_catalog_scenarios_and_unique_stage_names(self):
+        module = runner.helpers(SOURCE, lambda *args, **kwargs: "") if SOURCE else None
+        for name, batch in runner.BATCHES.items():
+            with self.subTest(batch=name):
+                selected = runner.selected_names(batch)
+                self.assertEqual(len(selected), len(set(selected)))
+                self.assertTrue(all(seconds >= 300 for _, seconds in batch["scenarios"]))
+                stages = [
+                    runner.public_cohort.COSIS[kind][3] for kind in batch["cohort"]["cosis"]
+                ]
+                self.assertEqual(len(stages), len(set(stages)))
+                container = batch["cohort"]["installer"] == "container"
+                self.assertEqual(batch["cohort"]["containerArchive"], container)
+                self.assertTrue(
+                    all(scenario.endswith("_vm-container") == container for scenario in selected)
+                )
+                if module:
+                    catalog = {
+                        p["scenario"] for p in self.catalog(module, batch["ring"])["scenarios"]
+                    }
+                    self.assertLessEqual(set(selected), catalog)
+        self.assertEqual(
+            runner.BATCHES[runner.DEFAULT_BATCH]["cohort"], runner.public_cohort.DEFAULT_COHORT
+        )
+
+    def test_container_batch_stages_archive_and_uses_container_installer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state, calls, cleaned = self.execute(Path(directory), batch="C-V")
+            storm = [argv for name, argv in calls if name == "guest-scenario"][0]
+            storm = storm[storm.index("--observe-command") + 1 :]
+            staged = sorted(
+                path.name
+                for path in Path(storm[storm.index("--test-image-dir") + 1]).iterdir()
+            )
+        self.assertEqual(cleaned, ["root-verity_vm-container", "raid-small_vm-container"])
+        self.assertTrue(storm[storm.index("--iso") + 1].endswith("trident-container-installer.iso"))
+        self.assertEqual(
+            staged,
+            ["regular.cosi", "regular_v2.cosi", "trident-container.tar.gz", "verity.cosi", "verity_v2.cosi"],
+        )
+        self.assertNotIn("failedScenarios", state)
 
     def test_batch_cleanup_uses_the_batch_namespace_order(self):
         state = {

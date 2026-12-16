@@ -30,44 +30,107 @@ REGULAR_HOST = {
     "raid-resync-small",
     "simple",
 }
-# Approved Storm selections on the regular-host cohort. The default reproduces the
-# original pr-e2e admission; encrypted-host-ci is the approved I19 discriminator
-# (encrypted-swap first as the passing control) and records failures instead of
-# stopping, because the failure itself is the evidence.
+# Approved Storm selections. Each batch lists its scenarios in run order with a
+# per-scenario budget (seconds) and declares the image cohort it needs. The
+# default reproduces the original pr-e2e admission. Qualification batches record
+# failures and continue, because a failure is itself the evidence, and require
+# every listed scenario to be admitted.
 DEFAULT_BATCH = "pr-e2e-regular"
+REGULAR = {"installer": "overlay", "cosis": ["regular"], "containerArchive": False}
+CONTAINER = {"installer": "container", "cosis": ["container-regular"], "containerArchive": True}
+
+
+def qualification(scenarios, cohort, ring="ci"):
+    return {
+        "ring": ring,
+        "scenarios": scenarios,
+        "cohort": cohort,
+        "required": None,
+        "stopOnFailure": False,
+        "requireAll": True,
+        "expected": (30, 729) if ring == "ci" else (24, 579),
+    }
+
+
 BATCHES = {
     DEFAULT_BATCH: {
         "ring": "pr-e2e",
-        "configurations": frozenset(REGULAR_HOST),
-        "first": "base",
+        "scenarios": [
+            [name + "_vm-host", SCENARIO_SECONDS]
+            for name in sorted(REGULAR_HOST, key=lambda name: (name != "base", name))
+        ],
+        "cohort": REGULAR,
         "required": "base_vm-host",
-        "scenarioSeconds": SCENARIO_SECONDS,
         "stopOnFailure": True,
         "requireAll": False,
         "expected": (24, 579),
     },
-    "encrypted-host-ci": {
-        "ring": "ci",
-        "configurations": frozenset(
-            {"encrypted-swap", "encrypted-partition", "encrypted-raid"}
-        ),
-        "first": "encrypted-swap",
-        "required": None,
-        # Local karhu-ubuntu runs: failing scenarios took ~640 s including the
-        # 600 s login wait and OnFailure disk capture; the control took ~120 s.
-        "scenarioSeconds": 900,
-        "stopOnFailure": False,
-        "requireAll": True,
-        "expected": (30, 729),
-    },
+    # Local karhu-ubuntu: failing encrypted scenarios took ~640 s including the
+    # 600 s login wait and OnFailure disk capture; the control took ~120 s.
+    "encrypted-host-ci": qualification(
+        [
+            ["encrypted-swap_vm-host", 900],
+            ["encrypted-partition_vm-host", 900],
+            ["encrypted-raid_vm-host", 900],
+        ],
+        REGULAR,
+    ),
+    # Budgets are about 1.8x the local karhu-ubuntu duration, longest first.
+    "H-R": qualification(
+        [
+            ["raid-resync-small_vm-host", 1800],
+            ["raid-mirrored_vm-host", 900],
+            ["health-checks-install_vm-host", 400],
+            ["simple_vm-host", 400],
+        ],
+        REGULAR,
+    ),
+    "H-CI": qualification(
+        [["raid-small_vm-host", 1600], ["base_vm-host", 1000]], REGULAR
+    ),
+    "H-V": qualification(
+        [["root-verity_vm-host", 1000]],
+        {"installer": "overlay", "cosis": ["verity"], "containerArchive": False},
+    ),
+    "S-R": qualification(
+        [["split_vm-host", 400]],
+        {"installer": "split", "cosis": ["regular"], "containerArchive": False},
+    ),
+    "C-R1": qualification(
+        [
+            ["raid-mirrored_vm-container", 1000],
+            ["encrypted-raid_vm-container", 900],
+            ["base_vm-container", 900],
+            ["simple_vm-container", 400],
+        ],
+        CONTAINER,
+    ),
+    "C-R2": qualification(
+        [
+            ["raid-resync-small_vm-container", 1000],
+            ["encrypted-partition_vm-container", 900],
+            ["encrypted-swap_vm-container", 400],
+            ["health-checks-install_vm-container", 400],
+        ],
+        CONTAINER,
+    ),
+    "C-V": qualification(
+        [["root-verity_vm-container", 900], ["raid-small_vm-container", 900]],
+        {
+            "installer": "container",
+            "cosis": ["container-regular", "container-verity"],
+            "containerArchive": True,
+        },
+    ),
 }
 
 
 def selected_names(batch):
-    return sorted(
-        (name + "_vm-host" for name in batch["configurations"]),
-        key=lambda name: (name != batch["first"] + "_vm-host", name),
-    )
+    return [name for name, _ in batch["scenarios"]]
+
+
+def scenario_budget(batch, name):
+    return dict(batch["scenarios"])[name]
 
 PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 OTHER_PRIVATE_KEY = re.compile(
@@ -409,10 +472,21 @@ def run_profiles(runtime):
     image_dir = runtime.root / "storm-inputs"
     image_dir.mkdir(mode=0o700)
     images = runtime.result["images"]
-    for name, stock in (
-        ("regular.cosi", "trident-testimage_0.cosi"),
-        ("regular_v2.cosi", "trident-testimage_1.cosi"),
-    ):
+    cohort = batch["cohort"]
+    staged = []
+    for kind in cohort["cosis"]:
+        prefix, stage = public_cohort.COSIS[kind][2], public_cohort.COSIS[kind][3]
+        staged += [
+            (f"{stage}.cosi", f"{prefix}_0.cosi"),
+            (f"{stage}_v2.cosi", f"{prefix}_1.cosi"),
+        ]
+    if cohort["containerArchive"]:
+        archive = public_cohort.CONTAINER_ARCHIVE
+        staged.append((archive, archive))
+    if len({name for name, _ in staged}) != len(staged):
+        raise RuntimeError("Cohort stages two images under one Storm name")
+    installer_iso = public_cohort.INSTALLERS[cohort["installer"]][3]
+    for name, stock in staged:
         target = image_dir / name
         shutil.copyfile(images[stock]["path"], target)
         if common.digest(target) != images[stock]["sha256"]:
@@ -421,8 +495,11 @@ def run_profiles(runtime):
         remaining_seconds = (
             int(runtime.result["stormDeadline"] - time.monotonic()) - CLEANUP_SECONDS
         )
-        scenario_seconds = min(batch["scenarioSeconds"], remaining_seconds)
-        if scenario_seconds < (600 if index == 0 else batch["scenarioSeconds"]):
+        budget = scenario_budget(batch, name)
+        scenario_seconds = min(budget, remaining_seconds)
+        if scenario_seconds < (
+            600 if index == 0 and not batch["requireAll"] else budget
+        ):
             for remaining in selected[index:]:
                 for case in state["profiles"][remaining]["cases"].values():
                     case["reason"] = (
@@ -473,7 +550,7 @@ def run_profiles(runtime):
             "--test-ring",
             ring,
             "--iso",
-            images["trident-installer.iso"]["path"],
+            images[installer_iso]["path"],
             "--test-image-dir",
             str(image_dir),
             "--namespace",
@@ -592,7 +669,11 @@ def run_profiles(runtime):
             if failed:
                 state.setdefault("failedScenarios", []).append(name)
                 runtime.persist()
-            if state["profiles"][name]["serial"].get("kernelArgumentsStatus") != "PASS":
+            if (
+                cohort["installer"] == "overlay"
+                and state["profiles"][name]["serial"].get("kernelArgumentsStatus")
+                != "PASS"
+            ):
                 raise RuntimeError("Installer console kernel arguments not verified")
         finally:
             cleanup(runtime)

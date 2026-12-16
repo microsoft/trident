@@ -408,6 +408,7 @@ def main():
         "stockCohort": args.build_stock_cohort,
         "stockStorm": args.run_stock_storm,
         "stormBatch": args.storm_batch,
+        "cohort": public_storm.BATCHES[args.storm_batch]["cohort"],
         "stormDeadline": time.monotonic() + public_storm.JOB_WORK_SECONDS,
         "cachePolicy": "Public pinned Docker image cache retained; no prune or image removal",
     }

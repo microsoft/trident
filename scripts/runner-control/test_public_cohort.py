@@ -103,6 +103,40 @@ class PublicCohortTests(unittest.TestCase):
                     runner.installer_debug_config(source, root / "unexpected")
                 self.assertFalse((root / "unexpected").exists())
 
+    def test_default_cohort_recipes_are_unchanged_and_variants_are_stock(self):
+        self.assertEqual(
+            runner.RECIPES,
+            (
+                ("trident-installer", "trident-installer.iso", "iso"),
+                ("trident-testimage", "trident-testimage_0.cosi", "cosi"),
+                ("trident-testimage", "trident-testimage_1.cosi", "cosi"),
+            ),
+        )
+        default = runner.recipes_for(runner.DEFAULT_COHORT)
+        self.assertEqual([item[2] for item in default], ["minimal.vhdx", "baremetal.vhdx", "baremetal.vhdx"])
+        self.assertEqual({item[1] for item in default}, {"base/baseimg.yaml"})
+        builds = runner.recipes_for(
+            {"installer": "container", "cosis": ["container-regular", "container-verity"], "containerArchive": True}
+        )
+        self.assertEqual(
+            [(item[0], item[1], item[2], item[3], item[5]) for item in builds],
+            [
+                ("trident-container-installer", "base/baseimg.yaml", "baremetal.vhdx", "trident-container-installer.iso", "installer-container"),
+                ("trident-container-testimage", "base/baseimg.yaml", "baremetal.vhdx", "trident-container-testimage_0.cosi", "container-regular"),
+                ("trident-container-testimage", "base/baseimg.yaml", "baremetal.vhdx", "trident-container-testimage_1.cosi", "container-regular"),
+                ("trident-verity-testimage", "base/baseimg-container.yaml", "baremetal.vhdx", "trident-container-verity-testimage_0.cosi", "container-verity"),
+                ("trident-verity-testimage", "base/baseimg-container.yaml", "baremetal.vhdx", "trident-container-verity-testimage_1.cosi", "container-verity"),
+            ],
+        )
+        split = runner.recipes_for({"installer": "split", "cosis": ["regular"], "containerArchive": False})
+        self.assertEqual(split[0][:4], ("trident-installer", "base/baseimg-split.yaml", "baremetal.vhdx", "trident-split-installer.iso"))
+
+    def test_container_clones_do_not_require_host_trident_rpm(self):
+        item = lambda uuid: {"images": [{"fsUuid": uuid}], "osPackages": [], "osRelease": "x"}
+        runner.verify_clones([item("a"), item("b")], "1", "2", host_rpm=False)
+        with self.assertRaises(RuntimeError):
+            runner.verify_clones([item("a"), item("b")], "1", "2")
+
     def test_installer_alone_selects_minimal_base_and_policy_gate_rejects_failures(
         self,
     ):
