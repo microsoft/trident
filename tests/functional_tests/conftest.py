@@ -366,7 +366,7 @@ def vm(request, ssh_key_path, known_hosts_path) -> SshNode:
         shell=True,
         expected_exit_code=0,
     )
-    major = request.config.getoption("--distro").removeprefix("azl")
+    major = request.config.getoption("--distro")[3:]
     assert release.stdout.strip() == f"azurelinux {major}.0"
 
     # OS modifier is now compiled into the trident binary — no separate upload needed.
