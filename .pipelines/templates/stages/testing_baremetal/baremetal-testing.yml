@@ -274,6 +274,11 @@ stages:
                     --verbosity TRACE"
               fi
 
+              STORAGE_INVENTORY_SCRIPT="$(base64 -w 0 ./.pipelines/templates/stages/testing_baremetal/collect_storage_inventory.sh)"
+              # Encode the script so systemd does not expand its shell variables or percent signs.
+              SERVICE_OVERRIDE="${SERVICE_OVERRIDE}
+                  ExecStartPre=-/bin/bash -c \"echo ${STORAGE_INVENTORY_SCRIPT} | base64 -d | /bin/bash\""
+
               cat << EOF > $(TRIDENT_SOURCE_DIR)/baremetal-netlaunch.yaml
               isoHttps:
                 listenPort: 4001
