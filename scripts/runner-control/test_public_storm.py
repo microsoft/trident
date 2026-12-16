@@ -1344,3 +1344,5 @@ class PublicStormTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+# 1ES-qualified batches so far: encrypted-host-ci (partial), H-R, VM, VM-S.
