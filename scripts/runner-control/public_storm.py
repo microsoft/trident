@@ -746,6 +746,43 @@ def run_profiles(runtime):
         )
 
 
+# qemu:///system runs guests as libvirt-qemu, which needs search (not list)
+# access down to Storm's booted.qcow2 inside the 0700 owned DATA tree. Only
+# other-execute is added, on exactly this chain, and the recorded mode restored.
+GUEST_SEARCH = stat.S_IXOTH
+
+
+def grant_guest_search(runtime, directories):
+    granted = runtime.result["storm"]["vmGuest"].setdefault("searchGrant", [])
+    known = {item["path"] for item in granted}
+    for directory in directories:
+        if str(directory) in known:
+            continue
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise RuntimeError(f"Refusing guest search grant on foreign path: {directory}")
+        mode = stat.S_IMODE(info.st_mode)
+        # Record before changing so cleanup can always restore it.
+        granted.append({"path": str(directory), "mode": mode})
+        runtime.persist()
+        os.chmod(directory, mode | GUEST_SEARCH)
+
+
+def revoke_guest_search(runtime):
+    guest = runtime.result["storm"]["vmGuest"]
+    for item in reversed(guest.get("searchGrant", [])):
+        path = Path(item["path"])
+        if not path.exists() and not path.is_symlink():
+            continue
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise RuntimeError(f"Guest search path changed identity: {path}")
+        os.chmod(path, item["mode"])
+        if stat.S_IMODE(path.lstat().st_mode) != item["mode"]:
+            raise RuntimeError(f"Guest search grant not revoked: {path}")
+    guest["searchGrant"] = []
+    runtime.persist()
+
 def vm_cleanup(runtime, raw=None):
     """Remove only the run's VM, pools under owned DATA and the fixed serial log."""
     state = runtime.result["storm"]
@@ -791,6 +828,7 @@ def vm_cleanup(runtime, raw=None):
         if raw is not None:
             runtime.command("vm-serial-copy", ["sudo", "-n", "cp", "--", str(VM_SERIAL), str(raw / "vm-serial.log")])
         runtime.command("vm-serial-remove", ["sudo", "-n", "rm", "-f", "--", str(VM_SERIAL)])
+    revoke_guest_search(runtime)
     # Storm runs under sudo as in the pipeline; return its outputs in the
     # run-owned tree to the job user so descriptor-bound DATA cleanup applies.
     if owned.exists():
@@ -883,6 +921,7 @@ def run_vm(runtime):
         state["counts"] = counts(state)
         runtime.persist()
         try:
+            grant_guest_search(runtime, [runtime.root, runtime.root / "storm-private", raw, inputs])
             if sysext:
                 runtime.command(
                     "vm-sysext",

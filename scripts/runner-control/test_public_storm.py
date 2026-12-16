@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
 import subprocess
 import sys
@@ -936,6 +937,40 @@ class PublicStormTests(unittest.TestCase):
             chown = dict(calls)["vm-owner-restore"]
             self.assertEqual(chown[-1], str((root / "storm-private").resolve()))
             self.assertIn("-h", chown)
+
+    def test_guest_search_grant_is_other_execute_only_and_cleanup_restores_modes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = root / "storm-private/rollback-qemu"
+            inputs = raw / "inputs"
+            inputs.mkdir(parents=True)
+            chain = [root, root / "storm-private", raw, inputs]
+            for path, mode in zip(chain, (0o700, 0o755, 0o700, 0o700)):
+                path.chmod(mode)
+            secret = root / "vm-ssh"
+            secret.mkdir(mode=0o700)
+            runtime, module, calls = self.vm_cleanup_fixture(root, inputs)
+            runner.grant_guest_search(runtime, chain)
+            runner.grant_guest_search(runtime, chain[:2])
+            self.assertEqual(
+                [stat.S_IMODE(path.stat().st_mode) for path in chain],
+                [0o701, 0o755, 0o701, 0o701],
+            )
+            self.assertEqual(len(runtime.result["storm"]["vmGuest"]["searchGrant"]), 4)
+            self.assertEqual(stat.S_IMODE(secret.stat().st_mode), 0o700)
+            with patch.object(runner, "helpers", return_value=module), patch.object(
+                runner, "VM_SERIAL", root / "absent.log"
+            ):
+                runner.vm_cleanup(runtime, raw)
+            self.assertEqual(
+                [stat.S_IMODE(path.stat().st_mode) for path in chain],
+                [0o700, 0o755, 0o700, 0o700],
+            )
+            self.assertEqual(runtime.result["storm"]["vmGuest"]["searchGrant"], [])
+            with patch.object(runner.os, "getuid", return_value=os.getuid() + 1):
+                with self.assertRaisesRegex(RuntimeError, "foreign path"):
+                    runner.grant_guest_search(runtime, [root])
+            self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
 
     def test_vm_cleanup_refuses_pool_outside_owned_data(self):
         with tempfile.TemporaryDirectory() as directory:
