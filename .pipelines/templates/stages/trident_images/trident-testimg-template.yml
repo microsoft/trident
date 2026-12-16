@@ -191,11 +191,11 @@ steps:
   - template: common/mic-download-template.yaml@platform-pipelines
     parameters:
       arch: ${{ parameters.micArchitecture }}
-      # Temporary AZL4 nosymfollow workaround; remove once released IC supports it.
+      # Use IC main until a release includes nosymfollow support.
       # https://github.com/microsoft/azure-linux-image-tools/pull/1040
       ${{ if and(eq(parameters.baseimgAzureLinuxVersion, '4.0'), in(parameters.micVersion, '', '*.*.*')) }}:
         buildType: dev
-        micVersion: user/bfjelds/ic-nosymfollow
+        micVersion: main
       ${{ else }}:
         buildType: ${{ parameters.micBuildType }}
         micVersion: ${{ parameters.micVersion }}

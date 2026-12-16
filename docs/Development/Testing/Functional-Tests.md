@@ -71,10 +71,10 @@ and the canonical Azure Linux base provider.
 The public AZL4 base uses the `nosymfollow` fstab option, which released Image
 Customizer does not yet support. Until the
 [upstream fix](https://github.com/microsoft/azure-linux-image-tools/pull/1040)
-is released, build the patched IC container next to the Trident checkout:
+is released, build the IC container from main next to the Trident checkout:
 
 ```bash
-git clone --branch user/bfjelds/ic-nosymfollow \
+git clone --branch main \
   https://github.com/microsoft/azure-linux-image-tools.git ../azure-linux-image-tools
 make imagecustomizer-dev-amd64
 make bin/tailor
