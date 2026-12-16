@@ -131,45 +131,54 @@ fn has_root_partition(device: &BlockDevice) -> bool {
 /// Unrelated host disks and missing filesystem UUIDs on unformatted inactive
 /// partitions do not require a retry.
 fn has_offline_disk_metadata(devices: &[BlockDevice]) -> bool {
+    // Select the disk containing the root mount; no matching disk makes this false.
     devices
         .iter()
         .find(|device| has_root_partition(device))
         .is_some_and(|disk| {
-            disk.ptuuid
+            // Borrow each optional identifier, retain its UUID value if available,
+            // then check whether one remains. Missing or non-UUID values fail.
+            let has_valid_disk_uuid = disk
+                .ptuuid
                 .as_ref()
                 .and_then(|uuid| uuid.as_uuid())
-                .is_some()
-                && disk.children.iter().all(|partition| {
-                    partition
-                        .part_uuid
-                        .as_ref()
-                        .and_then(|uuid| uuid.as_uuid())
-                        .is_some()
-                        && partition.partn.is_some_and(|number| number > 0)
-                })
+                .is_some();
+            let has_complete_partition_metadata = disk.children.iter().all(|partition| {
+                let has_valid_partition_uuid = partition
+                    .part_uuid
+                    .as_ref()
+                    .and_then(|uuid| uuid.as_uuid())
+                    .is_some();
+                let has_valid_partition_number = partition.partn.is_some_and(|number| number > 0);
+                has_valid_partition_uuid && has_valid_partition_number
+            });
+            has_valid_disk_uuid && has_complete_partition_metadata
         })
 }
 
 /// Reuses default discovery, retrying failed or incomplete probes once on AZL4.
+///
+/// Image Customizer's fresh `/run` hides `/run/udev`. AZL4's udev-linked `lsblk`
+/// can accept an empty udev property set without falling back to `libblkid`.
+/// Direct blkid probing bypasses that lookup. The tested AZL3 build already
+/// probes directly and lacks `--properties-by`, so keep its original behavior.
+///
 /// OS detection and direct probing stay lazy so working discovery is unchanged.
+/// The retry reads existing identifiers; it never writes UUIDs.
 fn retry_offline_disk_discovery(
     initial: Result<Vec<BlockDevice>, Error>,
     is_azl4: impl FnOnce() -> Result<bool, Error>,
     retry: impl FnOnce() -> Result<Vec<BlockDevice>, Error>,
 ) -> Result<Vec<BlockDevice>, Error> {
-    if initial
+    // Borrow successful output for validation without consuming the original
+    // result, which is returned unchanged when no retry is needed.
+    let has_complete_default_metadata = initial
         .as_ref()
-        .is_ok_and(|devices| has_offline_disk_metadata(devices))
-        || !is_azl4()?
-    {
+        .is_ok_and(|devices| has_offline_disk_metadata(devices));
+    if has_complete_default_metadata || !is_azl4()? {
         return initial;
     }
 
-    // Image Customizer gives the chroot an empty /run, hiding /run/udev.
-    // AZL4's udev-linked lsblk accepts an empty udev result without trying
-    // libblkid. AZL3 already probes directly and rejects --properties-by.
-    // Retry once on AZL4, based on the data we need rather than guessing the
-    // execution environment. This probe reads existing metadata; it does not write UUIDs.
     let reason = match &initial {
         Ok(_) => "image disk UUID or partition metadata is missing or invalid".to_string(),
         Err(error) => format!("{error:#}"),
