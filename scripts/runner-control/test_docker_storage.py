@@ -140,6 +140,8 @@ class DockerStorageTests(unittest.TestCase):
                         return SimpleNamespace(
                             returncode=1, stdout="", stderr="start failed"
                         )
+                elif argv[:2] == ["systemctl", "reset-failed"]:
+                    self.assertFalse(started)
                 elif argv[:2] == ["systemctl", "is-active"]:
                     self.assertFalse(started)
                     return SimpleNamespace(returncode=3, stdout="", stderr="")
@@ -235,6 +237,58 @@ class DockerStorageTests(unittest.TestCase):
                 self.assertIn("FD traversal", summary["cleanup"])
                 self.assertTrue((reports / "before.mountinfo").exists())
                 self.assertTrue((reports / "restored.mountinfo").exists())
+
+    def test_start_resets_rate_limit_and_restore_recovers_prior_job_by_own_identity(
+        self,
+    ):
+        reset = ["systemctl", "reset-failed", "docker.service", "docker.socket"]
+        for case in ("recover", "control-mismatch", "allocation-mismatch", "absent"):
+            with self.subTest(case=case), self.fixture() as fixture:
+                _, data, reports, config, original, _, calls, roots = fixture
+                transaction = runner.Transaction(reports)
+                if case != "absent":
+                    transaction.prepare()
+                fresh = reports.parent / "next-job-reports"
+                fresh.mkdir()
+                if case in ("control-mismatch", "allocation-mismatch"):
+                    state_path = transaction.root / "transaction.json"
+                    saved = state_path.read_text()
+                    if case == "allocation-mismatch":
+                        state = json.loads(saved)
+                        state["allocation"]["control"] = "c" * 40
+                        state_path.write_text(json.dumps(state))
+                    sha = "b" * 40 if case == "control-mismatch" else "a" * 40
+                    before = len(calls)
+                    with patch.dict(os.environ, GITHUB_SHA=sha):
+                        with self.assertRaisesRegex(
+                            RuntimeError, "allocation identity changed"
+                        ):
+                            runner.Transaction(fresh).restore()
+                    self.assertEqual(len(calls), before)
+                    self.assertTrue(transaction.root.exists())
+                    state_path.write_text(saved)
+                    runner.Transaction(reports).restore()
+                    continue
+                before = len(calls)
+                runner.Transaction(fresh).restore()
+                summary = json.loads((fresh / "summary.json").read_text())
+                self.assertEqual(summary["restoreStatus"], "PASS")
+                self.assertFalse(transaction.root.exists())
+                if case == "absent":
+                    self.assertEqual(summary["status"], "ABSENT")
+                    self.assertEqual(len(calls), before)
+                    continue
+                self.assertTrue(summary["recoveredFromPriorJob"])
+                self.assertEqual(config.read_bytes(), original)
+                self.assertEqual(roots[-1], "/var/lib/docker")
+                starts = [
+                    index
+                    for index, call in enumerate(calls)
+                    if call[:2] == ["systemctl", "start"]
+                ]
+                self.assertEqual(len(starts), 3)
+                for index in starts:
+                    self.assertEqual(calls[index - 1], reset)
 
     def test_fd_cleanup_rejects_socket_nonwhiteout_device_and_leftover_mount(self):
         for mode in ("socket", "device", "fifo", "overlay", "whiteout"):

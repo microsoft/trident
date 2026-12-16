@@ -128,6 +128,9 @@ class Transaction:
             self.command(["systemctl", "is-active", "--quiet", unit], allowed=(3,))
 
     def start_info(self):
+        # A job restarts Docker several times within a minute; reset-failed also
+        # clears systemd's start-rate counter so StartLimitBurst cannot refuse it.
+        self.command(["systemctl", "reset-failed", "docker.service", "docker.socket"])
         self.command(["systemctl", "start", "docker.service"])
         info = json.loads(self.command(["docker", "info", "--format", "{{json .}}"]))
         return info["DockerRootDir"]
@@ -219,13 +222,20 @@ class Transaction:
         allocation = self.state["allocation"]
         if (
             self.state["control"] != os.environ["GITHUB_SHA"]
+            or allocation.get("control") != os.environ["GITHUB_SHA"]
             or (metadata.st_dev, metadata.st_ino, metadata.st_uid)
             != (allocation["device"], allocation["inode"], allocation["owner"])
             or allocation["purpose"] != "job-docker-data"
             or allocation["root"] != str(self.root)
         ):
             raise RuntimeError("Docker transaction allocation identity changed")
-        previous = json.loads((self.reports / "summary.json").read_text())
+        summary = self.reports / "summary.json"
+        if summary.exists():
+            previous = json.loads(summary.read_text())
+        else:
+            # Recovery from a prior job: authority comes only from the root's own
+            # transaction.json identity checked above, never from a report file.
+            previous = {"commands": [], "status": "RECOVERY", "recoveredFromPriorJob": True}
         self.result = previous
         self.result["restoreStatus"] = "RUNNING"
         self.mounts("before-restore")

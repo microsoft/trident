@@ -62,6 +62,16 @@ AARCH64_ELF = b"\xb7\x00"
 MAX_LOG_TAIL = 4 * 1024**2
 
 
+def mic_identity_ok(info):
+    # Docker 29's containerd image store reports the manifest digest as Id;
+    # the classic store reports the config digest. Both bind the same pin.
+    return (
+        info.get("Id") in (MIC_ID, MIC.split("@", 1)[1])
+        and info.get("Architecture") == "arm64"
+        and MIC in info.get("RepoDigests", [])
+    )
+
+
 def elf_is_aarch64(header):
     return header[:5] == b"\x7fELF\x02" and header[18:20] == AARCH64_ELF
 
@@ -401,8 +411,9 @@ class Build:
             raise RuntimeError("Owned DATA allocation returned an unexpected root")
         self.command("mic-pull", ["docker", "pull", MIC])
         mic = self.inspect(MIC)
-        if mic["Id"] != MIC_ID or mic["Architecture"] != "arm64":
+        if not mic_identity_ok(mic):
             raise RuntimeError("Image Customizer arm64 identity differs from pin")
+        self.result["mic"] = {"reference": MIC, "id": mic["Id"], "architecture": mic["Architecture"]}
         bases = self.stage()
         checkout = self.checkout()
         try:

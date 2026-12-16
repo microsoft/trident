@@ -18,6 +18,15 @@ class Arm64BuildTests(unittest.TestCase):
         header[18:20] = b"\x3e\x00"
         self.assertFalse(arm64_build.elf_is_aarch64(bytes(header)))
 
+    def test_mic_identity_accepts_both_docker_stores_but_stays_strict(self):
+        manifest = arm64_build.MIC.split("@", 1)[1]
+        good = {"Architecture": "arm64", "RepoDigests": [arm64_build.MIC]}
+        self.assertTrue(arm64_build.mic_identity_ok({**good, "Id": arm64_build.MIC_ID}))
+        self.assertTrue(arm64_build.mic_identity_ok({**good, "Id": manifest}))
+        self.assertFalse(arm64_build.mic_identity_ok({**good, "Id": "sha256:" + "0" * 64}))
+        self.assertFalse(arm64_build.mic_identity_ok({**good, "Id": manifest, "Architecture": "amd64"}))
+        self.assertFalse(arm64_build.mic_identity_ok({**good, "Id": manifest, "RepoDigests": []}))
+
     def test_customize_uses_entrypoint_default_with_config_and_rpms(self):
         argv = arm64_build.ic_arguments("1-1", "cosi", "x.cosi", "base/baseimg.yaml", True)
         image = argv.index(arm64_build.MIC)

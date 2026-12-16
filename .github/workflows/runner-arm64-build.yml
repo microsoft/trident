@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[arm64-build-1]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[arm64-build-2]')
     concurrency:
       group: runner-arm64
       cancel-in-progress: false
@@ -38,7 +38,29 @@ jobs:
           persist-credentials: false
       - name: Check ARM64 build driver
         working-directory: diagnostics/scripts/runner-control
-        run: python3 -m unittest test_arm64_build test_docker_storage -v
+        run: umask 022 && python3 -m unittest test_arm64_build test_docker_storage -v
+      - name: Inventory and recover only the Docker DATA root left by ARM run 49895903589
+        # Authority is that root's own transaction.json (run 49895903589 attempt 1,
+        # control 1a1d79c); restore refuses any identity mismatch and records ABSENT
+        # when the pool reimaged the VM.
+        run: |
+          set -u
+          recovery="$RUNNER_TEMP/recovery/trident-docker-storage-49895903589-1"
+          mkdir -p "$recovery" "$REPORTS/logs"
+          {
+            echo "== data roots"; sudo -n ls -ld /mnt/storage/trident-* 2>&1 || true
+            echo "== daemon.json"; sudo -n ls -l /etc/docker/daemon.json 2>&1 || true
+            echo "== docker units"; systemctl is-failed docker.service docker.socket 2>&1 || true
+          } | tee "$REPORTS/logs/recovery-inventory.log"
+          if sudo -n python3 diagnostics/scripts/runner-control/docker_storage.py \
+            --action restore --reports "$recovery" \
+            --run 49895903589 --attempt 1 --control 1a1d79c25a31c1aa6cc6ee7adea627c1d1a5ec9c; then
+            status=0
+          else
+            status=$?
+          fi
+          cp "$recovery/summary.json" "$REPORTS/logs/recovery-summary.log" || true
+          exit $status
       - name: Install approved job-scoped Docker packages from the Ubuntu archive
         # docker.io: the pipeline's 1ES images preinstall Docker (release.yml "Start Docker").
         # docker-buildx: mirrors release.yml:36 `tdnf install -y moby-buildx`.
@@ -50,6 +72,37 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get $apt_opts install -y --no-install-recommends docker.io docker-buildx
           dpkg-query -W -f '${Package} ${Version} ${Architecture}\n' docker.io docker-buildx containerd runc | tee "$REPORTS/logs/host-packages.log"
           sudo usermod -aG docker "$USER"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0, as copilot-setup-steps.yml
+        with:
+          go-version: "1.25.x"
+          cache: false
+      - name: Build arm64 Go tools (BuildingTools_arm64 make targets)
+        id: gotools
+        continue-on-error: true
+        working-directory: source
+        # protoc pin is the candidate Makefile PROTOC_SHA256_aarch_64; extracted into the
+        # job temp dir instead of install-protoc's sudo unzip into /usr/local.
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/arm64-go-tools"
+          mkdir -p "$tools"
+          trap 'GOMODCACHE="$tools/gomod" go clean -modcache >/dev/null 2>&1 || true; rm -rf "$tools"' EXIT
+          archive="$tools/protoc-33.2-linux-aarch_64.zip"
+          curl --fail --location --retry 3 --output "$archive" \
+            https://github.com/protocolbuffers/protobuf/releases/download/v33.2/protoc-33.2-linux-aarch_64.zip
+          echo "706662a332683aa2fffe1c4ea61588279d31679cd42d91c7d60a69651768edb8  $archive" | sha256sum --check
+          python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$archive" "$tools/protoc"
+          chmod 0755 "$tools/protoc/bin/protoc"
+          export GOPATH="$tools/gopath" GOCACHE="$tools/gocache" GOMODCACHE="$tools/gomod"
+          export PATH="$tools/protoc/bin:$GOPATH/bin:$PATH"
+          pin() { sed -n "s/^readonly $1=\"\(v[0-9.]*\)\"$/\1/p" scripts/cloud-agent/setup.sh; }
+          go install "google.golang.org/protobuf/cmd/protoc-gen-go@$(pin PROTOC_GEN_GO_VERSION)"
+          go install "google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(pin PROTOC_GEN_GO_GRPC_VERSION)"
+          { go version; protoc --version; make go-tools; } 2>&1 | tee "$REPORTS/logs/go-tools.log"
+          for tool in netlaunch netlisten miniproxy virtdeploy isopatch mkcosi storm-trident rcp-agent; do
+            printf '%s %s %s\n' "$tool" "$(sha256sum "bin/$tool" | cut -d' ' -f1)" "$(file -b "bin/$tool" | cut -d, -f1-2)"
+            file -b "bin/$tool" | grep -q 'ARM aarch64'
+          done | tee "$REPORTS/logs/go-tools-binaries.log"
       - name: Select approved per-job Docker DATA storage before Docker use
         run: >-
           sudo -n python3 diagnostics/scripts/runner-control/docker_storage.py
@@ -72,7 +125,10 @@ jobs:
           --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --control "$GITHUB_SHA"
       - name: Project bounded text reports, rejecting keys and image payloads
         if: always()
+        env:
+          GO_TOOLS_OUTCOME: ${{ steps.gotools.outcome }}
         run: |
+          echo "go-tools step outcome: $GO_TOOLS_OUTCOME" > "$REPORTS/logs/go-tools-outcome.log"
           python3 diagnostics/scripts/runner-control/arm64_build.py --source "$GITHUB_WORKSPACE/source" --reports "$REPORTS" --action publish
           cp "$DOCKER_REPORTS/summary.json" "$REPORTS/published/docker-storage-summary.json" || true
       - if: always()
