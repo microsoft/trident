@@ -1,3 +1,4 @@
+import importlib
 import io
 import json
 import os
@@ -9,9 +10,35 @@ import unittest
 from unittest.mock import patch
 
 import arm64_build
+import public_bases
+import ubuntu_input
 
 
 class Arm64BuildTests(unittest.TestCase):
+    def test_amd64_profile_selects_amd64_pins_names_and_virt_deploy_flags(self):
+        try:
+            arm64_build.configure("amd64")
+            self.assertEqual(arm64_build.ARCH["virt_deploy"], [])
+            self.assertEqual(arm64_build.MIC, ubuntu_input.MIC)
+            self.assertEqual(arm64_build.BAREMETAL["manifest"], public_bases.MCR["baremetal"]["manifest"])
+            self.assertTrue(all(pin["release"].startswith("release-") for pin in arm64_build.UBUNTU.values()))
+            self.assertTrue(all(spec[0].endswith("-amd64") for spec in arm64_build.IMAGES))
+            self.assertEqual(
+                {arm64_build.DS_INSTALLER, *(image for _, image in arm64_build.DS_SCENARIOS)},
+                {spec[0] for spec in arm64_build.IMAGES},
+            )
+            header = bytearray(20)
+            header[:5] = b"\x7fELF\x02"
+            header[18:20] = b"\x3e\x00"
+            self.assertTrue(arm64_build.elf_is_target(bytes(header)))
+            info = {"Id": ubuntu_input.MIC_AMD64_ID, "Architecture": "amd64", "RepoDigests": [ubuntu_input.MIC]}
+            self.assertTrue(arm64_build.mic_identity_ok(info))
+            with self.assertRaises(ValueError):
+                arm64_build.configure("riscv64")
+        finally:
+            importlib.reload(arm64_build)
+        self.assertEqual(arm64_build.ARCH["name"], "arm64")
+
     def test_elf_gate_accepts_only_aarch64(self):
         header = bytearray(20)
         header[:5] = b"\x7fELF\x02"
@@ -204,6 +231,41 @@ class Arm64BuildTests(unittest.TestCase):
             arm64_build.echo_tail(path, "y")
             body = printed.call_args_list[1].args[0].splitlines()
             self.assertEqual((len(body), body[0]), (200, "l100"))
+    def test_cleanup_detaches_only_job_owned_loops(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build, _, _ = self.ds_build(directory, {"domain": [], "network": [], "pool": []})
+            root = str(build.root)
+            build.result.update(
+                loopBaseline=[["/dev/loop0", "1", "7:0", "/var/lib/snapd/snaps/core.snap"]],
+                host={"dockerRootDir": "/var/lib/docker"},
+            )
+            hostloop = ["/dev/loop8", "12", "8:2", "/var/lib/other/disk.img"]
+            owned = ["/dev/loop5", "9", "8:1", root + "/inputs/base.vhdx (deleted)"]
+            docker = ["/dev/loop6", "10", "8:1", "/mnt/storage/trident-docker-data-1-1/data/overlay2/x/raw"]
+            snap = ["/dev/loop7", "11", "7:0", "/var/lib/snapd/snaps/lxd.snap"]
+            listings = [[*build.result["loopBaseline"], owned, docker, snap, hostloop],
+                        [*build.result["loopBaseline"], snap, hostloop]]
+            build.loops = lambda: listings.pop(0) if len(listings) > 1 else listings[0]
+            build.output = lambda argv, cwd=None: ""
+            with patch.object(arm64_build.subprocess, "run") as run, \
+                 patch.object(arm64_build.common, "cleanup_tooling", return_value="ok"):
+                with self.assertRaisesRegex(RuntimeError, "new loop devices remain"):
+                    build.cleanup()
+            detached = [c.args[0][-1] for c in run.call_args_list if "losetup" in c.args[0]]
+            self.assertEqual(detached, ["/dev/loop5", "/dev/loop6"])
+
+    def test_preexisting_fixed_ds_path_blocks_direct_streaming(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build, calls, run = self.ds_build(directory, {"domain": [], "network": [], "pool": []})
+            build.root = Path(directory) / "root"
+            build.tmp_artifacts = lambda: ["/tmp/virtdeploy-vm-0-serial0.log"]
+            build.result["images"] = {}
+            with patch.object(arm64_build.subprocess, "run", side_effect=run):
+                build.run_direct_streaming()
+            self.assertEqual({e["status"] for e in build.result["directStreaming"].values()}, {"BLOCKED"})
+            self.assertNotIn("dsBaseline", build.result)
+            self.assertIn("/tmp/virtdeploy-vm-0-serial0.log", arm64_build.DS_FIXED_LOGS)
+
     def test_ds_collisions_cover_virtdeploy_namespace_and_default_pool(self):
         clean = {"domain": ["other"], "network": ["default"], "pool": []}
         self.assertEqual(arm64_build.ds_collisions(clean), [])

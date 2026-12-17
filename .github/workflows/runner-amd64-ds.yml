@@ -1,0 +1,138 @@
+name: amd64 direct-streaming E2E
+# netlaunch-testing.yml on the amd64 1ES pool (KVM): amd64 RPMs, DS installer ISO and
+# azurelinux/ubuntu-22.04/ubuntu-24.04 DS COSIs, then one Storm DS helper run each.
+on:
+  push:
+    branches: [user/britel/runner-lifetime-control]
+    paths:
+      - .github/workflows/runner-amd64-ds.yml
+      - scripts/runner-control/arm64_build.py
+      - scripts/runner-control/test_arm64_build.py
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[amd64-ds-1]')
+    concurrency:
+      group: runner-lifetime-control
+      cancel-in-progress: false
+    runs-on: trident-github-runner-ubuntu2204-amd64
+    timeout-minutes: 240
+    env:
+      SOURCE_CANDIDATE: 2b1873e351324f4f99584cd0718f7a600de787a8
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Set job report paths
+        run: |
+          echo "REPORTS=$RUNNER_TEMP/trident-amd64-ds-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+          echo "DOCKER_REPORTS=$RUNNER_TEMP/trident-docker-storage-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostics
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_CANDIDATE }}
+          path: source
+          persist-credentials: false
+      - name: Check build/DS driver
+        working-directory: diagnostics/scripts/runner-control
+        run: umask 022 && python3 -m unittest test_arm64_build test_docker_storage -v
+      - name: Install approved job-scoped virtdeploy prerequisites (netlaunch-prep.yml)
+        # libvirt-daemon-system, python3-libvirt: netlaunch-prep.yml:23,25; virtinst: via virt-manager there;
+        # qemu-kvm: netlaunch-prep.yml:22; ovmf: netlaunch-prep.yml:26; python3-jinja2, python3-netifaces: netlaunch-prep.yml:28-31;
+        # virt-firmware==26.2: netlaunch-prep.yml:38-39 (same pin as amd64 vm_host.py).
+        # seabios: netlaunch-testing.yml:101 (vgabios-virtio.bin ROM for the virtio-vga device, I33).
+        run: |
+          set -eux
+          apt_opts="-o Acquire::Retries=5 -o DPkg::Lock::Timeout=300"
+          mkdir -p "$REPORTS/logs"
+          sudo apt-get $apt_opts update
+          pkgs="libvirt-daemon-system virtinst qemu-kvm ovmf seabios python3-libvirt python3-jinja2 python3-netifaces"
+          command -v pip3 >/dev/null || pkgs="$pkgs python3-pip"
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get $apt_opts install -y $pkgs
+          sudo -E pip3 install --retries 5 --timeout 60 virt-firmware==26.2
+          dpkg-query -W -f '${Package} ${Version} ${Architecture}\n' $pkgs qemu-system-x86 | tee -a "$REPORTS/logs/host-packages.log"
+          pip3 show virt-firmware | head -2 | tee -a "$REPORTS/logs/host-packages.log"
+          # netlaunch-prep.yml "Configure libvirt access"
+          sudo usermod -a -G libvirt "$USER"
+          sudo mkdir -p /etc/systemd/system/libvirtd.socket.d
+          printf '[Socket]\nSocketMode=0666\n' | sudo tee /etc/systemd/system/libvirtd.socket.d/mode.conf
+          sudo systemctl daemon-reload
+          sudo systemctl stop libvirtd.service
+          sudo systemctl restart libvirtd.socket
+          sudo systemctl start libvirtd.service
+          # netlaunch-testing.yml "Creating virt-deploy VM": disable virtlogd rollover
+          echo "max_size = 0" | sudo tee -a /etc/libvirt/virtlogd.conf
+          sudo systemctl restart virtlogd.socket
+          sudo virsh -c qemu:///system net-list --all | tee "$REPORTS/logs/libvirt-networks.log"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0, as copilot-setup-steps.yml
+        with:
+          go-version: "1.25.x"
+          cache: false
+      - name: Build amd64 Go tools (BuildingTools make targets)
+        id: gotools
+        continue-on-error: true
+        working-directory: source
+        # protoc pin is the candidate Makefile PROTOC_SHA256_x86_64; extracted into the
+        # job temp dir instead of install-protoc's sudo unzip into /usr/local.
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/amd64-go-tools"
+          mkdir -p "$tools"
+          trap 'GOMODCACHE="$tools/gomod" go clean -modcache >/dev/null 2>&1 || true; rm -rf "$tools"' EXIT
+          archive="$tools/protoc-33.2-linux-x86_64.zip"
+          curl --fail --location --retry 3 --output "$archive" \
+            https://github.com/protocolbuffers/protobuf/releases/download/v33.2/protoc-33.2-linux-x86_64.zip
+          echo "b24b53f87c151bfd48b112fe4c3a6e6574e5198874f38036aff41df3456b8caf  $archive" | sha256sum --check
+          python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$archive" "$tools/protoc"
+          chmod 0755 "$tools/protoc/bin/protoc"
+          export GOPATH="$tools/gopath" GOCACHE="$tools/gocache" GOMODCACHE="$tools/gomod"
+          export PATH="$tools/protoc/bin:$GOPATH/bin:$PATH"
+          pin() { sed -n "s/^readonly $1=\"\(v[0-9.]*\)\"$/\1/p" scripts/cloud-agent/setup.sh; }
+          go install "google.golang.org/protobuf/cmd/protoc-gen-go@$(pin PROTOC_GEN_GO_VERSION)"
+          go install "google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(pin PROTOC_GEN_GO_GRPC_VERSION)"
+          { go version; protoc --version; make go-tools; } 2>&1 | tee "$REPORTS/logs/go-tools.log"
+          for tool in netlaunch netlisten miniproxy virtdeploy isopatch mkcosi storm-trident rcp-agent; do
+            printf '%s %s %s\n' "$tool" "$(sha256sum "bin/$tool" | cut -d' ' -f1)" "$(file -b "bin/$tool" | cut -d, -f1-2)"
+            file -b "bin/$tool" | grep -q 'x86-64'
+          done | tee "$REPORTS/logs/go-tools-binaries.log"
+      - name: Select approved per-job Docker DATA storage before Docker use
+        run: >-
+          sudo -n python3 diagnostics/scripts/runner-control/docker_storage.py
+          --action prepare --reports "$DOCKER_REPORTS"
+          --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --control "$GITHUB_SHA"
+      # DS inputs (installer ISO + 3 DS images), then netlaunch-testing.yml per scenario (KVM).
+      - name: Build amd64 DS inputs and run direct-streaming E2E
+        run: >-
+          python3 diagnostics/scripts/runner-control/arm64_build.py --arch amd64
+          --source "$GITHUB_WORKSPACE/source" --reports "$REPORTS"
+          --images trident-direct-streaming-installer-amd64,azurelinux-direct-streaming-testimage-amd64,ubuntu-direct-streaming-testimage-2204-amd64,ubuntu-direct-streaming-testimage-2404-amd64
+          --direct-streaming
+      - name: Remove owned build containers and the exact owned build DATA root
+        if: always()
+        run: >-
+          python3 diagnostics/scripts/runner-control/arm64_build.py --arch amd64
+          --source "$GITHUB_WORKSPACE/source" --reports "$REPORTS" --action cleanup
+      - name: Restore original Docker configuration and remove exact owned DATA
+        if: always()
+        run: >-
+          sudo -n python3 diagnostics/scripts/runner-control/docker_storage.py
+          --action restore --reports "$DOCKER_REPORTS"
+          --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --control "$GITHUB_SHA"
+      - name: Project bounded text reports, rejecting keys and image payloads
+        if: always()
+        env:
+          GO_TOOLS_OUTCOME: ${{ steps.gotools.outcome }}
+        run: |
+          echo "go-tools step outcome: $GO_TOOLS_OUTCOME" > "$REPORTS/logs/go-tools-outcome.log"
+          python3 diagnostics/scripts/runner-control/arm64_build.py --arch amd64 --source "$GITHUB_WORKSPACE/source" --reports "$REPORTS" --action publish
+          cp "$DOCKER_REPORTS/summary.json" "$REPORTS/published/docker-storage-summary.json" || true
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trident-amd64-ds-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trident-amd64-ds-${{ github.run_id }}-${{ github.run_attempt }}/published/
+          if-no-files-found: error
+          retention-days: 14

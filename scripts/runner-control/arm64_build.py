@@ -71,12 +71,20 @@ DS_JOB_SECONDS = 50 * 60  # DirectStreamingTesting job timeoutInMinutes: 50
 DS_PORT = "4000"  # netlaunchPort
 DS_PREFIX = "virtdeploy-"
 DS_VM_NAME = "virtdeploy-vm-0"  # DirectStreamingHelper VmName default
-DS_FIXED_LOGS = ("/tmp/netlaunch.log", "/tmp/netlaunch-trace.jsonl", "/tmp/serial.log")
+# Fixed /tmp paths: Storm's DS helper logs and the virtdeploy VM serial log the
+# probe starts writing before Storm runs (vm.xml console log).
+DS_FIXED_LOGS = ("/tmp/netlaunch.log", "/tmp/netlaunch-trace.jsonl", "/tmp/serial.log",
+                 "/tmp/virtdeploy-vm-0-serial0.log")
 
 VIRSH = ("sudo", "-n", "virsh", "-c", "qemu:///system")
 # Repo binaries the stock recipes embed (baseimg-direct-streaming.yaml).
 GO_TOOLS_FOR_IMAGES = ("rcp-agent",)
 AARCH64_ELF = b"\xb7\x00"
+# Architecture profile; configure() rebinds these. arm64 is the default.
+ARCH = {
+    "name": "arm64", "machine": "aarch64", "elf": AARCH64_ELF, "rpm": ".aarch64.rpm",
+    "os_arch": ("aarch64", "arm64"), "virt_deploy": ["--arm"],
+}
 MAX_LOG_TAIL = 4 * 1024**2
 
 
@@ -85,13 +93,46 @@ def mic_identity_ok(info):
     # the classic store reports the config digest. Both bind the same pin.
     return (
         info.get("Id") in (MIC_ID, MIC.split("@", 1)[1])
-        and info.get("Architecture") == "arm64"
+        and info.get("Architecture") == ARCH["name"]
         and MIC in info.get("RepoDigests", [])
     )
 
 
 def elf_is_aarch64(header):
     return header[:5] == b"\x7fELF\x02" and header[18:20] == AARCH64_ELF
+
+
+def elf_is_target(header):
+    return header[:5] == b"\x7fELF\x02" and header[18:20] == ARCH["elf"]
+
+
+def configure(arch):
+    """Select pinned inputs and names for the native build/DS host architecture."""
+    global MIC, MIC_ID, BAREMETAL, UBUNTU, IMAGES, DS_INSTALLER, DS_SCENARIOS, ARCH
+    if arch == "arm64":
+        return
+    if arch != "amd64":
+        raise ValueError(f"Unsupported architecture: {arch}")
+    ARCH = {
+        "name": "amd64", "machine": "x86_64", "elf": b"\x3e\x00", "rpm": ".x86_64.rpm",
+        "os_arch": ("x86_64", "amd64"), "virt_deploy": [],
+    }
+    # Same pinned IC index as the amd64 cohort (ubuntu_input.MIC / MIC_AMD64_ID).
+    MIC, MIC_ID = ubuntu_input.MIC, ubuntu_input.MIC_AMD64_ID
+    BAREMETAL = {key: public_bases.MCR["baremetal"][key] for key in ("index", "manifest", "sha256", "bytes")}
+    UBUNTU = {version: dict(pin) for version, pin in public_bases.UBUNTU.items()}
+    IMAGES = (
+        ("trident-direct-streaming-installer-amd64", "trident-installer", "base/baseimg-direct-streaming.yaml", "core", "iso", True, False),
+        ("azurelinux-direct-streaming-testimage-amd64", "azurelinux-direct-streaming-testimage", "base/baseimg.yaml", "core", "baremetal-image", True, False),
+        ("ubuntu-direct-streaming-testimage-2204-amd64", None, None, "ubuntu-22.04", "baremetal-image", False, False),
+        ("ubuntu-direct-streaming-testimage-2404-amd64", None, None, "ubuntu-24.04", "baremetal-image", False, False),
+    )
+    DS_INSTALLER = "trident-direct-streaming-installer-amd64"
+    DS_SCENARIOS = (
+        ("azurelinux", "azurelinux-direct-streaming-testimage-amd64"),
+        ("ubuntu-22.04", "ubuntu-direct-streaming-testimage-2204-amd64"),
+        ("ubuntu-24.04", "ubuntu-direct-streaming-testimage-2404-amd64"),
+    )
 
 
 def output_kind(path, image_format):
@@ -115,7 +156,7 @@ def output_kind(path, image_format):
         and members[item["path"]] == item.get("compressedSize", members[item["path"]])
         for item in payloads
     )
-    ok = ok and metadata.get("osArch", "aarch64") in ("aarch64", "arm64")
+    ok = ok and metadata.get("osArch", ARCH["os_arch"][0]) in ARCH["os_arch"]
     return ok, {"osArch": metadata.get("osArch"), "payloads": len(payloads)}
 
 
@@ -126,7 +167,7 @@ def select_images(names=None):
     known = {spec[0] for spec in IMAGES}
     unknown = sorted(set(names) - known)
     if unknown:
-        raise ValueError(f"Unknown arm64 images: {unknown}")
+        raise ValueError(f"Unknown {ARCH['name']} images: {unknown}")
     return tuple(spec for spec in IMAGES if spec[0] in names)
 
 
@@ -280,11 +321,11 @@ class Build:
 
     def preflight(self):
         problems = []
-        if os.uname().machine != "aarch64" or os.getuid() == 0:
-            problems.append("Host is not native aarch64 with a nonroot job user")
+        if os.uname().machine != ARCH["machine"] or os.getuid() == 0:
+            problems.append(f"Host is not native {ARCH['machine']} with a nonroot job user")
         info = json.loads(self.output(["docker", "info", "--format", "{{json .}}"]))
-        if info["Architecture"] != "aarch64":
-            problems.append("Docker daemon is not linux/arm64")
+        if info["Architecture"] != ARCH["machine"]:
+            problems.append(f"Docker daemon is not linux/{ARCH['name']}")
         if not Path(info["DockerRootDir"]).is_relative_to(common.DATA_DISK):
             problems.append("Docker data root is not on the job DATA disk")
         self.result["host"] = {
@@ -305,10 +346,10 @@ class Build:
         index = public_bases.manifest("baremetal", BAREMETAL["index"], work)
         selected = [
             item["digest"] for item in index["manifests"]
-            if item["platform"] == {"architecture": "arm64", "os": "linux"}
+            if item["platform"] == {"architecture": ARCH["name"], "os": "linux"}
         ]
         if selected != ["sha256:" + BAREMETAL["manifest"]]:
-            raise RuntimeError("Approved MCR arm64 platform differs")
+            raise RuntimeError(f"Approved MCR {ARCH['name']} platform differs")
         descriptor = public_bases.manifest("baremetal", BAREMETAL["manifest"], work)
         layer = [
             item for item in descriptor["layers"]
@@ -317,8 +358,8 @@ class Build:
         if [(item["digest"], item["size"]) for item in layer] != [
             ("sha256:" + BAREMETAL["sha256"], BAREMETAL["bytes"])
         ]:
-            raise RuntimeError("Approved MCR arm64 VHDX layer differs")
-        core = artifacts / "core_arm64.vhdx"
+            raise RuntimeError(f"Approved MCR {ARCH['name']} VHDX layer differs")
+        core = artifacts / f"core_{ARCH['name']}.vhdx"
         public_bases.download(
             public_bases.REGISTRY + "baremetal/blobs/sha256:" + BAREMETAL["sha256"],
             core, BAREMETAL["bytes"], BAREMETAL["sha256"],
@@ -358,7 +399,7 @@ class Build:
                 for line in log.read_text().splitlines()
             ):
                 raise RuntimeError("Canonical signature did not use the pinned signer")
-            name = f"ubuntu-{version}-server-cloudimg-arm64.img"
+            name = f"ubuntu-{version}-server-cloudimg-{ARCH['name']}.img"
             sums = [
                 line.split()[0] for line in (folder / "SHA256SUMS").read_text().splitlines()
                 if line.endswith(" *" + name) or line.endswith("  " + name)
@@ -368,7 +409,7 @@ class Build:
             image = folder / name
             public_bases.download(base + name, image, pin["bytes"], pin["sha256"])
             public_bases.verify_file(image, pin, b"QFI\xfb")
-            vhdx = artifacts / f"ubuntu_{version.replace('.', '')}_arm64.vhdx"
+            vhdx = artifacts / f"ubuntu_{version.replace('.', '')}_{ARCH['name']}.vhdx"
             self.command(
                 "qemu-convert-" + version,
                 [
@@ -402,10 +443,10 @@ class Build:
         return checkout
 
     def rpms(self, checkout):
-        self.command("core-pull", ["docker", "pull", "--platform", "linux/arm64", CORE])
+        self.command("core-pull", ["docker", "pull", "--platform", f"linux/{ARCH['name']}", CORE])
         core = self.inspect(CORE)
-        if core["Architecture"] != "arm64":
-            raise RuntimeError("Public core is not linux/arm64")
+        if core["Architecture"] != ARCH["name"]:
+            raise RuntimeError(f"Public core is not linux/{ARCH['name']}")
         digest = [value for value in core["RepoDigests"] if value.startswith("mcr.microsoft.com/azurelinux/base/core@sha256:")]
         if len(digest) != 1:
             raise RuntimeError("Public core digest is not singular")
@@ -442,8 +483,8 @@ class Build:
         for name in ("trident", "trident-acl-agent", "trident-installer"):
             path = checkout / "target/azl3/release" / name
             with path.open("rb") as stream:
-                if not elf_is_aarch64(stream.read(20)):
-                    raise RuntimeError("Candidate binary is not an aarch64 ELF")
+                if not elf_is_target(stream.read(20)):
+                    raise RuntimeError(f"Candidate binary is not a {ARCH['machine']} ELF")
             shutil.copyfile(path, checkout / "bin" / name)
             (checkout / "bin" / name).chmod(0o755)
             self.result["binaries"][name] = public_bases.sha256(path)
@@ -460,8 +501,8 @@ class Build:
         self.command("rpm-copy", ["docker", "cp", container + ":/work/trident-rpms.tar.gz", str(archive)])
         self.command("rpm-copy-remove", ["docker", "rm", container])
         rpms = public_cohort.extract_rpms(archive, checkout / "bin/RPMS")
-        if not any(name.endswith(".aarch64.rpm") for name in rpms):
-            raise RuntimeError("Packager produced no aarch64 RPMs")
+        if not any(name.endswith(ARCH["rpm"]) for name in rpms):
+            raise RuntimeError(f"Packager produced no {ARCH['machine']} RPMs")
         self.result.update(rpmVersion=version, rpmRelease=release, rpms={Path(k).name: v for k, v in rpms.items()})
         self.persist()
         return checkout / "bin/RPMS"
@@ -474,8 +515,8 @@ class Build:
             if not source.is_file() or source.is_symlink():
                 continue
             with source.open("rb") as stream:
-                if not elf_is_aarch64(stream.read(20)):
-                    raise RuntimeError(f"Go tool {name} is not an aarch64 ELF")
+                if not elf_is_target(stream.read(20)):
+                    raise RuntimeError(f"Go tool {name} is not a {ARCH['machine']} ELF")
             target = checkout / "bin" / name
             target.parent.mkdir(exist_ok=True)
             shutil.copyfile(source, target)
@@ -509,9 +550,16 @@ class Build:
                 entry.update(status="BLOCKED", error=f"Pre-existing libvirt resources virt-deploy would replace: {collisions}")
             self.persist()
             return
+        existing = self.tmp_artifacts()
+        if existing:
+            # Never overwrite or later delete fixed-path files this job did not create.
+            for entry in ds.values():
+                entry.update(status="BLOCKED", error=f"Pre-existing fixed DS paths: {existing}")
+            self.persist()
+            return
         self.result["dsBaseline"] = baseline
         self.result["dsStarted"] = int(time.time())
-        self.result["dsTmpBaseline"] = self.tmp_artifacts()
+        self.result["dsTmpBaseline"] = existing
         self.persist()
         out = self.root / "out"
         # libvirt-qemu and netlaunch need search access to the ISO and COSIs only.
@@ -529,7 +577,7 @@ class Build:
             try:
                 self.command(
                     f"ds-{os_name}-virt-deploy",
-                    [*env_prefix, "python3", "./tools/virt-deploy", "create", "--mem", "12", "--disks", "32,32", "--arm"],
+                    [*env_prefix, "python3", "./tools/virt-deploy", "create", "--mem", "12", "--disks", "32,32", *ARCH["virt_deploy"]],
                     cwd=self.source, timeout=900,
                 )
                 scenario_logs = logs / os_name
@@ -824,7 +872,7 @@ class Build:
         self.command("mic-pull", ["docker", "pull", MIC])
         mic = self.inspect(MIC)
         if not mic_identity_ok(mic):
-            raise RuntimeError("Image Customizer arm64 identity differs from pin")
+            raise RuntimeError(f"Image Customizer {ARCH['name']} identity differs from pin")
         self.result["mic"] = {"reference": MIC, "id": mic["Id"], "architecture": mic["Architecture"]}
         bases = self.stage()
         checkout = self.checkout()
@@ -845,7 +893,7 @@ class Build:
         for spec in self.images:
             name, needs_rpms, needs_ssh = spec[0], spec[5], spec[6]
             if needs_rpms and rpms is None:
-                self.result["images"][name] = {"status": "BLOCKED", "error": "arm64 RPM build failed"}
+                self.result["images"][name] = {"status": "BLOCKED", "error": f"{ARCH['name']} RPM build failed"}
                 continue
             if needs_ssh and vm_error:
                 self.result["images"][name] = {"status": "FAIL", "error": "VM recipe copy failed: " + vm_error}
@@ -889,13 +937,23 @@ class Build:
             self.result["loopCleanup"] = "No baseline recorded before any build step; nothing detached"
         else:
             known = {tuple(item[:3]) for item in baseline}
+            # Only the exact per-job Docker allocation made by docker_storage.py.
+            job_docker = str(common.DATA_DISK / f"trident-docker-data-{self.owner}")
+            owned_roots = [str(self.root), job_docker]
+
+            def job_owned(item):
+                back = (item[3] or "").removesuffix(" (deleted)")
+                return any(back == root or back.startswith(root + "/") for root in owned_roots)
+
             added = [item for item in self.loops() if tuple(item[:3]) not in known]
-            for name, *_ in added:
+            detached = [item for item in added if job_owned(item)]
+            for name, *_ in detached:
                 subprocess.run(["sudo", "-n", "losetup", "--detach", name], capture_output=True, timeout=120)
             remaining = [item for item in self.loops() if tuple(item[:3]) not in known]
-            self.result["loopCleanup"] = {"detached": added, "remaining": remaining}
+            self.result["loopCleanup"] = {"detached": detached, "remaining": remaining}
             if remaining:
-                problems.append("job loop devices remain attached")
+                # Unattributed devices are left untouched and reported.
+                problems.append("new loop devices remain attached")
         try:
             self.result["dataCleanup"] = common.cleanup_tooling(self.allocation)
         except Exception as error:
@@ -936,7 +994,9 @@ def main():
     parser.add_argument("--action", choices=("build", "cleanup", "publish"), default="build")
     parser.add_argument("--images", type=lambda value: [item for item in value.split(",") if item])
     parser.add_argument("--direct-streaming", action="store_true")
+    parser.add_argument("--arch", choices=("arm64", "amd64"), default="arm64")
     args = parser.parse_args()
+    configure(args.arch)
     if args.action == "publish":
         publish(args.reports)
         return
