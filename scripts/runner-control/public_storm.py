@@ -114,6 +114,24 @@ BATCHES = {
         ],
         CONTAINER,
     ),
+    # Signed usr-verity cohorts; every configuration below uses only usrverity.cosi.
+    "H-U1": qualification(
+        [["usr-verity_vm-host", 1000], ["usr-verity-raid_vm-host", 600],
+         ["memory-constraint-combined_vm-host", 1100]],
+        {"installer": "overlay", "cosis": [], "signedCosis": ["usrverity"], "containerArchive": False},
+    ),
+    "H-U2": qualification(
+        [["combined_vm-host", 1100], ["rerun_vm-host", 1200]],
+        {"installer": "overlay", "cosis": [], "signedCosis": ["usrverity"], "containerArchive": False},
+    ),
+    "C-U1": qualification(
+        [["usr-verity_vm-container", 1100], ["usr-verity-raid_vm-container", 700]],
+        {"installer": "container", "cosis": [], "signedCosis": ["container-usrverity"], "containerArchive": True},
+    ),
+    "C-U2": qualification(
+        [["combined_vm-container", 1300], ["rerun_vm-container", 1300]],
+        {"installer": "container", "cosis": [], "signedCosis": ["container-usrverity"], "containerArchive": True},
+    ),
     "C-V": qualification(
         [["root-verity_vm-container", 900], ["raid-small_vm-container", 900]],
         {
@@ -536,6 +554,12 @@ def run_profiles(runtime):
             (f"{stage}.cosi", f"{prefix}_0.cosi"),
             (f"{stage}_v2.cosi", f"{prefix}_1.cosi"),
         ]
+    for kind in cohort.get("signedCosis", []):
+        image, stage, _ = public_cohort.SIGNED_COSIS[kind]
+        staged += [
+            (f"{stage}.cosi", f"{image}_0.cosi"),
+            (f"{stage}_v2.cosi", f"{image}_1.cosi"),
+        ]
     if cohort["containerArchive"]:
         archive = public_cohort.CONTAINER_ARCHIVE
         staged.append((archive, archive))
@@ -618,6 +642,12 @@ def run_profiles(runtime):
             "--tracestream-file",
             str(raw / "tracestream.jsonl"),
         ]
+        signing = [
+            runtime.result["signingCerts"][kind]["path"] for kind in cohort.get("signedCosis", [])
+        ]
+        if signing:
+            # test_execution_template.yml:185 passes the usrverity image's ca_cert.pem.
+            argv += ["--signing-cert", signing[0]]
         try:
             runtime.command(
                 "guest-scenario",

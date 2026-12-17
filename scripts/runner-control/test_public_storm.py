@@ -495,11 +495,20 @@ class PublicStormTests(unittest.TestCase):
         names = [item[3] for item in runner.public_cohort.recipes_for(batch_cohort)]
         if batch_cohort["containerArchive"]:
             names.append(runner.public_cohort.CONTAINER_ARCHIVE)
+        signing = {}
+        for kind in batch_cohort.get("signedCosis", []):
+            image = runner.public_cohort.SIGNED_COSIS[kind][0]
+            names += [f"{image}_0.cosi", f"{image}_1.cosi"]
+            cert = cohort / f"{kind}-ca_cert.pem"
+            cert.write_text("-----BEGIN CERTIFICATE-----\n")
+            signing[kind] = {"path": str(cert), "sha256": runner.common.digest(cert)}
         for name in names:
             path = cohort / name
             path.write_bytes(name.encode())
             images[name] = {"path": str(path), "sha256": runner.common.digest(path)}
         result = {"run": "42", "attempt": "1", "images": images, "stormDeadline": 10000}
+        if signing:
+            result["signingCerts"] = signing
         if batch:
             result["stormBatch"] = batch
         ring = runner.BATCHES[batch or runner.DEFAULT_BATCH]["ring"]
@@ -837,6 +846,24 @@ class PublicStormTests(unittest.TestCase):
             ["regular.cosi", "regular_v2.cosi", "trident-container.tar.gz", "verity.cosi", "verity_v2.cosi"],
         )
         self.assertNotIn("failedScenarios", state)
+
+    def test_signed_batches_stage_usrverity_pair_and_pass_signing_cert(self):
+        for batch, archive in (("H-U1", False), ("C-U1", True)):
+            with self.subTest(batch=batch), tempfile.TemporaryDirectory() as directory:
+                state, calls, cleaned = self.execute(Path(directory), batch=batch)
+                runs = [argv for name, argv in calls if name == "guest-scenario"]
+                storm = runs[0][runs[0].index("--observe-command") + 1 :]
+                staged = sorted(
+                    path.name for path in Path(storm[storm.index("--test-image-dir") + 1]).iterdir()
+                )
+                kind = runner.BATCHES[batch]["cohort"]["signedCosis"][0]
+                self.assertEqual(
+                    staged,
+                    ["trident-container.tar.gz"] * archive + ["usrverity.cosi", "usrverity_v2.cosi"],
+                )
+                self.assertTrue(all("--signing-cert" in run for run in runs))
+                self.assertTrue(storm[storm.index("--signing-cert") + 1].endswith(f"{kind}-ca_cert.pem"))
+                self.assertEqual(cleaned, runner.selected_names(runner.BATCHES[batch]))
 
     def test_vm_flags_match_pipeline_templates(self):
         mic = "mcr.microsoft.com/azurelinux/imagecustomizer@sha256:" + "0" * 64

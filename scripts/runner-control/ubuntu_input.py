@@ -1038,6 +1038,9 @@ def main():
     finally:
         result.setdefault("preparationStatus", result["status"])
         try:
+            # Stock signed builds run outside the container ledger; settle them first.
+            if args.build_stock_cohort:
+                public_cohort.signed_cleanup(cohort_runtime())
             if args.run_stock_storm:
                 public_storm.cleanup(cohort_runtime())
             result[phase + "PostState"] = replay.state(source)

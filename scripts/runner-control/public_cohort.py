@@ -12,6 +12,7 @@ import stat
 import subprocess
 import tarfile
 import threading
+import time
 from typing import Callable
 
 import public_bases
@@ -56,6 +57,21 @@ COSIS = {
     "container-regular": ("trident-container-testimage", "base/baseimg.yaml", "trident-container-testimage", "regular", False),
     "container-verity": ("trident-verity-testimage", "base/baseimg-container.yaml", "trident-container-verity-testimage", "verity", False),
 }
+# Signed (UKI) COSIs come from the candidate's own stock builder, exactly as
+# build_image/build-image-template.yml runs it: `testimages.py build <image>
+# --no-download --clones N` (unsigned raw -> sign.py -> IC inject-files). Image
+# name, Storm staging name, whether the image carries the host Trident RPM.
+SIGNED_COSIS = {
+    "usrverity": ("trident-usrverity-testimage", "usrverity", True),
+    "container-usrverity": ("trident-container-usrverity-testimage", "usrverity", False),
+}
+SIGNED_RECIPE = "trident-verity-testimage"
+# sign.py: certutil (libnss3-tools), efikeygen and pesign (pesign); veritysetup
+# (cryptsetup-bin) per trident-testimg-template.yml:148.
+SIGNING_TOOLS = ("certutil", "efikeygen", "pesign", "veritysetup")
+SIGNED_BUILD_SECONDS = 2700
+# Owned cohort containers carry the driver's com.microsoft.trident.owned-* label.
+LABEL_KEY_PREFIX = "com.microsoft.trident.owned-"
 CONTAINER_ARCHIVE = "trident-container.tar.gz"
 # Rollback/servicing VM flavors as the pipeline builds them (testing_servicing/
 # vm-testing.yml): a QCOW2 base from the Makefile rule config and two update
@@ -594,6 +610,135 @@ def build_container_archive(runtime, checkout, output, core_reference, version, 
     runtime.persist()
 
 
+CERT_BLOCK = re.compile(r"-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----")
+
+
+def public_certificate(text):
+    """sign.py's `openssl pkcs12 -nokeys` output: Bag Attributes plus exactly one certificate."""
+    return len(CERT_BLOCK.findall(text)) == 1 and "PRIVATE" not in text.upper() and "-----BEGIN" in text
+
+
+def stop_builder_group(runtime, state):
+    """Terminate and wait for the builder's whole process group (its own session)."""
+    pid_file = Path(state["pidFile"])
+    if not pid_file.exists():
+        return
+    pgid = pid_file.read_text().strip()
+    if not re.fullmatch(r"[1-9][0-9]*", pgid):
+        raise RuntimeError("Builder process-group receipt is not a PID")
+
+    def members():
+        return runtime.command("signed-group", ["pgrep", "-g", pgid], required=False).split()
+
+    for signal_name, wait in (("TERM", 30), ("KILL", 30)):
+        if not members():
+            break
+        runtime.command(f"signed-group-{signal_name}", ["sudo", "-n", "kill", f"-{signal_name}", "--", f"-{pgid}"],
+                        required=False)
+        deadline = time.monotonic() + wait
+        while members() and time.monotonic() < deadline:
+            time.sleep(2)
+    if members():
+        raise RuntimeError(f"Stock builder process group {pgid} is still running")
+    state["groupStopped"] = pgid
+
+
+def signed_cleanup(runtime):
+    """Stop the stock builder's unlabeled IC containers and return its root-owned files.
+
+    testimages.py runs `docker run --rm --privileged -v /:/host <IC>` outside the
+    owned-container ledger; a killed build can leave those containers and root-owned
+    files (createrepo output in TMPDIR rpm copies, IC outputs) behind.
+    """
+    state = runtime.result.get("signedBuild")
+    if not state or not state.get("active"):
+        return
+    stop_builder_group(runtime, state)
+    before = set(state["containersBefore"])
+    for container in runtime.command(
+        "signed-containers", ["docker", "ps", "-aq", "--no-trunc"]
+    ).split():
+        if container in before:
+            continue
+        # Raw inspection: builder containers are deliberately outside the ledger.
+        value = json.loads(runtime.command(f"signed-inspect-{container[:12]}", ["docker", "inspect", container]))[0]
+        if any(key.startswith(LABEL_KEY_PREFIX) for key in (value["Config"].get("Labels") or {})):
+            continue  # ledger-owned cohort containers are handled by the ledger
+        if value["Config"]["Image"] != runtime.mic:
+            raise RuntimeError(f"Foreign container appeared during the signed build: {container[:12]}")
+        runtime.command(f"signed-reap-{container[:12]}", ["docker", "rm", "-f", container])
+        state.setdefault("reaped", []).append(container)
+    runtime.command(
+        "signed-owner",
+        ["sudo", "-n", "chown", "-R", "-h", f"{os.getuid()}:{os.getgid()}", "--", *state["paths"]],
+    )
+    state["active"] = False
+    runtime.persist()
+
+
+def build_signed_cosis(runtime, checkout, output, kinds):
+    """Build each signed COSI pair with the stock builder; keys stay in owned TMPDIR."""
+    missing = [tool for tool in SIGNING_TOOLS if not shutil.which(tool, path=runtime.env["PATH"])]
+    if missing:
+        raise RuntimeError(f"Approved signing prerequisites missing: {missing}")
+    runtime.command("signed-python-modules", ["python3", "-c", "import yaml, cryptography"], cwd=checkout)
+    result = runtime.result
+    metadata = {}
+    for kind in kinds:
+        image, _, _ = SIGNED_COSIS[kind]
+        kind_dir = output / ("signed-" + kind)
+        kind_dir.mkdir(mode=0o700)
+        pid_file = Path(runtime.env["TMPDIR"]) / f"signed-build-{kind}.pgid"
+        result["signedBuild"] = {
+            "active": True,
+            "kind": kind,
+            "pidFile": str(pid_file),
+            "containersBefore": runtime.command(
+                "signed-containers-before", ["docker", "ps", "-aq", "--no-trunc"]
+            ).split(),
+            "paths": [str(kind_dir), str(checkout / "tests/images" / SIGNED_RECIPE), runtime.env["TMPDIR"]],
+        }
+        runtime.persist()
+        try:
+            # Own session, so the builder's descendants (docker CLI, signing tools,
+            # sudo) share one process group that cleanup can stop as a whole.
+            runtime.command(
+                f"signed-build-{kind}",
+                ["setsid", "--wait", "sh", "-c", 'echo $$ >"$1"; shift; exec "$@"', "sh", str(pid_file),
+                 "timeout", "-k", "60", str(SIGNED_BUILD_SECONDS),
+                 "python3", "./tests/images/testimages.py", "build", image,
+                 "--output-dir", str(kind_dir), "--no-download", "--clones", "2",
+                 "--container", runtime.mic],
+                cwd=checkout,
+                timeout=SIGNED_BUILD_SECONDS + 180,
+            )
+        finally:
+            signed_cleanup(runtime)
+        expected = {f"{image}_0.cosi", f"{image}_1.cosi", "ca_cert.pem"}
+        produced = {path.name for path in kind_dir.iterdir()}
+        if produced != expected:
+            raise RuntimeError(f"Stock signed build output differs: {sorted(produced)}")
+        cert = kind_dir / "ca_cert.pem"
+        if not public_certificate(cert.read_text()):
+            raise RuntimeError("ca_cert.pem is not exactly one bare public certificate")
+        result.setdefault("signingCerts", {})[kind] = {"path": str(cert), "sha256": public_bases.sha256(cert)}
+        for index in (0, 1):
+            path = kind_dir / f"{image}_{index}.cosi"
+            item = runtime.read_cosi(path)
+            result["images"][path.name] = {
+                "path": str(path),
+                "bytes": path.stat().st_size,
+                "sha256": public_bases.sha256(path),
+                "base": "baremetal.vhdx",
+                "kind": kind,
+                "builder": "testimages.py build (stock signed pipeline)",
+                "metadata": item,
+            }
+            metadata.setdefault(kind, []).append(item)
+        runtime.persist()
+    return metadata
+
+
 def build(runtime):
     root, result, ledger = runtime.root, runtime.result, runtime.ledger
     checkout = root / "work" / "candidate"
@@ -659,15 +804,19 @@ def build(runtime):
 
     cohort = result.get("cohort", DEFAULT_COHORT)
     builds = recipes_for(cohort)
-    recipe_dirs = sorted({name for name, *_ in builds})
+    recipe_dirs = sorted(
+        {name for name, *_ in builds} | ({SIGNED_RECIPE} if cohort.get("signedCosis") else set())
+    )
 
     def recipes():
-        return {
-            str(path.relative_to(checkout)): common.digest(path)
-            for name in recipe_dirs
-            for path in (checkout / "tests/images" / name).rglob("*")
-            if path.is_file()
-        }
+        # Tracked files only: the stock signed builder leaves its own scratch
+        # (.config_<id>.yaml) beside the recipe, which is not a recipe change.
+        listed = runtime.command(
+            "public-recipe-files",
+            ["git", "-C", str(checkout), "ls-files", "-z", "--",
+             *[f"tests/images/{name}" for name in recipe_dirs]],
+        ).split("\0")
+        return {name: common.digest(checkout / name) for name in listed if name}
 
     result["recipes"] = recipes()
     runtime.command(
@@ -948,6 +1097,10 @@ def build(runtime):
                     raise RuntimeError("Stock installer output is not an ISO9660 image")
         remove_completed(runtime, kind, container)
         runtime.persist()
+    if cohort.get("signedCosis"):
+        signed = build_signed_cosis(runtime, checkout, output, cohort["signedCosis"])
+        for kind in cohort["signedCosis"]:
+            verify_clones(signed.get(kind, []), version, release, host_rpm=SIGNED_COSIS[kind][2])
     for cosi_kind in cohort["cosis"]:
         verify_clones(
             metadata.get(cosi_kind, []), version, release, host_rpm=COSIS[cosi_kind][4]
@@ -992,6 +1145,11 @@ def build(runtime):
             "Private installer config adds only root-owned 0644 99-karhu-test-dhcp.network via inline additionalFiles",
             "Private installer config adds only the cryptsetup package after selinux-policy-devel",
         ]
+    if cohort.get("signedCosis"):
+        result["wrapperDifferences"].append(
+            "Signed usr-verity COSIs built by the candidate's testimages.py build (stock sign.py signing, "
+            "--clones 2) with the pinned IC; CA/NSS material only in owned TMPDIR, ca_cert.pem public"
+        )
     if cohort["containerArchive"]:
         result["wrapperDifferences"].append(
             "Runtime image built from candidate Dockerfile.runtime with the pinned public core digest"

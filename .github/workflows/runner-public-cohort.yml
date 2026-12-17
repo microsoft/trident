@@ -62,6 +62,17 @@ jobs:
           if [ -z "$batch" ] && printf '%s' "$HEAD_MESSAGE" | grep -qF '[storm-batch-b1]'; then batch=encrypted-host-ci; fi
           echo "STORM_BATCH=${batch:-pr-e2e-regular}" >> "$GITHUB_ENV"
           echo "Selected Storm batch: ${batch:-pr-e2e-regular}"
+      - name: Install approved signing prerequisites for signed usr-verity batches
+        if: startsWith(env.STORM_BATCH, 'H-U') || startsWith(env.STORM_BATCH, 'C-U')
+        # Ubuntu equivalents of trident-testimg-template.yml:148 (veritysetup nss-tools pesign):
+        # libnss3-tools (certutil), pesign (pesign, efikeygen), cryptsetup-bin (veritysetup).
+        run: |
+          set -eux
+          apt_opts="-o Acquire::Retries=5 -o DPkg::Lock::Timeout=300"
+          sudo apt-get $apt_opts update
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get $apt_opts install -y libnss3-tools pesign cryptsetup-bin
+          dpkg-query -W -f '${Package} ${Version} ${Architecture}\n' libnss3-tools pesign cryptsetup-bin
+          command -v certutil efikeygen pesign veritysetup
       - name: Build stock installer and regular COSI cohort from public inputs
         id: cohort
         run: >-

@@ -1,5 +1,6 @@
 import copy
 import io
+import json
 import os
 from pathlib import Path
 import tarfile
@@ -102,6 +103,136 @@ class PublicCohortTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     runner.installer_debug_config(source, root / "unexpected")
                 self.assertFalse((root / "unexpected").exists())
+
+    def signed_runtime(self, root, cert="Bag Attributes\n    friendlyName: Trident Testing CA\n-----BEGIN CERTIFICATE-----\nAAA=\n-----END CERTIFICATE-----\n",
+                       fail_build=False, tools=runner.SIGNING_TOOLS, appear=()):
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        for tool in tools:
+            (bin_dir / tool).write_text("#!/bin/sh\n")
+            (bin_dir / tool).chmod(0o755)
+        calls = []
+        containers = {}
+
+        def command(name, argv, cwd=None, timeout=1200, required=True):
+            calls.append((name, argv))
+            if name in ("signed-containers-before", "signed-containers"):
+                return "\n".join(containers)
+            if name.startswith("signed-inspect-"):
+                return json.dumps([{"Config": containers[argv[-1]]}])
+            if name == "signed-group":
+                return ""
+            if name.startswith("signed-reap-"):
+                containers.pop(argv[-1])
+            if name.startswith("signed-build-"):
+                containers.update(appear)
+                if fail_build:
+                    raise RuntimeError("stock signed build failed")
+                out = Path(argv[argv.index("--output-dir") + 1])
+                image = argv[argv.index("build") + 1]
+                for index in (0, 1):
+                    (out / f"{image}_{index}.cosi").write_bytes(b"cosi")
+                (out / "ca_cert.pem").write_text(cert)
+            return ""
+
+        runtime = SimpleNamespace(
+            env={"PATH": str(bin_dir), "TMPDIR": str(root / "tmp")}, command=command, result={"images": {}},
+            inspect=lambda container: self.fail("ledger inspect must not be used for builder containers"),
+            read_cosi=lambda path: {"name": path.name}, persist=lambda: None,
+            mic="mcr.microsoft.com/azurelinux/imagecustomizer@sha256:" + "0" * 64,
+        )
+        return runtime, calls
+
+    def test_signed_cosis_use_stock_builder_and_record_public_cert_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "out").mkdir()
+            runtime, calls = self.signed_runtime(root)
+            metadata = runner.build_signed_cosis(runtime, root / "checkout", root / "out", ["usrverity"])
+            build = dict(calls)["signed-build-usrverity"]
+            self.assertEqual(build[:2], ["setsid", "--wait"])
+            self.assertEqual(build[build.index("timeout"):build.index("timeout") + 4], ["timeout", "-k", "60", "2700"])
+            start = build.index("python3")
+            self.assertEqual(build[start:start + 4], ["python3", "./tests/images/testimages.py", "build", "trident-usrverity-testimage"])
+            self.assertEqual(build[build.index("sh") + 4], runtime.result["signedBuild"]["pidFile"])
+            self.assertEqual(build[build.index("--clones") + 1], "2")
+            self.assertIn("--no-download", build)
+            self.assertEqual(build[build.index("--container") + 1], runtime.mic)
+            self.assertEqual(len(metadata["usrverity"]), 2)
+            self.assertIn("trident-usrverity-testimage_1.cosi", runtime.result["images"])
+            self.assertTrue(runtime.result["signingCerts"]["usrverity"]["path"].endswith("ca_cert.pem"))
+            owner = dict(calls)["signed-owner"]
+            self.assertEqual(owner[-3:], [str(root / "out/signed-usrverity"),
+                                          str(root / "checkout/tests/images/trident-verity-testimage"),
+                                          str(root / "tmp")])
+            self.assertFalse(runtime.result["signedBuild"]["active"])
+
+    def test_signed_cosis_refuse_key_material_failure_and_missing_tools(self):
+        cases = (
+            ({"cert": "-----BEGIN CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\n"}, "bare public certificate"),
+            ({"fail_build": True}, "stock signed build failed"),
+            ({"tools": ("certutil", "pesign", "veritysetup")}, "efikeygen"),
+        )
+        for options, message in cases:
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "out").mkdir()
+                runtime, calls = self.signed_runtime(root, **options)
+                with self.assertRaisesRegex(RuntimeError, message):
+                    runner.build_signed_cosis(runtime, root / "checkout", root / "out", ["usrverity"])
+                names = [name for name, _ in calls]
+                if "tools" in options:
+                    self.assertEqual(names, [])
+                else:
+                    # Ownership is always returned, even when the stock build fails.
+                    self.assertIn("signed-owner", names)
+                self.assertNotIn("signingCerts", runtime.result)
+
+    def test_builder_group_is_signalled_until_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / "g.pgid"
+            pid_file.write_text("4242\n")
+            alive = ["4242\n4243", "4242", ""]
+            calls = []
+
+            def command(name, argv, required=True):
+                calls.append((name, argv))
+                if name == "signed-group":
+                    return alive.pop(0) if alive else ""
+                return ""
+
+            state = {"pidFile": str(pid_file)}
+            with patch.object(runner.time, "sleep"):
+                runner.stop_builder_group(SimpleNamespace(command=command), state)
+            kills = [argv for name, argv in calls if name.startswith("signed-group-")]
+            self.assertEqual(kills, [["sudo", "-n", "kill", "-TERM", "--", "-4242"]])
+            self.assertEqual(state["groupStopped"], "4242")
+            pid_file.write_text("1; rm -rf /")
+            with self.assertRaisesRegex(RuntimeError, "not a PID"):
+                runner.stop_builder_group(SimpleNamespace(command=command), {"pidFile": str(pid_file)})
+
+    def test_signed_cleanup_reaps_only_stray_builder_containers(self):
+        mic = "mcr.microsoft.com/azurelinux/imagecustomizer@sha256:" + "0" * 64
+        stray = {"Image": mic, "Labels": {}}
+        owned = {"Image": mic, "Labels": {"com.microsoft.trident.owned-ubuntu-input": "x"}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "out").mkdir()
+            runtime, calls = self.signed_runtime(root, fail_build=True, appear={"stray": stray, "owned": owned})
+            with self.assertRaisesRegex(RuntimeError, "stock signed build failed"):
+                runner.build_signed_cosis(runtime, root / "checkout", root / "out", ["usrverity"])
+            self.assertEqual(runtime.result["signedBuild"]["reaped"], ["stray"])
+            self.assertEqual([argv[-1] for name, argv in calls if name.startswith("signed-reap-")], ["stray"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "out").mkdir()
+            runtime, calls = self.signed_runtime(root, fail_build=True, appear={"x": {"Image": "other:1", "Labels": {}}})
+            with self.assertRaisesRegex(RuntimeError, "Foreign container"):
+                runner.build_signed_cosis(runtime, root / "checkout", root / "out", ["usrverity"])
+            self.assertFalse(any(name.startswith("signed-reap-") for name, _ in calls))
+        self.assertTrue(runner.public_certificate("-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n"))
+        self.assertFalse(runner.public_certificate(
+            "-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n" * 2))
 
     def test_default_cohort_recipes_are_unchanged_and_variants_are_stock(self):
         self.assertEqual(
