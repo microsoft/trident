@@ -218,6 +218,15 @@ BATCHES = {
         [["combined_vm-container", 1300], ["rerun_vm-container", 1300]],
         {"installer": "container", "cosis": [], "signedCosis": ["container-usrverity"], "containerArchive": True},
     ),
+    # Container combined-class scenarios one per job, matching ADO (see H-U2a/H-U2b).
+    "C-U2a": qualification(
+        [["combined_vm-container", 1300]],
+        {"installer": "container", "cosis": [], "signedCosis": ["container-usrverity"], "containerArchive": True},
+    ),
+    "C-U2b": qualification(
+        [["rerun_vm-container", 1300]],
+        {"installer": "container", "cosis": [], "signedCosis": ["container-usrverity"], "containerArchive": True},
+    ),
     "C-V": qualification(
         [["root-verity_vm-container", 900], ["raid-small_vm-container", 900]],
         {
