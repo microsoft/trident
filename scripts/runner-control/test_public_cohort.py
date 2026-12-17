@@ -124,6 +124,13 @@ class PublicCohortTests(unittest.TestCase):
                 return ""
             if name.startswith("signed-reap-"):
                 containers.pop(argv[-1])
+            if name == "azl-installer-build":
+                containers.update(appear)
+                if fail_build:
+                    raise RuntimeError("stock azl-installer build failed")
+                iso = bytearray(0x8006)
+                iso[0x8001:0x8006] = b"CD001"
+                (Path(argv[argv.index("--output-dir") + 1]) / "azl-installer.iso").write_bytes(bytes(iso))
             if name.startswith("signed-build-"):
                 containers.update(appear)
                 if fail_build:
@@ -166,6 +173,30 @@ class PublicCohortTests(unittest.TestCase):
                                           str(root / "checkout/tests/images/trident-verity-testimage"),
                                           str(root / "tmp")])
             self.assertFalse(runtime.result["signedBuild"]["active"])
+
+    def test_azl_installer_stages_pipeline_inputs_and_uses_stock_builder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "cosi").write_bytes(b"first clone")
+            (root / "liveinstaller").write_bytes(b"\x7fELF")
+            runtime, calls = self.signed_runtime(root)
+            record = runner.build_azl_installer(runtime, root / "checkout", root / "iso", root / "cosi",
+                                                root / "liveinstaller")
+            slots = root / "checkout/tests/images/azl-installer/iso"
+            self.assertEqual((slots / "images/trident-testimage.cosi").read_bytes(), b"first clone")
+            self.assertTrue(os.access(slots / "bin/liveinstaller", os.X_OK))
+            build = dict(calls)["azl-installer-build"]
+            start = build.index("python3")
+            self.assertEqual(build[start:start + 4], ["python3", "./tests/images/testimages.py", "build", "azl-installer"])
+            self.assertIn("--no-download", build)
+            self.assertEqual(build[build.index("--container") + 1], runtime.mic)
+            self.assertEqual(build[build.index("timeout"):build.index("timeout") + 4], ["timeout", "-k", "60", "1200"])
+            self.assertEqual(dict(calls)["signed-owner"][-3:], [str(root / "iso"), str(slots.parent), str(root / "tmp")])
+            self.assertFalse(runtime.result["signedBuild"]["active"])
+            self.assertEqual(record["path"], str(root / "iso/azl-installer.iso"))
+            with self.assertRaisesRegex(RuntimeError, "already populated"):
+                runner.build_azl_installer(runtime, root / "checkout", root / "iso2", root / "cosi",
+                                           root / "liveinstaller")
 
     def test_signed_cosis_refuse_key_material_failure_and_missing_tools(self):
         cases = (

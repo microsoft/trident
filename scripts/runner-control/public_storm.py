@@ -274,6 +274,37 @@ BATCHES["VM-S"] = {
 for _name in ("VM", "VM-S"):
     BATCHES[_name]["scenarios"] = [[f"{kind}-{flavor}", seconds] for kind, flavor, seconds in BATCHES[_name]["runs"]]
 
+# AZL unattended installer ISO, built as azl_installer/azl-installer.yml does
+# (first regular COSI + liveinstaller, stock testimages.py, isopatch) and tested
+# exactly as validate-azl-installer-iso.yml does. Fixed names and paths come from
+# the candidate's templates, so a fresh host must hold none of them.
+AZL_VM = "azl-installer-test-vm"
+AZL_NETWORK = AZL_VM + "-net"
+AZL_SUBNET = "192.168.242."
+AZL_TEMPLATES = ".pipelines/templates/stages/azl_installer"
+AZL_HOST_CONFIG = "tests/azl-installer/host-configuration.yaml"
+AZL_ISO = Path("/tmp/azl-installer.iso")
+AZL_VOLUME = Path(f"/tmp/{AZL_VM}-volume.qcow2")
+AZL_SERIAL = Path(f"/tmp/{AZL_VM}-serial0.log")
+AZL_TEST_LOG = Path("/tmp/test.log")
+AZL_FIXED = (AZL_ISO, AZL_VOLUME, AZL_SERIAL, AZL_TEST_LOG)
+AZL_NVRAM = Path(f"/var/lib/libvirt/qemu/nvram/{AZL_VM}_VARS.fd")
+AZL_TOOLS_SECONDS = 900
+AZL_TEST_SECONDS = 600  # "Test azl-installer ISO" timeoutInMinutes: 10
+AZL_CASE = "validate-azl-installer-iso"
+BATCHES["AZL-ISO"] = {
+    "kind": "azl-iso",
+    "ring": None,
+    "scenarios": [
+        ["azl-unattended", AZL_TOOLS_SECONDS + public_cohort.AZL_INSTALLER_BUILD_SECONDS + AZL_TEST_SECONDS]
+    ],
+    "cohort": {"installer": None, "cosis": ["regular"], "containerArchive": False},
+    "required": None,
+    "stopOnFailure": False,
+    "requireAll": True,
+    "expected": (1, 1),
+}
+
 
 def vm_flags(kind, flavor, mic):
     flags = ["--verbose"]
@@ -547,6 +578,9 @@ def qemu_setup(runtime):
 
 def cleanup(runtime):
     state = runtime.result.get("storm", {})
+    if state.get("isoGuest"):
+        iso_cleanup(runtime)
+        return
     if state.get("vmGuest"):
         vm_cleanup(runtime)
         return
@@ -593,8 +627,11 @@ def cleanup(runtime):
 
 def run(runtime):
     try:
-        if BATCHES[runtime.result.get("stormBatch", DEFAULT_BATCH)].get("kind") == "vm":
+        kind = BATCHES[runtime.result.get("stormBatch", DEFAULT_BATCH)].get("kind")
+        if kind == "vm":
             run_vm(runtime)
+        elif kind == "azl-iso":
+            run_iso(runtime)
         else:
             run_profiles(runtime)
     finally:
@@ -1184,6 +1221,204 @@ def run_vm(runtime):
         raise RuntimeError("Incomplete batch; scenarios not admitted: " + ", ".join(skipped))
     if failed:
         raise RuntimeError("Batch completed with failing scenarios: " + ", ".join(failed))
+
+
+def root_path_exists(runtime, path):
+    """Root-only paths (libvirt NVRAM) are not visible to the job user."""
+    runtime.command("azl-root-exists", ["sudo", "-n", "test", "-e", str(path), "-o", "-L", str(path)],
+                    required=False)
+    return next(reversed(runtime.result["commands"].values())).get("exitCode") == 0
+
+
+def iso_cleanup(runtime):
+    """Remove exactly the template-named VM, network and fixed /tmp files.
+
+    Shared by the run, the outer cleanup and the cleanup-only retry, so evidence
+    capture and projection happen here, before the originals are removed.
+    """
+    state = runtime.result["storm"]
+    guest = state["isoGuest"]
+    module = helpers(runtime.source, runtime.command)
+    if guest.get("cleaned"):
+        if module.functional.inventory() != guest["before"]:
+            raise RuntimeError("Guest inventory changed after verified ISO cleanup")
+        return
+    virsh = ["sudo", "-n", "virsh", "-c", "qemu:///system"]
+    current = module.functional.inventory()
+    if AZL_VM in current["domain"]:
+        runtime.command("azl-destroy", [*virsh, "destroy", AZL_VM], required=False)
+        domain_state = runtime.command("azl-domstate", [*virsh, "domstate", AZL_VM]).strip()
+        if domain_state != "shut off":
+            raise RuntimeError(f"AZL ISO test VM is still {domain_state!r}; refusing teardown")
+        runtime.command("azl-undefine", [*virsh, "undefine", "--nvram", AZL_VM])
+    if AZL_NETWORK in current["network"]:
+        runtime.command("azl-net-destroy", [*virsh, "net-destroy", AZL_NETWORK])
+    for path in AZL_FIXED:
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise RuntimeError(f"Fixed AZL ISO path is not a regular file: {path}")
+    # The domain is stopped, so the logs are final; copy them before any removal.
+    raw = Path(guest["raw"])
+    for source, name in ((AZL_SERIAL, "serial0.log"), (AZL_TEST_LOG, "test.log")):
+        if source.exists():
+            runtime.command("azl-log-copy", ["sudo", "-n", "cp", "--", str(source), str(raw / name)])
+    runtime.command("azl-log-owner",
+                    ["sudo", "-n", "chown", "-R", "-h", f"{os.getuid()}:{os.getgid()}", "--", str(raw)])
+    project_iso(runtime, raw)
+    for path in AZL_FIXED:
+        if path.exists():
+            runtime.command("azl-fixed-remove", ["sudo", "-n", "rm", "-f", "--", str(path)])
+    if any(path.exists() or path.is_symlink() for path in AZL_FIXED) or root_path_exists(runtime, AZL_NVRAM):
+        raise RuntimeError("AZL ISO fixed paths remain after cleanup")
+    if module.functional.inventory() != guest["before"]:
+        raise RuntimeError("Guest inventory differs after AZL ISO cleanup")
+    guest.update(cleaned=True, armed=False)
+    runtime.persist()
+
+
+def project_iso(runtime, raw):
+    """Scanned text logs and a JUnit projection of the single validation case."""
+    state = runtime.result["storm"]
+    name, profile = next(iter(state["profiles"].items()))
+    case = profile["cases"][AZL_CASE]
+    for kind in ("serial", "test"):
+        source = raw / ("serial0.log" if kind == "serial" else "test.log")
+        if source.exists():
+            try:
+                profile[kind + "Log"] = project_serial(source, runtime.reports / f"storm-{name}-{kind}.log")
+            except ReportRefused as refusal:
+                profile[kind + "Log"] = {"status": "REFUSED", **refusal.record}
+    projected = ET.Element("testsuite", name=name)
+    element = ET.SubElement(projected, "testcase", classname=name, name=AZL_CASE, status=case["status"],
+                            time=case.get("durationSeconds", "UNKNOWN"))
+    if case["status"] != "PASS":
+        ET.SubElement(element, "failure", message=(case["reason"] or "")[:4096])
+    ET.ElementTree(projected).write(runtime.reports / f"storm-{name}.junit.xml", encoding="utf-8")
+    runtime.persist()
+
+
+def run_iso(runtime):
+    batch_name = runtime.result.get("stormBatch", "AZL-ISO")
+    name, budget = BATCHES[batch_name]["scenarios"][0]
+    case = {"status": "NOT_RUN", "reason": "Not reached before admission stopped"}
+    profile = {"scenario": name, "cases": {AZL_CASE: case}}
+    state = runtime.result["storm"] = {
+        "status": "RUNNING",
+        "batch": batch_name,
+        "profiles": {name: profile},
+        "scope": "AZL unattended installer ISO, amd64: azl-installer.yml build and isopatch, then "
+                 "validate-azl-installer-iso.yml test once (the pipeline retries that step up to 3 times)",
+        "expectedScenarios": 1,
+        "expectedCases": 1,
+    }
+
+    def stage(text):
+        case.update(status="UNKNOWN", reason=f"Stopped during: {text}")
+        profile["stage"] = text
+        state["counts"] = counts(state)
+        runtime.persist()
+
+    state["counts"] = counts(state)
+    runtime.persist()
+    if int(runtime.result["stormDeadline"] - time.monotonic()) - CLEANUP_SECONDS < budget:
+        case["reason"] = "Insufficient time within the approved 90-minute job"
+        raise RuntimeError("Insufficient time for the AZL ISO batch")
+    checkout = runtime.root / "work/candidate"
+    stage("candidate Go tools")
+    build_tools(runtime, checkout)
+    stage("liveinstaller")
+    runtime.command("azl-liveinstaller", ["make", "bin/liveinstaller"], cwd=checkout)
+    stage("stock azl-installer ISO build")
+    output = runtime.root / "azl-installer"
+    profile["build"] = public_cohort.build_azl_installer(
+        runtime, checkout, output,
+        Path(runtime.result["images"]["trident-testimage_0.cosi"]["path"]),
+        checkout / "bin/liveinstaller",
+    )
+    if runtime.command(
+        "azl-tracked-status",
+        ["git", "-C", str(checkout), "status", "--porcelain", "--untracked-files=no"],
+    ).strip():
+        raise RuntimeError("Stock ISO build changed tracked candidate files")
+    stage("isopatch unattended ISO")
+    unattended = output / "azl-installer-unattended.iso"
+    runtime.command(
+        "azl-isopatch",
+        [str(checkout / "bin/isopatch"), "--iso", profile["build"]["path"], "--output", str(unattended),
+         "--patch", AZL_HOST_CONFIG + ":/installer/trident-config.yaml.tmpl"],
+        cwd=checkout,
+    )
+    if not public_cohort.is_iso9660(unattended):
+        raise RuntimeError("isopatch output is not an ISO9660 image")
+    profile["unattendedIso"] = {"bytes": unattended.stat().st_size, "sha256": common.digest(unattended)}
+    stage("VM host preparation")
+    module = helpers(checkout, runtime.command)
+    prepare_host(runtime)
+    runtime.env["LIBVIRT_DEFAULT_URI"] = "qemu:///system"
+    before = module.functional.inventory()
+    if before["domain"] or set(before["pool"]) - {"default"} or AZL_NETWORK in before["network"]:
+        raise RuntimeError(f"AZL ISO host is not fresh: {before}")
+    if any(path.exists() or path.is_symlink() for path in AZL_FIXED) or root_path_exists(runtime, AZL_NVRAM):
+        raise RuntimeError("AZL ISO fixed paths already exist on a fresh host")
+    # I23: the template network's subnet must not collide with an existing route.
+    if AZL_SUBNET in runtime.command("azl-host-addresses", ["ip", "-o", "-4", "addr", "show"]):
+        raise RuntimeError("192.168.242.0/24 is already in use on this host")
+    raw = runtime.root / "storm-private" / name
+    raw.mkdir(mode=0o700, parents=True)
+    state["isoGuest"] = {"before": before, "armed": True, "cleaned": False, "raw": str(raw)}
+    runtime.persist()
+    virsh = ["sudo", "-n", "virsh", "-c", "qemu:///system"]
+    templates = checkout / AZL_TEMPLATES
+    try:
+        stage("validate-azl-installer-iso.yml test step")
+        # One deadline for the whole step, as its timeoutInMinutes covers setup too.
+        started = time.monotonic()
+        deadline = started + AZL_TEST_SECONDS
+
+        def remaining():
+            return int(deadline - time.monotonic())
+
+        for kind, argv in (
+            ("azl-iso-copy", ["sudo", "-n", "cp", "--", str(unattended), str(AZL_ISO)]),
+            ("azl-volume", ["sudo", "-n", "qemu-img", "create", "-f", "qcow2", str(AZL_VOLUME), "16G"]),
+            ("azl-net-create", [*virsh, "net-create", str(templates / "azl-installer-net-template.xml")]),
+            ("azl-define", [*virsh, "define", str(templates / "azl-installer-vm-template.xml")]),
+        ):
+            budget_left = remaining()
+            if budget_left <= 0:
+                break
+            runtime.command(kind, argv, timeout=budget_left)
+        code = 124
+        budget_left = remaining()
+        if budget_left > 0:
+            runtime.command(
+                "azl-test",
+                ["sudo", "-n", "timeout", "-k", "30", str(budget_left), "python3",
+                 str(templates / "test-azl-installer-iso.py")],
+                required=False,
+                timeout=AZL_TEST_SECONDS + 120,
+            )
+            record = next(reversed(runtime.result["commands"].values()))
+            code = record.get("exitCode")
+            profile["command"] = {"exitCode": code, "timedOut": record.get("timedOut", False)}
+        seconds = round(time.monotonic() - started)
+        profile.setdefault("command", {"exitCode": code})["seconds"] = seconds
+        print(f"STORM_OBSERVER scenario={name} exit_code={code}", flush=True)
+        if code == 0:
+            case.update(status="PASS", reason=None, durationSeconds=str(seconds))
+        else:
+            reason = f"test-azl-installer-iso.py exit code {code}"
+            if code == 124:
+                reason += " (10-minute pipeline step timeout)"
+            case.update(status="FAIL", reason=reason, durationSeconds=str(seconds))
+        state["counts"] = counts(state)
+        runtime.persist()
+    finally:
+        iso_cleanup(runtime)
+    state["status"] = "PASS" if case["status"] == "PASS" else "FAIL"
+    state["counts"] = counts(state)
+    runtime.persist()
+    if case["status"] != "PASS":
+        raise RuntimeError("Batch completed with failing scenarios: " + name)
 
 class ReportRefused(RuntimeError):
     def __init__(self, data, rules):

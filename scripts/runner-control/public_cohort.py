@@ -70,6 +70,8 @@ SIGNED_RECIPE = "trident-verity-testimage"
 # (cryptsetup-bin) per trident-testimg-template.yml:148.
 SIGNING_TOOLS = ("certutil", "efikeygen", "pesign", "veritysetup")
 SIGNED_BUILD_SECONDS = 2700
+AZL_INSTALLER_RECIPE = "tests/images/azl-installer"
+AZL_INSTALLER_BUILD_SECONDS = 1200  # BuildAzLInstallerISO timeoutInMinutes: 20
 # Owned cohort containers carry the driver's com.microsoft.trident.owned-* label.
 LABEL_KEY_PREFIX = "com.microsoft.trident.owned-"
 CONTAINER_ARCHIVE = "trident-container.tar.gz"
@@ -737,6 +739,61 @@ def build_signed_cosis(runtime, checkout, output, kinds):
             metadata.setdefault(kind, []).append(item)
         runtime.persist()
     return metadata
+
+
+def is_iso9660(path):
+    with path.open("rb") as stream:
+        stream.seek(0x8001)
+        return stream.read(5) == b"CD001"
+
+
+def build_azl_installer(runtime, checkout, output, cosi, liveinstaller):
+    """Build the attended azl-installer ISO as azl-installer.yml does.
+
+    The pipeline moves the first trident-testimage COSI and liveinstaller into
+    the recipe's untracked iso/ slots, then runs the stock builder; the
+    Makefile rule instead requires ADO-downloaded regular.cosi (I12).
+    """
+    recipe = checkout / AZL_INSTALLER_RECIPE
+    staged = {}
+    for source, slot in ((cosi, "iso/images/trident-testimage.cosi"), (liveinstaller, "iso/bin/liveinstaller")):
+        target = recipe / slot
+        if target.exists() or target.is_symlink():
+            raise RuntimeError(f"Stock ISO input slot already populated: {slot}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        staged[slot] = public_bases.sha256(target)
+        if staged[slot] != public_bases.sha256(source):
+            raise RuntimeError(f"Staged ISO input differs from its source: {slot}")
+    (recipe / "iso/bin/liveinstaller").chmod(0o755)
+    output.mkdir(mode=0o700)
+    pid_file = Path(runtime.env["TMPDIR"]) / "azl-installer-build.pgid"
+    runtime.result["signedBuild"] = {
+        "active": True,
+        "kind": "azl-installer",
+        "pidFile": str(pid_file),
+        "containersBefore": runtime.command(
+            "azl-installer-containers-before", ["docker", "ps", "-aq", "--no-trunc"]
+        ).split(),
+        "paths": [str(output), str(recipe), runtime.env["TMPDIR"]],
+    }
+    runtime.persist()
+    try:
+        runtime.command(
+            "azl-installer-build",
+            ["setsid", "--wait", "sh", "-c", 'echo $$ >"$1"; shift; exec "$@"', "sh", str(pid_file),
+             "timeout", "-k", "60", str(AZL_INSTALLER_BUILD_SECONDS),
+             "python3", "./tests/images/testimages.py", "build", "azl-installer",
+             "--output-dir", str(output), "--no-download", "--container", runtime.mic],
+            cwd=checkout,
+            timeout=AZL_INSTALLER_BUILD_SECONDS + 180,
+        )
+    finally:
+        signed_cleanup(runtime)
+    iso = output / "azl-installer.iso"
+    if sorted(path.name for path in output.iterdir()) != [iso.name] or not is_iso9660(iso):
+        raise RuntimeError("Stock azl-installer build did not produce exactly one ISO9660 image")
+    return {"staged": staged, "path": str(iso), "bytes": iso.stat().st_size, "sha256": public_bases.sha256(iso)}
 
 
 def build(runtime):

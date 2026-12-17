@@ -818,7 +818,7 @@ class PublicStormTests(unittest.TestCase):
                 self.assertTrue(
                     all(scenario.endswith("_vm-container") == container for scenario in selected)
                 )
-                if module and batch.get("kind") != "vm":
+                if module and batch.get("ring"):
                     catalog = {
                         p["scenario"] for p in self.catalog(module, batch["ring"])["scenarios"]
                     }
@@ -1092,6 +1092,89 @@ class PublicStormTests(unittest.TestCase):
         self.assertIn(script, runner.VM_RELATIVE_INPUTS)
         netlisten = (source / "tools/storm/utils/netlisten/netlisten.go").read_text()
         self.assertIn(re.search(r'cmdPath := "([^"]+)"', netlisten)[1], runner.VM_RELATIVE_INPUTS)
+
+    def test_iso_cleanup_copies_evidence_then_removes_only_template_resources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = root / "raw"
+            raw.mkdir()
+            fixed = [root / name for name in ("iso", "volume", "serial0.log", "test.log")]
+            for path in fixed:
+                path.write_text("x")
+            before = {"domain": [], "network": ["default"], "pool": ["default"]}
+            live = {"domain": [runner.AZL_VM], "network": ["default", runner.AZL_NETWORK], "pool": ["default"]}
+            calls = []
+            domstate = ["running"]
+
+            def command(name, argv, **kwargs):
+                calls.append((name, argv))
+                if name == "azl-domstate":
+                    return domstate[0] + "\n"
+                if name == "azl-undefine":
+                    live["domain"] = []
+                if name == "azl-net-destroy":
+                    live["network"] = ["default"]
+                if name == "azl-log-copy":
+                    Path(argv[-1]).write_text(Path(argv[-2]).read_text())
+                if name == "azl-fixed-remove":
+                    Path(argv[-1]).unlink()
+                return ""
+
+            reports = root / "reports"
+            reports.mkdir()
+            module = SimpleNamespace(functional=SimpleNamespace(inventory=lambda: json.loads(json.dumps(live))))
+            case = {"status": "FAIL", "reason": "exit 1"}
+            runtime = SimpleNamespace(root=root, source=root, command=command, persist=lambda: None, reports=reports,
+                                      result={"storm": {
+                                          "profiles": {"azl-unattended": {"scenario": "azl-unattended",
+                                                                          "cases": {runner.AZL_CASE: case}}},
+                                          "isoGuest": {"before": before, "armed": True, "cleaned": False,
+                                                       "raw": str(raw)}}})
+            with patch.object(runner, "helpers", return_value=module), \
+                    patch.object(runner, "AZL_FIXED", tuple(fixed)), \
+                    patch.object(runner, "AZL_SERIAL", fixed[2]), patch.object(runner, "AZL_TEST_LOG", fixed[3]), \
+                    patch.object(runner, "root_path_exists", return_value=False):
+                with self.assertRaisesRegex(RuntimeError, "still 'running'"):
+                    runner.iso_cleanup(runtime)
+                self.assertNotIn("azl-undefine", [name for name, _ in calls])
+                domstate[0] = "shut off"
+                fixed[1].unlink()
+                fixed[1].symlink_to(fixed[0])
+                with self.assertRaisesRegex(RuntimeError, "not a regular file"):
+                    runner.iso_cleanup(runtime)
+                self.assertNotIn("azl-fixed-remove", [name for name, _ in calls])
+                fixed[1].unlink()
+                fixed[1].write_text("x")
+                calls.clear()
+                runner.iso_cleanup(runtime)
+            names = [name for name, _ in calls]
+            self.assertEqual(names[:2], ["azl-log-copy", "azl-log-copy"])
+            self.assertLess(names.index("azl-log-owner"), names.index("azl-fixed-remove"))
+            self.assertEqual(sorted(path.name for path in raw.iterdir()), ["serial0.log", "test.log"])
+            self.assertTrue((reports / "storm-azl-unattended.junit.xml").exists())
+            self.assertFalse(any(path.exists() for path in fixed))
+            self.assertTrue(runtime.result["storm"]["isoGuest"]["cleaned"])
+            self.assertEqual(runner.BATCHES["AZL-ISO"]["cohort"]["cosis"], ["regular"])
+
+    def test_azl_iso_constants_match_candidate_templates(self):
+        source = os.environ.get("STORM_SOURCE")
+        if not source:
+            self.skipTest("STORM_SOURCE not set")
+        templates = Path(source) / runner.AZL_TEMPLATES
+        vm = (templates / "azl-installer-vm-template.xml").read_text()
+        network = (templates / "azl-installer-net-template.xml").read_text()
+        validate = (templates / "validate-azl-installer-iso.yml").read_text()
+        build = (templates / "azl-installer.yml").read_text()
+        self.assertIn(f"<name>{runner.AZL_VM}</name>", vm)
+        self.assertIn(f"<name>{runner.AZL_NETWORK}</name>", network)
+        self.assertIn(f"address='{runner.AZL_SUBNET}1'", network)
+        for path in (runner.AZL_ISO, runner.AZL_VOLUME, runner.AZL_SERIAL):
+            self.assertIn(f'file="{path}"', vm)
+        self.assertIn(f'default="{runner.AZL_TEST_LOG}"', (templates / "test-azl-installer-iso.py").read_text())
+        self.assertIn(f"timeoutInMinutes: {runner.AZL_TEST_SECONDS // 60}", validate)
+        self.assertIn(f"timeoutInMinutes: {runner.public_cohort.AZL_INSTALLER_BUILD_SECONDS // 60}", build)
+        self.assertIn(f"--patch {runner.AZL_HOST_CONFIG}:/installer/trident-config.yaml.tmpl", build)
+        self.assertIn("head -n 1", build)  # pipeline stages the first COSI clone (_0)
 
     def test_vm_cleanup_refuses_pool_outside_owned_data(self):
         with tempfile.TemporaryDirectory() as directory:
