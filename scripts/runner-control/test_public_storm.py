@@ -577,7 +577,7 @@ class PublicStormTests(unittest.TestCase):
             cleaned.append(guest["scenario"])
 
         module.check_cli = check_cli
-        module.functional.FunctionalRun = lambda *args: SimpleNamespace(
+        module.functional.FunctionalRun = lambda *args, **kwargs: SimpleNamespace(
             before={"domain": [], "pool": ["default"], "network": []},
             prepare=lambda: None,
         )
@@ -844,6 +844,28 @@ class PublicStormTests(unittest.TestCase):
         )
         self.assertNotIn("failedScenarios", state)
 
+    def test_every_scenario_uses_owned_guest_storage_with_search_grant(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            root.chmod(0o700)
+            sibling = root / "work-sibling"
+            sibling.mkdir(mode=0o755)
+            sibling.chmod(0o755)
+            state, calls, _ = self.execute(root, batch="H-U2a")
+            self.assertEqual(stat.S_IMODE(sibling.stat().st_mode), 0o750)
+            runs = [argv for name, argv in calls if name == "guest-scenario"]
+            storm = runs[0][runs[0].index("--observe-command") + 1 :]
+            storage = root / runner.GUEST_STORAGE
+            self.assertEqual(storm[storm.index("--storage-directory") + 1], str(storage))
+            self.assertEqual(state["guest"]["storageDirectory"], str(storage))
+            self.assertEqual(
+                [item["path"] for item in state["guest"]["searchGrant"]], [str(root), str(storage)]
+            )
+            runner.revoke_guest_search(SimpleNamespace(result={"storm": state}, persist=lambda: None), "guest")
+            self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(storage.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(sibling.stat().st_mode), 0o755)
+
     def test_host_sample_reports_memory_swap_load_and_largest_qemu_rss(self):
         with tempfile.TemporaryDirectory() as directory:
             proc = Path(directory)
@@ -855,10 +877,12 @@ class PublicStormTests(unittest.TestCase):
                 (proc / pid / "comm").write_text(comm)
                 (proc / pid / "status").write_text(f"Name: x\nVmRSS:\t{rss} kB\n")
             (proc / "13").mkdir()  # exited between listing and reading
-            self.assertEqual(
-                runner.host_sample(proc),
-                "HOST_SAMPLE mem_available_mb=2000 swap_free_mb=1000 load=7.50/6.00/5.25 qemu_top_rss_mb=8000",
-            )
+            with patch.object(runner.os, "statvfs", return_value=SimpleNamespace(f_bavail=3 * 1024**2, f_frsize=4096)):
+                self.assertEqual(
+                    runner.host_sample(proc),
+                    "HOST_SAMPLE root_free_mb=12288 mem_available_mb=2000 swap_free_mb=1000 "
+                    "load=7.50/6.00/5.25 qemu_top_rss_mb=8000",
+                )
 
     def test_host_sampler_writes_whole_lines_to_its_own_fd_and_joins(self):
         read_fd, write_fd = os.pipe()

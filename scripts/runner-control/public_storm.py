@@ -42,6 +42,7 @@ CONTAINER = {"installer": "container", "cosis": ["container-regular"], "containe
 
 
 HOST_SAMPLE_SECONDS = 60
+GUEST_STORAGE = "guest-storage"
 
 
 def host_sample(proc=Path("/proc")):
@@ -63,8 +64,10 @@ def host_sample(proc=Path("/proc")):
                     qemu_rss = max(qemu_rss, int(line.split()[1]) // 1024)
         except OSError:
             continue  # process exited while sampling
+    root = os.statvfs("/")
     return (
-        f"HOST_SAMPLE mem_available_mb={meminfo.get('MemAvailable', 0)} "
+        f"HOST_SAMPLE root_free_mb={root.f_bavail * root.f_frsize // 1024**2} "
+        f"mem_available_mb={meminfo.get('MemAvailable', 0)} "
         f"swap_free_mb={meminfo.get('SwapFree', 0)} load={'/'.join(load)} "
         f"qemu_top_rss_mb={qemu_rss}"
     )
@@ -550,19 +553,28 @@ def cleanup(runtime):
     if guest["before"]["domain"] or set(guest["before"]["pool"]) - {"default"}:
         raise RuntimeError("Guest cleanup lacks a fresh-host inventory receipt")
     module = helpers(runtime.source, runtime.command)
+    storage = guest.get("storageDirectory")
+    if storage is not None and storage != str(runtime.root / GUEST_STORAGE):
+        raise RuntimeError("Guest storage directory differs from the owned DATA location")
     if guest.get("cleaned"):
         if module.functional.inventory() != guest["before"]:
             raise RuntimeError("Guest inventory changed after verified cleanup")
         if any(
             Path(path).exists() or Path(path).is_symlink()
-            for path in module.functional.pool_targets(guest["namespace"]).values()
+            for path in module.functional.pool_targets(guest["namespace"], storage).values()
         ):
             raise RuntimeError("Guest pool target reappeared after cleanup")
+        revoke_guest_search(runtime, "guest")
         return
     module.functional.ROOT = runtime.root / "work/candidate"
-    proof = module.functional.FunctionalRun(
-        runtime.reports, guest["namespace"], before=guest["before"], armed=True
-    ).cleanup()
+    try:
+        proof = module.functional.FunctionalRun(
+            runtime.reports, guest["namespace"], before=guest["before"], armed=True,
+            storage_directory=storage,
+        ).cleanup()
+    finally:
+        # Owned-DATA cleanup requires the original 0700 modes even if teardown failed.
+        revoke_guest_search(runtime, "guest")
     guest.update(cleaned=True, cleanup=proof)
     state.setdefault("cleanupProofs", []).append(
         {"namespace": guest["namespace"], **proof}
@@ -672,7 +684,13 @@ def run_profiles(runtime):
         raw = runtime.root / "storm-private" / name
         raw.mkdir(mode=0o700, parents=True)
         namespace = f"trident-public-{runtime.result['run']}-{runtime.result['attempt']}-{index}"
-        owner = module.functional.FunctionalRun(runtime.reports, namespace)
+        # Guest disks on the owned data disk, as run-e2e.py does: the 1ES root disk
+        # has ~14 GB free and the combined configurations exhaust it (I36).
+        storage = runtime.root / GUEST_STORAGE
+        storage.mkdir(mode=0o700, exist_ok=True)
+        owner = module.functional.FunctionalRun(
+            runtime.reports, namespace, storage_directory=str(storage)
+        )
         owner.prepare()
         routes = json.loads(
             runtime.command("guest-routes", ["ip", "-j", "route", "show"])
@@ -686,6 +704,7 @@ def run_profiles(runtime):
         ]
         network = module.functional.select_network(routes, networks)
         state["guest"] = {
+            "storageDirectory": str(storage),
             "namespace": namespace,
             "before": owner.before,
             "armed": True,
@@ -693,6 +712,12 @@ def run_profiles(runtime):
             "scenario": name,
             "network": network,
         }
+        runtime.persist()
+        # libvirt-qemu needs search (o+x only) down to the namespace pools. The
+        # candidate's legacy layout (/var/lib/<ns>-nvram, mode 0777, under 0755
+        # /var/lib) has the same exposure, so this matches the stock pipeline.
+        isolate_siblings(runtime, runtime.root, GUEST_STORAGE, "guest")
+        grant_guest_search(runtime, [runtime.root, storage], holder="guest")
         state["profiles"][name]["attempted"] = True
         for case in state["profiles"][name]["cases"].values():
             case.update(
@@ -724,6 +749,8 @@ def run_profiles(runtime):
             str(raw / "logstream.jsonl"),
             "--tracestream-file",
             str(raw / "tracestream.jsonl"),
+            "--storage-directory",
+            str(storage),
         ]
         signing = [
             runtime.result["signingCerts"][kind]["path"] for kind in cohort.get("signedCosis", [])
@@ -874,8 +901,8 @@ def run_profiles(runtime):
 GUEST_SEARCH = stat.S_IXOTH
 
 
-def grant_guest_search(runtime, directories):
-    granted = runtime.result["storm"]["vmGuest"].setdefault("searchGrant", [])
+def grant_guest_search(runtime, directories, holder="vmGuest"):
+    granted = runtime.result["storm"][holder].setdefault("searchGrant", [])
     known = {item["path"] for item in granted}
     for directory in directories:
         if str(directory) in known:
@@ -890,8 +917,29 @@ def grant_guest_search(runtime, directories):
         os.chmod(directory, mode | GUEST_SEARCH)
 
 
-def revoke_guest_search(runtime):
-    guest = runtime.result["storm"]["vmGuest"]
+def isolate_siblings(runtime, root, keep, holder):
+    """Drop other-user bits from every top-level DATA entry except the guest chain.
+
+    o+x on the DATA root would otherwise expose known paths under default-mode
+    siblings (work/, cohort/, ...); libvirt-qemu needs none of them.
+    """
+    guest = runtime.result["storm"][holder]
+    isolated = guest.setdefault("isolatedSiblings", [])
+    known = {item["path"] for item in isolated}
+    for entry in sorted(root.iterdir()):
+        if entry.name == keep or str(entry) in known:
+            continue
+        info = entry.lstat()
+        mode = stat.S_IMODE(info.st_mode)
+        if stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid() or not mode & 0o007:
+            continue
+        isolated.append({"path": str(entry), "mode": mode})
+        runtime.persist()
+        os.chmod(entry, mode & ~0o007)
+
+
+def revoke_guest_search(runtime, holder="vmGuest"):
+    guest = runtime.result["storm"][holder]
     for item in reversed(guest.get("searchGrant", [])):
         path = Path(item["path"])
         if not path.exists() and not path.is_symlink():
@@ -902,6 +950,13 @@ def revoke_guest_search(runtime):
         os.chmod(path, item["mode"])
         if stat.S_IMODE(path.lstat().st_mode) != item["mode"]:
             raise RuntimeError(f"Guest search grant not revoked: {path}")
+    # Siblings only after the DATA root is back to 0700, so they are never
+    # reachable with their original modes while the root is searchable.
+    for item in reversed(guest.get("isolatedSiblings", [])):
+        path = Path(item["path"])
+        if path.exists() and not path.is_symlink():
+            os.chmod(path, item["mode"])
+    guest["isolatedSiblings"] = []
     guest["searchGrant"] = []
     runtime.persist()
 
