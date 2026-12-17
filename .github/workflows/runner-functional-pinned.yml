@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   functional:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[functional-pinned-1]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[functional-pinned-2]')
     concurrency:
       group: runner-lifetime-control
       cancel-in-progress: false
@@ -29,7 +29,10 @@ jobs:
           persist-credentials: false
       - name: Validate observer before host setup
         working-directory: diagnostics
-        run: python3 -m unittest discover -s scripts/runner-control -p 'test_*.py' -v
+        # Only the observer modules this workflow invokes; other drivers' suites need their own inputs.
+        run: python3 -m unittest -v test_idle_control test_host_metadata
+        env:
+          PYTHONPATH: scripts/runner-control
       - name: Prepare run-owned diagnostic reports
         id: reports
         working-directory: diagnostics
