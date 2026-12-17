@@ -70,6 +70,7 @@ DS_STEP_SECONDS = 40 * 60  # "Deploy direct streaming ISO" step timeoutInMinutes
 DS_JOB_SECONDS = 50 * 60  # DirectStreamingTesting job timeoutInMinutes: 50
 DS_PORT = "4000"  # netlaunchPort
 DS_PREFIX = "virtdeploy-"
+DS_VM_NAME = "virtdeploy-vm-0"  # DirectStreamingHelper VmName default
 DS_FIXED_LOGS = ("/tmp/netlaunch.log", "/tmp/netlaunch-trace.jsonl", "/tmp/serial.log")
 
 VIRSH = ("sudo", "-n", "virsh", "-c", "qemu:///system")
@@ -144,8 +145,16 @@ def storm_tmp_paths(storm_log_text):
     return sorted({match[1] for pattern in STORM_TMP_PATHS for match in pattern.finditer(storm_log_text)})
 
 
+def parse_vol_list(text):
+    """Volume names from `virsh vol-list <pool>` (libvirt 8.0 has no --name): rows after the dashes."""
+    lines = text.splitlines()
+    rows = lines[next((i + 1 for i, line in enumerate(lines) if line.strip().startswith("---")), len(lines)):]
+    return [row.split()[0] for row in rows if row.strip()]
+
+
 def netlaunch_observation(storm_log_text):
     """Netlaunch runs in-process in Storm; its stop time and error lines come from Storm's log."""
+    storm_log_text = public_cohort.LOG_COLOR.sub("", storm_log_text)
     stopped = NETLAUNCH_STOPPED.search(storm_log_text)
     errors = [line.strip()[:300] for line in storm_log_text.splitlines() if ERROR_LINE.search(line)][:10]
     return {"netlaunchStoppedAtSeconds": int(stopped[1]) if stopped else None, "errorLines": errors}
@@ -501,6 +510,7 @@ class Build:
             self.persist()
             return
         self.result["dsBaseline"] = baseline
+        self.result["dsStarted"] = int(time.time())
         self.result["dsTmpBaseline"] = self.tmp_artifacts()
         self.persist()
         out = self.root / "out"
@@ -522,9 +532,16 @@ class Build:
                     [*env_prefix, "python3", "./tools/virt-deploy", "create", "--mem", "12", "--disks", "32,32", "--arm"],
                     cwd=self.source, timeout=900,
                 )
-                digest = self.output(["python3", "./scripts/cosi-sha384.py", cosi], cwd=self.source).strip()
                 scenario_logs = logs / os_name
                 scenario_logs.mkdir()
+                probe = entry["probe"] = self.probe_domain(DS_VM_NAME, scenario_logs)
+                self.persist()
+                if not probe["stormEquivalent"]["ok"]:
+                    entry.update(status="FAIL", classification="env/tool", seconds=round(time.time() - started),
+                                 error="Domain cannot start paused (Storm's libvirt.go sequence): "
+                                       + probe["stormEquivalent"]["error"])
+                    continue
+                digest = self.output(["python3", "./scripts/cosi-sha384.py", cosi], cwd=self.source).strip()
                 log = self.command(
                     f"ds-{os_name}-storm",
                     ["sudo", "-n", "timeout", "-k", "60", str(DS_STEP_SECONDS), "./bin/storm-trident",
@@ -564,6 +581,63 @@ class Build:
         candidates = [*DS_FIXED_LOGS, *reported]
         return sorted({path for path in candidates if Path(path).exists() or Path(path).is_symlink()})
 
+    def probe_domain(self, name, scenario_logs):
+        """Fast start check before Storm's 40-minute wait.
+
+        plain: start --paused as virt-deploy left it (its NVRAM is the x86 OVMF copy, I29).
+        stormEquivalent: tools/storm/utils/libvirt.go:79-95 (undefine --nvram, define, start
+        paused, destroy), which recreates NVRAM from the domain's AAVMF template; this gates Storm.
+        """
+        def virsh(*argv):
+            process = subprocess.run([*VIRSH, *argv], capture_output=True, text=True, timeout=300)
+            return process.returncode, process.stderr.strip()[-2000:], process.stdout
+
+        def step(record, *argv):
+            code, error, _ = virsh(*argv)
+            record["steps"].append({"argv": list(argv), "exitCode": code, "stderr": error})
+            if code:
+                record.update(ok=False, error=f"virsh {' '.join(argv)}: exit {code}: {error}")
+            return code == 0
+
+        code, error, xml = virsh("dumpxml", name)
+        result = {"dumpxmlExitCode": code}
+        if code:
+            failed = {"ok": False, "error": f"dumpxml: {error}", "steps": []}
+            return {**result, "plain": failed, "stormEquivalent": failed}
+        domain_xml = scenario_logs / "probe-domain.xml"
+        domain_xml.write_text(xml)
+        plain = {"ok": True, "error": "", "steps": []}
+        if step(plain, "start", "--paused", name):
+            step(plain, "destroy", name)
+        storm = {"ok": True, "error": "", "steps": []}
+
+        def shut_off():
+            code, _, state = virsh("domstate", name)
+            return code == 0 and state.strip() == "shut off"
+
+        if not shut_off():
+            virsh("destroy", name)
+        if not shut_off():
+            # Undefining an active domain would leave it transient; never do that.
+            storm.update(ok=False, error="Domain not shut off after the plain probe; Storm-equivalent probe skipped")
+        else:
+            for argv in (("undefine", "--nvram", name), ("define", str(domain_xml)), ("start", "--paused", name)):
+                if not step(storm, *argv):
+                    break
+            else:
+                step(storm, "destroy", name)
+        subprocess.run(["sudo", "-n", "cp", "--", f"/var/log/libvirt/qemu/{name}.log",
+                        str(scenario_logs / f"probe-qemu-{name}.log")], capture_output=True, timeout=120)
+        subprocess.run(["sudo", "-n", "chown", "-R", "-h", f"{os.getuid()}:{os.getgid()}", "--", str(scenario_logs)],
+                       capture_output=True, timeout=120)
+        for record, label in ((plain, "plain"), (storm, "storm-equivalent")):
+            text, _ = public_storm.sanitized_text(record["error"][:500].encode())
+            if public_storm.secret_rules(text.encode()):
+                text = "[refused: secret signature]"
+            print(f"DS_PROBE {name} {label}: {'PASS' if record['ok'] else 'FAIL ' + text}", flush=True)
+        echo_tail(scenario_logs / f"probe-qemu-{name}.log", f"probe qemu {name}")
+        return {**result, "plain": plain, "stormEquivalent": storm}
+
     def ds_cleanup(self, scenario_logs=None, label="cleanup"):
         """Collect evidence first, then remove only resources absent from the pre-run baseline."""
         baseline = self.result.get("dsBaseline")
@@ -589,10 +663,31 @@ class Build:
             attempt("ds-logs ownership", lambda: subprocess.run(
                 ["sudo", "-n", "chown", "-R", "-h", f"{os.getuid()}:{os.getgid()}", "--", str(ds_logs)],
                 check=True, capture_output=True, timeout=300))
+        current = self.inventory()
+        new_domains = sorted(set(current["domain"]) - set(baseline["domain"]))
         if scenario_logs is not None:
-            for path in new_tmp:
-                if path.endswith((".log", ".jsonl")):
-                    echo_tail(scenario_logs / Path(path).name, f"{label} {Path(path).name}")
+            # qemu's own stderr for the guest and libvirtd's journal explain failures that
+            # Storm records but only prints after its wait finishes.
+            for domain in new_domains:
+                if re.fullmatch(r"virtdeploy-vm-[0-9]+", domain):
+                    qemu_log = f"/var/log/libvirt/qemu/{domain}.log"
+                    attempt(f"copy {qemu_log}", lambda qemu_log=qemu_log: subprocess.run(
+                        ["sudo", "-n", "cp", "--", qemu_log, str(scenario_logs / f"qemu-{Path(qemu_log).name}")],
+                        check=True, capture_output=True, timeout=120))
+            def journal():
+                process = subprocess.run(
+                    ["sudo", "-n", "journalctl", "--no-pager", "-o", "short-iso", "-u", "libvirtd", "-u", "virtqemud",
+                     "--since", f"@{int(self.result.get('dsStarted', time.time() - 3600))}"],
+                    capture_output=True, timeout=120)
+                (scenario_logs / "libvirtd-journal.log").write_bytes(process.stdout[-MAX_LOG_TAIL:])
+
+            attempt("libvirtd journal", journal)
+            attempt("ds-logs ownership (evidence)", lambda: subprocess.run(
+                ["sudo", "-n", "chown", "-R", "-h", f"{os.getuid()}:{os.getgid()}", "--", str(scenario_logs)],
+                check=True, capture_output=True, timeout=300))
+            for path in sorted(scenario_logs.glob("*")):
+                if path.is_file() and path.suffix in (".log", ".jsonl"):
+                    echo_tail(path, f"{label} {path.name}")
         if scenario_logs is not None and scenario_logs.exists():
             for path in sorted(scenario_logs.rglob("*")):
                 if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_LOG_TAIL:
@@ -605,8 +700,7 @@ class Build:
                 raise RuntimeError(f"virsh {' '.join(argv)}: exit {process.returncode}: {process.stderr.strip()[:300]}")
             return process.stdout
 
-        current = self.inventory()
-        for domain in sorted(set(current["domain"]) - set(baseline["domain"])):
+        for domain in new_domains:
             if not domain.startswith(DS_PREFIX):
                 problems.append(f"Unexpected libvirt domain appeared: {domain}")
                 continue
@@ -622,13 +716,19 @@ class Build:
                 problems.append(f"Unexpected libvirt pool appeared: {pool}")
                 continue
             virsh("pool-start", pool, check=False)  # vol-list needs an active pool
+            target = []
+            attempt(f"pool target {pool}", lambda pool=pool: target.append(
+                re.search(r"<path>([^<]+)</path>", virsh("pool-dumpxml", pool))[1]))
             volumes = []
-            attempt(f"list volumes {pool}", lambda pool=pool: volumes.extend(virsh("vol-list", pool, "--name").split()))
+            attempt(f"list volumes {pool}", lambda pool=pool: volumes.extend(parse_vol_list(virsh("vol-list", pool))))
             for volume in volumes:
                 attempt(f"delete volume {volume}", lambda volume=volume, pool=pool: virsh("vol-delete", volume, "--pool", pool))
             virsh("pool-destroy", pool, check=False)
             attempt(f"delete pool {pool}", lambda pool=pool: virsh("pool-delete", pool))
             attempt(f"undefine pool {pool}", lambda pool=pool: virsh("pool-undefine", pool))
+            for path in target:
+                if subprocess.run(["sudo", "-n", "test", "-e", path], timeout=60).returncode == 0:
+                    problems.append(f"Pool directory still present after cleanup: {path}")
         for network in sorted(set(current["network"]) - set(baseline["network"])):
             if not network.startswith(DS_PREFIX):
                 problems.append(f"Unexpected libvirt network appeared: {network}")

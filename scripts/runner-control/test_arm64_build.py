@@ -75,7 +75,13 @@ class Arm64BuildTests(unittest.TestCase):
             verb = argv[len(arm64_build.VIRSH)] if list(argv[:5]) == list(arm64_build.VIRSH) else None
             code = 1 if verb in fail else 0
             if verb == "vol-list" and not code:
-                return SimpleNamespace(returncode=0, stdout="disk0.qcow2\ndisk1.qcow2", stderr="")
+                self.assertNotIn("--name", argv)
+                table = " Name          Path\n-----------------------\n disk0.qcow2   /p/disk0.qcow2\n disk1.qcow2   /p/disk1.qcow2\n\n"
+                return SimpleNamespace(returncode=0, stdout=table, stderr="")
+            if verb == "pool-dumpxml" and not code:
+                return SimpleNamespace(returncode=0, stdout="<pool><target><path>/p</path></target></pool>", stderr="")
+            if argv[:4] == ["sudo", "-n", "test", "-e"]:
+                return SimpleNamespace(returncode=1, stdout="", stderr="")
             if not code and verb == "undefine":
                 live["domain"].remove(argv[-1])
             if not code and verb == "pool-undefine":
@@ -125,6 +131,42 @@ class Arm64BuildTests(unittest.TestCase):
             self.assertFalse(any("undefine" in argv for argv in calls))
             self.assertEqual(live["domain"], ["someone-else"])
 
+    def test_probe_gates_on_storm_equivalent_sequence(self):
+        for start_fails, storm_ok, stuck in (({"plain"}, True, False), ({"plain", "storm"}, False, False),
+                                             (set(), True, False), (set(), False, True)):
+            with tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "reports").mkdir()
+                with patch.dict(os.environ, GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1"):
+                    build = arm64_build.Build(Path(directory), Path(directory) / "reports")
+                logs = Path(directory) / "logs"
+                logs.mkdir()
+                seen = []
+
+                def run(argv, **kwargs):
+                    if list(argv[:5]) != list(arm64_build.VIRSH):
+                        return SimpleNamespace(returncode=0, stdout="", stderr="")
+                    verb = argv[5]
+                    seen.append(verb)
+                    phase = "storm" if "undefine" in seen else "plain"
+                    if verb == "start" and phase in start_fails:
+                        return SimpleNamespace(returncode=1, stdout="", stderr="pflash size mismatch")
+                    if verb == "domstate":
+                        return SimpleNamespace(returncode=0, stdout="running\n" if stuck else "shut off\n", stderr="")
+                    return SimpleNamespace(returncode=0, stdout="<domain/>" if verb == "dumpxml" else "", stderr="")
+
+                with patch.object(arm64_build.subprocess, "run", side_effect=run), patch("builtins.print"):
+                    probe = build.probe_domain("virtdeploy-vm-0", logs)
+                self.assertEqual(probe["stormEquivalent"]["ok"], storm_ok)
+                self.assertEqual(probe["plain"]["ok"], "plain" not in start_fails)
+                self.assertEqual(seen[:1], ["dumpxml"])
+                # Never undefine a domain that is not shut off.
+                self.assertEqual("undefine" in seen, not stuck)
+
+    def test_parse_vol_list_reads_libvirt8_table(self):
+        table = " Name          Path\n-------------------------------\n disk0.qcow2   /p/disk0.qcow2\n disk1.qcow2   /p/disk1.qcow2\n\n"
+        self.assertEqual(arm64_build.parse_vol_list(table), ["disk0.qcow2", "disk1.qcow2"])
+        self.assertEqual(arm64_build.parse_vol_list(" Name   Path\n--------------\n\n"), [])
+
     def test_storm_tmp_paths_are_exact_reported_names(self):
         log = (
             "  ├ INFO[0000] VM serial log file path: /tmp/virtdeploy-vm-0-serial0.log \n"
@@ -140,6 +182,9 @@ class Arm64BuildTests(unittest.TestCase):
     def test_netlaunch_observation_and_evidence_echo(self):
         log = "INFO[0000] Starting netlaunch...\n  ├ ERRO[0007] failed to set boot uri\nINFO[0008] netlaunch stopped.\n"
         observed = arm64_build.netlaunch_observation(log)
+        # Storm colours its level tags.
+        coloured = arm64_build.netlaunch_observation("  ├ \x1b[36mINFO\x1b[0m[0009] netlaunch stopped.")
+        self.assertEqual(coloured["netlaunchStoppedAtSeconds"], 9)
         self.assertEqual(observed["netlaunchStoppedAtSeconds"], 8)
         self.assertEqual(len(observed["errorLines"]), 1)
         self.assertIsNone(arm64_build.netlaunch_observation("INFO[0001] ok")["netlaunchStoppedAtSeconds"])

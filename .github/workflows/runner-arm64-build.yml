@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[arm64-ds-2]')
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[arm64-ds-3]')
     concurrency:
       group: runner-arm64
       cancel-in-progress: false
@@ -39,13 +39,14 @@ jobs:
       - name: Check ARM64 build driver
         working-directory: diagnostics/scripts/runner-control
         run: umask 022 && python3 -m unittest test_arm64_build test_docker_storage -v
-      - name: Refuse to run over leftovers from ARM run 49916796899 (read-only)
+      - name: Refuse to run over leftovers from ARM runs 49916796899 and 49932931572 (read-only)
         # Any leftover blocks the job; no destructive recovery without approval.
         run: |
           set -u
           mkdir -p "$REPORTS/logs"
           found=""
-          for path in /mnt/storage/trident-source-tools-49916796899-1 /var/lib/libvirt/images/virtdeploy-pool \
+          for path in /mnt/storage/trident-source-tools-49916796899-1 /mnt/storage/trident-source-tools-49932931572-1 \
+                      /var/lib/libvirt/images/virtdeploy-pool \
                       /tmp/netlaunch.log /tmp/netlaunch-trace.jsonl /tmp/serial.log; do
             if sudo -n test -e "$path"; then found="$found $path"; fi
           done
