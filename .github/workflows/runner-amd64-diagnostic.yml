@@ -1,0 +1,67 @@
+name: amd64 runner post-loss diagnostic
+# Read-only inventory after run 49989248200 lost its runner mid-Storm: was the VM
+# reimaged, are job leftovers present, and did the previous boot log OOM kills.
+on:
+  push:
+    branches: [user/britel/runner-lifetime-control]
+    paths:
+      - .github/workflows/runner-amd64-diagnostic.yml
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    if: github.ref == 'refs/heads/user/britel/runner-lifetime-control' && contains(github.event.head_commit.message, '[amd64-diag-1]')
+    concurrency:
+      group: runner-lifetime-control
+      cancel-in-progress: false
+    runs-on: trident-github-runner-ubuntu2204-amd64
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostics
+          persist-credentials: false
+      - name: Report host state without changing it
+        run: |
+          set -u
+          out="$RUNNER_TEMP/amd64-diagnostic-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$out"
+          section() { echo "== $1"; shift; timeout 60 "$@" 2>&1 || echo "(exit $?)"; echo; }
+          {
+            section boot sh -c 'uptime; cat /proc/sys/kernel/random/boot_id; journalctl --list-boots --no-pager | tail -5'
+            section memory sh -c 'free -m; cat /proc/pressure/memory 2>/dev/null; swapon --show'
+            section cpu nproc
+            section disk sh -c 'df -h / /mnt/storage; sudo -n ls -la /mnt/storage'
+            section docker-config sh -c 'sudo -n ls -l /etc/docker/daemon.json; sudo -n sha256sum /etc/docker/daemon.json'
+            section docker sh -c 'docker info --format "{{.DockerRootDir}} containers={{.Containers}} images={{.Images}}"; docker ps -a --format "{{.ID}} {{.Image}} {{.Status}}"'
+            section libvirt sh -c 'sudo -n virsh -c qemu:///system list --all; sudo -n virsh -c qemu:///system net-list --all; sudo -n virsh -c qemu:///system pool-list --all'
+            section loops sh -c 'sudo -n losetup --list'
+            section tmp-fixed sh -c 'ls -l /tmp/trident-vm-verity-test.log /tmp/netlaunch.log /tmp/serial.log 2>&1'
+            section previous-boot-oom sh -c 'sudo -n journalctl -k -b -1 --no-pager 2>&1 | grep -iE "out of memory|oom-kill|killed process|hung_task|soft lockup" | tail -40'
+            section current-boot-oom sh -c 'sudo -n journalctl -k -b 0 --no-pager 2>&1 | grep -iE "out of memory|oom-kill|killed process" | tail -40'
+            section runner-service sh -c 'sudo -n journalctl -b -1 --no-pager 2>&1 | grep -iE "runner|Runner.Listener|vss-agent" | tail -30'
+          } > "$out/raw.txt" 2>&1
+      - name: Publish only sanitized, secret-scanned text
+        if: always()
+        working-directory: diagnostics/scripts/runner-control
+        run: |
+          python3 - "$RUNNER_TEMP/amd64-diagnostic-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" <<'PY'
+          import sys
+          from pathlib import Path
+          import public_storm
+          out = Path(sys.argv[1])
+          data = (out / "raw.txt").read_bytes()
+          text, _ = public_storm.sanitized_text(data)
+          refused = b"\x00" in data or public_storm.secret_rules(data) or public_storm.secret_rules(text.encode())
+          (out / "published").mkdir()
+          (out / "published" / "diagnostic.txt").write_text("REFUSED: secret or binary signature\n" if refused else text)
+          print(text if not refused else "REFUSED: secret or binary signature")
+          PY
+          rm -f "$RUNNER_TEMP/amd64-diagnostic-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/raw.txt"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: amd64-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/amd64-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}/published/diagnostic.txt
+          retention-days: 14
