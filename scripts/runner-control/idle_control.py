@@ -1314,7 +1314,7 @@ class Control:
                 flush=True,
             )
             return exit_code
-        except BaseException:
+        except BaseException as failure:
             if child is not None:
                 try:
                     if cleanup_attempted:
@@ -1331,6 +1331,9 @@ class Control:
                 self.state["command_observation"].update(
                     {
                         "status": "monitor_failed",
+                        # Class only in the published summary; the message goes to the
+                        # separately scanned stderr stream so it can never suppress the summary.
+                        "monitor_error_class": type(failure).__name__,
                         "returncode": returncode,
                         "reap_status": reap_status,
                         "group_cleanup": (
@@ -1341,6 +1344,8 @@ class Control:
                     }
                 )
                 self._record_command()
+                print(f"OBSERVER_MONITOR_ERROR {type(failure).__name__}: {failure}"[:500],
+                      file=sys.stderr, flush=True)
             raise
         finally:
             signal.signal(signal.SIGTERM, previous_handler)

@@ -124,6 +124,12 @@ BATCHES = {
         [["combined_vm-host", 1100], ["rerun_vm-host", 1200]],
         {"installer": "overlay", "cosis": [], "signedCosis": ["usrverity"], "containerArchive": False},
     ),
+    # Harness retry of memory-constraint-combined after H-U1 run 49979496767
+    # (driver KeyError on a monitor_failed observation; evidence now captured).
+    "H-U3": qualification(
+        [["memory-constraint-combined_vm-host", 1100]],
+        {"installer": "overlay", "cosis": [], "signedCosis": ["usrverity"], "containerArchive": False},
+    ),
     "C-U1": qualification(
         [["usr-verity_vm-container", 1100], ["usr-verity-raid_vm-container", 700]],
         {"installer": "container", "cosis": [], "signedCosis": ["container-usrverity"], "containerArchive": True},
@@ -671,7 +677,8 @@ def run_profiles(runtime):
             state["profiles"][name]["command"] = observation["command_observation"]
             print(
                 f"STORM_OBSERVER scenario={name} "
-                f"exit_code={observation['command_observation']['exit_code']}",
+                f"exit_code={observation['command_observation'].get('exit_code')} "
+                f"status={observation['command_observation'].get('status')}",
                 flush=True,
             )
             junit_error = None
@@ -742,7 +749,8 @@ def run_profiles(runtime):
                 )
             failed = (
                 junit_error is not None
-                or observation["command_observation"]["exit_code"] != 0
+                # monitor_failed observations carry no exit_code; that is a failure, not a crash.
+            or observation["command_observation"].get("exit_code") != 0
                 or outcomes["install-os"]["status"] != "PASS"
                 or any(
                     case["status"] not in ("PASS", "SKIP") for case in outcomes.values()

@@ -811,11 +811,12 @@ def build(runtime):
     def recipes():
         # Tracked files only: the stock signed builder leaves its own scratch
         # (.config_<id>.yaml) beside the recipe, which is not a recipe change.
+        # Newline listing (quotePath off) keeps the logged receipt text-only for publication.
         listed = runtime.command(
             "public-recipe-files",
-            ["git", "-C", str(checkout), "ls-files", "-z", "--",
+            ["git", "-C", str(checkout), "-c", "core.quotePath=false", "ls-files", "--",
              *[f"tests/images/{name}" for name in recipe_dirs]],
-        ).split("\0")
+        ).splitlines()
         return {name: common.digest(checkout / name) for name in listed if name}
 
     result["recipes"] = recipes()

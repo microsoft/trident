@@ -481,6 +481,7 @@ class PublicStormTests(unittest.TestCase):
         batch=None,
         fail_scenarios=None,
         clock=None,
+        monitor_failed=(),
     ):
         if SOURCE is None:
             self.skipTest(
@@ -562,16 +563,11 @@ class PublicStormTests(unittest.TestCase):
                     )
                 observer = Path(argv[argv.index("--reports") + 1])
                 observer.mkdir()
-                (observer / "state.json").write_text(
-                    json.dumps(
-                        {
-                            "command_observation": {
-                                "exit_code": 1 if failing else 0,
-                                "group_cleanup": "verified_gone",
-                            },
-                        }
-                    )
-                )
+                observation = {"exit_code": 1 if failing else 0, "group_cleanup": "verified_gone"}
+                if storm[2] in monitor_failed:
+                    observation = {"status": "monitor_failed", "returncode": -15,
+                                   "monitor_error_class": "ControlError", "group_cleanup": "verified_gone"}
+                (observer / "state.json").write_text(json.dumps({"command_observation": observation}))
             return ""
 
         def cleanup(runtime):
@@ -635,7 +631,7 @@ class PublicStormTests(unittest.TestCase):
                     ),
                 )
             )
-            if fail or missing_junit:
+            if fail or missing_junit or monitor_failed:
                 with self.assertRaises((RuntimeError, FileNotFoundError)) as raised:
                     runner.run(runtime)
                 self.last_error = raised.exception
@@ -846,6 +842,19 @@ class PublicStormTests(unittest.TestCase):
             ["regular.cosi", "regular_v2.cosi", "trident-container.tar.gz", "verity.cosi", "verity_v2.cosi"],
         )
         self.assertNotIn("failedScenarios", state)
+
+    def test_monitor_failed_observation_is_a_failure_not_a_driver_crash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state, _, cleaned = self.execute(
+                Path(directory), batch="H-U1", fail_scenarios=set(),
+                monitor_failed={"usr-verity-raid_vm-host"},
+            )
+        self.assertEqual(cleaned, runner.selected_names(runner.BATCHES["H-U1"]))
+        self.assertEqual(state["failedScenarios"], ["usr-verity-raid_vm-host"])
+        command = state["profiles"]["usr-verity-raid_vm-host"]["command"]
+        self.assertEqual(command["monitor_error_class"], "ControlError")
+        self.assertIn("exit_code=None status=monitor_failed", self.last_echo)
+        self.assertIn("failing scenarios: usr-verity-raid_vm-host", str(self.last_error))
 
     def test_signed_batches_stage_usrverity_pair_and_pass_signing_cert(self):
         for batch, archive in (("H-U1", False), ("C-U1", True)):

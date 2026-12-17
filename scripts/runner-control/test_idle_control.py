@@ -1,3 +1,5 @@
+import io
+from contextlib import redirect_stderr
 """Mocked telemetry, network-free isolated startup, and Linux-only owned-process tests."""
 
 import copy
@@ -774,8 +776,11 @@ class ControlTests(unittest.TestCase):
             patch.object(control.signal, "signal"),
             patch.object(control.os, "killpg", side_effect=group_signal),
         ):
-            with self.assertRaisesRegex(control.ControlError, "group remains"):
+            stderr = io.StringIO()
+            with self.assertRaisesRegex(control.ControlError, "group remains"), redirect_stderr(stderr):
                 instance.observe_command(["bash", "setup.sh"])
+        self.assertIn("OBSERVER_MONITOR_ERROR ControlError: ", stderr.getvalue())
+        self.assertIn("group remains", stderr.getvalue())
         observation = instance.state["command_observation"]
         self.assertEqual(observation["returncode"], 0)
         self.assertEqual(observation["status"], "monitor_failed")
@@ -783,6 +788,8 @@ class ControlTests(unittest.TestCase):
             observation["group_cleanup"], "unavailable_after_bounded_cleanup"
         )
         self.assertNotIn("exit_code", observation)
+        self.assertEqual(observation["monitor_error_class"], "ControlError")
+        self.assertNotIn("monitor_error", observation)
         self.assertFalse(any(item.get("event") == "command_complete" for item in self.messages))
 
     def test_pending_guest_state_does_not_mask_root_pressure_or_original_identity(self):
