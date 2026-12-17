@@ -12,6 +12,7 @@ import re
 import shutil
 import stat
 import sys
+import threading
 import time
 import xml.etree.ElementTree as ET
 
@@ -38,6 +39,72 @@ REGULAR_HOST = {
 DEFAULT_BATCH = "pr-e2e-regular"
 REGULAR = {"installer": "overlay", "cosis": ["regular"], "containerArchive": False}
 CONTAINER = {"installer": "container", "cosis": ["container-regular"], "containerArchive": True}
+
+
+HOST_SAMPLE_SECONDS = 60
+
+
+def host_sample(proc=Path("/proc")):
+    """One job-log line of host memory state; streamed output survives a lost runner."""
+    meminfo = {}
+    for line in (proc / "meminfo").read_text().splitlines():
+        key, _, value = line.partition(":")
+        meminfo[key] = int(value.split()[0]) // 1024 if value.split() else 0
+    load = (proc / "loadavg").read_text().split()[:3]
+    qemu_rss = 0
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if not (entry / "comm").read_text().startswith("qemu-system"):
+                continue
+            for line in (entry / "status").read_text().splitlines():
+                if line.startswith("VmRSS:"):
+                    qemu_rss = max(qemu_rss, int(line.split()[1]) // 1024)
+        except OSError:
+            continue  # process exited while sampling
+    return (
+        f"HOST_SAMPLE mem_available_mb={meminfo.get('MemAvailable', 0)} "
+        f"swap_free_mb={meminfo.get('SwapFree', 0)} load={'/'.join(load)} "
+        f"qemu_top_rss_mb={qemu_rss}"
+    )
+
+
+class HostSampler:
+    """Background sampler writing to stderr in one write() per line.
+
+    stdout carries the driver's STORM_* records; a separate stream and a single
+    short write (atomic below PIPE_BUF) keep samples from splitting those lines.
+    """
+
+    def __init__(self, interval=HOST_SAMPLE_SECONDS, fd=2):
+        self.interval, self.fd = interval, fd
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self._loop, name="host-sampler", daemon=True)
+
+    def _loop(self):
+        while not self.stop_event.is_set():
+            try:
+                line = host_sample()
+            except (OSError, ValueError) as error:
+                line = f"HOST_SAMPLE unavailable: {type(error).__name__}"
+            try:
+                os.write(self.fd, (line[:1000] + "\n").encode())
+            except OSError:
+                return
+            self.stop_event.wait(self.interval)
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    def stop(self):
+        self.stop_event.set()
+        self.thread.join(timeout=10)
+
+
+def start_host_sampler(interval=HOST_SAMPLE_SECONDS):
+    return HostSampler(interval).start()
 
 
 def qualification(scenarios, cohort, ring="ci"):
@@ -122,6 +189,16 @@ BATCHES = {
     ),
     "H-U2": qualification(
         [["combined_vm-host", 1100], ["rerun_vm-host", 1200]],
+        {"installer": "overlay", "cosis": [], "signedCosis": ["usrverity"], "containerArchive": False},
+    ),
+    # One combined-class scenario per job, as ADO runs them, after H-U2 run
+    # 49989248200 lost its runner with two in one job.
+    "H-U2a": qualification(
+        [["combined_vm-host", 1100]],
+        {"installer": "overlay", "cosis": [], "signedCosis": ["usrverity"], "containerArchive": False},
+    ),
+    "H-U2b": qualification(
+        [["rerun_vm-host", 1200]],
         {"installer": "overlay", "cosis": [], "signedCosis": ["usrverity"], "containerArchive": False},
     ),
     # Harness retry of memory-constraint-combined after H-U1 run 49979496767

@@ -828,10 +828,14 @@ def main():
                 entrypoint=value["Config"]["Entrypoint"],
             )
             persist()
-            public_cohort.build(cohort_runtime())
-            if args.run_stock_storm:
-                result["phase"] = "stock-storm"
-                public_storm.run(cohort_runtime())
+            sampler = public_storm.start_host_sampler()
+            try:
+                public_cohort.build(cohort_runtime())
+                if args.run_stock_storm:
+                    result["phase"] = "stock-storm"
+                    public_storm.run(cohort_runtime())
+            finally:
+                sampler.stop()
             result["status"] = "PARTIAL" if args.run_stock_storm else "PASS"
             return
         metadata = {

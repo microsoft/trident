@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import stat
 import tempfile
+import time
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -842,6 +843,43 @@ class PublicStormTests(unittest.TestCase):
             ["regular.cosi", "regular_v2.cosi", "trident-container.tar.gz", "verity.cosi", "verity_v2.cosi"],
         )
         self.assertNotIn("failedScenarios", state)
+
+    def test_host_sample_reports_memory_swap_load_and_largest_qemu_rss(self):
+        with tempfile.TemporaryDirectory() as directory:
+            proc = Path(directory)
+            (proc / "meminfo").write_text("MemTotal: 32000000 kB\nMemAvailable: 2048000 kB\nSwapFree: 1024000 kB\n")
+            (proc / "loadavg").write_text("7.50 6.00 5.25 3/900 1234\n")
+            for pid, comm, rss in (("10", "qemu-system-x86\n", 4096000), ("11", "qemu-system-x86\n", 8192000),
+                                   ("12", "python3\n", 99999999)):
+                (proc / pid).mkdir()
+                (proc / pid / "comm").write_text(comm)
+                (proc / pid / "status").write_text(f"Name: x\nVmRSS:\t{rss} kB\n")
+            (proc / "13").mkdir()  # exited between listing and reading
+            self.assertEqual(
+                runner.host_sample(proc),
+                "HOST_SAMPLE mem_available_mb=2000 swap_free_mb=1000 load=7.50/6.00/5.25 qemu_top_rss_mb=8000",
+            )
+
+    def test_host_sampler_writes_whole_lines_to_its_own_fd_and_joins(self):
+        read_fd, write_fd = os.pipe()
+        try:
+            with patch.object(runner, "host_sample", return_value="HOST_SAMPLE x=1"):
+                sampler = runner.HostSampler(interval=0.01, fd=write_fd).start()
+                time.sleep(0.05)
+                sampler.stop()
+            self.assertFalse(sampler.thread.is_alive())
+            os.close(write_fd)
+            write_fd = None
+            data = b""
+            while chunk := os.read(read_fd, 4096):
+                data += chunk
+            lines = data.decode().splitlines()
+            self.assertTrue(lines)
+            self.assertTrue(all(line == "HOST_SAMPLE x=1" for line in lines))
+        finally:
+            os.close(read_fd)
+            if write_fd is not None:
+                os.close(write_fd)
 
     def test_monitor_failed_observation_is_a_failure_not_a_driver_crash(self):
         with tempfile.TemporaryDirectory() as directory:
