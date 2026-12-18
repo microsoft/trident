@@ -366,6 +366,9 @@ pub enum OsImageFileSystemType {
     /// # SquashFS file system
     Squashfs,
 
+    /// # EROFS file system
+    Erofs,
+
     /// # VFAT file system
     Vfat,
 
@@ -408,6 +411,7 @@ impl From<OsImageFileSystemType> for RealFilesystemType {
             OsImageFileSystemType::Ext2 => Self::Ext4,
             OsImageFileSystemType::Cramfs => Self::Cramfs,
             OsImageFileSystemType::Squashfs => Self::Squashfs,
+            OsImageFileSystemType::Erofs => Self::Erofs,
             OsImageFileSystemType::Vfat => Self::Vfat,
             OsImageFileSystemType::Msdos => Self::Msdos,
             OsImageFileSystemType::Exfat => Self::Exfat,

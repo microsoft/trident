@@ -38,6 +38,18 @@ will be able to successfully read the COSI file.
    reference](https://docs.docker.com/reference/cli/docker/container/run/#env)
    on setting environment variables.
 
+### EROFS Filesystem Images
+
+Trident accepts prebuilt EROFS filesystems in COSI metadata (`fsType: erofs`).
+Use `source: image` and read-only mount options (`ro`); Trident does not create,
+resize, or customize EROFS filesystems.
+
+The running installer or update kernel must support the image's EROFS features,
+as must the target kernel and initramfs. An update can mount the incoming `/usr`
+before rebooting, so adding support only to the new kernel is insufficient.
+For dm-verity, the image producer must supply the matching hash image and root
+hash, just as for other image-backed filesystems.
+
 ### Known Compatible Servers for Hosting COSI Files
 
 - Azure Container Registry (use `oci://` scheme)
