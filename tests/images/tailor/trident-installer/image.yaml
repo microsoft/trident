@@ -33,6 +33,9 @@ base:
   ref: baremetal
 outputs:
   - format: iso
+# Fixes for builds from the public base sources (README: Base OS inputs).
+optionalFeatures:
+  - public-inputs
 params:
   shellDollar: $
 extraDependencies:

@@ -1,0 +1,11 @@
+# Applies only with `--feature public-inputs` (builds from the public base sources).
+match:
+  arch: arm64
+config:
+  os:
+    additionalFiles:
+      # The public arm64 baremetal image's hostonly initramfs lacks virtio_blk,
+      # and the arm64 VM boots from a virtio disk. The internal feed core image
+      # adds the virtio drivers via dracut drop-ins.
+      - destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
+        source: ../common/files/dracut-nohostonly.conf

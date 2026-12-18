@@ -23,6 +23,9 @@ base:
   ref: baremetal
 outputs:
   - format: cosi
+# Fixes for builds from the public base sources (README: Base OS inputs).
+optionalFeatures:
+  - public-inputs
 params:
   shellDollar: $
 signing: usr-test-ca
