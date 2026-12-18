@@ -617,7 +617,7 @@ FORCE:
 TAILOR_TARGET_DIR ?= $(CURDIR)/tools/tailor/target
 
 bin/tailor: tools/tailor/Cargo.toml tools/tailor/Cargo.lock tools/tailor/rust-toolchain.toml \
-	$(shell find tools/tailor/crates -type f \( -name '*.rs' -o -name Cargo.toml \))
+	$(shell find tools/tailor/crates -type f \( -name '*.rs' -o -name Cargo.toml \)) | .cargo/config
 	mkdir -p bin
 	cd tools/tailor && cargo build --locked --release --package tailor --bin tailor --target-dir $(TAILOR_TARGET_DIR)
 	cp $(TAILOR_TARGET_DIR)/release/tailor $@

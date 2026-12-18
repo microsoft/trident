@@ -9,6 +9,7 @@ Global options:
 | `--host <ENDPOINT>` | Engine endpoint for this invocation (`unix://…` or `tcp://…`). Overrides `runtime.host` and `DOCKER_HOST` / `CONTAINER_HOST`. |
 | `--log-dir <PATH>` | Persist each cell's full IC debug log to `<PATH>/<slug>.log`. |
 | `--ic-log-level <panic\|fatal\|error\|warn\|info\|debug\|trace>` | Set IC's own log level, independent of `-v`/`-q` (default: `debug`; overrides `runtime.logLevel`). |
+| `--feature <NAME>` | Enable an image's optional feature (`optionalFeatures`) for this invocation; repeatable. Must name an optional feature of at least one workspace image; images that don't declare it are unaffected. |
 | `--strict` | Accepted, but currently unused; does **not** promote warnings to errors. |
 | `-v`, `--verbose` | Increase verbosity; repeatable. |
 | `-q`, `--quiet` | Decrease verbosity; repeatable. |

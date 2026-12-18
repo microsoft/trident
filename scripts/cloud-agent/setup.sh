@@ -8,12 +8,58 @@ readonly PROTOC_GEN_GO_VERSION="v1.36.11"
 readonly PROTOC_GEN_GO_GRPC_VERSION="v1.6.2"
 readonly DATA_DISK_MOUNT="/mnt/storage"
 readonly CARGO_TARGET_PATH="$DATA_DISK_MOUNT/trident-cloud-agent/cargo-target"
-readonly CARGO_CREDENTIAL_PROVIDER_PATH="$HOME/.local/bin/trident-ado-cargo-token"
+readonly VIRT_FIRMWARE_VERSION="26.2"
+readonly LIBVIRTD_SOCKET_OVERRIDE="/etc/systemd/system/libvirtd.socket.d/mode.conf"
 
-: "${ADO_UMI_CLIENT_ID:?ADO_UMI_CLIENT_ID must identify the runner managed identity}"
+usage() {
+    cat <<'EOF'
+Usage: scripts/cloud-agent/setup.sh [--profile default|e2e]
+
+Prepares the runner for Trident source validation using public package
+sources only. The "e2e" profile also installs the host prerequisites for
+building test images and running E2E tests. It opens libvirtd.socket with
+mode 0666, which is root-equivalent (as in the ADO pipeline), so use it only
+on dedicated, single-tenant runners.
+EOF
+}
+
+profile="default"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+    --profile)
+        profile="${2:?--profile requires a value}"
+        shift 2
+        ;;
+    --profile=*)
+        profile="${1#--profile=}"
+        shift
+        ;;
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+    esac
+done
+case "$profile" in
+default | e2e) ;;
+*)
+    echo "Unknown profile: $profile" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
 
 sudo mkdir -p /etc/apt/apt.conf.d
 echo 'DPkg::Lock::Timeout "600";' | sudo tee /etc/apt/apt.conf.d/99lock-timeout
+printf '%s\n' \
+    'Acquire::Retries "5";' \
+    'Acquire::http::Timeout "60";' \
+    'Acquire::https::Timeout "60";' |
+    sudo tee /etc/apt/apt.conf.d/99network-retries
 
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
@@ -25,10 +71,94 @@ sudo apt-get install -y --no-install-recommends \
     libssl-dev \
     pkg-config \
     python3-pip \
+    python3-yaml \
     sbsigntool \
     unzip
 
 python3 -m pip install --user --disable-pip-version-check "black==24.1.0"
+
+if [[ "$profile" == "e2e" ]]; then
+    # Ubuntu equivalents of the packages the ADO pipelines install. Each entry
+    # cites the pipeline template line under .pipelines/templates/stages/.
+    e2e_packages=(
+        # testing_vm/netlaunch-prep.yml:23
+        libvirt-daemon-system
+        # testing_vm/netlaunch-prep.yml:20 (virt-manager; virtinst provides virt-install)
+        virtinst
+        # testing_vm/netlaunch-prep.yml:22
+        qemu-kvm
+        # testing_vm/netlaunch-prep.yml:26
+        ovmf
+        # direct-streaming/netlaunch-testing.yml:101
+        seabios
+        # testing_vm/netlaunch-prep.yml:25
+        python3-libvirt
+        # testing_vm/netlaunch-prep.yml:31
+        python3-jinja2
+        # testing_vm/netlaunch-prep.yml:28
+        python3-netifaces
+        # trident_images/trident-testimg-template.yml:160 (nss-tools provides certutil)
+        libnss3-tools
+        # trident_images/trident-testimg-template.yml:160
+        pesign
+        # trident_images/trident-testimg-template.yml:160 (veritysetup)
+        cryptsetup-bin
+        # trident_images/trident-testimg-template.yml:160
+        squashfs-tools
+        # trident_images/trident-testimg-template.yml:160
+        lsof
+        # trident_images/trident-testimg-template.yml:173
+        qemu-user-static
+        binfmt-support
+        # trident_images/trident-testimg-template.yml:165
+        swtpm
+        # Not in a pipeline template; tools/virtdeploy/commands/create.py:352
+        # requires swtpm-tools for the emulated TPM.
+        swtpm-tools
+        # Not in a pipeline template; tools/pkg/virtdeploy/cloudinit.go:28 runs
+        # xorrisofs to build the cloud-init ISO.
+        xorriso
+        # Not in a pipeline template; tools/storm/helpers/rebuild_raid.go:293
+        # runs qemu-img.
+        qemu-utils
+        # testing_vm/netlaunch-prep.yml:32
+        zstd
+        # testing_vm/netlaunch-prep.yml:29
+        python3-docker
+    )
+    # Makefile:241 runs `docker buildx build`. Skip the package when the runner
+    # already provides buildx, for example via Docker's docker-buildx-plugin.
+    if ! docker buildx version >/dev/null 2>&1; then
+        e2e_packages+=(docker-buildx)
+    fi
+    # Keep recommended packages like the pipelines do: libvirt's default NAT
+    # network needs dnsmasq-base. Avoid tzdata and needrestart prompts.
+    sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
+        apt-get install -y "${e2e_packages[@]}"
+
+    # testing_vm/netlaunch-prep.yml:39 pins virt-firmware to avoid a breaking
+    # change introduced in 26.4.
+    sudo python3 -m pip install --disable-pip-version-check \
+        "virt-firmware==${VIRT_FIRMWARE_VERSION}"
+
+    # Configure libvirt access like testing_vm/netlaunch-prep.yml:46-61.
+    # SocketMode=0666 lets any local user reach libvirtd, which is
+    # root-equivalent; only use this profile on dedicated, single-tenant runners.
+    sudo usermod -a -G libvirt "$(id -un)"
+    mkdir -p "$HOME/.config/libvirt"
+    echo 'uri_default = "qemu:///system"' >"$HOME/.config/libvirt/libvirt.conf"
+    sudo mkdir -p "$(dirname "$LIBVIRTD_SOCKET_OVERRIDE")"
+    printf '[Socket]\nSocketMode=0666\n' | sudo tee "$LIBVIRTD_SOCKET_OVERRIDE" >/dev/null
+    # Containers used for dry runs have no systemd; skip the restart there.
+    if [[ -d /run/systemd/system ]]; then
+        sudo systemctl daemon-reload
+        sudo systemctl stop libvirtd.service
+        sudo systemctl restart libvirtd.socket
+        sudo systemctl start libvirtd.service
+    else
+        echo "systemd is not running; skipping libvirtd restart" >&2
+    fi
+fi
 
 make install-protoc
 
@@ -62,22 +192,12 @@ findmnt --mountpoint "$DATA_DISK_MOUNT"
 
 sudo install -d -o "$(id -u)" -g "$(id -g)" "$CARGO_TARGET_PATH"
 
-az login \
-    --identity \
-    --client-id "$ADO_UMI_CLIENT_ID" \
-    --allow-no-subscriptions \
-    >/dev/null
-
-install -D -m 0755 \
-    scripts/cloud-agent/ado-cargo-token.sh \
-    "$CARGO_CREDENTIAL_PROVIDER_PATH"
-
-make -B OVERRIDE_RUST_FEED=false .cargo/config
-grep -Eq '^[[:space:]]*replace-with[[:space:]]*=[[:space:]]*"BMP_PublicPackages"' \
-    .cargo/config
-printf '\n[registry]\nglobal-credential-providers = ["cargo:token-from-stdout %s"]\n' \
-    "$CARGO_CREDENTIAL_PROVIDER_PATH" \
-    >> .cargo/config
+# Use crates.io directly: the ADO feed replacement must be commented out.
+make -B OVERRIDE_RUST_FEED=true .cargo/config
+if grep -Eq '^[[:space:]]*replace-with[[:space:]]*=' .cargo/config; then
+    echo "Expected .cargo/config to use crates.io without a source replacement" >&2
+    exit 1
+fi
 if [[ -e target && ! -L target ]]; then
     if [[ ! -d target || -n "$(find target -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
         echo "Refusing to replace existing non-empty target path" >&2

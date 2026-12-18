@@ -7,6 +7,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- `optionalFeatures` in `image.yaml` and a repeatable global `--feature <name>` flag. An optional
+  feature's `by-feature/<name>.yaml` fragments apply only when the invocation passes
+  `--feature <name>`; without it the image renders as if those fragments were absent, so slugs,
+  rendered configs and fingerprints are unchanged.
+
 ### Changed
 
 - `tailor lock`, `tailor update`, and `tailor build --locked` are now gated behind

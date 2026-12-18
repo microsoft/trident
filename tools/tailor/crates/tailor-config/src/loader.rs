@@ -16,7 +16,9 @@ pub fn load_tool_config(path: impl AsRef<Path>) -> Result<ToolConfig, ConfigErro
 
 /// Parse an `image.yaml` image definition (base document).
 pub fn load_image(path: impl AsRef<Path>) -> Result<ImageDefinition, ConfigError> {
-    parse_yaml(path.as_ref())
+    let image: ImageDefinition = parse_yaml(path.as_ref())?;
+    image.validate_features()?;
+    Ok(image)
 }
 
 fn parse_yaml<T: DeserializeOwned>(path: &Path) -> Result<T, ConfigError> {
