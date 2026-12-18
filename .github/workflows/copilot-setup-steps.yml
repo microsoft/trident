@@ -3,6 +3,7 @@ name: Copilot Setup Steps
 permissions: {}
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
@@ -12,7 +13,6 @@ on:
       - Cargo.lock
       - "**/Cargo.toml"
       - .github/workflows/copilot-setup-steps.yml
-      - scripts/cloud-agent/ado-cargo-token.sh
       - scripts/cloud-agent/setup.sh
       - scripts/cloud-agent/validate.sh
 
@@ -37,6 +37,4 @@ jobs:
           cache: false
 
       - name: Set up Trident dependencies
-        env:
-          ADO_UMI_CLIENT_ID: e2fd61e6-b160-4f02-a5ac-3d949a4fe01d
         run: scripts/cloud-agent/setup.sh
