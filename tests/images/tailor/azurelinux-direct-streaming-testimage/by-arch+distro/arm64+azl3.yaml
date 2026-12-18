@@ -6,8 +6,8 @@ base:
 config:
   os:
     additionalFiles:
-      # I35: core_arm64 may be the public MCR baremetal arm64 image, whose dracut
-      # is hostonly without virtio drivers; the arm64 VM boots from a virtio disk.
-      # The ADO feed core image adds them via /etc/dracut.conf.d drop-ins.
+      # core_arm64 may be the public arm64 baremetal image, whose hostonly
+      # initramfs lacks virtio_blk; the arm64 VM boots from a virtio disk. The
+      # internal feed core image adds the virtio drivers via dracut drop-ins.
       - destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
         source: ../common/files/dracut-nohostonly.conf

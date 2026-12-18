@@ -1,6 +1,6 @@
 |-
-  # I19 (microsoft/trident#1070) and I1: match the selinux-policy of the ADO
-  # feed base (2.20240226-14). Public MCR baremetal amd64 ships 2.20250213-7,
+  # Match the selinux-policy of the internal feed base (2.20240226-14), see
+  # #1070. Public MCR baremetal amd64 ships 2.20250213-7,
   # under which systemd-cryptsetup runs as lvm_t and cannot open the TPM, and
   # selinux-policy-devel downgrades the policy. The downgrade transaction runs
   # its %post rebuilds while the newer policy's modules are still on disk, so
