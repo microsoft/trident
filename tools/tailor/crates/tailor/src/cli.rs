@@ -52,6 +52,11 @@ pub(crate) struct Cli {
     #[arg(long, global = true, value_enum, value_name = "LEVEL")]
     pub(crate) ic_log_level: Option<IcLogLevel>,
 
+    /// Enable an image's optional feature (`optionalFeatures` in `image.yaml`) for this
+    /// invocation (repeatable). Must name an optional feature of at least one workspace image.
+    #[arg(long = "feature", global = true, value_name = "NAME")]
+    pub(crate) features: Vec<String>,
+
     #[command(subcommand)]
     pub(crate) command: Command,
 }
