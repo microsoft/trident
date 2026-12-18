@@ -131,24 +131,14 @@ def sanitized_text(data):
     return text, transforms
 
 
-def redact_serial_lines(data):
-    """Replace every line touching a key, credential or PEM block, plus neighbors."""
-    lines = data.split(b"\n")
+def mark_spans(data, count, mark):
+    """Call mark(first_line, last_line, rule) for every sensitive span in data."""
     offsets = [0]
-    for line in lines[:-1]:
+    for line in data.split(b"\n")[:-1]:
         offsets.append(offsets[-1] + len(line) + 1)
-    matched, redacted = {}, {}
 
     def line_of(offset):
         return bisect.bisect_right(offsets, offset) - 1
-
-    def mark(first, last, rule):
-        matched.setdefault(rule, set()).update(range(first, last + 1))
-        for index in range(
-            max(0, first - SERIAL_REDACTION_NEIGHBORS),
-            min(len(lines), last + SERIAL_REDACTION_NEIGHBORS + 1),
-        ):
-            redacted.setdefault(index, set()).add(rule)
 
     for rule, pattern in (
         ("key-signature", PRIVATE_KEY),
@@ -160,7 +150,7 @@ def redact_serial_lines(data):
     for match in PUTTY_KEY.finditer(data):
         end = PUTTY_END.search(data, match.end())
         # Without an end marker, everything after the header may be key material.
-        last = line_of(end.start()) if end else len(lines) - 1
+        last = line_of(end.start()) if end else count - 1
         mark(line_of(match.start()), last, "key-block")
     stack, first = [], None
     for match in PEM_BOUNDARY.finditer(data):
@@ -175,7 +165,34 @@ def redact_serial_lines(data):
             if not stack:
                 mark(first, index, "pem-block")
     if stack:
-        mark(first, len(lines) - 1, "pem-block")
+        mark(first, count - 1, "pem-block")
+
+
+def redact_serial_lines(data):
+    """Replace every line touching a key, credential or PEM block, plus neighbors.
+
+    Spans are found in both the raw bytes and their sanitized form, which has
+    the same lines, so a header hidden by NULs or escapes is still seen before
+    any line is replaced.
+    """
+    lines = data.split(b"\n")
+    normalized = sanitized_text(data)[0].encode("utf-8")
+    matched, redacted = {}, {}
+
+    def mark(first, last, rule):
+        matched.setdefault(rule, set()).update(range(first, last + 1))
+        for index in range(
+            max(0, first - SERIAL_REDACTION_NEIGHBORS),
+            min(len(lines), last + SERIAL_REDACTION_NEIGHBORS + 1),
+        ):
+            redacted.setdefault(index, set()).add(rule)
+
+    for source in (data, normalized):
+        if source.count(b"\n") != len(lines) - 1:
+            # Sanitizing keeps every newline; if not, redact everything.
+            mark(0, len(lines) - 1, "line-mismatch")
+            continue
+        mark_spans(source, len(lines), mark)
     output = b"\n".join(
         (
             f"[REDACTED line {index + 1}: {','.join(sorted(redacted[index]))}]".encode()

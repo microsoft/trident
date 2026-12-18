@@ -243,6 +243,20 @@ class PublishTests(unittest.TestCase):
                     self.assertTrue(redacted.endswith(kept.encode()))
                 self.assertIn("key-block", counts["matchedLineCounts"])
 
+    def test_hidden_key_header_next_to_a_credential_is_redacted(self):
+        data = (
+            b"password=fixture-value\ncontext\n-----BE\0GIN OPENSSH PRIVATE KEY-----\n"
+            b"b3BlbnNzaC1rZXktYm9keQ==\nbodytwo\n-----END OPENSSH PRIVATE KEY-----\na1\na2\nsafe"
+        )
+        with tempfile.TemporaryDirectory() as name:
+            source, output = Path(name) / "serial.log", Path(name) / "safe.log"
+            source.write_bytes(data)
+            runner.project_serial(source, output)
+            published = output.read_bytes()
+        self.assertNotIn(b"b3BlbnNzaC1rZXktYm9keQ==", published)
+        self.assertNotIn(b"bodytwo", published)
+        self.assertTrue(published.endswith(b"safe"))
+
     def test_sentinel_prefixed_credentials_are_detected(self):
         for value, found in (
             (b'{"password":"true-sensitive-value"}', True),
