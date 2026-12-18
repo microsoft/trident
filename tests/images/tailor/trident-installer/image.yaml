@@ -56,6 +56,8 @@ config:
       resetType: hard-reset
     packages:
       install:
+        # I19 (#1070) / I1: match the ADO feed base policy; see common/scripts/selinux-policy-feed-pin.yaml.
+        - selinux-policy-2.20240226-14.azl3
         - curl
         - device-mapper
         - dnf
@@ -63,6 +65,11 @@ config:
         - iptables
         - mdadm
         - openssh-server
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/selinux-policy-feed-pin.yaml
+        interpreter: /bin/sh
   storage:
     bootType: efi
     disks:

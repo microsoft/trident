@@ -54,6 +54,8 @@ config:
     hostname: trident-direct-streaming-mos-testimage
     packages:
       install:
+        # I19 (#1070) / I1: match the ADO feed base policy; see common/scripts/selinux-policy-feed-pin.yaml.
+        - selinux-policy-2.20240226-14.azl3
         - binutils
         - curl
         - device-mapper
@@ -91,6 +93,9 @@ config:
         - tridentd.socket
   scripts:
     postCustomization:
+      - content:
+          $include: ../common/scripts/selinux-policy-feed-pin.yaml
+        interpreter: /bin/sh
       - arguments:
           - stream-image-test
         content:

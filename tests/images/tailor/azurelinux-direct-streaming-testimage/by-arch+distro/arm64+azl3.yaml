@@ -3,3 +3,11 @@ rpmSources:
 base:
   $set:
     ref: core_arm64
+config:
+  os:
+    additionalFiles:
+      # I35: core_arm64 may be the public MCR baremetal arm64 image, whose dracut
+      # is hostonly without virtio drivers; the arm64 VM boots from a virtio disk.
+      # The ADO feed core image adds them via /etc/dracut.conf.d drop-ins.
+      - destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
+        source: ../common/files/dracut-nohostonly.conf

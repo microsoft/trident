@@ -60,15 +60,29 @@ bin/tailor --manifest "$manifest" matrix --format json
 ### Base OS inputs
 
 `baseImages` in `tailor.yaml` owns each local path, architecture and supported
-registry source. Download the required slot, not every architecture:
+registry source. `tailor bases download` fills only missing slot files from
+their declared source, so a slot that CI or a local feed download has already
+staged is used as-is. Download the required slot, not every architecture:
 
 ```bash
 bin/tailor --manifest "$manifest" bases download baremetal
 ```
 
-This downloads the official Azure Linux 3 baremetal image. Sourceless slots
-must be supplied from their genuine upstream feeds; a generic baremetal
-image is not a substitute for QEMU, SELinux, ARM or ACL inputs. For example:
+These slots have a public Azure Linux 3 source:
+
+| Slot | Public source | Difference from the ADO feed input, and how recipes compensate |
+| --- | --- | --- |
+| `baremetal` | `azurelinux/3.0/image/baremetal:latest` | Ships selinux-policy 2.20250213 and `VARIANT_ID=baremetal`. Recipes pin selinux-policy 2.20240226-14 (`common/scripts/selinux-policy-feed-pin.yaml`, #1070), a no-op on the feed image. `VARIANT_ID` reaches the COSI metadata from the base before customization, so container A/B update tests built on this source fail until #1069 is fixed or the base is staged without it. |
+| `qemu_guest` | `azurelinux/3.0/image/minimal-os` 3.0.20261116, digest-pinned | None known for the VM rollback and servicing tests. |
+| `core_arm64` | `azurelinux/3.0/image/baremetal` 3.0.20261116 (arm64), digest-pinned | Hostonly dracut without the feed image's virtio drop-ins. The arm64 direct-streaming payload adds `dracut-nohostonly.conf`. |
+
+```bash
+bin/tailor --manifest "$manifest" bases download qemu_guest
+bin/tailor --manifest "$manifest" bases download core_arm64
+```
+
+The genuine feed inputs stay supported and remain what pipelines use. To use
+one locally, stage it at the slot path before building, for example:
 
 ```bash
 az artifacts universal download --organization https://dev.azure.com/mariner-org/ \
@@ -78,12 +92,13 @@ az artifacts universal download --organization https://dev.azure.com/mariner-org
 cp -- artifacts/base-inputs/qemu_guest/*.vhdx artifacts/qemu_guest.vhdx
 ```
 
-For the other sourceless AZL3 slots, use the corresponding package and path:
-
 | Package | Local input |
 | --- | --- |
 | `core_selinux_vhdx-3.0-stable` | `artifacts/core_selinux.vhdx` |
 | `core_vhdx-arm64-3.0-stable` | `artifacts/core_arm64.vhdx` |
+
+`core_selinux` (Azure VM images) has no public source and must come from the
+feed.
 
 Pipelines retain their existing base-image acquisition tasks. ACL uses
 `DownloadPipelineArtifact@2` for pipeline 5304's

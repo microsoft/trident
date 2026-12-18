@@ -29,6 +29,13 @@ baseImages:
   - name: core_arm64
     path: ../../../artifacts/core_arm64.vhdx
     arch: arm64
+    # Public fallback when the ADO feed core_vhdx-arm64 is not staged: the
+    # pinned Azure Linux 3.0.20261116 baremetal index (linux/arm64). Its
+    # hostonly dracut lacks the feed image's virtio drop-ins (I35), so arm64
+    # payloads that boot on virtio add dracut-nohostonly.conf.
+    source:
+      oci:
+        uri: mcr.microsoft.com/azurelinux/3.0/image/baremetal@sha256:e6a71f32bfce7feaf8e40493d983e9f1b6ef7d29765c4ec70d0fc76c6aaa7604
   - name: core_selinux
     path: ../../../artifacts/core_selinux.vhdx
     arch: amd64
@@ -38,6 +45,13 @@ baseImages:
   - name: qemu_guest
     path: ../../../artifacts/qemu_guest.vhdx
     arch: amd64
+    # Public fallback when the ADO feed qemu_guest_vhdx is not staged: the
+    # pinned Azure Linux 3.0.20261116 minimal-os index (linux/amd64). Rollback
+    # and servicing VM tests pass on it; its selinux-policy matches the feed
+    # (2.20240226-14).
+    source:
+      oci:
+        uri: mcr.microsoft.com/azurelinux/3.0/image/minimal-os@sha256:d296c4311a16c6ffbd8759d7a3203d5a38c1be96463aad7ea32cf7e936c2d1e5
   - name: ubuntu_2204_amd64
     path: ../../../artifacts/ubuntu_2204_amd64.vhdx
     arch: amd64

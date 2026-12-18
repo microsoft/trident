@@ -1,0 +1,21 @@
+|-
+  # I19 (microsoft/trident#1070) and I1: match the selinux-policy of the ADO
+  # feed base (2.20240226-14). Public MCR baremetal amd64 ships 2.20250213-7,
+  # under which systemd-cryptsetup runs as lvm_t and cannot open the TPM, and
+  # selinux-policy-devel downgrades the policy. The downgrade transaction runs
+  # its %post rebuilds while the newer policy's modules are still on disk, so
+  # they fail, and so does every %selinux_modules_install in the same
+  # transaction (e.g. trident-selinux). Rebuild once the transaction is
+  # complete, replay the packaged module installs at the macro's priority, and
+  # prove the store. No-op on the feed base. Remove with the package pin once
+  # #1070 is fixed.
+  set -eu
+  semodule -B
+  for module in /usr/share/selinux/packages/targeted/*.pp.bz2; do
+    [ -e "$module" ] || continue
+    rpm -qf "$module" > /dev/null
+    semodule -n -s targeted -X 200 -i "$module"
+    semodule -l | grep -qx "$(basename "$module" .pp.bz2)"
+  done
+  version="$(rpm -q --qf '%{VERSION}-%{RELEASE}' selinux-policy)"
+  [ "$version" = "2.20240226-14.azl3" ]
