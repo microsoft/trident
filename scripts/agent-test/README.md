@@ -87,7 +87,7 @@ that reaps orphans (systemd on a host; `docker run --init` in a container).
 ## Origin
 
 This library is a reduced version of `scripts/runner-control/` from the
-`user/britel/runner-lifetime-control` qualification branch. That branch's
+runner-lifetime-control qualification branch. That branch's
 fixes are kept:
 
 | Fix | Where |
