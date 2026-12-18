@@ -1,4 +1,15 @@
 parameters:
+  - name: distro
+    type: string
+    default: azl3
+    values:
+      - azl3
+      - azl4
+
+  - name: functionalImages
+    type: boolean
+    default: false
+
   - name: hostImages
     type: boolean
     default: true
@@ -40,6 +51,27 @@ stages:
     displayName: Download images and tools for testing
 
     jobs:
+      - ${{ if parameters.functionalImages }}:
+          - job: TridentFunctionalTestimage
+            displayName: Download functional test image
+            timeoutInMinutes: 10
+            pool:
+              type: linux
+            variables:
+              ob_outputDirectory: /tmp/build
+              ob_artifactBaseName: "trident-functest${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}"
+            steps:
+              - task: DownloadPipelineArtifact@2
+                inputs:
+                  source: specific
+                  project: "ECF"
+                  definition: ${{ parameters.definition }}
+                  runVersion: ${{ parameters.runVersion }}
+                  branchName: "refs/heads/${{ parameters.branch }}"
+                  runId: ${{ parameters.tridentPipelineRunId }}
+                  allowFailedBuilds: ${{ parameters.allowFailedBuilds }}
+                  artifactName: $(ob_artifactBaseName)
+                  targetPath: $(ob_outputDirectory)
       # Servicing images:
       - ${{ if eq(parameters.servicingImages, true) }}:
           - job: SSHKeys
@@ -74,7 +106,7 @@ stages:
 
             variables:
               ob_outputDirectory: /tmp/build
-              ob_artifactBaseName: "image-qemu-base"
+              ob_artifactBaseName: "image-qemu-base${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}"
 
             steps:
               - task: DownloadPipelineArtifact@2
@@ -98,7 +130,7 @@ stages:
 
             variables:
               ob_outputDirectory: /tmp/build
-              ob_artifactBaseName: "image-qemu-update-a"
+              ob_artifactBaseName: "image-qemu-update-a${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}"
 
             steps:
               - task: DownloadPipelineArtifact@2
@@ -122,7 +154,7 @@ stages:
 
             variables:
               ob_outputDirectory: /tmp/build
-              ob_artifactBaseName: "image-qemu-update-b"
+              ob_artifactBaseName: "image-qemu-update-b${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}"
 
             steps:
               - task: DownloadPipelineArtifact@2
@@ -148,7 +180,7 @@ stages:
 
             variables:
               ob_outputDirectory: "$(System.ArtifactsDirectory)/container/"
-              ob_artifactBaseName: "trident-docker-image"
+              ob_artifactBaseName: "trident-docker-image${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}"
 
             steps:
               - task: DownloadPipelineArtifact@2
@@ -173,7 +205,7 @@ stages:
 
             variables:
               ob_outputDirectory: /tmp/build
-              ob_artifactBaseName: "trident-container-installer"
+              ob_artifactBaseName: ${{ iif(eq(parameters.distro, 'azl4'), 'trident-container-azl4-installer', 'trident-container-installer') }}
 
             steps:
               - task: DownloadPipelineArtifact@2
@@ -197,7 +229,7 @@ stages:
 
             variables:
               ob_outputDirectory: /tmp/build
-              ob_artifactBaseName: "trident-container-testimage"
+              ob_artifactBaseName: "trident-container-testimage${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}"
 
             steps:
               - task: DownloadPipelineArtifact@2
@@ -220,7 +252,7 @@ stages:
 
             variables:
               ob_outputDirectory: /tmp/build
-              ob_artifactBaseName: "trident-container-verity-testimage"
+              ob_artifactBaseName: "trident-container-verity-testimage${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}"
 
             steps:
               - task: DownloadPipelineArtifact@2
@@ -243,7 +275,7 @@ stages:
 
             variables:
               ob_outputDirectory: /tmp/build
-              ob_artifactBaseName: "trident-container-usrverity-testimage"
+              ob_artifactBaseName: "trident-container-usrverity-testimage${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}"
 
             steps:
               - task: DownloadPipelineArtifact@2
@@ -268,7 +300,7 @@ stages:
 
             variables:
               ob_outputDirectory: /tmp/build
-              ob_artifactBaseName: "trident-installer"
+              ob_artifactBaseName: ${{ iif(eq(parameters.distro, 'azl4'), 'trident-azl4-installer', 'trident-installer') }}
 
             steps:
               - task: DownloadPipelineArtifact@2
@@ -292,7 +324,7 @@ stages:
 
             variables:
               ob_outputDirectory: /tmp/build
-              ob_artifactBaseName: "trident-split-installer"
+              ob_artifactBaseName: "trident-split-installer${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}"
 
             steps:
               - task: DownloadPipelineArtifact@2
@@ -316,7 +348,7 @@ stages:
 
             variables:
               ob_outputDirectory: /tmp/build
-              ob_artifactBaseName: "trident-testimage"
+              ob_artifactBaseName: ${{ iif(eq(parameters.distro, 'azl4'), 'trident-azl4-testimage', 'trident-testimage') }}
 
             steps:
               - task: DownloadPipelineArtifact@2
@@ -339,7 +371,7 @@ stages:
 
             variables:
               ob_outputDirectory: /tmp/build
-              ob_artifactBaseName: "trident-verity-testimage"
+              ob_artifactBaseName: "trident-verity-testimage${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}"
 
             steps:
               - task: DownloadPipelineArtifact@2
@@ -362,7 +394,7 @@ stages:
 
             variables:
               ob_outputDirectory: /tmp/build
-              ob_artifactBaseName: "trident-usrverity-testimage"
+              ob_artifactBaseName: "trident-usrverity-testimage${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}"
 
             steps:
               - task: DownloadPipelineArtifact@2
