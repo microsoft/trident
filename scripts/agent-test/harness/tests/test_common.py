@@ -36,6 +36,14 @@ if mode == "wait":
 """
 
 
+def running(pid):
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except FileNotFoundError:
+        return False
+    return state not in ("Z", "X")
+
+
 def readonly_fixture(root):
     """Read-only parents like Go's module cache, which cleanup must open up."""
     parent = root / "tmp" / ".tmp-representative"
@@ -413,10 +421,9 @@ class ProcessGroupTests(unittest.TestCase):
             elapsed = time.monotonic() - started
             leader = int((scope / "leader").read_text())
             descendant = int((scope / "descendant").read_text())
-            with self.assertRaises(ProcessLookupError):
-                os.killpg(leader, 0)
-            with self.assertRaises(ProcessLookupError):
-                os.kill(descendant, 0)
+            # Killed processes may wait as zombies for init; only live ones count.
+            self.assertFalse(running(leader))
+            self.assertFalse(running(descendant))
             return record, elapsed
 
     def test_normal_exit_keeps_success_and_kills_term_ignoring_descendant(self):

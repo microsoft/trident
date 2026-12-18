@@ -214,6 +214,12 @@ def stop_group(
         groups = live()
         if groups:
             signal_groups(child, signal.SIGKILL, groups)
+    # SIGKILL is asynchronous; wait while the leader still pins the session ID.
+    for _ in range(REAP_SECONDS * 10):
+        if not live():
+            break
+        sleep(0.1)
+    survivors = live()
     try:
         returncode = child.wait(timeout=REAP_SECONDS)
     except subprocess.TimeoutExpired:
@@ -226,6 +232,8 @@ def stop_group(
         raise CommandError("Command group remains after bounded cleanup")
     if unavailable:
         raise CommandError("Owned command group membership unavailable during cleanup")
+    if survivors:
+        raise CommandError("Command session processes survived SIGKILL")
     return returncode
 
 
