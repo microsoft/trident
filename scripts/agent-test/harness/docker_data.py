@@ -82,11 +82,18 @@ class Transaction:
         self.state = {}
 
     def persist(self):
+        # Atomic: a torn transaction.json would make restore() impossible.
         if self.state:
-            self.state_path.write_text(json.dumps(self.state, indent=2) + "\n")
-        (self.reports / "summary.json").write_text(
-            json.dumps(self.result, indent=2) + "\n"
-        )
+            common.write_json_atomic(self.state_path, self.state)
+        common.write_json_atomic(self.reports / "summary.json", self.result)
+
+    def previous_summary(self):
+        """The report summary, if a readable one exists; it is never authority."""
+        try:
+            value = json.loads((self.reports / "summary.json").read_text())
+        except (OSError, ValueError):
+            return None
+        return value if isinstance(value, dict) else None
 
     def command(self, argv, allowed=(0,)):
         record = {"argv": argv}
@@ -201,9 +208,9 @@ class Transaction:
         if os.getuid() != 0:
             raise RuntimeError("Docker restoration requires approved root helper")
         if not self.root.exists() and not self.root.is_symlink():
-            summary = self.reports / "summary.json"
-            if summary.exists():
-                self.result = json.loads(summary.read_text())
+            previous = self.previous_summary()
+            if previous is not None:
+                self.result = previous
             else:
                 self.result["status"] = "ABSENT"
             self.result.update(restoreStatus="PASS", cleanup="Owned Docker root absent")
@@ -230,10 +237,8 @@ class Transaction:
             or allocation["root"] != str(self.root)
         ):
             raise RuntimeError("Docker transaction allocation identity changed")
-        summary = self.reports / "summary.json"
-        if summary.exists():
-            previous = json.loads(summary.read_text())
-        else:
+        previous = self.previous_summary()
+        if previous is None:
             # Recovery from a prior job: authority comes only from the root's own
             # transaction.json identity checked above, never from a report file.
             previous = {

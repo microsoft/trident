@@ -9,7 +9,6 @@ fails at once.
 import json
 import os
 from pathlib import Path
-import shutil
 import stat
 import time
 import urllib.error
@@ -157,11 +156,6 @@ def stage_ubuntu(version, pin, work, artifacts, reports, gpg, command):
     ]
     if matches != [pin["sha256"]]:
         raise RuntimeError("Signed Ubuntu checksum differs from approved input")
-    for metadata in ("SHA256SUMS", "SHA256SUMS.gpg"):
-        with (work / metadata).open("rb") as source, (
-            reports / f"ubuntu-{version}-{metadata}"
-        ).open("xb") as out:
-            shutil.copyfileobj(source, out)
     destination = artifacts / image
     download(base + image, destination, pin["bytes"], pin["sha256"])
     return {

@@ -25,6 +25,7 @@ MIN_FREE_BYTES = 25 * 1024**3
 JOB_PREFIX = "trident-agent"
 DOCKER_PREFIX = "trident-docker-data"
 MARKER = "owner-control-sha"
+MARKER_BYTES = 40
 LEDGER = "allocation.json"
 # Storm guest disks go here, never the root disk (I36).
 GUEST_STORAGE = "guest-storage"
@@ -490,7 +491,7 @@ def allocate(reports, env, setup, *, docker_tree=False):
     if docker_tree:
         allocation["purpose"] = "job-docker-data"
     # Durable before ownership changes, so cleanup can find a partial allocation.
-    (reports / LEDGER).write_text(json.dumps(allocation, indent=2) + "\n")
+    write_json_atomic(reports / LEDGER, allocation)
     setup["root"] = str(root)
     if sudo:
         ownership = setup["setup"]["ownership"] = query(
@@ -785,7 +786,7 @@ def cleanup_allocation(reports, prepare=None):
         # Traversal needs the root back at exactly 0700.
         SearchGrant(grant).revoke()
     if any(root.iterdir()):
-        if (root / MARKER).read_text() != allocation["control"]:
+        if read_marker(root) != allocation["control"]:
             raise RuntimeError("Refusing cleanup without matching ownership marker")
         if prepare is not None:
             prepare(root)
@@ -811,6 +812,36 @@ def cleanup_allocation(reports, prepare=None):
         if removal["status"] != "PASS":
             raise RuntimeError("Could not remove the identity-verified empty job root")
     return "Job root removed after retaining logs and hashes"
+
+
+def read_marker(root):
+    """Read the ownership marker without following links or blocking on a FIFO."""
+    descriptor = os.open(
+        root / MARKER, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    )
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_dev != root.lstat().st_dev
+            or info.st_size != MARKER_BYTES
+        ):
+            raise RuntimeError("Ownership marker is not the job's own SHA file")
+        return os.read(descriptor, MARKER_BYTES + 1).decode("ascii", "replace")
+    finally:
+        os.close(descriptor)
+
+
+def write_json_atomic(path, value):
+    """Replace path with value so an interruption leaves the old or new JSON whole."""
+    path = Path(path)
+    temporary = path.with_name(f".{path.name}.tmp")
+    with temporary.open("w") as stream:
+        stream.write(json.dumps(value, indent=2) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
 
 
 def guest_storage(root):
@@ -851,13 +882,25 @@ class SearchGrant:
         )
 
     def persist(self):
-        self.ledger.write_text(json.dumps(self.state, indent=2) + "\n")
+        write_json_atomic(self.ledger, self.state)
 
     def open_path(self, root, target):
-        """Grant search from root down to target, isolating siblings at each level."""
+        """Grant search from root down to target, isolating siblings at each level.
+
+        The whole chain is checked first: no "..", and every element an owned
+        directory rather than a symlink, so no mode changes before a refusal.
+        """
         root, target = Path(root), Path(target)
         parts = target.relative_to(root).parts
+        if ".." in parts:
+            raise RuntimeError(f"Refusing search grant outside the job root: {target}")
         chain = [root.joinpath(*parts[:index]) for index in range(len(parts) + 1)]
+        for directory in chain:
+            info = directory.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                raise RuntimeError(
+                    f"Refusing search grant on foreign path: {directory}"
+                )
         for directory, keep in zip(chain, parts):
             self.isolate_siblings(directory, keep)
         self.grant(chain)

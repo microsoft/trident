@@ -156,11 +156,15 @@ class HostGuardTests(unittest.TestCase):
             (data / "unrelated").mkdir()
             fixed = data / "serial.log"
             fixed.write_text("old")
-            inventory = {"domain": ["vm"], "pool": ["default", "old"], "network": []}
+            inventory = {
+                "domain": ["vm"],
+                "pool": ["default", "old"],
+                "network": ["default", "old-net"],
+            }
             problems = hostguard.fresh_host_problems(
                 inventory, {"abc"}, [fixed], data_disk=data
             )
-            self.assertEqual(len(problems), 5)
+            self.assertEqual(len(problems), 6)
             self.assertIn("trident-agent-5-1", problems[-1])
             self.assertNotIn("unrelated", problems[-1])
             clean = {"domain": [], "pool": ["default"], "network": ["default"]}

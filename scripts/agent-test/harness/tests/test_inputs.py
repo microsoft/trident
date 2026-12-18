@@ -80,14 +80,15 @@ class InputsTests(unittest.TestCase):
             except RuntimeError as error:
                 return error, calls, []
             urls = [str(args[0]) for args, _ in downloads.call_args_list]
-            return result, calls, urls, names
+            listing = sorted(path.name for path in reports.iterdir())
+            return result, calls, urls, names, listing
 
     def test_staging_checks_signer_checksum_and_image_pins(self):
         for mode in ("checksum-mismatch", "wrong-signer", "corrupt-cloud"):
             with self.subTest(mode=mode):
                 error = self.stage(mode)[0]
                 self.assertIsInstance(error, RuntimeError)
-        result, calls, urls, names = self.stage()
+        result, calls, urls, names, reports = self.stage()
         self.assertEqual(sorted(result["inputs"]), ["ubuntu-22.04", "ubuntu-24.04"])
         self.assertEqual(
             names,
@@ -100,6 +101,10 @@ class InputsTests(unittest.TestCase):
         self.assertTrue(urls)
         self.assertTrue(all("/release-20260101/" in url for url in urls))
         self.assertEqual({argv[0] for argv in calls}, {"gpg"})
+        # Raw sums and signatures stay with the inputs; reports hold only logs.
+        self.assertEqual(
+            reports, ["canonical-signature-22.04.log", "canonical-signature-24.04.log"]
+        )
         self.assertTrue(all("--no-auto-key-retrieve" in argv for argv in calls))
 
     def test_key_pin_is_checked_before_import(self):

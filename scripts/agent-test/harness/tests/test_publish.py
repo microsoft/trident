@@ -195,6 +195,29 @@ class PublishTests(unittest.TestCase):
                     result,
                 )
 
+    def test_sentinel_prefixed_credentials_are_detected(self):
+        for value, found in (
+            (b'{"password":"true-sensitive-value"}', True),
+            (b"token=nullify-me", True),
+            (b'{"password": true, "token": null}', False),
+            (b"password=none", False),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(bool(runner.secret_rules(value)), found)
+
+    def test_unread_junit_or_summary_is_also_critical(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reports, _ = self.reports(directory)
+            (reports / "a-safe.log").write_text("safe but must not publish")
+            (reports / "summary.json").write_bytes(b" " * (runner.MAX_STRUCTURED + 1))
+            result = runner.publish(reports)
+            self.assertTrue(result["critical"])
+            self.assertEqual(result["files"][0]["rules"], ["oversize"])
+            self.assertEqual(
+                [path.name for path in (reports / "published").iterdir()],
+                ["refusal-manifest.json"],
+            )
+
     def test_refused_junit_or_summary_publishes_only_refusal_manifest(self):
         for name in ("z-junit.xml", "summary.json"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:

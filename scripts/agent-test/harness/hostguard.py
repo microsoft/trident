@@ -184,6 +184,8 @@ def fresh_host_problems(inventory, containers=(), fixed_paths=(), data_disk=None
         problems.append(f"libvirt domains present: {inventory['domain']}")
     if set(inventory["pool"]) - {"default"}:
         problems.append(f"libvirt pools present: {inventory['pool']}")
+    if set(inventory["network"]) - {"default"}:
+        problems.append(f"libvirt networks present: {inventory['network']}")
     if containers:
         problems.append(f"containers present: {sorted(containers)}")
     for path in map(Path, fixed_paths):

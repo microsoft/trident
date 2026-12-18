@@ -21,6 +21,17 @@ class DockerConfigModeTests(unittest.TestCase):
             self.assertEqual(config.read_bytes(), original)
             self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o600)
 
+    def test_damaged_report_summary_does_not_block_restore(self):
+        with self.fixture() as fixture:
+            _, _, reports, config, original, _, _, _ = fixture
+            transaction = runner.Transaction(reports)
+            transaction.prepare()
+            (reports / "summary.json").write_text('{"truncated": ')
+            runner.Transaction(reports).restore()
+            self.assertEqual(config.read_bytes(), original)
+            self.assertFalse(transaction.root.exists())
+            self.assertFalse(list(transaction.root.parent.glob(".*.tmp")))
+
 
 if __name__ == "__main__":
     unittest.main()

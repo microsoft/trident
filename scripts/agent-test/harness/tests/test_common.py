@@ -336,6 +336,25 @@ class OwnedCleanupTests(unittest.TestCase):
                     runner.cleanup_allocation(reports)
                 self.assertEqual(kept.read_text(), "kept")
 
+    def test_marker_fifo_or_symlink_is_refused_without_blocking(self):
+        for case in ("fifo", "symlink"):
+            with self.subTest(case=case), self.allocation() as (
+                scope,
+                root,
+                reports,
+                _,
+            ):
+                (root / "file").write_text("kept")
+                (root / runner.MARKER).unlink()
+                if case == "fifo":
+                    os.mkfifo(root / runner.MARKER)
+                else:
+                    (scope / "elsewhere").write_text(CONTROL)
+                    (root / runner.MARKER).symlink_to(scope / "elsewhere")
+                with self.assertRaises((RuntimeError, OSError)):
+                    runner.cleanup_allocation(reports)
+                self.assertEqual((root / "file").read_text(), "kept")
+
     def test_guest_storage_is_reused_but_must_stay_private(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -382,6 +401,29 @@ class SearchGrantTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "foreign path"):
                     runner.SearchGrant(ledger).grant([root])
             self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+
+    def test_open_path_refuses_symlinks_and_dotdot_before_any_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scope = Path(directory)
+            root, outside = scope / "job", scope / "outside"
+            (outside / "guest").mkdir(parents=True)
+            (outside / "sibling").mkdir(mode=0o755)
+            root.mkdir(mode=0o700)
+            (root / "work").mkdir(mode=0o755)
+            (root / "link").symlink_to(outside, target_is_directory=True)
+            ledger = scope / "grant.json"
+            for target in (root / "link/guest", root / "../outside/guest"):
+                with self.subTest(target=target):
+                    with self.assertRaisesRegex(RuntimeError, "Refusing search grant"):
+                        runner.SearchGrant(ledger).open_path(root, target)
+                    self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+                    self.assertEqual(
+                        stat.S_IMODE((root / "work").stat().st_mode), 0o755
+                    )
+                    self.assertEqual(
+                        stat.S_IMODE((outside / "sibling").stat().st_mode), 0o755
+                    )
+            self.assertFalse(ledger.exists())
 
     def test_cleanup_revokes_a_recorded_grant_before_traversal(self):
         with OwnedCleanupTests().allocation() as (_, root, reports, _):

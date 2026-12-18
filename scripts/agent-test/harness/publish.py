@@ -32,7 +32,7 @@ SECRET = re.compile(
     rb"|\b(?:password(?:[_-]?hash)?|hashed[_-]?password|passwd|token|secret"
     rb"|authorization|client[_-]?secret|access[_-]?token"
     rb"|accountkey|sharedaccesssignature)[\"']?\s*[:=]\s*[\"']?"
-    rb"(?!(?:null|none|true|false)\b)[^\s\"',;}\]]+"
+    rb"(?!(?:null|none|true|false)(?:[\s\"',;}\]]|$))[^\s\"',;}\]]+"
     rb"|://[^/\s:@]+:[^/\s@]+@"
     rb"|[?&](?:sig|token|access_token|client_secret|password)=[^&\s]+"
 )
@@ -85,6 +85,11 @@ def read_report(source):
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > MAX_TEXT:
         raise RuntimeError("Report is not bounded regular text")
     return source.read_bytes()
+
+
+def is_critical(path):
+    """JUnit and summaries carry case accounting; refusing one makes it incomplete."""
+    return path.suffix == ".xml" or path.name == "summary.json"
 
 
 def unread_rule(path, metadata):
@@ -393,6 +398,9 @@ def publish(reports, extra=None, root_files=()):
                 refused.append(
                     {"path": label, "bytes": metadata.st_size, "rules": [rule]}
                 )
+                critical = is_critical(path)
+                if critical:
+                    break
                 continue
             if prefix == "job" and path.name in root_files:
                 name = path.name
@@ -406,12 +414,15 @@ def publish(reports, extra=None, root_files=()):
                 refused.append(
                     {"path": label, "bytes": metadata.st_size, "rules": ["unreadable"]}
                 )
+                critical = is_critical(path)
+                if critical:
+                    break
                 continue
             except ReportRefused as refusal:
                 record = {"path": label, **refusal.record}
                 refused.append(record)
-                if path.suffix == ".xml" or path.name == "summary.json":
-                    critical = True
+                critical = is_critical(path)
+                if critical:
                     break
                 if path.suffix not in STREAM_SUFFIXES:
                     continue
