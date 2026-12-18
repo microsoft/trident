@@ -2,14 +2,14 @@
 # Ring order: pr-e2e, ci, pre, full-validation.
 base:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: base
   distro: azl3
 base-azl4:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: base
   distro: azl4
 combined:
@@ -28,38 +28,38 @@ combined-azl4:
   isUki: true
 encrypted-partition:
   vm:
-    host: ci
-    container: pr-e2e
+    host: none
+    container: none
   configuration: encrypted-partition
   distro: azl3
 encrypted-partition-azl4:
   vm:
-    host: ci
-    container: pr-e2e
+    host: none
+    container: none
   configuration: encrypted-partition
   distro: azl4
 encrypted-raid:
   vm:
-    host: ci
-    container: pr-e2e
+    host: none
+    container: none
   configuration: encrypted-raid
   distro: azl3
 encrypted-raid-azl4:
   vm:
-    host: ci
-    container: pr-e2e
+    host: none
+    container: none
   configuration: encrypted-raid
   distro: azl4
 encrypted-swap:
   vm:
-    host: ci
-    container: pr-e2e
+    host: none
+    container: none
   configuration: encrypted-swap
   distro: azl3
 encrypted-swap-azl4:
   vm:
-    host: ci
-    container: pr-e2e
+    host: none
+    container: none
   configuration: encrypted-swap
   distro: azl4
 extensions:
@@ -78,28 +78,28 @@ extensions-azl4:
   distro: azl4
 health-checks-install:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: health-checks-install
   distro: azl3
   ignorePhonehomeFailures: true
 health-checks-install-azl4:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: health-checks-install
   distro: azl4
   ignorePhonehomeFailures: true
 memory-constraint-combined:
   vm:
-    host: ci
+    host: none
   configuration: memory-constraint-combined
   distro: azl3
   maxExpectedFailures: 1
   isUki: true
 memory-constraint-combined-azl4:
   vm:
-    host: ci
+    host: none
   configuration: memory-constraint-combined
   distro: azl4
   maxExpectedFailures: 1
@@ -120,115 +120,115 @@ misc-azl4:
   distro: azl4
 raid-mirrored:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: raid-mirrored
   distro: azl3
 raid-mirrored-azl4:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: raid-mirrored
   distro: azl4
 raid-resync-small:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: raid-resync-small
   distro: azl3
 raid-resync-small-azl4:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: raid-resync-small
   distro: azl4
 raid-small:
   vm:
-    host: ci
-    container: ci
+    host: none
+    container: none
   configuration: raid-small
   distro: azl3
 raid-small-azl4:
   vm:
-    host: ci
-    container: ci
+    host: none
+    container: none
   configuration: raid-small
   distro: azl4
 rerun:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: rerun
   distro: azl3
   maxExpectedFailures: 1
   isUki: true
 rerun-azl4:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: rerun
   distro: azl4
   maxExpectedFailures: 1
   isUki: true
 root-verity:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: root-verity
   distro: azl3
 root-verity-azl4:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: root-verity
   distro: azl4
 simple:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: simple
   distro: azl3
 simple-azl4:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: simple
   distro: azl4
 split:
   vm:
-    host: pr-e2e
+    host: none
   configuration: split
   distro: azl3
 split-azl4:
   vm:
-    host: pr-e2e
+    host: none
   configuration: split
   distro: azl4
 usr-verity:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: usr-verity
   distro: azl3
   isUki: true
 usr-verity-azl4:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: usr-verity
   distro: azl4
   isUki: true
 usr-verity-raid:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: usr-verity-raid
   distro: azl3
   isUki: true
 usr-verity-raid-azl4:
   vm:
-    host: pr-e2e
-    container: pr-e2e
+    host: none
+    container: none
   configuration: usr-verity-raid
   distro: azl4
   isUki: true

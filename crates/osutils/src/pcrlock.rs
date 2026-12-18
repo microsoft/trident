@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{bail, Context, Error, Result};
 use enumflags2::BitFlags;
-use log::{debug, error, trace, warn};
+use log::{debug, trace, warn};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
@@ -123,12 +123,13 @@ fn generate_tpm2_access_policy(pcrs: BitFlags<Pcr>) -> Result<(), Error> {
     // Run predict command to view predictions, to then compare to the generated pcrlock policy
     predict().context("Failed to run 'systemd-pcrlock predict' command")?;
 
-    make_policy(pcrs).context("Failed to run 'systemd-pcrlock make-policy' command")?;
+    let policy_diagnostics =
+        make_policy(pcrs).context("Failed to run 'systemd-pcrlock make-policy' command")?;
 
     // Log pcrlock policy JSON contents
-    let pcrlock_policy = fs::read_to_string(PCRLOCK_POLICY_JSON_PATH).context(format!(
-        "Failed to read pcrlock policy JSON at path '{PCRLOCK_POLICY_JSON_PATH}'"
-    ))?;
+    let pcrlock_policy = fs::read_to_string(PCRLOCK_POLICY_JSON_PATH).with_context(|| {
+        format!("Failed to read pcrlock policy JSON at path '{PCRLOCK_POLICY_JSON_PATH}'; {policy_diagnostics}")
+    })?;
     trace!(
         "Contents of pcrlock policy JSON at '{}':\n{}",
         PCRLOCK_POLICY_JSON_PATH,
@@ -151,26 +152,34 @@ fn generate_tpm2_access_policy(pcrs: BitFlags<Pcr>) -> Result<(), Error> {
     }
 
     // Parse the policy JSON to validate that all requested PCRs are present
-    let policy: PcrPolicy =
-        serde_json::from_str(&pcrlock_policy).context("Failed to parse pcrlock policy JSON")?;
+    let policy: PcrPolicy = serde_json::from_str(&pcrlock_policy)
+        .with_context(|| format!("Failed to parse pcrlock policy JSON; {policy_diagnostics}"))?;
+    validate_policy_pcrs(pcrs, &policy).with_context(|| {
+        let event_log = match validate_log(pcrs) {
+            Ok(()) => "All requested PCR event log entries have recognized components".to_owned(),
+            Err(error) => format!("{error:#}"),
+        };
+        format!("{policy_diagnostics}\nPCR event log validation: {event_log}")
+    })
+}
+
+fn validate_policy_pcrs(pcrs: BitFlags<Pcr>, policy: &PcrPolicy) -> Result<(), Error> {
     let policy_pcrs: Vec<Pcr> = policy.pcr_values.iter().map(|pv| pv.pcr).collect();
-    let missing_pcrs: Vec<Pcr> = pcrs
+    let missing_pcrs: Vec<_> = pcrs
         .iter()
         .filter(|pcr| !policy_pcrs.contains(pcr))
+        .map(|pcr| pcr.to_num())
         .collect();
 
     // If any requested PCRs are missing from the policy, return an error
     if !missing_pcrs.is_empty() {
-        error!(
-            "Some requested PCRs are missing from the generated pcrlock policy: '{:?}'",
-            missing_pcrs
-                .iter()
-                .map(|pcr| pcr.to_num())
-                .collect::<Vec<_>>()
+        let requested_pcrs: Vec<_> = pcrs.iter().map(|pcr| pcr.to_num()).collect();
+        let policy_pcrs: Vec<_> = policy_pcrs.iter().map(|pcr| pcr.to_num()).collect();
+        bail!(
+            "Failed to generate a new TPM 2.0 access policy: \
+             policy '{PCRLOCK_POLICY_JSON_PATH}' is missing PCRs {missing_pcrs:?}; \
+             requested {requested_pcrs:?}, present {policy_pcrs:?}"
         );
-        return Err(anyhow::anyhow!(
-            "Failed to generate a new TPM 2.0 access policy"
-        ));
     }
 
     Ok(())
@@ -299,7 +308,8 @@ fn unrecognized_log_entries(
 /// Runs `systemd-pcrlock make-policy` command to predict the PCR state for future boots and then
 /// generate a TPM 2.0 access policy, stored in a TPM 2.0 NV index. The prediction and info about
 /// the used TPM 2.0 and its NV index are written to PCRLOCK_POLICY_JSON_PATH.
-fn make_policy(pcrs: BitFlags<Pcr>) -> Result<(), Error> {
+/// Returns command status and output for diagnosing policy validation failures.
+fn make_policy(pcrs: BitFlags<Pcr>) -> Result<String, Error> {
     debug!(
         "Running 'systemd-pcrlock make-policy' command to make a new pcrlock policy \
         with the following PCRs: {:?}",
@@ -351,7 +361,11 @@ fn make_policy(pcrs: BitFlags<Pcr>) -> Result<(), Error> {
         );
     }
 
-    Ok(())
+    Ok(format!(
+        "systemd-pcrlock make-policy {} exited with {}.\nSTDOUT:\n{stdout_str}\nSTDERR:\n{stderr_str}",
+        to_pcr_arg(pcrs),
+        output.status
+    ))
 }
 
 /// Runs the `systemd-pcrlock predict` command to show the prediction of the PCR state for the
@@ -853,6 +867,39 @@ mod tests {
     use enumflags2::make_bitflags;
 
     #[test]
+    fn test_validate_policy_pcrs_reports_missing_pcrs() {
+        let pcrs = Pcr::Pcr4 | Pcr::Pcr11;
+        for (present, missing) in [
+            (vec![Pcr::Pcr0], "[4, 11]"),
+            (vec![Pcr::Pcr0, Pcr::Pcr4], "[11]"),
+        ] {
+            let policy = PcrPolicy {
+                pcr_values: present.into_iter().map(|pcr| PcrValue { pcr }).collect(),
+            };
+            let message = validate_policy_pcrs(pcrs, &policy).unwrap_err().to_string();
+            assert!(
+                message.contains(&format!("missing PCRs {missing}")),
+                "{message}"
+            );
+            assert!(message.contains("requested [4, 11]"), "{message}");
+            assert!(message.contains("present [0"), "{message}");
+            assert!(message.contains(PCRLOCK_POLICY_JSON_PATH), "{message}");
+        }
+    }
+
+    #[test]
+    fn test_validate_policy_pcrs_accepts_requested_pcrs_with_extras() {
+        let policy = PcrPolicy {
+            pcr_values: vec![
+                PcrValue { pcr: Pcr::Pcr0 },
+                PcrValue { pcr: Pcr::Pcr4 },
+                PcrValue { pcr: Pcr::Pcr11 },
+            ],
+        };
+        validate_policy_pcrs(Pcr::Pcr4 | Pcr::Pcr11, &policy).unwrap();
+    }
+
+    #[test]
     fn test_to_pcr_arg() {
         let pcrs = make_bitflags!(Pcr::{Pcr1 | Pcr4});
         assert_eq!(to_pcr_arg(pcrs), "--pcr=1,4".to_string());
@@ -1096,13 +1143,13 @@ mod functional_test {
         // Test case #1. Try to generate a TPM 2.0 access policy with all PCRs; should return an
         // error since no .pcrlock files have been generated yet.
         let pcrs = BitFlags::<Pcr>::all();
-        assert_eq!(
-            generate_tpm2_access_policy(pcrs)
-                .unwrap_err()
-                .root_cause()
-                .to_string(),
-            "Failed to generate a new TPM 2.0 access policy"
+        let error = generate_tpm2_access_policy(pcrs).unwrap_err();
+        let message = error.root_cause().to_string();
+        assert!(
+            message.starts_with("Failed to generate a new TPM 2.0 access policy:"),
+            "{message}"
         );
+        assert!(message.contains("missing PCRs"), "{message}");
 
         // Clean up the generated pcrlock policy
         fs::remove_file(PCRLOCK_POLICY_JSON_PATH).unwrap();

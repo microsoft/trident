@@ -18,16 +18,16 @@ func TestSharedConfigurationDiscoveryAndExplicitMatrixIdentity(t *testing.T) {
 	}
 	found := 0
 	for _, execution := range discovered {
-		if execution.Name() == "root-verity-azl4_vm-host" ||
-			execution.Name() == "root-verity-azl4_vm-container" {
+		if execution.Name() == "combined-azl4_vm-host" ||
+			execution.Name() == "combined-azl4_vm-container" {
 			found++
-			if execution.ConfigurationName() != "root-verity" || execution.Distro() != "azl4" {
+			if execution.ConfigurationName() != "combined" || execution.Distro() != "azl4" {
 				t.Fatalf("wrong shared identity: %s %s", execution.ConfigurationName(), execution.Distro())
 			}
 		}
 	}
 	if found != 2 {
-		t.Fatalf("expected both shared AZL4 root executions, got %d", found)
+		t.Fatalf("expected both shared AZL4 combined executions, got %d", found)
 	}
 	name := "unrelated-execution_vm-host"
 	raw, err := (&TridentE2EScenarioMatrix{}).GenerateMatrix(
