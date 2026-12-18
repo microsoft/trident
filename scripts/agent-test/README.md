@@ -18,7 +18,7 @@ inputs are public.
 | `harness/common.py` | Run identity, the job's private root on the data disk (`/mnt/storage/trident-agent-<run>-<attempt>`), process-group commands with timeout and cancel handling, and descriptor-bound cleanup. Also the guest-storage directory and the libvirt search grant on the guest-disk path, which cleanup revokes automatically when its ledger is `reports/search-grant.json`. |
 | `harness/hostguard.py` | Fresh-host checks, before/after mount and loop-device deltas, and cleanup of containers, libvirt domains, pools and networks, and fixed files that a job created. |
 | `harness/docker_data.py` | Points Docker's `data-root` at a per-job directory on the data disk, then restores the original `daemon.json` exactly and deletes the directory. |
-| `harness/inputs.py` | Downloads digest-pinned MCR base images (amd64) through a pinned ORAS, optionally verifies Ubuntu cloud images against Canonical's signed checksums, and checks pulled container identities. |
+| `harness/inputs.py` | Downloads the pinned Ubuntu cloud images and verifies them against Canonical's signed checksums, and checks the identity of digest-pinned container pulls. Azure Linux base images are not fetched here: Tailor resolves them from its pinned `oci:` sources. |
 | `harness/publish.py` | Writes a bounded, text-only projection of the job's reports to `published/`, with secret scanning and a refusal manifest. Files are published as `<prefix>-<name>`; named root files such as `e2e-results.json` keep their name. |
 
 `inputs/ubuntu-cloud-images-key.asc` is Canonical's public cloud-image
@@ -77,6 +77,13 @@ temporary directories and fakes, and never change real host configuration.
 The process-group tests start real processes and require an init process
 that reaps orphans (systemd on a host; `docker run --init` in a container).
 
+## Known limits
+
+- If a job dies after creating its Docker data directory but before writing
+  `transaction.json` into it, `docker_data` cannot prove the directory is
+  its own and refuses to restore or delete it. The original `daemon.json` has
+  not been changed at that point; the directory needs manual removal.
+
 ## Origin
 
 This library is a reduced version of `scripts/runner-control/` from the
@@ -92,4 +99,6 @@ fixes are kept:
 | Storm guest disks on the data disk, not the 14 GB root disk | `common.guest_storage` |
 
 The Azure DevOps parity code, runner-lifetime observer, coverage replay and
-tool provisioning were investigation-only and were not carried over.
+tool provisioning were investigation-only and were not carried over. The
+branch's MCR/ORAS base-image staging was replaced by Tailor's pinned `oci:`
+sources.

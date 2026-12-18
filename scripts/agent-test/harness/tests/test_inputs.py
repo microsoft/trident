@@ -3,7 +3,6 @@ import hashlib
 import io
 import json
 from pathlib import Path
-import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -19,75 +18,26 @@ class InputsTests(unittest.TestCase):
         root, reports = temporary / "owned", temporary / "reports"
         root.mkdir()
         reports.mkdir()
-        vhdx, qcow = b"vhdxfile-test-fixture", b"QFI\xfb-test-fixture"
-
-        def info(value):
-            return {"sha256": hashlib.sha256(value).hexdigest(), "bytes": len(value)}
-
-        pins = {
-            name: {
-                **info(vhdx),
-                "index": "index-" + name,
-                "manifest": "manifest-" + name,
-                "targets": targets,
-            }
-            for name, targets in (
-                ("baremetal", ["baremetal.vhdx"]),
-                ("minimal-os", ["qemu_guest.vhdx", "minimal.vhdx"]),
-            )
-        }
+        qcow = b"QFI\xfb-test-fixture"
         ubuntu = {
-            v: {**info(qcow), "release": "release-20260101"} for v in ("22.04", "24.04")
-        }
-        archive = io.BytesIO()
-        with tarfile.open(fileobj=archive, mode="w:gz") as package:
-            member = tarfile.TarInfo("oras")
-            member.size = 4
-            package.addfile(member, io.BytesIO(b"oras"))
-        raw_archive = archive.getvalue()
-        layers = {
-            "image.vhdx": vhdx,
-            "image.vhdx.spdx.json": b"sbom",
-            "image.vhdx.spdx.json.sig": b"signature",
-        }
-
-        def manifest(name, digest, directory):
-            if digest == pins[name]["index"]:
-                platform = (
-                    "wrong" if mode == "platform-mismatch" else pins[name]["manifest"]
-                )
-                return {
-                    "manifests": [
-                        {
-                            "platform": {"architecture": "amd64", "os": "linux"},
-                            "digest": "sha256:" + platform,
-                        }
-                    ]
-                }
-            return {
-                "layers": [
-                    {
-                        "annotations": {"org.opencontainers.image.title": title},
-                        "size": len(value),
-                        "digest": "sha256:" + hashlib.sha256(value).hexdigest(),
-                    }
-                    for title, value in layers.items()
-                ]
+            version: {
+                "sha256": hashlib.sha256(qcow).hexdigest(),
+                "bytes": len(qcow),
+                "release": "release-20260101",
             }
+            for version in ("22.04", "24.04")
+        }
 
         def download(url, path, limit, expected=None):
-            if path.name == "oras.tar.gz":
-                value = raw_archive
-            elif path.name == "SHA256SUMS":
+            if path.name == "SHA256SUMS":
                 version = "22.04" if "22.04" in str(url) else "24.04"
                 checksum = (
                     "0" * 64
                     if mode == "checksum-mismatch"
                     else ubuntu[version]["sha256"]
                 )
-                value = (
-                    f"{checksum} *ubuntu-{version}-server-cloudimg-amd64.img\n".encode()
-                )
+                name = f"ubuntu-{version}-server-cloudimg-amd64.img"
+                value = f"{checksum} *{name}\n".encode()
             elif path.name == "SHA256SUMS.gpg":
                 value = b"detached signature"
             else:
@@ -99,15 +49,6 @@ class InputsTests(unittest.TestCase):
 
         def command(name, argv):
             calls.append(argv)
-            if name.startswith("oras-") and name != "oras-version":
-                output = Path(argv[argv.index("--output") + 1])
-                output.mkdir()
-                for title, value in layers.items():
-                    (output / title).write_bytes(value)
-                if mode == "corrupt-vhdx":
-                    (output / "image.vhdx").write_bytes(b"corrupt")
-                if mode == "extra-output":
-                    (output / "foreign").touch()
             if name.startswith("canonical-signature-"):
                 signer = "0" * 40 if mode == "wrong-signer" else runner.SIGNER
                 (reports / (name + ".log")).write_text(
@@ -115,115 +56,57 @@ class InputsTests(unittest.TestCase):
                 )
 
         patches = (
-            patch.object(runner, "MCR", pins),
             patch.object(runner, "UBUNTU", ubuntu),
-            patch.object(
-                runner, "ORAS_SHA256", hashlib.sha256(raw_archive).hexdigest()
-            ),
-            patch.object(runner, "manifest", side_effect=manifest),
             patch.object(runner, "download", side_effect=download),
         )
         return root, reports, calls, command, patches
 
-    def test_stage_pins_digests_checks_signatures_and_rejects_mismatches(self):
-        for mode in (
-            "normal",
-            "platform-mismatch",
-            "corrupt-vhdx",
-            "extra-output",
-            "checksum-mismatch",
-            "wrong-signer",
-            "corrupt-cloud",
-        ):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as name:
-                root, reports, calls, command, patches = self.fixtures(Path(name), mode)
-                with ExitStack() as stack:
-                    for item in patches:
-                        stack.enter_context(item)
-                    if mode != "normal":
-                        with self.assertRaises(RuntimeError):
-                            runner.stage_bases(
-                                root, reports, command, {}, lambda: None, ubuntu=True
-                            )
-                        continue
-                    result = {}
-                    artifacts = runner.stage_bases(
-                        root, reports, command, result, lambda: None, ubuntu=True
-                    )
-                    self.assertEqual(len(result["inputs"]), 4)
-                    self.assertEqual(len(list(artifacts.iterdir())), 5)
-                    self.assertTrue(
-                        all(
-                            "@sha256:" in argv[2]
-                            for argv in calls
-                            if argv[1:2] == ["pull"]
-                        )
-                    )
-                    self.assertFalse(
-                        any(
-                            Path(argv[0]).name in ("az", "make", "docker", "sudo")
-                            for argv in calls
-                        )
-                    )
-                    with self.assertRaises(FileExistsError):
-                        runner.stage_bases(
-                            root, reports, command, {}, lambda: None, ubuntu=True
-                        )
+    def stage(self, mode="normal", **extra):
+        with tempfile.TemporaryDirectory() as name, ExitStack() as stack:
+            root, reports, calls, command, patches = self.fixtures(Path(name), mode)
+            for item in (*patches, *extra.values()):
+                stack.enter_context(item)
+            downloads = stack.enter_context(
+                patch.object(runner, "download", wraps=runner.download)
+            )
+            result = {}
+            try:
+                artifacts = runner.stage_ubuntu_images(
+                    root, reports, command, result, lambda: None
+                )
+                names = sorted(path.name for path in artifacts.iterdir())
+                with self.assertRaises(FileExistsError):
+                    runner.stage_ubuntu_images(root, reports, command, {}, lambda: None)
+            except RuntimeError as error:
+                return error, calls, []
+            urls = [str(args[0]) for args, _ in downloads.call_args_list]
+            return result, calls, urls, names
 
-    def test_mcr_only_staging_skips_ubuntu_and_ubuntu_uses_dated_release(self):
-        for ubuntu in (False, True):
-            with self.subTest(ubuntu=ubuntu), tempfile.TemporaryDirectory() as name:
-                root, reports, calls, command, patches = self.fixtures(Path(name))
-                with ExitStack() as stack:
-                    for item in patches:
-                        stack.enter_context(item)
-                    downloads = stack.enter_context(
-                        patch.object(runner, "download", wraps=runner.download)
-                    )
-                    result = {}
-                    runner.stage_bases(
-                        root, reports, command, result, lambda: None, ubuntu=ubuntu
-                    )
-                urls = [str(args[0]) for args, _ in downloads.call_args_list]
-                fetched = [url for url in urls if "cloud-images.ubuntu.com" in url]
-                gpg = [argv for argv in calls if argv[0] == "gpg"]
-                if ubuntu:
-                    self.assertTrue(fetched and gpg)
-                    self.assertTrue(all("/release-20260101/" in url for url in fetched))
-                else:
-                    self.assertEqual((fetched, gpg), ([], []))
-                    self.assertEqual(
-                        sorted(result["inputs"]), ["baremetal", "minimal-os"]
-                    )
+    def test_staging_checks_signer_checksum_and_image_pins(self):
+        for mode in ("checksum-mismatch", "wrong-signer", "corrupt-cloud"):
+            with self.subTest(mode=mode):
+                error = self.stage(mode)[0]
+                self.assertIsInstance(error, RuntimeError)
+        result, calls, urls, names = self.stage()
+        self.assertEqual(sorted(result["inputs"]), ["ubuntu-22.04", "ubuntu-24.04"])
+        self.assertEqual(
+            names,
+            [
+                "ubuntu-22.04-server-cloudimg-amd64.img",
+                "ubuntu-24.04-server-cloudimg-amd64.img",
+            ],
+        )
+        # I25: never the rotating releases/<ver>/release/ alias.
+        self.assertTrue(urls)
+        self.assertTrue(all("/release-20260101/" in url for url in urls))
+        self.assertEqual({argv[0] for argv in calls}, {"gpg"})
+        self.assertTrue(all("--no-auto-key-retrieve" in argv for argv in calls))
 
     def test_key_pin_is_checked_before_import(self):
-        with tempfile.TemporaryDirectory() as name:
-            root, reports, calls, command, patches = self.fixtures(Path(name))
-            with ExitStack() as stack:
-                for item in patches:
-                    stack.enter_context(item)
-                stack.enter_context(patch.object(runner, "KEY_SHA256", "0" * 64))
-                with self.assertRaisesRegex(RuntimeError, "key pin"):
-                    runner.stage_bases(
-                        root, reports, command, {}, lambda: None, ubuntu=True
-                    )
-            self.assertFalse([argv for argv in calls if argv[0] == "gpg"])
+        error, calls, _ = self.stage(pin=patch.object(runner, "KEY_SHA256", "0" * 64))
+        self.assertRegex(str(error), "key pin")
+        self.assertEqual(calls, [])
         self.assertEqual(common.digest(runner.KEY), runner.KEY_SHA256)
-
-    def test_manifest_digest_mismatch_fails_without_retry(self):
-        body = json.dumps({"layers": []}).encode()
-        with tempfile.TemporaryDirectory() as name, redirect_stdout(io.StringIO()):
-            with patch.object(
-                runner.urllib.request, "urlopen", return_value=io.BytesIO(body)
-            ) as opened:
-                with self.assertRaisesRegex(RuntimeError, "descriptor digest"):
-                    runner.manifest("baremetal", "0" * 64, Path(name))
-                digest = hashlib.sha256(body).hexdigest()
-                opened.return_value = io.BytesIO(body)
-                self.assertEqual(
-                    runner.manifest("baremetal", digest, Path(name)), {"layers": []}
-                )
-            self.assertEqual(opened.call_count, 2)
 
     def test_download_bounds_hash_and_never_overwrites(self):
         with tempfile.TemporaryDirectory() as name, redirect_stdout(io.StringIO()):
