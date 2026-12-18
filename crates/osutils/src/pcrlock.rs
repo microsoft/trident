@@ -23,7 +23,7 @@ use crate::{
     dependencies::Dependency,
     efivar,
     exe::RunAndCheck,
-    path, uki,
+    files, osrelease, path, uki,
 };
 
 /// Path to the pcrlock directory where .pcrlock files are located.
@@ -645,9 +645,16 @@ fn generate_pcrlock_files(
                 ))?
             );
         }
-        // If SecureBoot is disabled, the authenticode of the .linux section of each UKI binary is
-        // measured into PCR 4 as well.
-        if !efivar::secure_boot_is_enabled() {
+        // AZL4's systemd-stub loads the inner kernel directly with Secure Boot off,
+        // without the extra firmware PCR 4 measurement expected on AZL3.
+        // Remove previously generated components too: an unmatched component makes
+        // systemd-pcrlock drop PCR 4 from the generated policy.
+        if osrelease::is_azl4().context("Failed to determine Azure Linux version")? {
+            files::remove_recursively_if_exists(
+                Path::new(PCRLOCK_DIR).join(BOOT_LOADER_CODE_UKI_PCRLOCK_DIR),
+            )
+            .context("Failed to remove obsolete inner-kernel PCR4 component")?;
+        } else if !efivar::secure_boot_is_enabled() {
             for (index, uki_path) in uki_binaries.into_iter().enumerate() {
                 let pcrlock_file =
                     generate_pcrlock_output_path(BOOT_LOADER_CODE_UKI_PCRLOCK_DIR, index);

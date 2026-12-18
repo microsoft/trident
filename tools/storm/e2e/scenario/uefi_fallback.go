@@ -67,7 +67,15 @@ fi
 
 if [ "_REPLACE_FALLBACK_NODE_" == "disabled" ]; then
     # if disabled, check that $FALLBACK_PATH is empty
-    if sudo find $FALLBACK_PATH/*; then
+    FALLBACK_CONTENTS=
+    if [ -e "$FALLBACK_PATH" ] || [ -L "$FALLBACK_PATH" ]; then
+        if [ ! -d "$FALLBACK_PATH" ] || [ -L "$FALLBACK_PATH" ]; then
+            echo "$FALLBACK_PATH is not a directory"
+            exit 1
+        fi
+        FALLBACK_CONTENTS="$(find "$FALLBACK_PATH" -mindepth 1 -maxdepth 1 -print -quit)" || exit 1
+    fi
+    if [ -n "$FALLBACK_CONTENTS" ]; then
         echo "$FALLBACK_PATH is not empty"
         exit 1
     else
