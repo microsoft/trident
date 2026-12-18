@@ -509,6 +509,10 @@ def publish(reports, extra=None, root_files=()):
                 if not valid_refusal_receipt(records):
                     raise RuntimeError(f"Invalid refusal receipt: {path.name}")
                 refused.extend(records)
+                # A lane's refused JUnit or summary is just as incomplete.
+                critical = any(is_critical(Path(r["path"])) for r in records)
+                if critical:
+                    break
             if (
                 len(manifest) + len(refused) > MAX_PUBLIC_FILES
                 or sum(item["publishedBytes"] for item in manifest.values())

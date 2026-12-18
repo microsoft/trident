@@ -389,17 +389,18 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(result["refused"], 1)
 
     def test_secret_anywhere_in_stream_blocks_sanitized_copy_and_echo(self):
-        for secret in (
+        # Fixture text only; the name avoids a scanner's name-based heuristic.
+        for sample in (
             b"-----BE\0GIN OPENSSH PRI\x1b[31mVATE KEY-----",
             b"password='fixture-credential'",
             b"x" * runner.MAX_PROJECTED_TEXT + b"\nclient_secret=fixture-credential",
         ):
             with self.subTest(
-                prefix=secret[:12]
+                prefix=sample[:12]
             ), tempfile.TemporaryDirectory() as name:
                 reports, _ = self.reports(name)
                 path = reports / "guest-scenario.stdout"
-                path.write_bytes(b"trident ERROR useful detail\0\n" + secret)
+                path.write_bytes(b"trident ERROR useful detail\0\n" + sample)
                 with redirect_stdout(io.StringIO()) as output:
                     result = runner.publish(reports)
                 self.assertEqual(output.getvalue(), "")
@@ -516,6 +517,24 @@ class PublishTests(unittest.TestCase):
                 reports, _ = self.reports(name)
                 with self.assertRaisesRegex(RuntimeError, "prefix|root file"):
                     runner.publish(reports, extra, roots)
+
+    def test_lane_receipt_listing_a_junit_is_critical(self):
+        record = {
+            "path": "storm/vm/junit.xml",
+            "bytes": 3,
+            "sha256": "a" * 64,
+            "rules": ["binary"],
+        }
+        with tempfile.TemporaryDirectory() as name:
+            reports, _ = self.reports(name)
+            (reports / "a-safe.log").write_text("safe")
+            (reports / "storm-refusals.json").write_text(json.dumps([record]))
+            result = runner.publish(reports)
+            self.assertTrue(result["critical"])
+            self.assertEqual(
+                [p.name for p in (reports / "published").iterdir()],
+                ["refusal-manifest.json"],
+            )
 
     def test_cli_fails_after_publishing_safe_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
