@@ -26,7 +26,8 @@ OTHER_PRIVATE_KEY = re.compile(
 )
 # PuTTY keys run from this header to their Private-MAC line.
 PUTTY_KEY = re.compile(rb"PuTTY-User-Key-File-\d+:")
-PUTTY_END = re.compile(rb"Private-MAC:")
+# Only a footer line ends the key; the same text inside a comment does not.
+PUTTY_END = re.compile(rb"(?m)^Private-MAC:")
 PEM_BOUNDARY = re.compile(rb"-----(BEGIN|END) ([A-Z0-9][A-Z0-9 -]*)-----")
 SECRET = re.compile(
     rb"(?i)\b(?:gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}"
@@ -57,7 +58,13 @@ TEXT_SUFFIXES = (".json", ".jsonl", ".log", ".stdout", ".stderr", ".mountinfo", 
 STRUCTURED_SUFFIXES = (".json", ".jsonl", ".xml")
 STREAM_SUFFIXES = (".stdout", ".stderr")
 UNREAD_RULES = ("payload-type", "special-file", "oversize", "unreadable")
-REFUSAL_RULES = ("binary", "key-signature", "secret-signature", *UNREAD_RULES)
+REFUSAL_RULES = (
+    "binary",
+    "key-signature",
+    "secret-signature",
+    "name-signature",
+    *UNREAD_RULES,
+)
 MANIFESTS = ("publication-manifest.json", "refusal-manifest.json")
 PREFIX = re.compile(r"[a-z0-9]+")
 SERIAL_REDACTION_NEIGHBORS = 2
@@ -421,6 +428,20 @@ def publish(reports, extra=None, root_files=()):
                 raise RuntimeError("Public report projection exceeded its total bound")
             metadata = path.lstat()
             if stat.S_ISDIR(metadata.st_mode):
+                continue
+            raw_name = path.name.encode("utf-8", "surrogateescape")
+            if secret_rules(raw_name) or secret_rules(
+                sanitized_text(raw_name)[0].encode("utf-8")
+            ):
+                # The name itself is sensitive: never echo it, list only its hash.
+                digest = hashlib.sha256(raw_name).hexdigest()
+                refused.append(
+                    {
+                        "path": f"{prefix}/[name sha256 {digest}]",
+                        "bytes": metadata.st_size,
+                        "rules": ["name-signature"],
+                    }
+                )
                 continue
             label = f"{prefix}/{path.name}"
             rule = unread_rule(path, metadata)

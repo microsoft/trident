@@ -257,6 +257,45 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn(b"bodytwo", published)
         self.assertTrue(published.endswith(b"safe"))
 
+    def test_putty_footer_text_inside_a_comment_does_not_end_redaction(self):
+        data = "\n".join(
+            [
+                "safe",
+                "x",
+                "y",
+                "PuTTY-User-Key-File-3: ssh-ed25519",
+                "Comment: fixture Private-MAC: not-the-footer",
+                "Public-Lines: 1",
+                "AAAApublic",
+                "Private-Lines: 1",
+                "AAAAprivatepayload",
+                "Private-MAC: 0f0f",
+                "a1",
+                "a2",
+                "safe end",
+            ]
+        ).encode()
+        redacted, _ = runner.redact_serial_lines(data)
+        self.assertNotIn(b"privatepayload", redacted)
+        self.assertTrue(redacted.endswith(b"safe end"))
+
+    def test_credential_bearing_file_names_are_never_published(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reports, _ = self.reports(directory)
+            for name in (
+                "password=fixture-only-value.log",
+                "token=fixture-only-value.bin",
+            ):
+                (reports / name).write_text("harmless")
+            (reports / "safe.log").write_text("ok")
+            result = runner.publish(reports)
+            self.assertEqual(
+                [item["rules"] for item in result["files"]], [["name-signature"]] * 2
+            )
+            for path in (reports / "published").iterdir():
+                self.assertNotIn("fixture-only-value", path.name)
+                self.assertNotIn(b"fixture-only-value", path.read_bytes())
+
     def test_sentinel_prefixed_credentials_are_detected(self):
         for value, found in (
             (b'{"password":"true-sensitive-value"}', True),
