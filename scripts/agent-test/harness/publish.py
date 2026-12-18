@@ -47,6 +47,8 @@ VT_ESCAPE = re.compile(
     r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
     r"|\x1b[ -/]*[0-~]|[\x80-\x9f]"
 )
+# Every control byte except LF and TAB, including ESC, BEL and C1 controls.
+STRIPPED_CONTROLS = re.compile(rb"[\x00-\x08\x0b-\x1f\x7f\x80-\x9f]")
 C0_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f]")
 DIAGNOSTIC_LINE = re.compile(
     r"(?i)(?:trident.*\b(?:ERROR|WARN)\b|\b(?:ERROR|WARN)\b.*trident"
@@ -113,13 +115,23 @@ def unread_rule(path, metadata):
     return "oversize" if metadata.st_size > limit else None
 
 
+def stripped(data):
+    """data without control bytes but with escape-string payloads kept.
+
+    Sanitizing removes a whole OSC/DCS string, which can hide a key header
+    wrapped in one; this view keeps the text so the header is still seen.
+    """
+    return STRIPPED_CONTROLS.sub(b"", data)
+
+
 def secret_rules(data):
     rules = []
-    if PRIVATE_KEY.search(data) or OTHER_PRIVATE_KEY.search(data):
-        rules.append("key-signature")
-    if SECRET.search(data):
-        rules.append("secret-signature")
-    return rules
+    for view in (data, stripped(data)):
+        if PRIVATE_KEY.search(view) or OTHER_PRIVATE_KEY.search(view):
+            rules.append("key-signature")
+        if SECRET.search(view):
+            rules.append("secret-signature")
+    return list(dict.fromkeys(rules))
 
 
 def sanitized_text(data):
@@ -194,7 +206,7 @@ def redact_serial_lines(data):
         ):
             redacted.setdefault(index, set()).add(rule)
 
-    for source in (data, normalized):
+    for source in (data, normalized, stripped(data)):
         if source.count(b"\n") != len(lines) - 1:
             # Sanitizing keeps every newline; if not, redact everything.
             mark(0, len(lines) - 1, "line-mismatch")
@@ -442,6 +454,9 @@ def publish(reports, extra=None, root_files=()):
                         "rules": ["name-signature"],
                     }
                 )
+                critical = is_critical(path)
+                if critical:
+                    break
                 continue
             label = f"{prefix}/{path.name}"
             rule = unread_rule(path, metadata)

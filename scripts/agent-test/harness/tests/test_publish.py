@@ -296,6 +296,38 @@ class PublishTests(unittest.TestCase):
                 self.assertNotIn("fixture-only-value", path.name)
                 self.assertNotIn(b"fixture-only-value", path.read_bytes())
 
+    def test_nul_split_osc_wrapped_key_header_is_caught(self):
+        header = b"\x1b]-----BE\0GIN OPENSSH PRIVATE KEY-----\x07"
+        data = (
+            b"boot\nx\ny\n"
+            + header
+            + b"\nb3BlbnNzaC1ib2R5\nbody2\n"
+            + (b"-----END OPENSSH PRIVATE KEY-----\na1\na2\nsafe")
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            reports, _ = self.reports(directory)
+            serial = reports.parent / "s.log"
+            serial.write_bytes(data)
+            runner.project_serial(serial, reports / "vm-serial.log")
+            (reports / "console.stdout").write_bytes(data)
+            with redirect_stdout(io.StringIO()):
+                result = runner.publish(reports)
+            self.assertIn("key-signature", result["files"][0]["rules"])
+            for path in (reports / "published").iterdir():
+                self.assertNotIn(b"b3BlbnNzaC1ib2R5", path.read_bytes())
+
+    def test_credential_named_junit_is_critical(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reports, _ = self.reports(directory)
+            (reports / "a-safe.log").write_text("safe")
+            (reports / "token=fixture-only-value.xml").write_text("<x/>")
+            result = runner.publish(reports)
+            self.assertTrue(result["critical"])
+            self.assertEqual(
+                [p.name for p in (reports / "published").iterdir()],
+                ["refusal-manifest.json"],
+            )
+
     def test_sentinel_prefixed_credentials_are_detected(self):
         for value, found in (
             (b'{"password":"true-sensitive-value"}', True),
