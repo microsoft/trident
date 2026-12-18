@@ -1,4 +1,11 @@
 parameters:
+  - name: distro
+    type: string
+    default: azl3
+    values:
+      - azl3
+      - azl4
+
   - name: definition
     type: number
     default: 5067 # [GITHUB]-trident-ci
@@ -63,11 +70,11 @@ stages:
         parameters:
           architecture: amd64
 
-  # The image downloads are only needed by the stages that consume test images;
-  # a functional-only run would otherwise produce a stage with no jobs.
-  - ${{ if or(parameters.runDeploymentBMHost, parameters.runDeploymentBMContainer, parameters.runServicingTests, parameters.runStormE2E) }}:
+  - ${{ if or(parameters.runDeploymentBMHost, parameters.runDeploymentBMContainer, parameters.runServicingTests, parameters.runStormE2E, parameters.runFunctionalTests) }}:
       - template: stages/download_artifacts/get-artifacts.yml
         parameters:
+          distro: ${{ parameters.distro }}
+          functionalImages: ${{ parameters.runFunctionalTests }}
           definition: ${{ parameters.definition }}
           servicingImages: ${{ parameters.runServicingTests }}
           hostImages: ${{ or(parameters.runDeploymentBMHost, parameters.runStormE2E) }}
@@ -84,6 +91,8 @@ stages:
   - ${{ if parameters.runStormE2E }}:
       - template: stages/testing_e2e/storm_e2e.yml
         parameters:
+          includeAzl3: ${{ eq(parameters.distro, 'azl3') }}
+          includeAzl4: ${{ eq(parameters.distro, 'azl4') }}
           stageType: ${{ parameters.stormTestRing }}
           # Still a testingRun: the images come from DownloadTestingElements.
           # Only the Go tools moved to being built in-pipeline.
@@ -92,12 +101,16 @@ stages:
   - ${{ if parameters.runFunctionalTests }}:
       - template: stages/testing_functional/functional-testing.yml
         parameters:
-          downloadPrebuiltImage: true
+          distros:
+            - ${{ parameters.distro }}
+          imageStage: DownloadTestingElements
+          downloadPrebuiltImage: false
           rerunTests: true
 
   - ${{ if parameters.runDeploymentBMHost }}:
       - template: stages/testing_baremetal/baremetal-testing.yml
         parameters:
+          distro: ${{ parameters.distro }}
           buildPurpose: "validation"
           runtimeEnv: "host"
           testingRun: true
@@ -105,15 +118,20 @@ stages:
   - ${{ if parameters.runDeploymentBMContainer }}:
       - template: stages/testing_baremetal/baremetal-testing.yml
         parameters:
+          distro: ${{ parameters.distro }}
           buildPurpose: "validation"
           runtimeEnv: "container"
           testingRun: true
           ${{ if parameters.runDeploymentBMHost }}:
-            extraDependsOn: "BaremetalDeploymentTesting_host"
+            extraDependsOn: "BaremetalDeploymentTesting_host${{ iif(eq(parameters.distro, 'azl4'), '_azl4', '') }}"
 
   - ${{ if parameters.runServicingTests }}:
       - template: stages/testing_servicing/vm-testing.yml
         parameters:
+          distro: ${{ parameters.distro }}
+          stageSuffix: ${{ iif(eq(parameters.distro, 'azl4'), '_azl4', '') }}
+          artifactSuffix: ${{ iif(eq(parameters.distro, 'azl4'), '-azl4', '') }}
+          baseimgAzlVersion: ${{ iif(eq(parameters.distro, 'azl4'), '4.0', '3.0') }}
           testingRun: true
           verboseLogging: true
           includeQemu: true
