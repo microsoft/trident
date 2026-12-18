@@ -1,8 +1,10 @@
 import copy
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from harness import common, hostguard
 
@@ -17,6 +19,7 @@ class FakeHost:
     def __init__(self, containers=(), domains=(), pools=("default",), targets=None):
         self.containers = set(containers)
         self.domains, self.pools = set(domains), set(pools)
+        self.networks, self.transient = {"default"}, set()
         self.targets = targets or {}
         self.calls = []
 
@@ -32,9 +35,15 @@ class FakeHost:
         elif command[:1] == ["pool-list"]:
             return "\n".join(sorted(self.pools))
         elif command[:1] == ["net-list"]:
-            return "default\n"
-        elif command[:1] == ["undefine"]:
+            return "\n".join(sorted(self.networks))
+        elif command[:1] == ["destroy"] and command[-1] in self.transient:
             self.domains.discard(command[-1])
+        elif command[:1] == ["undefine"]:
+            if command[-1] not in self.domains:
+                raise RuntimeError("no such domain")
+            self.domains.discard(command[-1])
+        elif command[:1] == ["net-undefine"]:
+            self.networks.discard(command[-1])
         elif command[:1] == ["pool-undefine"]:
             self.pools.discard(command[-1])
         elif command[:1] == ["pool-dumpxml"]:
@@ -117,8 +126,11 @@ class HostGuardTests(unittest.TestCase):
                         comparison["recordedQemuRuntimeAdded"], {"2": mounts["2"]}
                     )
 
-    def test_debugfs_is_allowed_only_on_disposable_hosts(self):
-        debug = "3 1 0:7 / /sys/kernel/debug rw - debugfs debugfs rw\n"
+    def test_debugfs_and_tracefs_are_allowed_only_on_disposable_hosts(self):
+        debug = (
+            "3 1 0:7 / /sys/kernel/debug rw - debugfs debugfs rw\n"
+            "4 3 0:8 / /sys/kernel/debug/tracing rw - tracefs tracefs rw\n"
+        )
         before = {"loops": [], "mounts": hostguard.mountinfo(ROOT_MOUNT)}
         after = {"loops": [], "mounts": hostguard.mountinfo(ROOT_MOUNT + debug)}
         self.assertEqual(
@@ -180,17 +192,36 @@ class HostGuardTests(unittest.TestCase):
             (owned / "guest-storage/pool").mkdir(parents=True)
             host = FakeHost()
             before = hostguard.libvirt_inventory(host)
-            host.domains.add("trident-vm")
+            host.domains |= {"trident-vm", "transient-vm"}
+            host.transient.add("transient-vm")
             host.pools.add("job-pool")
             host.targets["job-pool"] = owned / "guest-storage/pool"
-            result = hostguard.reap_libvirt(before, owned, host)
-            self.assertEqual(result, {"domains": ["trident-vm"], "pools": ["job-pool"]})
+            host.networks.add("agent-7-net")
+            result = hostguard.reap_libvirt(
+                before, owned, host, network_prefix="agent-7-"
+            )
+            self.assertEqual(
+                result,
+                {
+                    "domains": ["transient-vm", "trident-vm"],
+                    "pools": ["job-pool"],
+                    "networks": ["agent-7-net"],
+                },
+            )
             self.assertEqual(hostguard.libvirt_inventory(host), before)
+            undefine = [argv for argv in host.calls if "undefine" in argv]
+            self.assertEqual([argv[-1] for argv in undefine], ["trident-vm"])
+            self.assertIn("--snapshots-metadata", undefine[0])
             host.pools.add("foreign")
             host.targets["foreign"] = Path(directory) / "elsewhere"
             with self.assertRaisesRegex(RuntimeError, "Unowned libvirt pool"):
                 hostguard.reap_libvirt(before, owned, host)
             self.assertIn("foreign", host.pools)
+            host.pools.discard("foreign")
+            host.networks.add("someone-else")
+            with self.assertRaisesRegex(RuntimeError, "Unowned libvirt networks"):
+                hostguard.reap_libvirt(before, owned, host, network_prefix="agent-7-")
+            self.assertIn("someone-else", host.networks)
 
     def test_remove_fixed_file_refuses_symlink_and_copies_first(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -198,13 +229,25 @@ class HostGuardTests(unittest.TestCase):
             link = root / "serial.log"
             link.symlink_to(root / "target")
             host = FakeHost()
-            with self.assertRaisesRegex(RuntimeError, "not a regular file"):
+            with self.assertRaisesRegex(RuntimeError, "not a root-owned regular file"):
                 hostguard.remove_fixed_file(link, host)
             self.assertEqual(host.calls, [])
             link.unlink()
             link.write_text("serial")
-            self.assertTrue(hostguard.remove_fixed_file(link, host, keep=root / "kept"))
-            self.assertEqual([argv[2] for argv in host.calls], ["cp", "rm"])
+            with self.assertRaisesRegex(RuntimeError, "root-owned"):
+                hostguard.remove_fixed_file(link, host)
+            real_lstat = Path.lstat
+
+            def root_owned(path):
+                value = real_lstat(path)
+                return os.stat_result((*value[:4], 0, *value[5:]))
+
+            with patch.object(Path, "lstat", root_owned):
+                self.assertTrue(
+                    hostguard.remove_fixed_file(link, host, keep=root / "kept")
+                )
+            self.assertEqual([argv[2] for argv in host.calls], ["cp", "chown", "rm"])
+            self.assertIn("--no-dereference", host.calls[0])
             self.assertFalse(hostguard.remove_fixed_file(root / "absent", host))
 
     def test_snapshot_reads_loops_and_live_mountinfo(self):

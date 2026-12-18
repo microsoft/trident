@@ -1,9 +1,10 @@
 """Publish a text-only, secret-scanned projection of a job's reports.
 
 Only bounded text is copied into published/. Every file is scanned for keys
-and credentials before truncation; refused files appear in a refusal manifest
-by size, hash and rule, never by content. Serial logs are redacted line by line
-and rescanned. Binary and image payloads are refused by type.
+and credentials before truncation. A refused file appears in the refusal
+manifest by size and rule (plus its hash when its content was read), never by
+content. Serial logs are redacted line by line and rescanned. Files without a
+text suffix, special files and oversized files are refused without being read.
 """
 
 import argparse
@@ -13,6 +14,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import stat
 
 from . import common
@@ -34,9 +36,10 @@ SECRET = re.compile(
     rb"|://[^/\s:@]+:[^/\s@]+@"
     rb"|[?&](?:sig|token|access_token|client_secret|password)=[^&\s]+"
 )
+# An unterminated string ends at the line, so one stray ESC ] cannot erase the rest.
 VT_ESCAPE = re.compile(
-    r"(?:\x1b\]|\x9d)[\s\S]*?(?:\x07|\x1b\\|\x9c|$)"
-    r"|(?:\x1b[P^_X]|[\x90\x98\x9e\x9f])[\s\S]*?(?:\x1b\\|\x9c|$)"
+    r"(?:\x1b\]|\x9d)[^\n]*?(?:\x07|\x1b\\|\x9c|(?=\n)|\Z)"
+    r"|(?:\x1b[P^_X]|[\x90\x98\x9e\x9f])[^\n]*?(?:\x1b\\|\x9c|(?=\n)|\Z)"
     r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
     r"|\x1b[ -/]*[0-~]|[\x80-\x9f]"
 )
@@ -50,11 +53,16 @@ DIAGNOSTIC_PREFIX = "E2E_DIAGNOSTIC"
 TEXT_SUFFIXES = (".json", ".jsonl", ".log", ".stdout", ".stderr", ".mountinfo", ".xml")
 STRUCTURED_SUFFIXES = (".json", ".jsonl", ".xml")
 STREAM_SUFFIXES = (".stdout", ".stderr")
-REFUSAL_RULES = ("binary", "key-signature", "secret-signature", "payload-type")
+UNREAD_RULES = ("payload-type", "special-file", "oversize", "unreadable")
+REFUSAL_RULES = ("binary", "key-signature", "secret-signature", *UNREAD_RULES)
+MANIFESTS = ("publication-manifest.json", "refusal-manifest.json")
+PREFIX = re.compile(r"[a-z0-9]+")
 SERIAL_REDACTION_NEIGHBORS = 2
 MAX_DIAGNOSTIC_LINES = 400
 MAX_DIAGNOSTIC_LINE_CHARS = 4096
 MAX_TEXT = 64 * 1024**2
+# Structured files are published whole, so they get a tighter bound.
+MAX_STRUCTURED = 8 * 1024**2
 MAX_PROJECTED_TEXT = 256 * 1024
 MAX_PUBLIC_TOTAL = 32 * 1024**2
 MAX_PUBLIC_FILES = 1024
@@ -77,6 +85,16 @@ def read_report(source):
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > MAX_TEXT:
         raise RuntimeError("Report is not bounded regular text")
     return source.read_bytes()
+
+
+def unread_rule(path, metadata):
+    """The rule that refuses a file without reading it, or None if it may be read."""
+    if not stat.S_ISREG(metadata.st_mode):
+        return "special-file"
+    if path.suffix not in TEXT_SUFFIXES:
+        return "payload-type"
+    limit = MAX_STRUCTURED if path.suffix in STRUCTURED_SUFFIXES else MAX_TEXT
+    return "oversize" if metadata.st_size > limit else None
 
 
 def secret_rules(data):
@@ -272,7 +290,14 @@ def echo_diagnostics(reports):
     for path in sorted(reports.iterdir()):
         if not DIAGNOSTIC_STREAM.fullmatch(path.name):
             continue
-        data = read_report(path)
+        try:
+            rule = unread_rule(path, path.lstat())
+            data = None if rule else read_report(path)
+        except OSError:
+            rule = "unreadable"
+        if rule:
+            records.append({"path": path.name, "rules": [rule], "status": "SKIPPED"})
+            continue
         text, transforms = sanitized_text(data)
         rules = secret_rules(data) + secret_rules(text.encode("utf-8"))
         record = {
@@ -321,21 +346,33 @@ def valid_refusal_receipt(records):
     )
 
 
-def publish(reports, extra=None):
+def publish(reports, extra=None, root_files=()):
     """Project reports (and each extra prefix -> directory) into reports/published.
 
-    A refused JUnit or summary.json is critical: only the refusal manifest is
-    published, because case accounting could otherwise be incomplete.
+    Files are published as <prefix>-<name>; names in root_files (from reports)
+    keep their own name so consumers find them at the artifact root. A refused
+    JUnit or summary.json is critical: only the refusal manifest is published,
+    because case accounting could otherwise be incomplete.
     """
+    extra = dict(extra or {})
+    if any(not PREFIX.fullmatch(prefix) or prefix == "job" for prefix in extra):
+        raise RuntimeError("Extra report prefixes must be [a-z0-9]+ and not 'job'")
+    if set(root_files) & set(MANIFESTS) or any("/" in name for name in root_files):
+        raise RuntimeError("Invalid root file name")
     if reports.is_symlink() or reports.resolve() != reports:
         raise RuntimeError("Reports root is not canonical")
     reports.mkdir(mode=0o700, exist_ok=True)
-    diagnostics = echo_diagnostics(reports)
+    if (reports / "published").exists():
+        raise RuntimeError("Reports were already published")
     output = reports / "publishing"
+    if output.is_dir() and not output.is_symlink():
+        # Left by an interrupted earlier attempt; it only ever holds projections.
+        shutil.rmtree(output)
+    diagnostics = echo_diagnostics(reports)
     output.mkdir(mode=0o700)
     manifest, refused, generated = {}, [], []
     critical = False
-    for prefix, root in [("job", reports), *(extra or {}).items()]:
+    for prefix, root in [("job", reports), *extra.items()]:
         if root.is_symlink():
             raise RuntimeError("Reports root is not canonical")
         if not root.exists():
@@ -349,21 +386,29 @@ def publish(reports, extra=None):
             metadata = path.lstat()
             if stat.S_ISDIR(metadata.st_mode):
                 continue
-            name = prefix + "-" + path.name
-            if path.suffix not in TEXT_SUFFIXES:
-                # Images, archives and keys are never read or hashed for publication.
+            label = f"{prefix}/{path.name}"
+            rule = unread_rule(path, metadata)
+            if rule:
+                # Never read or hashed: images, archives, keys, devices, huge files.
                 refused.append(
-                    {
-                        "path": f"{prefix}/{path.name}",
-                        "bytes": metadata.st_size,
-                        "rules": ["payload-type"],
-                    }
+                    {"path": label, "bytes": metadata.st_size, "rules": [rule]}
                 )
                 continue
+            if prefix == "job" and path.name in root_files:
+                name = path.name
+            else:
+                name = prefix + "-" + path.name
+            if name in manifest or name in MANIFESTS:
+                raise RuntimeError(f"Published name collision: {name}")
             try:
                 manifest[name] = project_file(path, output / name)
+            except OSError:
+                refused.append(
+                    {"path": label, "bytes": metadata.st_size, "rules": ["unreadable"]}
+                )
+                continue
             except ReportRefused as refusal:
-                record = {"path": f"{prefix}/{path.name}", **refusal.record}
+                record = {"path": label, **refusal.record}
                 refused.append(record)
                 if path.suffix == ".xml" or path.name == "summary.json":
                     critical = True
@@ -438,14 +483,21 @@ def main():
         metavar="PREFIX=DIR",
         help="Another reports directory to publish under PREFIX",
     )
+    parser.add_argument(
+        "--root-file",
+        action="append",
+        default=[],
+        help="A reports file to publish under its own name",
+    )
     args = parser.parse_args()
     extra = {}
     for item in args.extra:
         prefix, separator, directory = item.partition("=")
-        if not separator or not re.fullmatch(r"[a-z0-9-]+", prefix) or prefix == "job":
+        if not separator or not PREFIX.fullmatch(prefix) or prefix == "job":
             parser.error(f"Invalid --extra {item!r}")
         extra[prefix] = Path(directory)
-    return 1 if publish(args.reports, extra)["status"] == "FAIL" else 0
+    result = publish(args.reports, extra, args.root_file)
+    return 1 if result["status"] == "FAIL" else 0
 
 
 if __name__ == "__main__":

@@ -34,6 +34,19 @@ DEFAULT_CLEANUP_GRACE = 5
 MAX_CLEANUP_GRACE = 600
 REAP_SECONDS = 5
 PS_OUTPUT_LIMIT = 65536
+CANCEL_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+# Substrings of environment names that may carry credentials.
+CREDENTIAL_NAME_PARTS = (
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+    "CREDENTIAL",
+    "_KEY",
+    "_PAT",
+    "CONNECTION_STRING",
+)
+SEARCH_LEDGER = "search-grant.json"
 
 
 class CommandError(RuntimeError):
@@ -125,7 +138,12 @@ def group_exists(child):
         return False
 
 
-def group_has_live_members(child):
+def live_groups(child):
+    """Process groups in the command's session that still have live members.
+
+    The session ID is the leader's PID, which WNOWAIT keeps reserved, so every
+    listed group belongs to this command even if a descendant called setpgid.
+    """
     command_exited(child)
     try:
         output = subprocess.run(
@@ -137,23 +155,25 @@ def group_has_live_members(child):
         raise CommandError("Owned command group membership unavailable") from None
     if len(output) > PS_OUTPUT_LIMIT:
         raise CommandError("Owned command group membership unavailable")
+    groups = set()
     for line in output.decode(errors="replace").splitlines():
         fields = line.split()
         if len(fields) != 2 or not fields[0].isdigit():
             raise CommandError("Owned command group membership invalid")
-        if int(fields[0]) == child.pid and fields[1][0] not in ("Z", "X"):
-            return True
-    return False
+        if fields[1][0] not in ("Z", "X"):
+            groups.add(int(fields[0]))
+    return groups
 
 
-def signal_group(child, number):
+def signal_groups(child, number, groups=()):
     if child.returncode is not None:
         raise CommandError("Cannot signal a reaped command group safely")
     command_exited(child)
-    try:
-        os.killpg(child.pid, number)
-    except ProcessLookupError:
-        pass
+    for group in sorted({child.pid, *groups}):
+        try:
+            os.killpg(group, number)
+        except ProcessLookupError:
+            pass
 
 
 def stop_group(
@@ -176,22 +196,24 @@ def stop_group(
     def live():
         nonlocal unavailable
         try:
-            return group_has_live_members(child)
+            return live_groups(child)
         except CommandError:
             unavailable = True
-            return True
+            return {child.pid}
 
     # Every signal happens before wait() can release the leader's identity.
-    if live():
-        signal_group(child, signal.SIGTERM)
+    groups = live()
+    if groups:
+        signal_groups(child, signal.SIGTERM, groups)
         start = clock()
         for _ in range(math.ceil(grace)):
             remaining = grace - (clock() - start)
             if not live() or remaining <= 0:
                 break
             sleep(min(1, remaining))
-        if live():
-            signal_group(child, signal.SIGKILL)
+        groups = live()
+        if groups:
+            signal_groups(child, signal.SIGKILL, groups)
     try:
         returncode = child.wait(timeout=REAP_SECONDS)
     except subprocess.TimeoutExpired:
@@ -208,11 +230,14 @@ def stop_group(
 
 
 def run(cwd, reports, name, argv, env, *, timeout, grace=DEFAULT_CLEANUP_GRACE):
-    """Run argv in its own session with a deadline; the whole group is stopped after."""
+    """Run argv in its own session with a deadline; all its groups are stopped after."""
     log = reports / f"{name}.log"
     record = {"command": argv, "cwd": str(cwd), "started": now(), "log": log.name}
     timed_out = cancelled = False
+    child = returncode = None
     handlers = {}
+    # Handlers and signal masks only work on the main thread.
+    main = threading.current_thread() is threading.main_thread()
 
     def cancel(number, frame):
         raise Cancelled(signal.Signals(number).name)
@@ -222,20 +247,30 @@ def run(cwd, reports, name, argv, env, *, timeout, grace=DEFAULT_CLEANUP_GRACE):
         nonlocal cancelled
         cancelled = True
 
+    def mask(how):
+        if main:
+            signal.pthread_sigmask(how, CANCEL_SIGNALS)
+
     with log.open("w") as stream:
-        child = subprocess.Popen(
-            argv,
-            cwd=cwd,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
         try:
-            if threading.current_thread() is threading.main_thread():
-                for number in (signal.SIGTERM, signal.SIGINT):
+            if main:
+                for number in CANCEL_SIGNALS:
                     handlers[number] = signal.signal(number, cancel)
+            # Blocked so a cancel cannot land between fork and keeping the handle.
+            mask(signal.SIG_BLOCK)
+            try:
+                child = subprocess.Popen(
+                    argv,
+                    cwd=cwd,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stream,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                    preexec_fn=unblock_cancel_signals,
+                )
+            finally:
+                mask(signal.SIG_UNBLOCK)
             deadline = time.monotonic() + timeout
             while not command_exited(child):
                 if time.monotonic() >= deadline:
@@ -245,10 +280,18 @@ def run(cwd, reports, name, argv, env, *, timeout, grace=DEFAULT_CLEANUP_GRACE):
         except Cancelled:
             cancelled = True
         finally:
+            while True:
+                try:
+                    mask(signal.SIG_BLOCK)
+                    break
+                except Cancelled:
+                    cancelled = True
             for number in handlers:
                 signal.signal(number, defer)
+            mask(signal.SIG_UNBLOCK)
             try:
-                returncode = stop_group(child, grace)
+                if child is not None:
+                    returncode = stop_group(child, grace)
             finally:
                 for number, handler in handlers.items():
                     signal.signal(number, handler)
@@ -262,8 +305,13 @@ def run(cwd, reports, name, argv, env, *, timeout, grace=DEFAULT_CLEANUP_GRACE):
         logSha256=digest(log),
     )
     if cancelled:
-        raise Cancelled(f"{name} cancelled; its process group was stopped")
+        raise Cancelled(f"{name} cancelled; its process groups were stopped")
     return record
+
+
+def unblock_cancel_signals():
+    """Child-side: the parent blocks cancel signals around fork; the command must not."""
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, CANCEL_SIGNALS)
 
 
 def job_environment(root, env):
@@ -274,7 +322,8 @@ def job_environment(root, env):
         name: value
         for name, value in env.items()
         if not name.startswith("GIT_CONFIG_")
-        and not name.endswith(("TOKEN", "PASSWORD", "SECRET"))
+        and name != "SSH_AUTH_SOCK"
+        and not any(part in name.upper() for part in CREDENTIAL_NAME_PARTS)
     }
     isolated.update(
         HOME=str(root / "home"),
@@ -723,6 +772,10 @@ def cleanup_allocation(reports, prepare=None):
         return "Removed the empty job directory left by incomplete ownership setup"
     if metadata.st_uid != allocation["owner"] or metadata.st_uid != os.getuid():
         raise RuntimeError("Refusing cleanup of foreign-owned job root")
+    grant = reports / SEARCH_LEDGER
+    if grant.exists():
+        # Traversal needs the root back at exactly 0700.
+        SearchGrant(grant).revoke()
     if any(root.iterdir()):
         if (root / MARKER).read_text() != allocation["control"]:
             raise RuntimeError("Refusing cleanup without matching ownership marker")
@@ -753,18 +806,32 @@ def cleanup_allocation(reports, prepare=None):
 
 
 def guest_storage(root):
-    """Owned directory for Storm's --storage-directory on the data disk (I36)."""
+    """Owned directory for Storm's --storage-directory on the data disk (I36).
+
+    Each Storm scenario in a run calls this, so an existing owned 0700
+    directory is reused.
+    """
     path = root / GUEST_STORAGE
-    path.mkdir(mode=0o700)
+    path.mkdir(mode=0o700, exist_ok=True)
+    info = path.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or stat.S_IMODE(info.st_mode) != 0o700
+    ):
+        raise RuntimeError(f"Guest storage is not a private owned directory: {path}")
     return path
 
 
 class SearchGrant:
-    """Lend other-execute on one owned path chain to libvirt-qemu, then restore it.
+    """Lend search on one owned path to libvirt-qemu, then restore every mode.
 
     qemu:///system runs guests as libvirt-qemu, which needs search (not list)
-    access down to guest disks inside the 0700 job root (I30). Every mode is
-    recorded before it changes, so revoke() can restore it after a crash.
+    access down to guest disks inside the 0700 job root (I30). Each directory
+    on the path gets other=x only, and other-user bits are removed from its
+    siblings. Every mode is recorded in the ledger before it changes, so
+    revoke() can restore it from a later process. Use reports/SEARCH_LEDGER as
+    the ledger so cleanup_allocation() revokes it automatically.
     """
 
     def __init__(self, ledger):
@@ -777,6 +844,15 @@ class SearchGrant:
 
     def persist(self):
         self.ledger.write_text(json.dumps(self.state, indent=2) + "\n")
+
+    def open_path(self, root, target):
+        """Grant search from root down to target, isolating siblings at each level."""
+        root, target = Path(root), Path(target)
+        parts = target.relative_to(root).parts
+        chain = [root.joinpath(*parts[:index]) for index in range(len(parts) + 1)]
+        for directory, keep in zip(chain, parts):
+            self.isolate_siblings(directory, keep)
+        self.grant(chain)
 
     def grant(self, directories):
         known = {item["path"] for item in self.state["granted"]}
@@ -791,7 +867,7 @@ class SearchGrant:
             mode = stat.S_IMODE(info.st_mode)
             self.state["granted"].append({"path": str(directory), "mode": mode})
             self.persist()
-            os.chmod(directory, mode | stat.S_IXOTH)
+            os.chmod(directory, mode & ~0o007 | stat.S_IXOTH)
 
     def isolate_siblings(self, root, keep):
         """Drop other-user bits from root's entries except keep.

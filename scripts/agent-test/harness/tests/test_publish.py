@@ -295,6 +295,72 @@ class PublishTests(unittest.TestCase):
                     ):
                         runner.publish(reports)
 
+    def test_unterminated_escape_only_removes_its_own_line(self):
+        text, transforms = runner.sanitized_text(
+            b"before\nnoise \x1b]0;title never ends\nkept line\n\x1bPdcs\nlast"
+        )
+        self.assertEqual(text, "before\nnoise \nkept line\n\nlast")
+        self.assertIn("ansi-vt-sequences-removed", transforms)
+
+    def test_oversize_special_and_unreadable_files_are_refused_without_reading(self):
+        with tempfile.TemporaryDirectory() as name:
+            reports, _ = self.reports(name)
+            (reports / "huge.json").write_bytes(
+                b"[" + b" " * runner.MAX_STRUCTURED + b"]"
+            )
+            os.mkfifo(reports / "pipe.log")
+            locked = reports / "locked.log"
+            locked.write_text("secret-free but unreadable")
+            locked.chmod(0)
+            (reports / "safe.log").write_text("ok")
+            try:
+                with redirect_stdout(io.StringIO()):
+                    result = runner.publish(reports)
+            finally:
+                locked.chmod(0o600)
+            rules = {item["path"]: item["rules"] for item in result["files"]}
+            expected = {
+                "job/huge.json": ["oversize"],
+                "job/pipe.log": ["special-file"],
+            }
+            if os.getuid() != 0:
+                expected["job/locked.log"] = ["unreadable"]
+            self.assertEqual(rules, expected)
+            self.assertTrue(all("sha256" not in item for item in result["files"]))
+            self.assertEqual((reports / "published/job-safe.log").read_text(), "ok")
+
+    def test_root_files_keep_their_name_and_leftover_attempt_is_replaced(self):
+        with tempfile.TemporaryDirectory() as name:
+            reports, docker = self.reports(name)
+            (reports / "e2e-results.json").write_text('{"status": "passed"}')
+            (reports / "publishing").mkdir()
+            (reports / "publishing" / "stale.log").write_text("from a killed attempt")
+            result = runner.publish(
+                reports, {"docker": docker}, root_files=("e2e-results.json",)
+            )
+            published = reports / "published"
+            self.assertEqual(result["status"], "PASS")
+            self.assertEqual(
+                sorted(p.name for p in published.iterdir()),
+                [
+                    "e2e-results.json",
+                    "publication-manifest.json",
+                    "refusal-manifest.json",
+                ],
+            )
+            with self.assertRaisesRegex(RuntimeError, "already published"):
+                runner.publish(reports)
+        for extra, roots in (
+            ({"job-x": Path("/")}, ()),
+            ({}, ("refusal-manifest.json",)),
+        ):
+            with self.subTest(
+                extra=extra, roots=roots
+            ), tempfile.TemporaryDirectory() as name:
+                reports, _ = self.reports(name)
+                with self.assertRaisesRegex(RuntimeError, "prefix|root file"):
+                    runner.publish(reports, extra, roots)
+
     def test_cli_fails_after_publishing_safe_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             reports, docker = self.reports(directory)

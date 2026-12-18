@@ -296,11 +296,11 @@ def stage_ubuntu(version, pin, work, artifacts, reports, gpg, command):
     }
 
 
-def stage_bases(root, reports, command, result, save, ubuntu=True):
+def stage_bases(root, reports, command, result, save, ubuntu=False):
     """Stage pinned inputs under the job root; return the artifacts directory.
 
     command(name, argv) must log to reports/<name>.log (see common.run).
-    Ubuntu images are only needed by direct-streaming lanes.
+    Ubuntu images (about 1.3 GB) are only needed by direct-streaming lanes.
     """
     artifacts = root / "artifacts"
     artifacts.mkdir()
@@ -364,7 +364,8 @@ def pull_image(reference, config_id, architecture, reports, command):
     """docker pull a digest-pinned reference and verify the local image identity."""
     if "@sha256:" not in reference:
         raise RuntimeError("Container references must be pinned by digest")
-    slug = reference.rsplit("/", 1)[-1].split("@", 1)[0]
+    repository, digest = reference.rsplit("/", 1)[-1].split("@sha256:", 1)
+    slug = f"{repository}-{digest[:12]}"
     command(f"image-pull-{slug}", ["docker", "pull", reference])
     command(f"image-inspect-{slug}", ["docker", "image", "inspect", reference])
     values = json.loads((reports / f"image-inspect-{slug}.log").read_text())

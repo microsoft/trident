@@ -23,6 +23,8 @@ root, mode = Path(sys.argv[1]), sys.argv[2]
 pid = os.fork()
 if pid == 0:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if mode == "setpgid":
+        os.setpgid(0, 0)
     (root / "descendant").write_text(str(os.getpid()))
     time.sleep(30)
     os._exit(2)
@@ -260,17 +262,84 @@ class OwnedCleanupTests(unittest.TestCase):
     def test_job_environment_drops_credentials_and_uses_owned_root(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            env = runner.job_environment(
-                root, {"PATH": "/bin", "GH_TOKEN": "x", "GIT_CONFIG_COUNT": "1"}
+            dropped = (
+                "GH_TOKEN",
+                "github_token",
+                "NUGET_KEY",
+                "AZURE_CREDENTIALS",
+                "ADO_PAT",
+                "SSH_AUTH_SOCK",
+                "GIT_CONFIG_COUNT",
             )
-            self.assertNotIn("GH_TOKEN", env)
-            self.assertNotIn("GIT_CONFIG_COUNT", env)
+            env = runner.job_environment(
+                root, {"PATH": "/bin", **{name: "x" for name in dropped}}
+            )
+            self.assertEqual(set(env) & set(dropped), set())
+            self.assertEqual(env["PATH"], "/bin")
             self.assertEqual(env["HOME"], str(root / "home"))
             self.assertEqual(stat.S_IMODE((root / "tmp").stat().st_mode), 0o700)
 
+    def test_foreign_owned_child_is_refused_and_kept(self):
+        with self.allocation() as (_, root, reports, _):
+            node = root / "root-owned"
+            node.write_text("kept")
+            inode = node.stat().st_ino
+            real_stat = os.stat
+
+            def foreign(path, *args, **kwargs):
+                value = real_stat(path, *args, **kwargs)
+                if value.st_ino != inode:
+                    return value
+                fields = list(value)
+                fields[4] = os.getuid() + 1
+                return os.stat_result(fields)
+
+            with patch.object(runner.os, "stat", side_effect=foreign):
+                with self.assertRaisesRegex(RuntimeError, "identity/ownership changed"):
+                    runner.cleanup_allocation(reports)
+            self.assertEqual(node.read_text(), "kept")
+            self.assertTrue((root / runner.MARKER).exists())
+
+    def test_symlinked_root_wrong_mode_and_moved_mount_are_refused(self):
+        for case in ("symlink", "mode", "mount"):
+            with self.subTest(case=case), self.allocation() as (
+                scope,
+                root,
+                reports,
+                _,
+            ):
+                (root / "file").write_text("kept")
+                if case == "symlink":
+                    root.rename(scope / "real")
+                    root.symlink_to(scope / "real", target_is_directory=True)
+                    kept = scope / "real" / "file"
+                else:
+                    kept = root / "file"
+                if case == "mode":
+                    root.chmod(0o750)
+                context = (
+                    patch.object(Path, "is_mount", return_value=False)
+                    if case == "mount"
+                    else patch.dict(os.environ)
+                )
+                with context, self.assertRaisesRegex(
+                    RuntimeError, "unexpected job root|unbound cleanup"
+                ):
+                    runner.cleanup_allocation(reports)
+                self.assertEqual(kept.read_text(), "kept")
+
+    def test_guest_storage_is_reused_but_must_stay_private(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = runner.guest_storage(root)
+            self.assertEqual(runner.guest_storage(root), first)
+            first.chmod(0o755)
+            with self.assertRaisesRegex(RuntimeError, "private owned"):
+                runner.guest_storage(root)
+
 
 class SearchGrantTests(unittest.TestCase):
-    def test_grant_is_other_execute_only_and_revoke_restores_modes(self):
+    def test_open_path_grants_search_only_and_revoke_restores_modes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             inputs = root / "storm-private/rollback/inputs"
@@ -278,29 +347,42 @@ class SearchGrantTests(unittest.TestCase):
             chain = [root, root / "storm-private", inputs.parent, inputs]
             for path, mode in zip(chain, (0o700, 0o755, 0o700, 0o700)):
                 path.chmod(mode)
-            sibling = root / "work"
-            sibling.mkdir(mode=0o755)
-            ledger = root / "storm-private/grant.json"
+            siblings = [root / "work", root / "storm-private/other"]
+            for sibling in siblings:
+                sibling.mkdir(mode=0o755)
+            ledger = root / "grant.json"
             grant = runner.SearchGrant(ledger)
-            grant.grant(chain)
-            grant.grant(chain[:2])
-            grant.isolate_siblings(root, keep="storm-private")
+            grant.open_path(root, inputs)
+            grant.open_path(root, inputs)
             self.assertEqual(
                 [stat.S_IMODE(path.stat().st_mode) for path in chain],
-                [0o701, 0o755, 0o701, 0o701],
+                [0o701, 0o751, 0o701, 0o701],
             )
-            self.assertEqual(stat.S_IMODE(sibling.stat().st_mode), 0o750)
+            self.assertEqual(
+                [stat.S_IMODE(path.stat().st_mode) for path in siblings], [0o750] * 2
+            )
             # A fresh object recovers the ledger, as a cleanup-only job would.
             runner.SearchGrant(ledger).revoke()
             self.assertEqual(
                 [stat.S_IMODE(path.stat().st_mode) for path in chain],
                 [0o700, 0o755, 0o700, 0o700],
             )
-            self.assertEqual(stat.S_IMODE(sibling.stat().st_mode), 0o755)
+            self.assertEqual(
+                [stat.S_IMODE(path.stat().st_mode) for path in siblings], [0o755] * 2
+            )
             with patch.object(runner.os, "getuid", return_value=os.getuid() + 1):
                 with self.assertRaisesRegex(RuntimeError, "foreign path"):
                     runner.SearchGrant(ledger).grant([root])
             self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+
+    def test_cleanup_revokes_a_recorded_grant_before_traversal(self):
+        with OwnedCleanupTests().allocation() as (_, root, reports, _):
+            target = root / "guest-storage"
+            target.mkdir(mode=0o700)
+            runner.SearchGrant(reports / runner.SEARCH_LEDGER).open_path(root, target)
+            self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o701)
+            runner.cleanup_allocation(reports)
+            self.assertFalse(root.exists())
 
 
 @unittest.skipUnless(sys.platform == "linux", "process groups and waitid")
@@ -341,6 +423,10 @@ class ProcessGroupTests(unittest.TestCase):
         record, elapsed = self.execute("exit")
         self.assertEqual((record["status"], record["exitCode"]), ("PASS", 0))
         self.assertLess(elapsed, 10)
+
+    def test_descendant_in_another_group_of_the_session_is_stopped(self):
+        record, _ = self.execute("setpgid")
+        self.assertEqual((record["status"], record["exitCode"]), ("PASS", 0))
 
     def test_timeout_escalates_to_kill_and_fails(self):
         record, elapsed = self.execute("wait", timeout=1)

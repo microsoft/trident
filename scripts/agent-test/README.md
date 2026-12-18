@@ -15,11 +15,11 @@ inputs are public.
 
 | Module | What it does |
 |---|---|
-| `harness/common.py` | Run identity, the job's private root on the data disk (`/mnt/storage/trident-agent-<run>-<attempt>`), process-group commands with timeout and cancel handling, and descriptor-bound cleanup. Also the libvirt search grant on the guest-disk path and the guest-storage directory. |
-| `harness/hostguard.py` | Fresh-host checks, before/after mount and loop-device deltas, and cleanup of containers, libvirt domains and pools, and fixed files that a job created. |
+| `harness/common.py` | Run identity, the job's private root on the data disk (`/mnt/storage/trident-agent-<run>-<attempt>`), process-group commands with timeout and cancel handling, and descriptor-bound cleanup. Also the guest-storage directory and the libvirt search grant on the guest-disk path, which cleanup revokes automatically when its ledger is `reports/search-grant.json`. |
+| `harness/hostguard.py` | Fresh-host checks, before/after mount and loop-device deltas, and cleanup of containers, libvirt domains, pools and networks, and fixed files that a job created. |
 | `harness/docker_data.py` | Points Docker's `data-root` at a per-job directory on the data disk, then restores the original `daemon.json` exactly and deletes the directory. |
-| `harness/inputs.py` | Downloads digest-pinned MCR base images through a pinned ORAS, verifies Ubuntu cloud images against Canonical's signed checksums, and checks pulled container identities. |
-| `harness/publish.py` | Writes a bounded, text-only projection of the job's reports to `published/`, with secret scanning and a refusal manifest. |
+| `harness/inputs.py` | Downloads digest-pinned MCR base images (amd64) through a pinned ORAS, optionally verifies Ubuntu cloud images against Canonical's signed checksums, and checks pulled container identities. |
+| `harness/publish.py` | Writes a bounded, text-only projection of the job's reports to `published/`, with secret scanning and a refusal manifest. Files are published as `<prefix>-<name>`; named root files such as `e2e-results.json` keep their name. |
 
 `inputs/ubuntu-cloud-images-key.asc` is Canonical's public cloud-image
 signing key. `inputs.py` checks its SHA-256 before importing it.
@@ -38,13 +38,18 @@ These rules exist because the runner has `sudo` and the jobs delete files.
   non-shared-writable, read-write ext4 mount with at least 25 GiB free. If it
   is not, nothing is written; there is no root-disk fallback.
 - **Process groups.** Each long command runs in its own session. When the
-  command finishes, times out or the job is cancelled, the whole group gets
-  SIGTERM, then SIGKILL after the grace period. The leader stays unreaped
-  until then, so its group ID cannot be reused while it is still being signalled.
+  command finishes, times out or the job is cancelled, every process group in
+  that session gets SIGTERM, then SIGKILL after the grace period. The leader
+  stays unreaped until then, so its IDs cannot be reused while they are still
+  being signalled. A process that starts its own session escapes this.
 - **Host deltas fail closed.** After a job, the only new mounts allowed are
   `debugfs`/`tracefs` and a `/run/qemu` tmpfs bound to the package step that
   created it. Any other new, changed or removed mount, or any loop device
-  change, fails cleanup.
+  change, fails cleanup. Take the first snapshot after host setup; if the
+  packages were installed before it, no `/run/qemu` receipt is needed.
+- **Guest access is search only.** libvirt-qemu gets `o+x` (no read) on each
+  directory down to the guest disks, and other-user bits are removed from the
+  siblings at every level until the grant is revoked.
 - **Docker is restored first.** The original `daemon.json` is restored, or
   removed if there was none, and Docker is restarted on its original root
   before the per-job data is deleted. A config changed by someone else is
@@ -54,8 +59,9 @@ These rules exist because the runner has `sudo` and the jobs delete files.
   backoff). A digest, size or signature mismatch fails at once.
 - **Publication is text only.** Files are scanned for private keys and
   credentials before truncation. Serial logs are redacted line by line and
-  rescanned. Binary files and images are never read for publication. Refused
-  files are listed by size, hash and rule only.
+  rescanned. Files without a text suffix, special files and oversized files
+  are refused without being read. Refused files are listed by size and rule,
+  plus a hash when their content was read; never by content.
 
 ## Run the tests
 
@@ -81,9 +87,9 @@ fixes are kept:
 |---|---|
 | Docker 29's containerd store reports the manifest digest as the image `Id` | `inputs.image_identity_ok` |
 | `systemctl reset-failed` before each Docker start, so the start-rate limit cannot refuse it | `docker_data.Transaction.start_info` |
-| `o+x` only, on exactly the guest-disk path, with modes recorded and restored | `common.SearchGrant` |
+| Search-only access for libvirt-qemu on exactly the guest-disk path, with modes recorded and restored | `common.SearchGrant` |
 | Python 3.10 needs `Path.stat`/`Path.lstat` patched in the Docker fixture | `tests/test_docker_data.py` |
-| Storm guest disks on the data disk, not the 14 GB root disk | `common.GUEST_STORAGE` |
+| Storm guest disks on the data disk, not the 14 GB root disk | `common.guest_storage` |
 
 The Azure DevOps parity code, runner-lifetime observer, coverage replay and
 tool provisioning were investigation-only and were not carried over.

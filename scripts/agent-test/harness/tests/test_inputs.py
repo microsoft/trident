@@ -142,11 +142,13 @@ class InputsTests(unittest.TestCase):
                         stack.enter_context(item)
                     if mode != "normal":
                         with self.assertRaises(RuntimeError):
-                            runner.stage_bases(root, reports, command, {}, lambda: None)
+                            runner.stage_bases(
+                                root, reports, command, {}, lambda: None, ubuntu=True
+                            )
                         continue
                     result = {}
                     artifacts = runner.stage_bases(
-                        root, reports, command, result, lambda: None
+                        root, reports, command, result, lambda: None, ubuntu=True
                     )
                     self.assertEqual(len(result["inputs"]), 4)
                     self.assertEqual(len(list(artifacts.iterdir())), 5)
@@ -164,7 +166,9 @@ class InputsTests(unittest.TestCase):
                         )
                     )
                     with self.assertRaises(FileExistsError):
-                        runner.stage_bases(root, reports, command, {}, lambda: None)
+                        runner.stage_bases(
+                            root, reports, command, {}, lambda: None, ubuntu=True
+                        )
 
     def test_mcr_only_staging_skips_ubuntu_and_ubuntu_uses_dated_release(self):
         for ubuntu in (False, True):
@@ -200,9 +204,26 @@ class InputsTests(unittest.TestCase):
                     stack.enter_context(item)
                 stack.enter_context(patch.object(runner, "KEY_SHA256", "0" * 64))
                 with self.assertRaisesRegex(RuntimeError, "key pin"):
-                    runner.stage_bases(root, reports, command, {}, lambda: None)
+                    runner.stage_bases(
+                        root, reports, command, {}, lambda: None, ubuntu=True
+                    )
             self.assertFalse([argv for argv in calls if argv[0] == "gpg"])
         self.assertEqual(common.digest(runner.KEY), runner.KEY_SHA256)
+
+    def test_manifest_digest_mismatch_fails_without_retry(self):
+        body = json.dumps({"layers": []}).encode()
+        with tempfile.TemporaryDirectory() as name, redirect_stdout(io.StringIO()):
+            with patch.object(
+                runner.urllib.request, "urlopen", return_value=io.BytesIO(body)
+            ) as opened:
+                with self.assertRaisesRegex(RuntimeError, "descriptor digest"):
+                    runner.manifest("baremetal", "0" * 64, Path(name))
+                digest = hashlib.sha256(body).hexdigest()
+                opened.return_value = io.BytesIO(body)
+                self.assertEqual(
+                    runner.manifest("baremetal", digest, Path(name)), {"layers": []}
+                )
+            self.assertEqual(opened.call_count, 2)
 
     def test_download_bounds_hash_and_never_overwrites(self):
         with tempfile.TemporaryDirectory() as name, redirect_stdout(io.StringIO()):

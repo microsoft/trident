@@ -6,6 +6,7 @@ containers or libvirt objects behind. Nothing here unmounts or detaches.
 """
 
 import json
+import os
 from pathlib import Path
 import re
 import stat
@@ -26,6 +27,12 @@ QEMU_UNIT_CREATED = (
     " -> /lib/systemd/system/run-qemu.mount."
 )
 VIRSH = ("sudo", "-n", "virsh", "-c", "qemu:///system")
+UNDEFINE_FLAGS = (
+    "--nvram",
+    "--managed-save",
+    "--snapshots-metadata",
+    "--checkpoints-metadata",
+)
 LEFTOVER = re.compile(rf"(?:{common.JOB_PREFIX}|{common.DOCKER_PREFIX})-[0-9]+-[0-9]+")
 COMMAND_SECONDS = 120
 
@@ -127,6 +134,7 @@ def compare(before, after, *, disposable=False, qemu=None):
                 mount["target"] == QEMU_MOUNT
                 for mount in qemu["before"]["mounts"].values()
             )
+            and key not in qemu["before"]["mounts"]
             and qemu["after"]["mounts"].get(key) == value
             and qemu["unitEvidence"]["created"]
         ):
@@ -205,14 +213,33 @@ def reap_containers(before, host=capture):
     return created
 
 
-def reap_libvirt(before, owned_root, host=capture):
-    """Remove domains and pools created since before; pools must be under owned_root."""
+def reap_libvirt(before, owned_root, host=capture, network_prefix=None):
+    """Remove libvirt objects created since before.
+
+    Pools must have targets under owned_root, and networks must be named with
+    network_prefix; anything else created during the job fails cleanup.
+    """
     owned = Path(owned_root).resolve()
     current = libvirt_inventory(host)
-    for domain in sorted(set(current["domain"]) - set(before["domain"])):
+    created = {
+        kind: sorted(set(current[kind]) - set(before[kind]))
+        for kind in ("domain", "pool", "network")
+    }
+    foreign = [
+        name
+        for name in created["network"]
+        if not network_prefix or not name.startswith(network_prefix)
+    ]
+    if foreign:
+        raise RuntimeError(
+            f"Unowned libvirt networks appeared during the job: {foreign}"
+        )
+    for domain in created["domain"]:
         host([*VIRSH, "destroy", domain], check=False)
-        host([*VIRSH, "undefine", "--nvram", domain])
-    for pool in sorted(set(current["pool"]) - set(before["pool"])):
+        # A transient domain is gone once destroyed.
+        if domain in libvirt_inventory(host)["domain"]:
+            host([*VIRSH, "undefine", *UNDEFINE_FLAGS, domain])
+    for pool in created["pool"]:
         target = ET.fromstring(host([*VIRSH, "pool-dumpxml", pool])).findtext(
             "target/path"
         )
@@ -220,26 +247,29 @@ def reap_libvirt(before, owned_root, host=capture):
             raise RuntimeError(f"Unowned libvirt pool appeared during the job: {pool}")
         host([*VIRSH, "pool-destroy", pool], check=False)
         host([*VIRSH, "pool-undefine", pool])
+    for network in created["network"]:
+        host([*VIRSH, "net-destroy", network], check=False)
+        host([*VIRSH, "net-undefine", network])
     after = libvirt_inventory(host)
     if after != before:
         raise RuntimeError(f"Libvirt inventory differs after cleanup: {after}")
-    return {
-        "domains": sorted(set(current["domain"]) - set(before["domain"])),
-        "pools": sorted(set(current["pool"]) - set(before["pool"])),
-    }
+    return {kind + "s": names for kind, names in created.items()}
 
 
 def remove_fixed_file(path, host=capture, keep=None):
-    """Remove a fixed root-owned path a tool writes (for example /tmp/*.log).
+    """Remove a fixed root-owned regular file a tool writes (for example /tmp/*.log).
 
-    Only a regular file is removed; keep, if given, receives a copy first.
+    keep, if given, first receives a copy owned by the job user, so it can be
+    published.
     """
     path = Path(path)
     if not path.exists() and not path.is_symlink():
         return False
-    if not stat.S_ISREG(path.lstat().st_mode):
-        raise RuntimeError(f"Fixed path is not a regular file: {path}")
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
+        raise RuntimeError(f"Fixed path is not a root-owned regular file: {path}")
     if keep is not None:
-        host(["sudo", "-n", "cp", "--", str(path), str(keep)])
+        host(["sudo", "-n", "cp", "--no-dereference", "--", str(path), str(keep)])
+        host(["sudo", "-n", "chown", f"{os.getuid()}:{os.getgid()}", "--", str(keep)])
     host(["sudo", "-n", "rm", "-f", "--", str(path)])
     return True
