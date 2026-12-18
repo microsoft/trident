@@ -289,6 +289,25 @@ def project_serial(source, destination, required_arguments=()):
     return receipt
 
 
+def decoded_json(data):
+    """JSON text with string escapes decoded, as a consumer would read it.
+
+    A \\u0077-style escape hides a credential from the raw scan, so JSON
+    reports are also scanned in this form.
+    """
+    text = data.decode("utf-8")
+    try:
+        values = [json.loads(text)]
+    except ValueError:
+        try:
+            values = [json.loads(line) for line in text.splitlines() if line.strip()]
+        except ValueError:
+            return b""
+    return "\n".join(json.dumps(value, ensure_ascii=False) for value in values).encode(
+        "utf-8", "surrogateescape"
+    )
+
+
 def project_file(source, destination):
     """Copy a text report, refusing binary content and any secret signature."""
     data = read_report(source)
@@ -301,6 +320,8 @@ def project_file(source, destination):
         rules.append("binary")
     # Scan raw and sanitized forms: escapes can split a key header.
     rules += secret_rules(data) + secret_rules(sanitized_text(data)[0].encode("utf-8"))
+    if source.suffix in (".json", ".jsonl") and "binary" not in rules:
+        rules += secret_rules(decoded_json(data))
     rules = list(dict.fromkeys(rules))
     if rules:
         raise ReportRefused(data, rules)
@@ -551,6 +572,10 @@ def publish(reports, extra=None, root_files=()):
             json.dumps(manifest, indent=2)
         )
     (output / "refusal-manifest.json").write_text(json.dumps(result, indent=2))
+    # Manifests are built from decoded data; rescan them before they are exposed.
+    for path in output.glob("*-manifest.json"):
+        if secret_rules(path.read_bytes()):
+            raise RuntimeError(f"Generated {path.name} failed the secret scan")
     if sum(path.stat().st_size for path in output.iterdir()) > MAX_PUBLIC_TOTAL:
         raise RuntimeError("Public report projection exceeded its total bound")
     output.rename(reports / "published")

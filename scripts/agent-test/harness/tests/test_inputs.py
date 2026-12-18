@@ -50,9 +50,19 @@ class InputsTests(unittest.TestCase):
         def command(name, argv):
             calls.append(argv)
             if name.startswith("canonical-signature-"):
-                signer = "0" * 40 if mode == "wrong-signer" else runner.SIGNER
+                # Real layout: subkey fingerprint, date, timestamp, expiry,
+                # version, reserved, key and hash algorithms, class, primary.
+                other = "A" * 40
+                subkey, primary = {
+                    "wrong-signer": ("0" * 40, "0" * 40),
+                    "primary-signer": (other, runner.SIGNER),
+                    "middle-field": (other, other),
+                }.get(mode, (runner.SIGNER, other))
+                expiry = runner.SIGNER if mode == "middle-field" else "0"
                 (reports / (name + ".log")).write_text(
-                    f"[GNUPG:] VALIDSIG {signer} date other-fields\n"
+                    "[GNUPG:] GOODSIG 1A5D6C4C7DB87C81 Ubuntu Cloud Image Builder\n"
+                    f"[GNUPG:] VALIDSIG {subkey} 2026-10-17 1792000000 {expiry} "
+                    f"4 0 1 10 00 {primary}\n"
                 )
 
         patches = (
@@ -84,7 +94,12 @@ class InputsTests(unittest.TestCase):
             return result, calls, urls, names, listing
 
     def test_staging_checks_signer_checksum_and_image_pins(self):
-        for mode in ("checksum-mismatch", "wrong-signer", "corrupt-cloud"):
+        for mode in (
+            "checksum-mismatch",
+            "wrong-signer",
+            "middle-field",
+            "corrupt-cloud",
+        ):
             with self.subTest(mode=mode):
                 error = self.stage(mode)[0]
                 self.assertIsInstance(error, RuntimeError)
@@ -106,6 +121,12 @@ class InputsTests(unittest.TestCase):
             reports, ["canonical-signature-22.04.log", "canonical-signature-24.04.log"]
         )
         self.assertTrue(all("--no-auto-key-retrieve" in argv for argv in calls))
+
+    def test_signature_by_the_pinned_primary_key_is_accepted(self):
+        self.assertEqual(
+            sorted(self.stage("primary-signer")[0]["inputs"]),
+            ["ubuntu-22.04", "ubuntu-24.04"],
+        )
 
     def test_key_pin_is_checked_before_import(self):
         error, calls, _ = self.stage(pin=patch.object(runner, "KEY_SHA256", "0" * 64))

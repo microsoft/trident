@@ -536,6 +536,21 @@ class PublishTests(unittest.TestCase):
                 ["refusal-manifest.json"],
             )
 
+    def test_escaped_credential_in_a_lane_receipt_is_not_published(self):
+        escaped = r"storm/pass\u0077ord=fixture-only-value.log"
+        receipt = (
+            '[{"path": "%s", "bytes": 3, "sha256": "%s", "rules": ["binary"]}]'
+            % (escaped, "a" * 64)
+        )
+        with tempfile.TemporaryDirectory() as name:
+            reports, _ = self.reports(name)
+            (reports / "storm-refusals.json").write_text(receipt)
+            result = runner.publish(reports)
+            self.assertEqual(result["files"][0]["path"], "job/storm-refusals.json")
+            self.assertIn("secret-signature", result["files"][0]["rules"])
+            for path in (reports / "published").iterdir():
+                self.assertNotIn(b"fixture-only-value", path.read_bytes())
+
     def test_cli_fails_after_publishing_safe_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             reports, docker = self.reports(directory)

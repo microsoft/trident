@@ -80,10 +80,13 @@ class Transaction:
         self.state_path = self.root / "transaction.json"
         self.result = {"commands": [], "status": "RUNNING"}
         self.state = {}
+        self.restoring = False
 
     def persist(self):
         # Atomic: a torn transaction.json would make restore() impossible.
-        if self.state:
+        # Restore never rewrites it: the durable copy is all it needs, and a
+        # full data disk must not stop Docker from being restored.
+        if self.state and not self.restoring:
             common.write_json_atomic(self.state_path, self.state)
         common.write_json_atomic(self.reports / "summary.json", self.result)
 
@@ -205,6 +208,7 @@ class Transaction:
         self.persist()
 
     def restore(self):
+        self.restoring = True
         if os.getuid() != 0:
             raise RuntimeError("Docker restoration requires approved root helper")
         if not self.root.exists() and not self.root.is_symlink():

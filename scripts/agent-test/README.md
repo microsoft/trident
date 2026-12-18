@@ -60,8 +60,10 @@ These rules exist because the runner has `sudo` and the jobs delete files.
 - **Publication is text only.** Files are scanned for private keys and
   credentials before truncation. Serial logs are redacted line by line and
   rescanned. Files without a text suffix, special files and oversized files
-  are refused without being read. Refused files are listed by size and rule,
-  plus a hash when their content was read; never by content.
+  are refused without being read. JSON reports are also scanned with their
+  string escapes decoded, and the generated manifests are rescanned before
+  they are exposed. Refused files are listed by size and rule, plus a hash
+  when their content was read; never by content.
 
 ## Run the tests
 
@@ -83,6 +85,11 @@ that reaps orphans (systemd on a host; `docker run --init` in a container).
   `transaction.json` into it, `docker_data` cannot prove the directory is
   its own and refuses to restore or delete it. The original `daemon.json` has
   not been changed at that point; the directory needs manual removal.
+- A command that starts its own session (for example `qemu -daemonize`)
+  leaves the session that `run()` stops, so it is not stopped with it.
+- Serial redaction recognizes PEM blocks, PGP key blocks, PuTTY keys and the
+  credential patterns in `publish.SECRET`; other secret formats are not
+  recognized.
 
 ## Origin
 

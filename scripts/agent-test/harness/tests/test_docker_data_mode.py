@@ -1,5 +1,7 @@
+import errno
 import stat
 import unittest
+from unittest.mock import patch
 
 from harness import docker_data as runner
 from harness.tests import test_docker_data
@@ -31,6 +33,23 @@ class DockerConfigModeTests(unittest.TestCase):
             self.assertEqual(config.read_bytes(), original)
             self.assertFalse(transaction.root.exists())
             self.assertFalse(list(transaction.root.parent.glob(".*.tmp")))
+
+    def test_full_data_disk_does_not_block_restore(self):
+        with self.fixture() as fixture:
+            _, _, reports, config, original, _, _, _ = fixture
+            transaction = runner.Transaction(reports)
+            transaction.prepare()
+            real = runner.common.write_json_atomic
+
+            def full_disk(path, value):
+                if path.name == "transaction.json":
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                return real(path, value)
+
+            with patch.object(runner.common, "write_json_atomic", full_disk):
+                runner.Transaction(reports).restore()
+            self.assertEqual(config.read_bytes(), original)
+            self.assertFalse(transaction.root.exists())
 
 
 if __name__ == "__main__":
