@@ -23,6 +23,9 @@ base:
   ref: baremetal
 outputs:
   - format: cosi
+# Fixes for builds from the public base sources (README: Base OS inputs).
+optionalFeatures:
+  - public-inputs
 params:
   shellDollar: $
 signing: usr-test-ca
@@ -43,8 +46,6 @@ config:
         - rd.hostonly=0
     packages:
       install:
-        # Match the internal feed base's selinux-policy (#1070); see common/scripts/selinux-policy-feed-pin.yaml.
-        - selinux-policy-2.20240226-14.azl3
         - curl
         - device-mapper
         - efibootmgr
@@ -66,11 +67,6 @@ config:
       mode: disabled
     uki:
       mode: create
-  scripts:
-    postCustomization:
-      - content:
-          $include: ../common/scripts/selinux-policy-feed-pin.yaml
-        interpreter: /bin/sh
   output:
     artifacts:
       items:

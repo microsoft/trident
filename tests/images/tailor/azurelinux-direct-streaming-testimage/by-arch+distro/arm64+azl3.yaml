@@ -3,11 +3,3 @@ rpmSources:
 base:
   $set:
     ref: core_arm64
-config:
-  os:
-    additionalFiles:
-      # core_arm64 may be the public arm64 baremetal image, whose hostonly
-      # initramfs lacks virtio_blk; the arm64 VM boots from a virtio disk. The
-      # internal feed core image adds the virtio drivers via dracut drop-ins.
-      - destination: /usr/lib/dracut/dracut.conf.d/nohostonly.conf
-        source: ../common/files/dracut-nohostonly.conf

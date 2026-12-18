@@ -44,6 +44,9 @@ base:
   ref: baremetal
 outputs:
   - format: cosi
+# Fixes for builds from the public base sources (README: Base OS inputs).
+optionalFeatures:
+  - public-inputs
 params:
   shellDollar: $
 extraDependencies:
@@ -62,8 +65,6 @@ config:
         - log_buf_len=1M
     packages:
       install:
-        # Match the internal feed base's selinux-policy (#1070); see common/scripts/selinux-policy-feed-pin.yaml.
-        - selinux-policy-2.20240226-14.azl3
         - curl
         - efibootmgr
         - iproute
@@ -79,11 +80,6 @@ config:
         - veritysetup
       remove:
         - grub2-efi-binary
-  scripts:
-    postCustomization:
-      - content:
-          $include: ../common/scripts/selinux-policy-feed-pin.yaml
-        interpreter: /bin/sh
   storage:
     bootType: efi
     filesystems:

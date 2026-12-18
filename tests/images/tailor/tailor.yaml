@@ -32,8 +32,8 @@ baseImages:
     # Public fallback when the internal feed core_vhdx-arm64 is not staged: the
     # pinned Azure Linux 3.0.20261116 baremetal index (linux/arm64). Its
     # hostonly initramfs lacks virtio_blk (the internal feed image adds virtio
-    # drivers via dracut drop-ins), so arm64 payloads that boot on virtio add
-    # dracut-nohostonly.conf.
+    # drivers via dracut drop-ins); build with --feature public-inputs, which
+    # adds dracut-nohostonly.conf to arm64 payloads that boot on virtio.
     source:
       oci:
         uri: mcr.microsoft.com/azurelinux/3.0/image/baremetal@sha256:e6a71f32bfce7feaf8e40493d983e9f1b6ef7d29765c4ec70d0fc76c6aaa7604

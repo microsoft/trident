@@ -72,14 +72,25 @@ These slots have a public Azure Linux 3 source:
 
 | Slot | Public source | Difference from the ADO feed input, and how recipes compensate |
 | --- | --- | --- |
-| `baremetal` | `azurelinux/3.0/image/baremetal:latest` | Ships selinux-policy 2.20250213 and `VARIANT_ID=baremetal`. Recipes pin selinux-policy 2.20240226-14 (`common/scripts/selinux-policy-feed-pin.yaml`, #1070), a no-op on the feed image. `VARIANT_ID` reaches the COSI metadata from the base before customization, so container A/B update tests built on this source fail until #1069 is fixed or the base is staged without it. |
+| `baremetal` | `azurelinux/3.0/image/baremetal:latest` | Ships selinux-policy 2.20250213 and `VARIANT_ID=baremetal`. The `public-inputs` feature pins selinux-policy 2.20240226-14 (`common/public-inputs/selinux-policy-feed-pin.yaml`, #1070). `VARIANT_ID` reaches the COSI metadata from the base before customization, so container A/B update tests built on this source fail until #1069 is fixed or the base is staged without it. |
 | `qemu_guest` | `azurelinux/3.0/image/minimal-os` 3.0.20261116, digest-pinned | None known for the VM rollback and servicing tests. |
-| `core_arm64` | `azurelinux/3.0/image/baremetal` 3.0.20261116 (arm64), digest-pinned | Hostonly dracut without the feed image's virtio drop-ins. The arm64 direct-streaming payload adds `dracut-nohostonly.conf`. |
+| `core_arm64` | `azurelinux/3.0/image/baremetal` 3.0.20261116 (arm64), digest-pinned | Hostonly dracut without the feed image's virtio drop-ins. The `public-inputs` feature adds `dracut-nohostonly.conf` to the arm64 direct-streaming payload. |
 
 ```bash
 bin/tailor --manifest "$manifest" bases download qemu_guest
 bin/tailor --manifest "$manifest" bases download core_arm64
 ```
+
+Build from these sources with the `public-inputs` optional feature, which
+applies each image's `by-feature/public-inputs.yaml`:
+
+```bash
+bin/tailor --manifest "$manifest" --feature public-inputs build trident-testimage \
+    -s arch=amd64,distro=azl3,runtime=host,scenario=base,variant=plain
+```
+
+Builds from the feed inputs, including pipelines, omit the flag and render
+exactly as before.
 
 The genuine feed inputs stay supported and remain what pipelines use. To use
 one locally, stage it at the slot path before building, for example:

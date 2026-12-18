@@ -1,0 +1,15 @@
+# Applies only with `--feature public-inputs` (builds from the public base sources).
+config:
+  os:
+    packages:
+      install:
+        # Match the internal feed base's selinux-policy (#1070); see
+        # common/public-inputs/selinux-policy-feed-pin.yaml.
+        - selinux-policy-2.20240226-14.azl3
+  scripts:
+    postCustomization:
+      # Runs first: later scripts load SELinux modules into the rebuilt store.
+      $prepend:
+        - content:
+            $include: ../common/public-inputs/selinux-policy-feed-pin.yaml
+          interpreter: /bin/sh

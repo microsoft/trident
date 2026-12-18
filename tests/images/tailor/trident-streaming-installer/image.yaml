@@ -15,6 +15,9 @@ base:
   ref: baremetal
 outputs:
   - format: iso
+# Fixes for builds from the public base sources (README: Base OS inputs).
+optionalFeatures:
+  - public-inputs
 params:
   shellDollar: $
 extraDependencies:
@@ -54,8 +57,6 @@ config:
     hostname: trident-direct-streaming-mos-testimage
     packages:
       install:
-        # Match the internal feed base's selinux-policy (#1070); see common/scripts/selinux-policy-feed-pin.yaml.
-        - selinux-policy-2.20240226-14.azl3
         - binutils
         - curl
         - device-mapper
@@ -93,9 +94,6 @@ config:
         - tridentd.socket
   scripts:
     postCustomization:
-      - content:
-          $include: ../common/scripts/selinux-policy-feed-pin.yaml
-        interpreter: /bin/sh
       - arguments:
           - stream-image-test
         content:

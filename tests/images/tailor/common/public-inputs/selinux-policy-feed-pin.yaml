@@ -7,8 +7,8 @@
   # they fail, and so does every %selinux_modules_install in the same
   # transaction (e.g. trident-selinux). Rebuild once the transaction is
   # complete, replay the packaged module installs at the macro's priority, and
-  # prove the store. No-op on the feed base. Remove with the package pin once
-  # #1070 is fixed.
+  # prove the store. Used only by the public-inputs feature. Remove with the
+  # package pin once #1070 is fixed.
   set -eu
   semodule -B
   for module in /usr/share/selinux/packages/targeted/*.pp.bz2; do

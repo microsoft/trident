@@ -23,6 +23,9 @@ base:
   ref: baremetal
 outputs:
   - format: iso
+# Fixes for builds from the public base sources (README: Base OS inputs).
+optionalFeatures:
+  - public-inputs
 params:
   shellDollar: $
 extraDependencies:
@@ -54,19 +57,12 @@ config:
       resetType: hard-reset
     packages:
       install:
-        # Match the internal feed base's selinux-policy (#1070); see common/scripts/selinux-policy-feed-pin.yaml.
-        - selinux-policy-2.20240226-14.azl3
         - curl
         - device-mapper
         - openssh-server
         - squashfs-tools
         - tar
         - vim
-  scripts:
-    postCustomization:
-      - content:
-          $include: ../common/scripts/selinux-policy-feed-pin.yaml
-        interpreter: /bin/sh
   storage:
     bootType: efi
     disks:
