@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "trident-test/e2e-results.schema.json",
+  "title": "agent-e2e batch result (e2e-results.json, written by the agent-e2e workflow)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "kind", "batch", "ref", "commit", "harnessCommit", "runId", "runAttempt", "dispatchId", "pool", "startedAt", "durationSeconds", "status", "inputs", "cases", "counts", "cleanup", "check"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "kind": {"const": "e2e"},
+    "batch": {"type": "string", "minLength": 1},
+    "ref": {"type": "string", "minLength": 1},
+    "commit": {"$ref": "#/$defs/sha"},
+    "harnessCommit": {"$ref": "#/$defs/sha"},
+    "runId": {"type": "integer", "minimum": 1},
+    "runAttempt": {"type": "integer", "minimum": 1},
+    "dispatchId": {"type": "string", "minLength": 1},
+    "pool": {"enum": ["amd64", "arm64"]},
+    "startedAt": {"type": "string"},
+    "durationSeconds": {"type": "number", "minimum": 0},
+    "status": {"enum": ["passed", "failed", "error", "cancelled"]},
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "ref"],
+        "properties": {
+          "name": {"type": "string"},
+          "ref": {"type": "string", "pattern": "@sha256:[0-9a-f]{64}$"}
+        }
+      }
+    },
+    "overlays": {"type": "array", "items": {"type": "string"}},
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[^/\\s]+/[^\\s]+$"},
+          "status": {"enum": ["passed", "failed", "skipped", "not-run", "known"]},
+          "durationSeconds": {"type": "number", "minimum": 0},
+          "reason": {"type": "string"},
+          "knownFailure": {"type": "string", "pattern": "^KF-[A-Za-z0-9-]+$"},
+          "issue": {"type": "integer", "minimum": 1}
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "failed", "known", "skipped", "notRun"],
+      "properties": {
+        "passed": {"type": "integer", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0},
+        "known": {"type": "integer", "minimum": 0},
+        "skipped": {"type": "integer", "minimum": 0},
+        "notRun": {"type": "integer", "minimum": 0}
+      }
+    },
+    "cleanup": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {"status": {"enum": ["passed", "failed", "skipped"]}}
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "conclusion"],
+      "properties": {
+        "name": {"type": "string"},
+        "conclusion": {"enum": ["success", "failure", "cancelled", "neutral"]}
+      }
+    }
+  },
+  "$defs": {
+    "sha": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"}
+  }
+}
