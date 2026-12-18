@@ -139,6 +139,7 @@ mod tests {
             outputs: None,
             base: None,
             features: vec![],
+            optional_features: vec![],
             params: IndexMap::new(),
             rpm_sources: vec![],
             tools_dir: None,
