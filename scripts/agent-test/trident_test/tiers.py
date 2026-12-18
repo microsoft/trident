@@ -381,6 +381,18 @@ def run_tier(
             if fail_fast:
                 break
 
+    try:
+        if (
+            gitops.rev_parse(paths.repo) != commit
+            or gitops.is_dirty(paths.repo) != dirty
+        ):
+            # HEAD or the tree changed during the run, so it did not test one
+            # commit; recording it as dirty keeps report from counting it.
+            echo(f"{tier}: HEAD or working tree changed during the run")
+            dirty = True
+    except gitops.GitError as e:
+        raise HarnessError(str(e)) from None
+
     statuses = {r["status"] for r in results}
     status = (
         "failed"

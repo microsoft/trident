@@ -225,7 +225,8 @@ def render_markdown(report: Dict[str, Any]) -> str:
 
 def exit_code(report: Dict[str, Any]) -> int:
     results = {r["result"] for r in report["rows"]}
-    if "Failed" in results:
+    regression = report["regression"]
+    if "Failed" in results or (regression and regression["status"] != "passed"):
         return EXIT_TEST_FAILURE
     if "Pending" in results:
         return EXIT_PENDING

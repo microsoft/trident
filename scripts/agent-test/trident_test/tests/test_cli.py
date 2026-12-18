@@ -96,6 +96,13 @@ class RegressTests(unittest.TestCase):
         self.assertEqual(regress.verdict("passed", "passed"), "failed")
         self.assertEqual(regress.verdict("not-found", "passed"), "error")
         self.assertEqual(regress.verdict("failed", "failed"), "failed")
+        self.assertEqual(regress.verdict("build-failed", "passed"), "error")
+
+    def test_cargo_error_without_failed_test_is_build_failure(self):
+        self.assertEqual(
+            regress.outcome(101, "test result: ok. 1 passed; 0 failed;"),
+            "build-failed",
+        )
 
 
 class SchemaTests(unittest.TestCase):

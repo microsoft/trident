@@ -70,6 +70,19 @@ class RunTierTests(RepoTestCase):
         )
         self.assertIn("one", (self.paths.out / result["checks"][0]["log"]).read_text())
 
+    def test_tree_change_during_run_marks_result_dirty(self):
+        code, result = self.run_t0(
+            """\
+            - name: edits-tracked-file
+              command: echo changed >> README.md
+            """
+        )
+        self.assertEqual(code, EXIT_OK)
+        self.assertTrue(result["dirty"])
+
+    def test_inherited_cargo_target_dir_is_cleared(self):
+        self.assertNotIn("CARGO_TARGET_DIR", os.environ)
+
     def test_failure_continues_unless_fail_fast(self):
         checks = """\
             - name: bad

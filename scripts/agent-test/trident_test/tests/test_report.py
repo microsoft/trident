@@ -169,6 +169,13 @@ class ReportTests(RepoTestCase):
             (self.paths.out / "report.md").read_text().startswith("## Validation")
         )
 
+    def test_unsuccessful_regression_fails_exit_code(self):
+        rep = {"rows": [{"result": "Passed"}], "regression": None}
+        self.assertEqual(report.exit_code(rep), EXIT_OK)
+        for status in ("failed", "error"):
+            rep["regression"] = {"status": status}
+            self.assertEqual(report.exit_code(rep), EXIT_TEST_FAILURE)
+
     def test_pipe_characters_are_escaped(self):
         self.assertEqual(report._cell("a|b\nc"), "a\\|b c")
 

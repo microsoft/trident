@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 from pathlib import Path
 from typing import Dict
 
@@ -110,7 +111,11 @@ class RepoTestCase(unittest.TestCase):
         self.commit("base")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.paths = Paths(self.repo)
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
         os.environ.pop("TRIDENT_TEST_OUT", None)
+        os.environ.pop("CARGO_TARGET_DIR", None)
 
     def git(self, *args: str) -> str:
         return subprocess.run(

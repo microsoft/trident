@@ -39,15 +39,16 @@ def outcome(exit_code: int, output: str) -> str:
         failed += int(m.group(2))
     if failed:
         return "failed"
-    if passed:
-        return "passed" if exit_code == 0 else "failed"
-    return "build-failed" if exit_code != 0 else "not-found"
+    if exit_code != 0:
+        # Cargo failed without a failing test (build, doctest harness, ...).
+        return "build-failed"
+    return "passed" if passed else "not-found"
 
 
 def verdict(parent: str, head: str) -> str:
     if parent == "failed" and head == "passed":
         return "passed"
-    if "not-found" in (parent, head) or head == "build-failed":
+    if "not-found" in (parent, head) or "build-failed" in (parent, head):
         return "error"
     return "failed"
 
@@ -125,6 +126,12 @@ def run_regress(
         repo, test, package, paths.logs / "regress-head.log", env
     )
     status = verdict(parent_outcome, head_outcome)
+    try:
+        if gitops.rev_parse(repo) != head or gitops.is_dirty(repo) != dirty:
+            # The tree changed while the tests ran; the result proves nothing.
+            dirty = True
+    except gitops.GitError as e:
+        raise HarnessError(str(e)) from None
 
     result = {
         "schemaVersion": SCHEMA_VERSION,
