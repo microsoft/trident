@@ -906,6 +906,8 @@ class SearchGrant:
                     f"Refusing search grant on foreign path: {directory}"
                 )
         for directory, keep in zip(chain, parts):
+            self.isolatable_siblings(directory, keep)
+        for directory, keep in zip(chain, parts):
             self.isolate_siblings(directory, keep)
         self.grant(chain)
 
@@ -924,24 +926,35 @@ class SearchGrant:
             self.persist()
             os.chmod(directory, mode & ~0o007 | stat.S_IXOTH)
 
+    def isolatable_siblings(self, root, keep):
+        """root's entries other than keep that still have other-user bits.
+
+        A sibling the job cannot chmod (another owner) would stay reachable
+        once root is searchable, so it refuses the grant instead.
+        """
+        known = {item["path"] for item in self.state["isolated"]}
+        pending = []
+        for entry in sorted(Path(root).iterdir()):
+            if entry.name == keep or str(entry) in known:
+                continue
+            info = entry.lstat()
+            mode = stat.S_IMODE(info.st_mode)
+            if stat.S_ISLNK(info.st_mode) or not mode & 0o007:
+                continue
+            if info.st_uid != os.getuid():
+                raise RuntimeError(
+                    f"Refusing search grant beside foreign path: {entry}"
+                )
+            pending.append((entry, mode))
+        return pending
+
     def isolate_siblings(self, root, keep):
         """Drop other-user bits from root's entries except keep.
 
         o+x on the job root would otherwise expose known paths under
         default-mode siblings; libvirt-qemu needs none of them.
         """
-        known = {item["path"] for item in self.state["isolated"]}
-        for entry in sorted(Path(root).iterdir()):
-            if entry.name == keep or str(entry) in known:
-                continue
-            info = entry.lstat()
-            mode = stat.S_IMODE(info.st_mode)
-            if (
-                stat.S_ISLNK(info.st_mode)
-                or info.st_uid != os.getuid()
-                or not mode & 0o007
-            ):
-                continue
+        for entry, mode in self.isolatable_siblings(root, keep):
             self.state["isolated"].append({"path": str(entry), "mode": mode})
             self.persist()
             os.chmod(entry, mode & ~0o007)

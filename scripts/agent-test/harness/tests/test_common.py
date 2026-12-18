@@ -425,6 +425,32 @@ class SearchGrantTests(unittest.TestCase):
                     )
             self.assertFalse(ledger.exists())
 
+    def test_open_path_refuses_an_unisolatable_foreign_sibling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "job"
+            (root / "guest-storage").mkdir(parents=True)
+            root.chmod(0o700)
+            foreign = root / "root-owned.log"
+            foreign.write_text("private")
+            foreign.chmod(0o644)
+            own = root / "work"
+            own.mkdir(mode=0o755)
+            real_lstat = Path.lstat
+
+            def lstat(path):
+                value = real_lstat(path)
+                if path == foreign:
+                    return os.stat_result((*value[:4], 0, *value[5:]))
+                return value
+
+            with patch.object(Path, "lstat", lstat):
+                with self.assertRaisesRegex(RuntimeError, "beside foreign path"):
+                    runner.SearchGrant(root.parent / "g.json").open_path(
+                        root, root / "guest-storage"
+                    )
+            self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(own.stat().st_mode), 0o755)
+
     def test_cleanup_revokes_a_recorded_grant_before_traversal(self):
         with OwnedCleanupTests().allocation() as (_, root, reports, _):
             target = root / "guest-storage"

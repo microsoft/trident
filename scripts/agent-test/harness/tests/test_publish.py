@@ -218,6 +218,31 @@ class PublishTests(unittest.TestCase):
             for path in (reports / "published").iterdir():
                 self.assertNotIn(b"b3BlbnNzaC1rZXk=", path.read_bytes())
 
+    def test_putty_key_is_redacted_through_its_mac_or_end_of_file(self):
+        key = [
+            "PuTTY-User-Key-File-3: ssh-ed25519",
+            "Encryption: none",
+            "Comment: fixture",
+            "Public-Lines: 1",
+            "AAAApublic",
+            "Private-Lines: 1",
+            "AAAAprivatepayload",
+            "Private-MAC: 0f0f",
+        ]
+        for tail, kept in (
+            (["after one", "after two", "safe end"], "safe end"),
+            ([], None),
+        ):
+            with self.subTest(closed=bool(tail)):
+                lines = ["safe start", "x", "y", *key[: len(key) if tail else 7], *tail]
+                redacted, counts = runner.redact_serial_lines("\n".join(lines).encode())
+                self.assertNotIn(b"privatepayload", redacted)
+                self.assertNotIn(b"Private-MAC: 0f0f", redacted)
+                self.assertTrue(redacted.startswith(b"safe start"))
+                if kept:
+                    self.assertTrue(redacted.endswith(kept.encode()))
+                self.assertIn("key-block", counts["matchedLineCounts"])
+
     def test_sentinel_prefixed_credentials_are_detected(self):
         for value, found in (
             (b'{"password":"true-sensitive-value"}', True),

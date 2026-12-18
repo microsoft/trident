@@ -24,6 +24,9 @@ OTHER_PRIVATE_KEY = re.compile(
     rb"-----BEGIN PGP (?:PRIVATE|SECRET) KEY BLOCK-----"
     rb"|PuTTY-User-Key-File-\d+:|openssh-key-v1"
 )
+# PuTTY keys run from this header to their Private-MAC line.
+PUTTY_KEY = re.compile(rb"PuTTY-User-Key-File-\d+:")
+PUTTY_END = re.compile(rb"Private-MAC:")
 PEM_BOUNDARY = re.compile(rb"-----(BEGIN|END) ([A-Z0-9][A-Z0-9 -]*)-----")
 SECRET = re.compile(
     rb"(?i)\b(?:gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}"
@@ -154,6 +157,11 @@ def redact_serial_lines(data):
     ):
         for match in pattern.finditer(data):
             mark(line_of(match.start()), line_of(match.end() - 1), rule)
+    for match in PUTTY_KEY.finditer(data):
+        end = PUTTY_END.search(data, match.end())
+        # Without an end marker, everything after the header may be key material.
+        last = line_of(end.start()) if end else len(lines) - 1
+        mark(line_of(match.start()), last, "key-block")
     stack, first = [], None
     for match in PEM_BOUNDARY.finditer(data):
         index = line_of(match.start())
