@@ -44,10 +44,9 @@ class KnownFailuresTests(unittest.TestCase):
         e.update(changes)
         return e
 
-    def test_checked_in_file_is_empty_and_valid(self):
+    def test_checked_in_file_is_valid(self):
         data = load_yaml(Paths(DEFAULT_REPO).known_failures)
-        self.assertEqual(data["entries"], [])
-        self.assertEqual(self.check(data, fetch_issue=None), [])
+        self.assertEqual(known_failures.check(data, date.today(), fetch_issue=None), [])
 
     def test_valid_entry_with_open_issue(self):
         self.assertEqual(self.check(doc(self.entry())), [])

@@ -44,8 +44,9 @@ tiers:
   t0:
     description: Source checks
     setup:
-      # Comments out the private feed replacement so Cargo uses crates.io.
-      - make .cargo/config
+      # Always regenerates .cargo/config with the private feed replacement
+      # commented out, so Cargo uses crates.io even if a newer copy exists.
+      - make -B OVERRIDE_RUST_FEED=true .cargo/config
     checks:
       - name: format
         command: scripts/cloud-agent/validate.sh format
@@ -74,7 +75,7 @@ tiers:
   t1:
     description: Unit tests and coverage
     setup:
-      - make .cargo/config
+      - make -B OVERRIDE_RUST_FEED=true .cargo/config
     checks:
       - name: rust-unit
         command: make test

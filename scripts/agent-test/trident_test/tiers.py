@@ -302,6 +302,8 @@ def run_tier(
     except gitops.GitError as e:
         raise HarnessError(str(e)) from None
 
+    # An aborted or failed-to-start attempt must not leave an older pass behind.
+    (paths.results / f"{tier}.json").unlink(missing_ok=True)
     paths.logs.mkdir(parents=True, exist_ok=True)
     env = tool_env(paths)
     if not skip_preflight:

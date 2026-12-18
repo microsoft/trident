@@ -111,6 +111,28 @@ class RunTierTests(RepoTestCase):
         self.assertIn("needs about 100000 GiB free", msg)
         self.assertFalse((self.paths.results / "t0.json").exists())
 
+    def test_failed_start_removes_previous_pass(self):
+        self.run_t0(
+            """\
+            - name: ok
+              command: "true"
+            """
+        )
+        self.write(
+            {
+                "scripts/agent-test/tiers.yaml": tiers_yaml(
+                    """\
+                    - name: needs-tool
+                      command: "true"
+                      requires: [absent]
+                    """
+                )
+            }
+        )
+        with self.assertRaises(HarnessError):
+            tiers.run_tier(self.paths, "t0", echo=lambda _: None)
+        self.assertFalse((self.paths.results / "t0.json").exists())
+
     def test_preflight_counts_existing_cache(self):
         cache = self.repo / "target" / "debug"
         cache.mkdir(parents=True)
