@@ -490,6 +490,14 @@ class ProcessGroupTests(unittest.TestCase):
         self.assertIsInstance(error, runner.Cancelled)
         self.assertIs(signal.getsignal(signal.SIGTERM), before)
 
+    def test_failed_membership_probe_still_kills_the_group(self):
+        failed = subprocess.CompletedProcess([], 1, b"", b"")
+        child = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        with patch.object(runner.subprocess, "run", return_value=failed):
+            with self.assertRaisesRegex(runner.CommandError, "membership unavailable"):
+                runner.stop_group(child, grace=1)
+        self.assertIn(child.returncode, (-signal.SIGTERM, -signal.SIGKILL))
+
     def test_grace_bounds_and_reaped_leader_never_signals_group(self):
         child = subprocess.Popen(["true"], start_new_session=True)
         for grace in (0, 601, float("nan"), True):

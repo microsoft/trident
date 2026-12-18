@@ -147,13 +147,17 @@ def live_groups(child):
     """
     command_exited(child)
     try:
-        output = subprocess.run(
+        probe = subprocess.run(
             ["ps", "-s", str(child.pid), "-o", "pgid=,stat="],
             capture_output=True,
             timeout=10,
-        ).stdout
+        )
     except (OSError, subprocess.TimeoutExpired):
         raise CommandError("Owned command group membership unavailable") from None
+    # The unreaped leader is always listed, so an empty or failed probe is an error.
+    output = probe.stdout
+    if probe.returncode != 0 or not output.strip():
+        raise CommandError("Owned command group membership unavailable")
     if len(output) > PS_OUTPUT_LIMIT:
         raise CommandError("Owned command group membership unavailable")
     groups = set()

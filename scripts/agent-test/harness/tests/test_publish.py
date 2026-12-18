@@ -195,6 +195,29 @@ class PublishTests(unittest.TestCase):
                     result,
                 )
 
+    def test_long_multibyte_serial_projection_is_stable_on_publication(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reports, _ = self.reports(directory)
+            source = reports.parent / "serial.log"
+            source.write_text("\U0001f642" * 80000 + "a")
+            receipt = runner.project_serial(source, reports / "vm-serial.log")
+            self.assertLessEqual(receipt["publishedBytes"], runner.MAX_PROJECTED_TEXT)
+            (reports / "vm-serial.log").read_text(encoding="utf-8")
+            self.assertEqual(runner.publish(reports)["status"], "PASS")
+
+    def test_escape_hidden_key_in_stream_gets_no_sanitized_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reports, _ = self.reports(directory)
+            (reports / "console.stdout").write_bytes(
+                b"\x1b]-----BEGIN OPENSSH PRIVATE KEY-----\x07\nb3BlbnNzaC1rZXk=\n"
+                b"\x1b]-----END OPENSSH PRIVATE KEY-----\x07\n"
+            )
+            with redirect_stdout(io.StringIO()):
+                result = runner.publish(reports)
+            self.assertEqual(result["files"][0]["rules"], ["key-signature"])
+            for path in (reports / "published").iterdir():
+                self.assertNotIn(b"b3BlbnNzaC1rZXk=", path.read_bytes())
+
     def test_sentinel_prefixed_credentials_are_detected(self):
         for value, found in (
             (b'{"password":"true-sensitive-value"}', True),

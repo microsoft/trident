@@ -64,6 +64,7 @@ MAX_TEXT = 64 * 1024**2
 # Structured files are published whole, so they get a tighter bound.
 MAX_STRUCTURED = 8 * 1024**2
 MAX_PROJECTED_TEXT = 256 * 1024
+OMITTED = b"\n[bounded projection; middle omitted]\n"
 MAX_PUBLIC_TOTAL = 32 * 1024**2
 MAX_PUBLIC_FILES = 1024
 
@@ -185,12 +186,17 @@ def redact_serial_lines(data):
 
 
 def write_projection(data, destination, structured=False):
+    """Write UTF-8 text, keeping the head and tail of long unstructured text.
+
+    The result stays within MAX_PROJECTED_TEXT and cuts on character
+    boundaries, so projecting it again leaves it byte-identical.
+    """
     projected = data
     if not structured and len(data) > MAX_PROJECTED_TEXT:
-        half = MAX_PROJECTED_TEXT // 2
-        projected = (
-            data[:half] + b"\n[bounded projection; middle omitted]\n" + data[-half:]
-        )
+        half = (MAX_PROJECTED_TEXT - len(OMITTED)) // 2
+        head = data[:half].decode("utf-8", errors="ignore").encode("utf-8")
+        tail = data[-half:].decode("utf-8", errors="ignore").encode("utf-8")
+        projected = head + OMITTED + tail
     destination.write_bytes(projected.decode("utf-8", errors="replace").encode("utf-8"))
     return {
         "publishedBytes": destination.stat().st_size,
@@ -424,7 +430,9 @@ def publish(reports, extra=None, root_files=()):
                 critical = is_critical(path)
                 if critical:
                     break
-                if path.suffix not in STREAM_SUFFIXES:
+                # Only binary bytes may be sanitized away; a key or credential
+                # match could hide its boundaries inside escape sequences.
+                if path.suffix not in STREAM_SUFFIXES or record["rules"] != ["binary"]:
                     continue
                 name += ".sanitized.txt"
                 try:
