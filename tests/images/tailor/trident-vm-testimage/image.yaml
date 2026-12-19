@@ -78,7 +78,7 @@ selectors:
       scenario: update
       distro: azl3
 base:
-  ref: qemu_guest
+  ref: "minimal_os_${arch}"
 outputs:
   - format: qcow2
 params:
@@ -92,6 +92,9 @@ config:
   os:
     bootloader:
       resetType: hard-reset
+    packages:
+      install:
+        - dracut-virtio
     kernelCommandLine:
       extraCommandLine:
         - console=tty0

@@ -41,7 +41,7 @@ selectors:
       variant: plain
       distro: azl3
 base:
-  ref: baremetal
+  ref: "minimal_os_${arch}"
 outputs:
   - format: cosi
 params:
@@ -62,6 +62,10 @@ config:
         - log_buf_len=1M
     packages:
       install:
+        # Pinned until microsoft/trident#1070 is fixed (lvm_t TPM access); remove when trident.te grants dev_rw_tpm(lvm_t).
+        - selinux-policy-2.20240226-14.azl3
+        - cryptsetup
+        - dracut-virtio
         - curl
         - efibootmgr
         - iproute
@@ -77,6 +81,8 @@ config:
         - veritysetup
       remove:
         - grub2-efi-binary
+    selinux:
+      mode: enforcing
   storage:
     bootType: efi
     filesystems:

@@ -16,7 +16,6 @@ config:
         - ntfsprogs
         - docker-cli
         - moby-engine
-        - selinux-policy
         - squashfs-tools
         - tar
         - grub2-efi-binary-noprefix

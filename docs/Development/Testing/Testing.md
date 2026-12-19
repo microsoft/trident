@@ -31,9 +31,8 @@ to stage the inputs for the selected recipes:
 - For host MOS and streaming installers, build and stage the RCP agent and
   supporting assets using the same instructions.
 
-Acquire the base required by the guide, not an arbitrary catalogue image.
-Servicing, rollback and ACL-agent tests share the genuine
-[qemu_guest download](Servicing-Tests.md#4-download-the-qemu_guest-base-image);
+Azure Linux test images share one minimal-os base
+([download](Servicing-Tests.md#4-download-the-base-image));
 other base inputs and signed-image tools are documented in the
 [Tailor image-build guide](https://github.com/microsoft/trident/blob/main/tests/images/tailor/README.md#building-images-directly).
 

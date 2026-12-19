@@ -20,7 +20,7 @@ selectors:
       distro: azl3
       runtime: host
 base:
-  ref: baremetal
+  ref: "minimal_os_${arch}"
 outputs:
   - format: iso
 params:
@@ -54,12 +54,18 @@ config:
       resetType: hard-reset
     packages:
       install:
+        # Pinned until microsoft/trident#1070 is fixed (lvm_t TPM access); remove when trident.te grants dev_rw_tpm(lvm_t).
+        - selinux-policy-2.20240226-14.azl3
+        - cryptsetup
+        - dracut-virtio
         - curl
         - device-mapper
         - openssh-server
         - squashfs-tools
         - tar
         - vim
+    selinux:
+      mode: enforcing
   storage:
     bootType: efi
     disks:

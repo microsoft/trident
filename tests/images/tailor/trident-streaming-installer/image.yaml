@@ -12,7 +12,7 @@ selectors:
     - arch: arm64
       distro: azl3
 base:
-  ref: baremetal
+  ref: "minimal_os_${arch}"
 outputs:
   - format: iso
 params:
@@ -54,6 +54,10 @@ config:
     hostname: trident-direct-streaming-mos-testimage
     packages:
       install:
+        # Pinned until microsoft/trident#1070 is fixed (lvm_t TPM access); remove when trident.te grants dev_rw_tpm(lvm_t).
+        - selinux-policy-2.20240226-14.azl3
+        - cryptsetup
+        - dracut-virtio
         - binutils
         - curl
         - device-mapper
@@ -73,7 +77,8 @@ config:
         - tpm2-tools
         - veritysetup
         - vim
-        - selinux-policy-devel
+        # Pinned until microsoft/trident#1070 is fixed (lvm_t TPM access); remove when trident.te grants dev_rw_tpm(lvm_t).
+        - selinux-policy-devel-2.20240226-14.azl3
         - setools-console
         - trident
         - trident-selinux
