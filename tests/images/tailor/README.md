@@ -35,8 +35,12 @@ Each recipe preserves its role's boot, policy and storage contracts. The
 canonical VM UKI flavor is unsigned; other signing profiles are not disabled
 to accommodate it. Native4 UKI initialization prepares the shim chain before
 offline initialization snapshots the initial ESP, including rollback files.
-Native IC owns SELinux configuration/labeling and service enablement; there
-are no manual label or xattr-stripping hooks.
+Native IC owns SELinux configuration/labeling and service enablement. IC
+labels files only when the image enables SELinux, and the minimal-os base
+ships no labels, so images that ship SELinux disabled but install a policy
+run `common/scripts/selinux-label-disabled.yaml` last. Trident relabels on
+install when a Host Configuration enables SELinux, and that fails on
+unlabeled files.
 
 Pipeline producers retain public artifact aliases, distinct update outputs
 and distro selection. Native ARM jobs run on ARM
