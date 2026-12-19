@@ -2,26 +2,47 @@ rpmSources:
   - ../../../../bin/RPMS/azl3/amd64
   - ../../../../artifacts/rpm-overrides/azl3/amd64
 config:
+  iso:
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - console=ttyS0
+        - rd.luks=0
   os:
     additionalFiles:
-      - destination: /etc/systemd/network/05-installer-dhcp.network
-        source: ../common/files/05-installer-dhcp.network
-      - destination: /etc/cloud/cloud.cfg.d/99-installer-networking.cfg
-        source: ../common/files/99-installer-networking.cfg
-      - destination: /etc/systemd/system/systemd-networkd-wait-online.service.d/10-installer-wait-online.conf
-        source: ../common/files/10-installer-wait-online.conf
-      - destination: /etc/systemd/system/trident-install.service.d/10-installer-network-online.conf
-        source: ../common/files/10-installer-network-online.conf
+      - destination: /root/.profile
+        source: ../common/files/installer-host-root.profile
       - destination: /usr/lib/systemd/system/trident-install.service
         source: ../common/files/installer-host-trident-install.service
+    hostname: trident-mos-testimage
     packages:
       install:
+        - dosfstools
+        - efibootmgr
+        - lsof
+        - netplan
+        - ntfs-3g
+        - ntfsprogs
+        - squashfs-tools
+        - tar
+        - tpm2-tools
+        - trident
+        - vim
+        - veritysetup
         - binutils
         - trident-static-pcrlock-files
         - selinux-policy
         - selinux-policy-devel
         - audit
+    selinux:
+      mode: enforcing
     services:
       enable:
-        - systemd-networkd
-        - systemd-networkd-wait-online
+        - sshd
+        - trident-install
+        - tridentd.socket
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/installer-host-post-install.yaml
+        interpreter: /bin/bash

@@ -11,6 +11,7 @@ matrix:
     - container
   distro:
     - azl3
+    - azl4
 selectors:
   include:
     - arch: amd64
@@ -19,16 +20,32 @@ selectors:
       distro: azl3
     - arch: amd64
       scenario: base
+      runtime: container
+      distro: azl4
+    - arch: amd64
+      scenario: base
+      runtime: host
+      distro: azl3
+    - arch: amd64
+      scenario: base
+      runtime: host
+      distro: azl4
+    - arch: amd64
+      scenario: split
       runtime: host
       distro: azl3
     - arch: amd64
       scenario: split
       runtime: host
-      distro: azl3
+      distro: azl4
     - arch: arm64
       scenario: base
       runtime: host
       distro: azl3
+    - arch: arm64
+      scenario: base
+      runtime: host
+      distro: azl4
 base:
   ref: baremetal
 outputs:
@@ -58,22 +75,8 @@ config:
       install:
         - curl
         - device-mapper
-        - dnf
-        - iproute
-        - iptables
-        - mdadm
-        - openssh-server
   storage:
     bootType: efi
-    disks:
-      - maxSize: 4G
-        partitionTableType: gpt
-        partitions:
-          - id: esp
-            size: 8M
-            type: esp
-          - id: rootfs
-            size: grow
     filesystems:
       - deviceId: esp
         mountPoint:
