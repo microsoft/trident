@@ -945,6 +945,9 @@ class SearchGrant:
                 raise RuntimeError(
                     f"Refusing search grant beside foreign path: {entry}"
                 )
+            # chmod of a hard link would change the file wherever else it lives.
+            if not stat.S_ISDIR(info.st_mode) and info.st_nlink > 1:
+                raise RuntimeError(f"Refusing search grant beside hard link: {entry}")
             pending.append((entry, mode))
         return pending
 

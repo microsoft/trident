@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -55,7 +56,8 @@ def replace_config(content, expected, mode):
     if metadata.st_uid != 0 or metadata.st_mode & 0o022:
         raise RuntimeError("Docker configuration parent is not root-controlled")
     run, attempt, _ = common.run_identity()
-    temporary = CONFIG.parent / f".trident-{run}-{attempt}"
+    # Unique per write, so a file left by an interrupted run cannot block a retry.
+    temporary = CONFIG.parent / f".trident-{run}-{attempt}-{secrets.token_hex(8)}"
     descriptor = os.open(
         temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode
     )

@@ -451,6 +451,23 @@ class SearchGrantTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(own.stat().st_mode), 0o755)
 
+    def test_open_path_refuses_a_hard_linked_sibling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scope = Path(directory)
+            outside = scope / "outside.log"
+            outside.write_text("outside the job")
+            outside.chmod(0o644)
+            root = scope / "job"
+            (root / "guest-storage").mkdir(parents=True)
+            root.chmod(0o700)
+            os.link(outside, root / "linked.log")
+            with self.assertRaisesRegex(RuntimeError, "hard link"):
+                runner.SearchGrant(scope / "g.json").open_path(
+                    root, root / "guest-storage"
+                )
+            self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o644)
+            self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+
     def test_cleanup_revokes_a_recorded_grant_before_traversal(self):
         with OwnedCleanupTests().allocation() as (_, root, reports, _):
             target = root / "guest-storage"

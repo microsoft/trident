@@ -51,6 +51,16 @@ class DockerConfigModeTests(unittest.TestCase):
             self.assertEqual(config.read_bytes(), original)
             self.assertFalse(transaction.root.exists())
 
+    def test_stale_temporary_file_does_not_block_restore(self):
+        with self.fixture() as fixture:
+            _, _, reports, config, original, _, _, _ = fixture
+            transaction = runner.Transaction(reports)
+            transaction.prepare()
+            # What a run killed between creating and renaming its temp file leaves.
+            (config.parent / ".trident-1-1").write_text("stale")
+            runner.Transaction(reports).restore()
+            self.assertEqual(config.read_bytes(), original)
+
 
 if __name__ == "__main__":
     unittest.main()
