@@ -30,6 +30,14 @@ parameters:
     default: latestFromBranch
     displayName: Pipeline Build ID (check the URL of the specific pipeline run), branch and pipeline definition will be ignored if ID is provided.
 
+  - name: distro
+    displayName: Azure Linux distribution
+    type: string
+    default: azl3
+    values:
+      - azl3
+      - azl4
+
   - name: runDeploymentBMHost
     type: boolean
     default: false
@@ -105,6 +113,7 @@ extends:
     stages:
       - template: templates/test-template.yml
         parameters:
+          distro: ${{ parameters.distro }}
           definition: ${{ parameters.definition }}
           branch: ${{ parameters.branch }}
           tridentPipelineRunId: ${{ parameters.tridentPipelineRunId }}

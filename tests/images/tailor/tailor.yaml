@@ -23,9 +23,15 @@ baseImages:
   - name: azl4_minimal_os
     path: ../../../artifacts/azl4_minimal_os.vhdx
     arch: amd64
+    source:
+      oci:
+        uri: mcr.microsoft.com/azurelinux/catalog/minimal-os:4
   - name: azl4_minimal_os_arm64
     path: ../../../artifacts/azl4_minimal_os_arm64.vhdx
     arch: arm64
+    source:
+      oci:
+        uri: mcr.microsoft.com/azurelinux/catalog/minimal-os:4
   - name: baremetal
     path: ../../../artifacts/baremetal.vhdx
     arch: amd64

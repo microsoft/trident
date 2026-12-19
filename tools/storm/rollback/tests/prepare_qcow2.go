@@ -46,9 +46,7 @@ func PrepareQcow2(testConfig stormrollbackconfig.TestConfig, vmConfig stormvmcon
 	customizerConfigFile := "image-customizer-config.yaml"
 	customizerConfigPath := filepath.Join(testConfig.ArtifactsDir, customizerConfigFile)
 	customizerConfig := map[string]interface{}{
-		"previewFeatures": []string{
-			"reinitialize-verity",
-		},
+		"previewFeatures": imageCustomizerPreviewFeatures(testConfig),
 		"os": map[string]interface{}{
 			"additionalFiles": []map[string]string{
 				{
@@ -67,7 +65,6 @@ func PrepareQcow2(testConfig stormrollbackconfig.TestConfig, vmConfig stormvmcon
 		customizerConfig["os"].(map[string]interface{})["uki"] = map[string]interface{}{
 			"mode": "passthrough",
 		}
-		customizerConfig["previewFeatures"] = append(customizerConfig["previewFeatures"].([]string), "uki")
 	}
 	customizerConfigContent, err := yaml.Marshal(customizerConfig)
 	if err != nil {
@@ -137,4 +134,15 @@ func PrepareQcow2(testConfig stormrollbackconfig.TestConfig, vmConfig stormvmcon
 	logrus.Tracef("Moved new image file to original location: %s", imageFilePath)
 
 	return nil
+}
+
+func imageCustomizerPreviewFeatures(config stormrollbackconfig.TestConfig) []string {
+	features := []string{"reinitialize-verity"}
+	if config.Distro == "azl4" {
+		features = append(features, "preview-distro-version")
+	}
+	if config.Uki {
+		features = append(features, "uki")
+	}
+	return features
 }

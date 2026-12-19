@@ -12,34 +12,26 @@ Servicing tests validate multi-update workflows on pre-built VM images using
 from a QCOW2 image that already has Trident and an OS installed, then run
 repeated A/B updates with optional rollback testing.
 
-The VM images are defined in `tests/images/tailor/trident-vm-testimage/` and built
-with Image Customizer from a `qemu_guest` base image downloaded from MCR.
+The VM images are defined in
+`tests/images/tailor/trident-vm-testimage/image.yaml` and built through Tailor.
 
 ## VM Image Types
 
-The servicing scenario expects a QCOW2 image matching the pattern
-`trident-vm-*-testimage.qcow2` in the artifacts directory. The pipeline-tested
-image types are:
+The servicing scenario expects a QCOW2 image matching
+`trident-vm-*-testimage.qcow2` in the artifacts directory.
 
-| Image | Bootloader | Integrity | UKI | Config File |
-|-------|-----------|-----------|-----|-------------|
-| `trident-vm-grub-verity-testimage` | grub2 | Root verity | No | `updateimg-grub-verity.yaml` |
-| `trident-vm-usr-verity-testimage` | systemd-boot | `/usr` verity | Yes | `baseimg-usr-verity.yaml` |
+| Image | Bootloader | Integrity | Tailor variant |
+|-------|-----------|-----------|----------------|
+| `trident-vm-grub-verity-testimage` | grub2 | Root verity | `grub-verity` |
+| `trident-vm-usr-verity-testimage` | systemd-boot | `/usr` verity | `usr-verity` |
 
-All image configs live under `tests/images/tailor/trident-vm-testimage/`. The
-base image is `qemu_guest` (see [step 4](#4-download-the-qemu_guest-base-image)
-for how to obtain it).
+Both use explicit `base` and `update` scenarios. GRUB-verity has a read-only
+root, separate `/var`, and writable `/etc` overlay. The UKI `/usr` role
+supports runtime extensions. Image Customizer creates the UKI; local builds
+do not use the retired host-side Python signing pipeline.
 
-**`trident-vm-grub-verity-testimage`** uses grub2 with root dm-verity. The root
-filesystem is read-only and integrity-protected, with `/var` on a separate
-partition and an `/etc` overlay service for runtime state. It uses the
-`updateimg-grub-verity.yaml` config which includes SSH access, network
-configuration, and sudoers for the test user.
-
-**`trident-vm-usr-verity-testimage`** uses systemd-boot with a Unified Kernel
-Image (UKI) and `/usr` dm-verity. This is a preview feature
-(`previewFeatures: uki`) that requires `ukify` on the build host. It uses the
-`baseimg-usr-verity.yaml` config which defines the full runtime layout.
+AZL3 base and update roles retain the genuine `qemu_guest` provider. AZL4 uses its native minimal-OS
+catalogue, not a relabeled AZL3 input. Both distros retain separate artifacts.
 
 ### COSI Update Images
 
@@ -59,7 +51,7 @@ The update loop alternates between these two images across iterations.
 - **Linux host** with root access
 - **libvirt and QEMU** installed and configured
 - **Docker** (for building images with Image Customizer)
-- **[oras](https://oras.land/)** CLI (for downloading base images from MCR)
+- **Azure CLI** with feed access for AZL3 inputs; **oras** for the AZL4 catalogue
 - **Go 1.24+** (for building Go tools)
 - **Rust** (latest stable, for building Trident)
 
@@ -101,6 +93,16 @@ cp -- artifacts/base-inputs/qemu_guest/*.vhdx artifacts/qemu_guest.vhdx
 ```
 
 Do not rename a different base image to satisfy this provider path.
+For AZL4, download the public minimal-OS image through Tailor's catalogue:
+
+```bash
+bin/tailor --manifest tests/images/tailor/tailor.yaml bases download azl4_minimal_os
+```
+
+For ARM64, select the `azl4_minimal_os_arm64` slot instead. Tailor verifies the
+registry payload and decompresses the disk into the slot's declared VHDX path.
+Add `--force` to refresh an existing file; see the
+[image workspace](https://github.com/microsoft/trident/blob/main/tests/images/tailor/README.md#azure-linux-4).
 
 ### 5. Build the VM Image
 

@@ -67,7 +67,15 @@ fi
 
 if [ "_REPLACE_FALLBACK_NODE_" == "disabled" ]; then
     # if disabled, check that $FALLBACK_PATH is empty
-    if sudo find $FALLBACK_PATH/*; then
+    FALLBACK_CONTENTS=
+    if [ -e "$FALLBACK_PATH" ] || [ -L "$FALLBACK_PATH" ]; then
+        if [ ! -d "$FALLBACK_PATH" ] || [ -L "$FALLBACK_PATH" ]; then
+            echo "$FALLBACK_PATH is not a directory"
+            exit 1
+        fi
+        FALLBACK_CONTENTS="$(find "$FALLBACK_PATH" -mindepth 1 -maxdepth 1 -print -quit)" || exit 1
+    fi
+    if [ -n "$FALLBACK_CONTENTS" ]; then
         echo "$FALLBACK_PATH is not empty"
         exit 1
     else
@@ -76,6 +84,9 @@ if [ "_REPLACE_FALLBACK_NODE_" == "disabled" ]; then
     fi
 else
     AZL_BOOT_NAME_TO_CHECK="$CURRENT_AZL_BOOT_NAME"
+    # This health check runs before commit refreshes fallback. Conservative
+    # updates must still match the retained slot here; this does not validate
+    # that commit subsequently copies the validated target slot into BOOT.
     if [ "_REPLACE_FALLBACK_NODE_" == "conservative" ] && _REPLACE_NOT_INSTALL_; then
         # if conservative, check that $FALLBACK_PATH == opposite of $EFI_PATH/$CURRENT_AZL_BOOT_NAME
         AZL_BOOT_NAME_TO_CHECK="$(echo "$CURRENT_AZL_BOOT_NAME" | sed "s/AZLA/AZLA_TMP/g; s/AZLB/AZLA/g; s/AZLA_TMP/AZLB/g")"
@@ -91,9 +102,11 @@ else
 fi
 `
 
-// configName recovers the Host Configuration name from the scenario name, which
-// discover.go composes as "<config>_<hardware>-<runtime>".
+// configName uses explicit source identity, retaining compatibility for legacy callers.
 func (s *TridentE2EScenario) configName() string {
+	if s.configParams.Configuration != "" {
+		return s.configParams.Configuration
+	}
 	return strings.TrimSuffix(s.name, fmt.Sprintf("_%s-%s", s.hardware, s.runtime))
 }
 

@@ -41,15 +41,15 @@ Functional tests run inside a libvirt/QEMU virtual machine. You need:
 
 ## Building the Test VM Image
 
-The functional test VM image is an Azure Linux 3 QCOW2 image built with
+The functional-test family builds native Azure Linux 3 and 4 QCOW2 images with
 [Image Customizer](https://github.com/microsoft/azure-linux-image-tools). The
 build uses a container from MCR (`mcr.microsoft.com/azurelinux/imagecustomizer:latest`)
-and a base image also from MCR.
+and the canonical Azure Linux base provider.
 
 1. **Download the base image:**
 
    ```bash
-   # Downloads baremetal.vhdx from mcr.microsoft.com/azurelinux/3.0/image/baremetal:latest
+   # Downloads the official AZL3 baremetal image using the Tailor catalogue
    make bin/tailor
    bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
    ```
@@ -65,6 +65,31 @@ and a base image also from MCR.
    Tailor checks its inputs on every invocation and reuses up-to-date output.
    `make functional-test` performs this step automatically.
    The image configuration is defined in `tests/images/tailor/trident-functest/image.yaml`.
+
+### Azure Linux 4
+
+The public AZL4 base uses the `nosymfollow` fstab option, which released Image
+Customizer does not yet support. Until the
+[upstream fix](https://github.com/microsoft/azure-linux-image-tools/pull/1040)
+is released, build the IC container from main next to the Trident checkout:
+
+```bash
+git clone --branch main \
+  https://github.com/microsoft/azure-linux-image-tools.git ../azure-linux-image-tools
+make imagecustomizer-dev-amd64
+make bin/tailor
+bin/tailor --manifest tests/images/tailor/tailor.yaml bases download azl4_minimal_os
+make functional-test DISTRO=azl4
+```
+
+If the sibling Image Customizer checkout already exists, use a checkout containing
+the linked fix rather than cloning over it. Building IC requires its documented
+[build prerequisites](https://github.com/microsoft/azure-linux-image-tools).
+
+The AZL4 Make target uses the resulting local `imagecustomizer:dev` container
+without pulling it. It applies the same temporary toolchain selection as the
+pipeline builders to an isolated copy of the Tailor workspace; the committed
+manifest and AZL3 defaults are unchanged.
 
 ## Building Test Dependencies
 

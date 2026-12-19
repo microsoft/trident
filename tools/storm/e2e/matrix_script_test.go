@@ -48,42 +48,46 @@ func TestMatrixSecureBootOptions(t *testing.T) {
 
 func TestMatrixExcludesEncryptionWithoutSecureBoot(t *testing.T) {
 	var suite matrixTestSuite
-	for _, rt := range trident.RuntimeTypes() {
-		for _, name := range []string{"base", "encrypted-swap", "combined"} {
-			config := map[string]any{"storage": map[string]any{}}
-			if name != "base" {
-				config["storage"] = map[string]any{
-					"encryption": map[string]any{"volumes": []any{map[string]any{"id": "encrypted"}}},
+	for _, distro := range []string{"azl3", "azl4"} {
+		for _, rt := range trident.RuntimeTypes() {
+			for _, name := range []string{"base", "encrypted-swap", "combined"} {
+				config := map[string]any{"storage": map[string]any{}}
+				if name != "base" {
+					config["storage"] = map[string]any{
+						"encryption": map[string]any{"volumes": []any{map[string]any{"id": "encrypted"}}},
+					}
 				}
+				sc, err := scenario.NewTridentE2EScenario(
+					scenario.ScenarioName(name+"-"+distro, scenario.HardwareTypeVM, rt), nil,
+					hostconfig.NewHostConfigFromInterface(config), scenario.TridentE2EHostConfigParams{Distro: distro},
+					scenario.HardwareTypeVM, rt, testrings.TestRingSet{testrings.TestRingFullValidation},
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+				suite.scenarios = append(suite.scenarios, sc)
 			}
-			sc, err := scenario.NewTridentE2EScenario(
-				scenario.ScenarioName(name, scenario.HardwareTypeVM, rt), nil,
-				hostconfig.NewHostConfigFromInterface(config), scenario.TridentE2EHostConfigParams{},
-				scenario.HardwareTypeVM, rt, testrings.TestRingSet{testrings.TestRingFullValidation},
-			)
-			if err != nil {
-				t.Fatal(err)
-			}
-			suite.scenarios = append(suite.scenarios, sc)
 		}
 	}
 
-	for _, rt := range trident.RuntimeTypes() {
-		for _, secureBoot := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/secure-boot=%t", rt, secureBoot), func(t *testing.T) {
-				want := []string{scenario.ScenarioName("base", scenario.HardwareTypeVM, rt)}
-				if secureBoot {
-					for _, name := range []string{"encrypted-swap", "combined"} {
-						want = append(want, scenario.ScenarioName(name, scenario.HardwareTypeVM, rt))
+	for _, distro := range []string{"azl3", "azl4"} {
+		for _, rt := range trident.RuntimeTypes() {
+			for _, secureBoot := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/secure-boot=%t", distro, rt, secureBoot), func(t *testing.T) {
+					want := []string{scenario.ScenarioName("base-"+distro, scenario.HardwareTypeVM, rt)}
+					if secureBoot {
+						for _, name := range []string{"encrypted-swap", "combined"} {
+							want = append(want, scenario.ScenarioName(name+"-"+distro, scenario.HardwareTypeVM, rt))
+						}
 					}
-				}
-				got := GetScenariosByHardwareAndRuntime(suite, scenario.HardwareTypeVM, rt, testrings.TestRingFullValidation, secureBoot)
-				slices.Sort(got)
-				slices.Sort(want)
-				if !slices.Equal(got, want) {
-					t.Fatalf("matrix scenarios = %v, want %v", got, want)
-				}
-			})
+					got := GetScenariosByHardwareAndRuntime(suite, scenario.HardwareTypeVM, rt, testrings.TestRingFullValidation, distro, secureBoot)
+					slices.Sort(got)
+					slices.Sort(want)
+					if !slices.Equal(got, want) {
+						t.Fatalf("matrix scenarios = %v, want %v", got, want)
+					}
+				})
+			}
 		}
 	}
 }

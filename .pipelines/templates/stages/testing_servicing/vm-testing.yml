@@ -1,4 +1,32 @@
 parameters:
+  - name: distro
+    displayName: "Azure Linux distribution"
+    type: string
+    default: azl3
+    values:
+      - azl3
+      - azl4
+
+  - name: stageSuffix
+    displayName: "Suffix for stage names"
+    type: string
+    default: ''
+
+  - name: artifactSuffix
+    displayName: "Suffix for image artifacts"
+    type: string
+    default: ''
+
+  - name: imageStage
+    displayName: "Stage providing test images"
+    type: string
+    default: ''
+
+  - name: buildImages
+    displayName: "Build test images in this template"
+    type: boolean
+    default: true
+
   - name: testingRun
     displayName: "Download prebuilt test artifacts"
     type: boolean
@@ -79,22 +107,14 @@ parameters:
     type: string
     default: ""
 
-  # Define whether to run tests using SecureBoot or not. This impacts both
-  # which tests run (many encryption-related tests only run with SecureBoot enabled) and
-  # how the test machines are configured.
   - name: testSecureBoot
     type: boolean
     default: true
 
 stages:
-  - ${{ if eq(parameters.testingRun, false) }}:
-      - stage: PrepareSSHKeys
-        displayName: Prepare SSH Keys
-        jobs:
-          - template: generate-ssh-keys.yml
-
+  - ${{ if and(eq(parameters.testingRun, false), parameters.buildImages) }}:
       - ${{ if eq(parameters.includeQemu, true) }}:
-          - stage: BuildImagesQemu
+          - stage: BuildImagesQemu${{ parameters.stageSuffix }}
             displayName: Build Base and Update Images for QEMU
             dependsOn:
               - BuildingTools
@@ -102,46 +122,42 @@ stages:
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
                   - ${{ parameters.dependsOnStage }}
-
             jobs:
               - template: ../trident_images/build-image.yml
                 parameters:
-                  label: "qemu-base"
-                  imageFile: "artifacts/trident-vm-grub-verity-testimage.qcow2"
+                  label: qemu-base${{ parameters.artifactSuffix }}
                   tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=grub-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
                   useStagedSshKeys: true
-
+                  imageFile: artifacts/trident-vm-grub-verity-testimage.qcow2
+                  tailorSelect: arch=amd64,distro=${{ parameters.distro }},variant=grub-verity,scenario=base
               - template: ../trident_images/build-image.yml
                 parameters:
-                  label: "qemu-update-a"
-                  imageFile: "artifacts/trident-vm-grub-verity-testimage.cosi"
+                  label: qemu-update-a${{ parameters.artifactSuffix }}
                   tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=grub-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
                   useStagedSshKeys: true
-
+                  imageFile: artifacts/trident-vm-grub-verity-testimage.cosi
+                  tailorSelect: arch=amd64,distro=${{ parameters.distro }},variant=grub-verity,scenario=update
               - template: ../trident_images/build-image.yml
                 parameters:
-                  label: "qemu-update-b"
-                  imageFile: "artifacts/trident-vm-grub-verity-testimage.cosi"
+                  label: qemu-update-b${{ parameters.artifactSuffix }}
                   tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=grub-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
                   useStagedSshKeys: true
-
+                  imageFile: artifacts/trident-vm-grub-verity-testimage.cosi
+                  tailorSelect: arch=amd64,distro=${{ parameters.distro }},variant=grub-verity,scenario=update
       - ${{ if eq(parameters.includeAzure, true) }}:
-          - stage: BuildImagesAzure
+          - stage: BuildImagesAzure${{ parameters.stageSuffix }}
             displayName: Build Base and Update Images for Azure
             dependsOn:
               - BuildingTools
@@ -149,43 +165,39 @@ stages:
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
                   - ${{ parameters.dependsOnStage }}
-
             jobs:
               - template: ../trident_images/build-image.yml
                 parameters:
-                  label: "azure-base"
-                  imageFile: "artifacts/trident-vm-grub-verity-azure-testimage.vhd"
+                  label: azure-base${{ parameters.artifactSuffix }}
                   tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=azure-grub-verity
                   baseimgType: core_selinux
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
-
+                  imageFile: artifacts/trident-vm-grub-verity-azure-testimage.vhd
+                  tailorSelect: arch=amd64,distro=${{ parameters.distro }},variant=azure-grub-verity,scenario=base
               - template: ../trident_images/build-image.yml
                 parameters:
-                  label: "azure-update-a"
-                  imageFile: "artifacts/trident-vm-grub-verity-azure-testimage.cosi"
+                  label: azure-update-a${{ parameters.artifactSuffix }}
                   tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=azure-grub-verity
                   baseimgType: core_selinux
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
-
+                  imageFile: artifacts/trident-vm-grub-verity-azure-testimage.cosi
+                  tailorSelect: arch=amd64,distro=${{ parameters.distro }},variant=azure-grub-verity,scenario=update
               - template: ../trident_images/build-image.yml
                 parameters:
-                  label: "azure-update-b"
-                  imageFile: "artifacts/trident-vm-grub-verity-azure-testimage.cosi"
+                  label: azure-update-b${{ parameters.artifactSuffix }}
                   tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=azure-grub-verity
                   baseimgType: core_selinux
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
-
+                  imageFile: artifacts/trident-vm-grub-verity-azure-testimage.cosi
+                  tailorSelect: arch=amd64,distro=${{ parameters.distro }},variant=azure-grub-verity,scenario=update
       - ${{ if eq(parameters.includeUKI, true) }}:
-          - stage: BuildImagesUKI
+          - stage: BuildImagesUKI${{ parameters.stageSuffix }}
             displayName: Build Base and Update Images for UKI
             dependsOn:
               - BuildingTools
@@ -193,60 +205,59 @@ stages:
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
                   - ${{ parameters.dependsOnStage }}
-
             jobs:
               - template: ../trident_images/build-image.yml
                 parameters:
-                  label: "uki-base"
-                  imageFile: "artifacts/trident-vm-usr-verity-testimage.qcow2"
+                  label: uki-base${{ parameters.artifactSuffix }}
                   tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=usr-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
                   useStagedSshKeys: true
-
+                  imageFile: artifacts/trident-vm-usr-verity-testimage.qcow2
+                  tailorSelect: arch=amd64,distro=${{ parameters.distro }},variant=usr-verity,scenario=base
               - template: ../trident_images/build-image.yml
                 parameters:
-                  label: "uki-update-a"
-                  imageFile: "artifacts/trident-vm-usr-verity-testimage.cosi"
+                  label: uki-update-a${{ parameters.artifactSuffix }}
                   tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=usr-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
                   useStagedSshKeys: true
-
+                  imageFile: artifacts/trident-vm-usr-verity-testimage.cosi
+                  tailorSelect: arch=amd64,distro=${{ parameters.distro }},variant=usr-verity,scenario=update
               - template: ../trident_images/build-image.yml
                 parameters:
-                  label: "uki-update-b"
-                  imageFile: "artifacts/trident-vm-usr-verity-testimage.cosi"
+                  label: uki-update-b${{ parameters.artifactSuffix }}
                   tailorImage: vm
-                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=usr-verity
                   baseimgType: qemu_guest
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
                   useStagedSshKeys: true
-
-  - stage: ServicingTesting
-    displayName: Servicing Testing
+                  imageFile: artifacts/trident-vm-usr-verity-testimage.cosi
+                  tailorSelect: arch=amd64,distro=${{ parameters.distro }},variant=usr-verity,scenario=update
+  - stage: ServicingTesting${{ parameters.stageSuffix }}
+    displayName: Servicing Testing (${{ parameters.distro }})
     dependsOn:
+      - ${{ if and(ne(parameters.imageStage, ''), not(parameters.testingRun)) }}:
+          - ${{ parameters.imageStage }}
       - ${{ if eq(parameters.testingRun, true) }}:
           - DownloadTestingElements
-          # go-tools is published by BuildingTools, not by DownloadTestingElements.
           - BuildingTools
       - ${{ else }}:
           - BuildingTools
           - ${{ if eq(parameters.includeQemu, true) }}:
-              - BuildImagesQemu
+              - ${{ if eq(parameters.imageStage, '') }}:
+                  - BuildImagesQemu${{ parameters.stageSuffix }}
           - ${{ if eq(parameters.includeAzure, true) }}:
-              - BuildImagesAzure
+              - ${{ if eq(parameters.imageStage, '') }}:
+                  - BuildImagesAzure${{ parameters.stageSuffix }}
           - ${{ if eq(parameters.includeUKI, true) }}:
-              - BuildImagesUKI
-
+              - ${{ if eq(parameters.imageStage, '') }}:
+                  - BuildImagesUKI${{ parameters.stageSuffix }}
     variables:
       - group: servicing_testing_params
       - name: SSH_PRIVATE_KEY_PATH
@@ -254,13 +265,13 @@ stages:
       - name: SSH_PUBLIC_KEY_PATH
         value: "$(SSH_PRIVATE_KEY_PATH).pub"
       - name: IMAGE_DEFINITION
-        value: "trident-vm-grub-verity-testimage-$(System.DefinitionId)"
-
+        value: "trident-vm-grub-verity-testimage-$(System.DefinitionId)${{ parameters.artifactSuffix }}"
     jobs:
       - ${{ if eq(parameters.includeQemu, true) }}:
           - ${{ each batch in parameters.workerBatches }}:
               - template: testing-template.yml
                 parameters:
+                  artifactSuffix: ${{ parameters.artifactSuffix }}
                   updateIterationCount: ${{ parameters.updateIterationCount }}
                   rollbackTesting: ${{ parameters.rollbackTesting }}
                   workers: ${{ batch.size }}
@@ -270,9 +281,7 @@ stages:
                   platform: qemu
                   flavor: qemu
                   testSecureBoot: ${{ parameters.testSecureBoot }}
-
       - ${{ if eq(parameters.includeAzure, true) }}:
-          # Publish the base image once for all azure workers to share
           - ${{ if gt(parameters.workers, 1) }}:
               - job: PublishAzureImage
                 displayName: Publish Azure Image
@@ -301,7 +310,7 @@ stages:
                   - task: DownloadPipelineArtifact@2
                     inputs:
                       buildType: current
-                      artifactName: image-azure-base
+                      artifactName: image-azure-base${{ parameters.artifactSuffix }}
                       targetPath: "$(Build.ArtifactStagingDirectory)/"
                     displayName: Download Base Image
                   - task: AzureCLI@2
@@ -331,6 +340,7 @@ stages:
           - ${{ each batch in parameters.workerBatches }}:
               - template: testing-template.yml
                 parameters:
+                  artifactSuffix: ${{ parameters.artifactSuffix }}
                   updateIterationCount: ${{ parameters.updateIterationCount }}
                   rollbackTesting: ${{ parameters.rollbackTesting }}
                   workers: ${{ batch.size }}
@@ -342,11 +352,11 @@ stages:
                   pool: trident-ubuntu-official-1es-pool-eastus2
                   testSecureBoot: ${{ parameters.testSecureBoot }}
                   dependsOnPublishAzureImage: ${{ gt(parameters.workers, 1) }}
-
       - ${{ if eq(parameters.includeUKI, true) }}:
           - ${{ each batch in parameters.workerBatches }}:
               - template: testing-template.yml
                 parameters:
+                  artifactSuffix: ${{ parameters.artifactSuffix }}
                   updateIterationCount: ${{ parameters.updateIterationCount }}
                   rollbackTesting: ${{ parameters.rollbackTesting }}
                   workers: ${{ batch.size }}
