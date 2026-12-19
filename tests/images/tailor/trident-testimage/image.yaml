@@ -71,6 +71,7 @@ config:
         - iproute
         - lsof
         - mdadm
+        - net-tools
         - netplan
         - openssh-server
         - tpm2-tools

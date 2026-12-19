@@ -96,6 +96,7 @@ config:
       install:
         - chrony
         - dracut-virtio
+        - net-tools
     kernelCommandLine:
       extraCommandLine:
         - console=tty0
