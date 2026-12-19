@@ -1,16 +1,5 @@
 # e2e-arm64-template will run arm64 trident tests for each of our scenarios.
 # This includes unit tests, integration tests, and end-to-end tests.
-#
-# This pipeline will use the latest release versions of base images unless,
-# prior to invoking this template, an artifact has been created with information
-# about the desired base image.  This artifact should be created by one of these
-# templates:
-#
-#   .pipelines/templates/stages/base_image_config/create-base-image-config-artifact.yml
-#
-# With this template, set baseImageArtifactStage=CreateBaseImageConfig. This will
-# ensure that e2e-template waits for the base image artifact to be created.
-#
 parameters:
   - name: "stageType"
     displayName: "Pipeline configuration type"
@@ -37,10 +26,6 @@ parameters:
       - forceBuild
       - prebuilt
 
-  - name: baseImageArtifactStage
-    type: string
-    default: ""
-
   - name: micVersion
     displayName: MIC Version
     type: string
@@ -63,7 +48,6 @@ stages:
       tridentArtifactName: trident-binaries
       codeCoverage: false
       tridentBuildOptions: ${{ parameters.tridentBuildOptions }}
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
       targetArchitecture: arm64
 
   - ${{ if or(eq(parameters.stageType, 'pr-e2e'), eq(parameters.stageType, 'ci'), eq(parameters.stageType, 'pre'), eq(parameters.stageType, 'full-validation')) }}:

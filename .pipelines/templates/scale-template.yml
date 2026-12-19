@@ -9,24 +9,6 @@ parameters:
       - pre
       - rel
 
-  - name: baseimgBuildType
-    displayName: Base Image build type
-    type: string
-    values:
-      - preview
-      - release
-    default: "release"
-
-  - name: baseImagePipelineBuildId
-    displayName: "Build Id of the pipeline run, default will select latest successful run from pipeline 2116 ([AMD64-6-OneBranch]-Prod-BuildImages) with tag 3.0-preview"
-    type: string
-    default: "latestFromBranch"
-
-  - name: baseImageArm64PipelineBuildId
-    displayName: "Build Id of the pipeline run, default will select latest successful run from pipeline 2117 ([ARM64-6-OneBranch]-Prod-BuildImages) with tag 3.0-preview"
-    type: string
-    default: "latestFromBranch"
-
   - name: baseimgAzlVersion
     displayName: Base Image AZL version
     type: string
@@ -68,15 +50,6 @@ parameters:
     default: false
 
 stages:
-  - template: stages/base_image_config/create-base-image-config-artifact.yml
-    parameters:
-      baseimgBuildType: ${{ parameters.baseimgBuildType }}
-      baseImagePipelineBuildId: ${{ parameters.baseImagePipelineBuildId }}
-      baseImageArm64PipelineBuildId: ${{ parameters.baseImageArm64PipelineBuildId }}
-      # Use same build ids for rpms as base image
-      rpmsPipelineBuildId: ${{ parameters.baseImagePipelineBuildId }}
-      rpmsArm64PipelineBuildId: ${{ parameters.baseImageArm64PipelineBuildId }}
-
   # Build tools (Go stuff)
   - template: stages/building_tools/building-tools.yml
 
@@ -86,11 +59,10 @@ stages:
       stageType: ${{ parameters.stageType }}
       tridentArtifactName: trident-binaries
       codeCoverage: false
-      ${{ if or(eq(parameters.forceTridentRebuild, true), eq(parameters.baseimgBuildType, 'preview')) }}:
+      ${{ if eq(parameters.forceTridentRebuild, true) }}:
         tridentBuildOptions: forceBuild
       ${{ else }}:
         tridentBuildOptions: default
-      dependsOnStage: CreateBaseImageConfig
       targetArchitecture: amd64
 
   # Test Servicing on VMs
@@ -105,7 +77,6 @@ stages:
       includeQemu: ${{ parameters.includeQemu }}
       includeAzure: ${{ parameters.includeAzure }}
       includeUKI: ${{ parameters.includeUKI }}
-      dependsOnStage: CreateBaseImageConfig
       # Split 256 workers into 4 batches of 64 to stay under ADO's per-phase
       # YAML expansion limit. Each batch becomes a separate parallel job group.
       workerBatches:

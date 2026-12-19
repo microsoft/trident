@@ -128,10 +128,6 @@ jobs:
           targetPath: "$(Build.ArtifactStagingDirectory)/ssh"
         displayName: Download SSH Keys
 
-      - template: ../common_tasks/find-base-image-version.yml
-        parameters:
-          architecture: ${{ parameters.targetArchitecture }}
-          tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
       - template: ./trident-testimg-template.yml
         parameters:
           tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
@@ -144,9 +140,6 @@ jobs:
           micArchitecture: ${{ parameters.targetArchitecture }}
           pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
           tridentArtifactName: $(tridentArtifactName)
-          baseimgBuildType: $(BASEIMG_BUILD_TYPE)
-          baseimgVersion: $(BASEIMG_VERSION)
-          rpmsVersion: $(RPMS_VERSION)
           baseimgAzureLinuxVersion: ${{ parameters.baseimgAzlVersion }}
           baseimgTypes:
             - ${{ parameters.baseimgType }}

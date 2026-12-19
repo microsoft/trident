@@ -1,16 +1,5 @@
 # e2e-template will run AMD64 trident tests for each of our scenarios.
 # This includes unit tests, integration tests, and end-to-end tests.
-#
-# This pipeline will use the latest release versions of base images unless,
-# prior to invoking this template, an artifact has been created with information
-# about the desired base image.  This artifact should be created by one of these
-# templates:
-#
-#   .pipelines/templates/stages/base_image_config/create-base-image-config-artifact.yml
-#
-# With this template, set baseImageArtifactStage=CreateBaseImageConfig. This will
-# ensure that e2e-template waits for the base image artifact to be created.
-#
 parameters:
   # Define which service connection to use for accessing ACR.
   #   `maritimus-dev-acr-write-umi` is the service connection for the Polar SC
@@ -33,7 +22,6 @@ parameters:
       - pre
       - rel
       - full-validation
-      - azl-validation
 
   - name: blockPublishing
     displayName: "Block publishing to artifact feed"
@@ -90,10 +78,6 @@ parameters:
     type: boolean
     default: false
 
-  - name: baseImageArtifactStage
-    type: string
-    default: ""
-
   # Define whether to run tests using SecureBoot or not. This impacts both
   # which tests run (many encryption-related tests only run with SecureBoot enabled) and
   # how the test machines are configured.
@@ -103,14 +87,13 @@ parameters:
 
 stages:
   - ${{ if ne( parameters.tridentBuildOptions, 'prebuilt') }}:
-    # Trident Build/Download, azl-validation will use trident RPMs from AZL build
+    # Trident Build/Download
     - template: stages/trident_rpms/trident-stage.yml
       parameters:
         stageType: ${{ parameters.stageType }}
         tridentArtifactName: trident-binaries
         codeCoverage: false
         tridentBuildOptions: ${{ parameters.tridentBuildOptions }}
-        dependsOnStage: ${{ parameters.baseImageArtifactStage }}
         targetArchitecture: amd64
 
   # Build tools (Go stuff)
@@ -147,12 +130,9 @@ stages:
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}
           clones: 1
-          dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
   # Build Trident container image (depends on GetTridentBinaries_rpms_amd64)
   - template: stages/build_docker_image/trident-container.yml
-    parameters:
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
   # Build Trident installer ISO (host)
   - template: stages/build_image/build-image.yml
@@ -163,7 +143,6 @@ stages:
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
       clones: 1
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
   # Build Trident split (stage and finalize separated) installer ISO (host)
   - template: stages/build_image/build-image.yml
@@ -174,7 +153,6 @@ stages:
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
       clones: 1
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
   # Build Trident installer ISO (container)
   - template: stages/build_image/build-image.yml
@@ -186,7 +164,6 @@ stages:
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
       clones: 1
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
   # Build Trident test image (regular)
   - template: stages/build_image/build-image.yml
@@ -196,7 +173,6 @@ stages:
       tailorSelect: arch=amd64,distro=azl3,runtime=host,scenario=base,variant=plain
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
   # Build Trident test image (container)
   - template: stages/build_image/build-image.yml
@@ -207,7 +183,6 @@ stages:
       runtimeEnv: "container"
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
   # Build Trident test image for root-verity (host)
   - template: stages/build_image/build-image.yml
@@ -217,7 +192,6 @@ stages:
       tailorSelect: arch=amd64,distro=azl3,runtime=host,scenario=base,variant=root-verity
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
   # Build Trident test image for root-verity (container)
   - template: stages/build_image/build-image.yml
@@ -228,7 +202,6 @@ stages:
       runtimeEnv: "container"
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
   # Build Trident test image for usr-verity (host)
   - template: stages/build_image/build-image.yml
@@ -238,7 +211,6 @@ stages:
       tailorSelect: arch=amd64,distro=azl3,runtime=host,scenario=base
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
   # Build Trident test image for usr-verity (container)
   - template: stages/build_image/build-image.yml
@@ -249,7 +221,6 @@ stages:
       runtimeEnv: "container"
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
   # dom0 is failing for not known reasons ... comment out for now to unblock.
   # If this stage is re-enabled later, update the disabled template first to finish
@@ -266,7 +237,6 @@ stages:
       micBuildType: ${{ parameters.micBuildType }}
       micVersion: ${{ parameters.micVersion }}
       verboseLogging: true
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
       testSecureBoot: ${{ parameters.testSecureBoot }}
       # Expect GRUB w/o verity to succeed and it works locally, but
       # fails in pipeline to reconnect to VM after first A/B update,
@@ -283,7 +253,6 @@ stages:
       micVersion: ${{ parameters.micVersion }}
       verboseLogging: true
       updateIterationCount: ${{ parameters.numberOfUpdateIterations }}
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
       testSecureBoot: ${{ parameters.testSecureBoot }}
 
   - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
@@ -292,7 +261,6 @@ stages:
   # Validate trident-acl-agent (storm A/B update scenario against a real tridentd)
   - template: stages/testing_acl_agent/trident-acl-agent-test.yml
     parameters:
-      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
       aclAgentTestParallelJobs: ${{ parameters.aclAgentTestParallelJobs }}
       acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
       micBuildType: ${{ parameters.micBuildType }}
@@ -303,7 +271,6 @@ stages:
       # Functional Testing
       - template: stages/testing_functional/functional-testing.yml
         parameters:
-          dependsOnStage: ${{ parameters.baseImageArtifactStage }}
           ${{ if parameters.forceFunctionalTestImageRebuild }}:
             downloadPrebuiltImage: false
 
@@ -325,7 +292,6 @@ stages:
 
       - template: direct-streaming-test.yml
         parameters:
-          dependsOnStage: ${{ parameters.baseImageArtifactStage }}
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}
           testSecureBoot: ${{ parameters.testSecureBoot }}
@@ -335,13 +301,11 @@ stages:
       # Functional Testing
       - template: stages/testing_functional/functional-testing.yml
         parameters:
-          dependsOnStage: ${{ parameters.baseImageArtifactStage }}
           ${{ if parameters.forceFunctionalTestImageRebuild }}:
             downloadPrebuiltImage: false
 
       - template: direct-streaming-test.yml
         parameters:
-          dependsOnStage: ${{ parameters.baseImageArtifactStage }}
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}
           testSecureBoot: ${{ parameters.testSecureBoot }}
@@ -368,11 +332,9 @@ stages:
       - template: stages/testing_functional/functional-testing.yml
         parameters:
           downloadPrebuiltImage: false
-          dependsOnStage: ${{ parameters.baseImageArtifactStage }}
 
       - template: direct-streaming-test.yml
         parameters:
-          dependsOnStage: ${{ parameters.baseImageArtifactStage }}
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}
           testSecureBoot: ${{ parameters.testSecureBoot }}
@@ -383,40 +345,12 @@ stages:
       - template: stages/testing_functional/functional-testing.yml
         parameters:
           rerunTests: false
-          dependsOnStage: ${{ parameters.baseImageArtifactStage }}
           ${{ if parameters.forceFunctionalTestImageRebuild }}:
             downloadPrebuiltImage: false
 
       # Run direct streaming tests for amd64 with streaming images
       - template: direct-streaming-test.yml
         parameters:
-          dependsOnStage: ${{ parameters.baseImageArtifactStage }}
-          micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
-          testSecureBoot: ${{ parameters.testSecureBoot }}
-
-  # TESTING stages for AZL-VALIDATION
-  - ${{ if eq(parameters.stageType, 'azl-validation') }}:
-      - ${{ if parameters.baremetalTestsEnabled }}:
-          # BM Testing (host, weekly)
-          - template: stages/testing_baremetal/baremetal-testing.yml
-            parameters:
-              buildPurpose: "weekly"
-              runtimeEnv: "host"
-              acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
-
-          # BM Testing (container, weekly)
-          - template: stages/testing_baremetal/baremetal-testing.yml
-            parameters:
-              buildPurpose: "weekly"
-              runtimeEnv: "container"
-              extraDependsOn: "BaremetalDeploymentTesting_host"
-              acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
-
-      # Run direct streaming tests for amd64 with streaming images
-      - template: direct-streaming-test.yml
-        parameters:
-          dependsOnStage: ${{ parameters.baseImageArtifactStage }}
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}
           testSecureBoot: ${{ parameters.testSecureBoot }}

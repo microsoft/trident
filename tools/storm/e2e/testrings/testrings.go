@@ -139,7 +139,6 @@ const DefaultTestRing = TestRingCi
 // only happen to overlap on pr-e2e, ci and pre, and the pipeline templates pass
 // the former straight through as the latter.
 var pipelineStageAliases = map[TestRing]TestRing{
-	"azl-validation": TestRingCi,
 	// A PR-gate pipeline, so it runs the PR ring: falling through to the
 	// default would give it the post-merge CI set instead.
 	"pr-e2e-azure": TestRingPrE2e,

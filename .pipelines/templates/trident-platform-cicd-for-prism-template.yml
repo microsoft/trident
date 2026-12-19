@@ -1,7 +1,6 @@
 # TRIDENT PLATFORM CICD TEMPLATE
 # This template is used by the platform-cicd-preview pipeline to
-# build and test Trident deployment scenarios for a specified AZL
-# preview build.
+# build and test Trident deployment scenarios with a specified MIC build.
 
 parameters:
   - name: micBuildType
@@ -19,7 +18,6 @@ parameters:
     default: "*.*.*"
 
 stages:
-    - template: stages/base_image_config/create-base-image-config-artifact.yml
     - template: e2e-template.yml
       parameters:
         stageType: ci
@@ -27,11 +25,9 @@ stages:
         tridentBuildOptions: forceBuild
         micBuildType: ${{ parameters.micBuildType }}
         micVersion: ${{ parameters.micVersion }}
-        baseImageArtifactStage: CreateBaseImageConfig
     - template: e2e-arm64-template.yml
       parameters:
         stageType: ci
         tridentBuildOptions: forceBuild
-        baseImageArtifactStage: CreateBaseImageConfig
         micBuildType: ${{ parameters.micBuildType }}
         micVersion: ${{ parameters.micVersion }}

@@ -43,12 +43,6 @@ steps:
     workingDirectory: ${{ parameters.tridentRepoDirectory }}
     displayName: Start Docker
 
-  - template: ../common_tasks/preview-container.yml
-    parameters:
-      dockerfilePath: ${{ parameters.tridentRepoDirectory }}/packaging/docker/Dockerfile.full
-      tridentSourceDirectory: ${{ parameters.tridentRepoDirectory }}
-      targetArchitecture: ${{ parameters.targetArchitecture }}
-
   - script: |
       set -eux
       full_version=$(trident_version)
