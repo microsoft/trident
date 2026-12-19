@@ -4,11 +4,6 @@ parameters:
     type: boolean
     default: false
 
-  - name: baseimgAzlVersion
-    displayName: Base Image AZL version
-    type: string
-    default: "3.0"
-
   - name: numberOfWorkers
     displayName: Number of worker to run tests on (max of 256)
     type: number
@@ -112,7 +107,6 @@ extends:
         parameters:
           stageType: pre
           verboseLogging: ${{ parameters.debug }}
-          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
           numberOfWorkers: ${{ parameters.numberOfWorkers }}
           numberOfUpdateIterations: ${{ parameters.numberOfUpdateIterations }}
           forceTridentRebuild: ${{ parameters.forceTridentRebuild }}

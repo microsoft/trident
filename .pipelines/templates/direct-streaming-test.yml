@@ -80,16 +80,11 @@ stages:
         - template: stages/trident_images/build-image.yml
           parameters:
             labelPrefix: "" # No prefix for this image
-            pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
-            targetArchitecture: ${{ parameters.targetArchitecture }}
+            architecture: ${{ parameters.targetArchitecture }}
             label: "trident-direct-streaming-installer-${{ parameters.targetArchitecture }}"
             imageFile: "artifacts/trident-direct-streaming-installer-${{ parameters.targetArchitecture }}.iso"
             tailorImage: trident-streaming-installer
             tailorSelect: arch=${{ parameters.targetArchitecture }},distro=azl3
-            ${{ if eq(parameters.targetArchitecture, 'arm64') }}:
-              baseimgType: core_arm64
-            ${{ if eq(parameters.targetArchitecture, 'amd64') }}:
-              baseimgType: baremetal
             # Need rcp-agent from go tools
             downloadGoTools: true
             timeoutInMinutes: 30
@@ -114,18 +109,13 @@ stages:
         - template: stages/trident_images/build-image.yml
           parameters:
             labelPrefix: "" # No prefix for this image
-            pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
-            targetArchitecture: ${{ parameters.targetArchitecture }}
+            architecture: ${{ parameters.targetArchitecture }}
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
             label: "azurelinux-direct-streaming-testimage-${{ parameters.targetArchitecture }}"
             imageFile: "artifacts/azurelinux-direct-streaming-testimage-${{ parameters.targetArchitecture }}.cosi"
             tailorImage: azurelinux-direct-streaming-testimage
             tailorSelect: arch=${{ parameters.targetArchitecture }},distro=azl3
-            ${{ if eq(parameters.targetArchitecture, 'arm64') }}:
-              baseimgType: core_arm64
-            ${{ if eq(parameters.targetArchitecture, 'amd64') }}:
-              baseimgType: baremetal
             timeoutInMinutes: 30
 
     # Run netlaunch test to validate direct streaming installer
@@ -154,15 +144,13 @@ stages:
           - template: stages/trident_images/build-image.yml
             parameters:
               labelPrefix: "" # No prefix for this image
-              pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
-              targetArchitecture: ${{ parameters.targetArchitecture }}
+              architecture: ${{ parameters.targetArchitecture }}
               micBuildType: ${{ parameters.micBuildType }}
               micVersion: ${{ parameters.micVersion }}
               label: "ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.targetArchitecture }}"
               imageFile: "artifacts/ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.targetArchitecture }}.cosi"
               tailorImage: external-streaming-conversion
               tailorSelect: arch=${{ parameters.targetArchitecture }},variant=ubuntu${{ubuntuVersion}}
-              baseimgType: ubuntu_${{ubuntuVersion}}_${{ parameters.targetArchitecture }}
               downloadTrident: false
               timeoutInMinutes: 30
       # Run netlaunch test to validate direct streaming installer
@@ -190,8 +178,7 @@ stages:
         - template: stages/trident_images/build-image.yml
           parameters:
             labelPrefix: "" # No prefix for this image
-            pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
-            targetArchitecture: ${{ parameters.targetArchitecture }}
+            architecture: ${{ parameters.targetArchitecture }}
             # TODO: need newest IC to overcome fstab issues with IC 1.2,
             #       use dev and main for now to get the most recent.
             # micBuildType: ${{ parameters.micBuildType }}
@@ -202,7 +189,6 @@ stages:
             imageFile: "artifacts/gb200-direct-streaming-testimage-2404-${{ parameters.targetArchitecture }}.cosi"
             tailorImage: external-streaming-conversion
             tailorSelect: arch=${{ parameters.targetArchitecture }},variant=gb2002404
-            baseimgType: "gb200_2404_${{ parameters.targetArchitecture }}"
             downloadTrident: false
             timeoutInMinutes: 60
 
