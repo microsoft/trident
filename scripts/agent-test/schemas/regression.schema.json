@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "trident-test/regression.schema.json",
+  "title": "trident-test regression proof (results/regression.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "kind", "test", "commit", "dirty", "parentCommit", "carried", "parent", "head", "status", "startedAt", "durationSeconds"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "kind": {"const": "regression"},
+    "test": {"type": "string", "minLength": 1},
+    "package": {"type": "string"},
+    "commit": {"$ref": "#/$defs/sha"},
+    "dirty": {"type": "boolean"},
+    "parentCommit": {"$ref": "#/$defs/sha"},
+    "carried": {"type": "array", "items": {"type": "string"}},
+    "parent": {"$ref": "#/$defs/outcome"},
+    "head": {"$ref": "#/$defs/outcome"},
+    "status": {"enum": ["passed", "failed", "error"]},
+    "startedAt": {"type": "string"},
+    "durationSeconds": {"type": "number", "minimum": 0}
+  },
+  "$defs": {
+    "sha": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "outcome": {"enum": ["passed", "failed", "not-found", "build-failed"]}
+  }
+}
