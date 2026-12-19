@@ -31,3 +31,6 @@ config:
     postCustomization:
       - content:
           $include: ../common/scripts/customize-image-c3269a28da.yaml
+      - content:
+          $include: ../common/scripts/selinux-label-disabled.yaml
+        interpreter: /bin/bash
