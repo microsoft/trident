@@ -1,12 +1,5 @@
 parameters:
-  - name: pipelineArchitecture
-    type: string
-    values:
-      - arm64
-      - amd64
-    default: amd64
-
-  - name: targetArchitecture
+  - name: architecture
     type: string
     values:
       - arm64
@@ -61,16 +54,16 @@ parameters:
 
 stages:
   - ${{ if or(parameters.testAzureLinuxStreamingImage, parameters.testUbuntuStreamingImage) }}:
-    - stage: BuildInstallerForDirectStreaming_${{ parameters.targetArchitecture }}
-      displayName: Build ${{ parameters.targetArchitecture }} Installer for Direct Streaming
+    - stage: BuildInstallerForDirectStreaming_${{ parameters.architecture }}
+      displayName: Build ${{ parameters.architecture }} Installer for Direct Streaming
       dependsOn:
-        - ${{ if eq(parameters.pipelineArchitecture, 'arm64') }}:
+        - ${{ if eq(parameters.architecture, 'arm64') }}:
           - BuildingTools_arm64
-        - ${{ if eq(parameters.pipelineArchitecture, 'amd64') }}:
+        - ${{ if eq(parameters.architecture, 'amd64') }}:
           - BuildingTools
-        - ${{ if eq(parameters.targetArchitecture, 'arm64') }}:
+        - ${{ if eq(parameters.architecture, 'arm64') }}:
           - GetTridentBinaries_rpms_arm64
-        - ${{ if eq(parameters.targetArchitecture, 'amd64') }}:
+        - ${{ if eq(parameters.architecture, 'amd64') }}:
           - GetTridentBinaries_rpms_amd64
         - PrepareSSHKeys
         - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -80,26 +73,26 @@ stages:
         - template: stages/trident_images/build-image.yml
           parameters:
             labelPrefix: "" # No prefix for this image
-            architecture: ${{ parameters.targetArchitecture }}
-            label: "trident-direct-streaming-installer-${{ parameters.targetArchitecture }}"
-            imageFile: "artifacts/trident-direct-streaming-installer-${{ parameters.targetArchitecture }}.iso"
+            architecture: ${{ parameters.architecture }}
+            label: "trident-direct-streaming-installer-${{ parameters.architecture }}"
+            imageFile: "artifacts/trident-direct-streaming-installer-${{ parameters.architecture }}.iso"
             tailorImage: trident-streaming-installer
-            tailorSelect: arch=${{ parameters.targetArchitecture }},distro=azl3
+            tailorSelect: arch=${{ parameters.architecture }},distro=azl3
             # Need rcp-agent from go tools
             downloadGoTools: true
             timeoutInMinutes: 30
 
   - ${{ if parameters.testAzureLinuxStreamingImage }}:
-    - stage: BuildImagesForDirectStreaming_azurelinux_${{ parameters.targetArchitecture }}
-      displayName: Build ${{ parameters.targetArchitecture }} azurelinux Images for Direct Streaming
+    - stage: BuildImagesForDirectStreaming_azurelinux_${{ parameters.architecture }}
+      displayName: Build ${{ parameters.architecture }} azurelinux Images for Direct Streaming
       dependsOn:
-        - ${{ if eq(parameters.targetArchitecture, 'arm64') }}:
+        - ${{ if eq(parameters.architecture, 'arm64') }}:
           - GetTridentBinaries_rpms_arm64
-        - ${{ if eq(parameters.targetArchitecture, 'amd64') }}:
+        - ${{ if eq(parameters.architecture, 'amd64') }}:
           - GetTridentBinaries_rpms_amd64
-        - ${{ if eq(parameters.pipelineArchitecture, 'arm64') }}:
+        - ${{ if eq(parameters.architecture, 'arm64') }}:
           - BuildingTools_arm64
-        - ${{ if eq(parameters.pipelineArchitecture, 'amd64') }}:
+        - ${{ if eq(parameters.architecture, 'amd64') }}:
           - BuildingTools
         - PrepareSSHKeys
         - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -109,32 +102,32 @@ stages:
         - template: stages/trident_images/build-image.yml
           parameters:
             labelPrefix: "" # No prefix for this image
-            architecture: ${{ parameters.targetArchitecture }}
+            architecture: ${{ parameters.architecture }}
             micBuildType: ${{ parameters.micBuildType }}
             micVersion: ${{ parameters.micVersion }}
-            label: "azurelinux-direct-streaming-testimage-${{ parameters.targetArchitecture }}"
-            imageFile: "artifacts/azurelinux-direct-streaming-testimage-${{ parameters.targetArchitecture }}.cosi"
+            label: "azurelinux-direct-streaming-testimage-${{ parameters.architecture }}"
+            imageFile: "artifacts/azurelinux-direct-streaming-testimage-${{ parameters.architecture }}.cosi"
             tailorImage: azurelinux-direct-streaming-testimage
-            tailorSelect: arch=${{ parameters.targetArchitecture }},distro=azl3
+            tailorSelect: arch=${{ parameters.architecture }},distro=azl3
             timeoutInMinutes: 30
 
     # Run netlaunch test to validate direct streaming installer
     - template: stages/direct-streaming/netlaunch-testing.yml
       parameters:
-        targetArchitecture: ${{ parameters.targetArchitecture }}
-        buildImageStage: BuildImagesForDirectStreaming_azurelinux_${{ parameters.targetArchitecture }}
-        testImageName: azurelinux-direct-streaming-testimage-${{ parameters.targetArchitecture }}
+        targetArchitecture: ${{ parameters.architecture }}
+        buildImageStage: BuildImagesForDirectStreaming_azurelinux_${{ parameters.architecture }}
+        testImageName: azurelinux-direct-streaming-testimage-${{ parameters.architecture }}
         streamingImageScenario: azurelinux
         testSecureBoot: ${{ parameters.testSecureBoot }}
 
   - ${{ if parameters.testUbuntuStreamingImage }}:
     - ${{ each ubuntuVersion in parameters.ubuntuVersions }}:
-      - stage: BuildImagesForDirectStreaming_ubuntu_${{ubuntuVersion}}_${{ parameters.targetArchitecture }}
-        displayName: Build ${{ parameters.targetArchitecture }} ubuntu ${{ubuntuVersion}} Images for Direct Streaming
+      - stage: BuildImagesForDirectStreaming_ubuntu_${{ubuntuVersion}}_${{ parameters.architecture }}
+        displayName: Build ${{ parameters.architecture }} ubuntu ${{ubuntuVersion}} Images for Direct Streaming
         dependsOn:
-          - ${{ if eq(parameters.pipelineArchitecture, 'arm64') }}:
+          - ${{ if eq(parameters.architecture, 'arm64') }}:
             - BuildingTools_arm64
-          - ${{ if eq(parameters.pipelineArchitecture, 'amd64') }}:
+          - ${{ if eq(parameters.architecture, 'amd64') }}:
             - BuildingTools
           - PrepareSSHKeys
           - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -144,31 +137,31 @@ stages:
           - template: stages/trident_images/build-image.yml
             parameters:
               labelPrefix: "" # No prefix for this image
-              architecture: ${{ parameters.targetArchitecture }}
+              architecture: ${{ parameters.architecture }}
               micBuildType: ${{ parameters.micBuildType }}
               micVersion: ${{ parameters.micVersion }}
-              label: "ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.targetArchitecture }}"
-              imageFile: "artifacts/ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.targetArchitecture }}.cosi"
+              label: "ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.architecture }}"
+              imageFile: "artifacts/ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.architecture }}.cosi"
               tailorImage: external-streaming-conversion
-              tailorSelect: arch=${{ parameters.targetArchitecture }},variant=ubuntu${{ubuntuVersion}}
+              tailorSelect: arch=${{ parameters.architecture }},variant=ubuntu${{ubuntuVersion}}
               downloadTrident: false
               timeoutInMinutes: 30
       # Run netlaunch test to validate direct streaming installer
       - template: stages/direct-streaming/netlaunch-testing.yml
         parameters:
-          targetArchitecture: ${{ parameters.targetArchitecture }}
-          buildImageStage: BuildImagesForDirectStreaming_ubuntu_${{ubuntuVersion}}_${{ parameters.targetArchitecture }}
-          testImageName: ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.targetArchitecture }}
+          targetArchitecture: ${{ parameters.architecture }}
+          buildImageStage: BuildImagesForDirectStreaming_ubuntu_${{ubuntuVersion}}_${{ parameters.architecture }}
+          testImageName: ubuntu-direct-streaming-testimage-${{ubuntuVersion}}-${{ parameters.architecture }}
           streamingImageScenario: ubuntu
           testSecureBoot: ${{ parameters.testSecureBoot }}
 
-  - ${{ if and(parameters.testGB200StreamingImage, eq(parameters.targetArchitecture, 'arm64')) }}:
-    - stage: BuildImagesForDirectStreaming_gb200_${{ parameters.targetArchitecture }}
-      displayName: Build ${{ parameters.targetArchitecture }} gb200 Images for Direct Streaming
+  - ${{ if and(parameters.testGB200StreamingImage, eq(parameters.architecture, 'arm64')) }}:
+    - stage: BuildImagesForDirectStreaming_gb200_${{ parameters.architecture }}
+      displayName: Build ${{ parameters.architecture }} gb200 Images for Direct Streaming
       dependsOn:
-        - ${{ if eq( parameters.pipelineArchitecture, "arm64") }}:
+        - ${{ if eq( parameters.architecture, "arm64") }}:
           - BuildingTools_arm64
-        - ${{ if eq( parameters.pipelineArchitecture, "amd64") }}:
+        - ${{ if eq( parameters.architecture, "amd64") }}:
           - BuildingTools
         - PrepareSSHKeys
         - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -178,25 +171,25 @@ stages:
         - template: stages/trident_images/build-image.yml
           parameters:
             labelPrefix: "" # No prefix for this image
-            architecture: ${{ parameters.targetArchitecture }}
+            architecture: ${{ parameters.architecture }}
             # TODO: need newest IC to overcome fstab issues with IC 1.2,
             #       use dev and main for now to get the most recent.
             # micBuildType: ${{ parameters.micBuildType }}
             # micVersion: ${{ parameters.micVersion }}
             micBuildType: dev
             micVersion: main
-            label: "gb200-direct-streaming-testimage-2404-${{ parameters.targetArchitecture }}"
-            imageFile: "artifacts/gb200-direct-streaming-testimage-2404-${{ parameters.targetArchitecture }}.cosi"
+            label: "gb200-direct-streaming-testimage-2404-${{ parameters.architecture }}"
+            imageFile: "artifacts/gb200-direct-streaming-testimage-2404-${{ parameters.architecture }}.cosi"
             tailorImage: external-streaming-conversion
-            tailorSelect: arch=${{ parameters.targetArchitecture }},variant=gb2002404
+            tailorSelect: arch=${{ parameters.architecture }},variant=gb2002404
             downloadTrident: false
             timeoutInMinutes: 60
 
     # Run netlaunch test to validate direct streaming installer
     - template: stages/direct-streaming/netlaunch-testing.yml
       parameters:
-        targetArchitecture: ${{ parameters.targetArchitecture }}
-        buildImageStage: BuildImagesForDirectStreaming_gb200_${{ parameters.targetArchitecture }}
-        testImageName: gb200-direct-streaming-testimage-2404-${{ parameters.targetArchitecture }}
+        targetArchitecture: ${{ parameters.architecture }}
+        buildImageStage: BuildImagesForDirectStreaming_gb200_${{ parameters.architecture }}
+        testImageName: gb200-direct-streaming-testimage-2404-${{ parameters.architecture }}
         streamingImageScenario: gb200
         testSecureBoot: ${{ parameters.testSecureBoot }}
