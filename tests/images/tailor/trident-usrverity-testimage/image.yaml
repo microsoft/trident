@@ -45,6 +45,7 @@ config:
       install:
         # Pinned until microsoft/trident#1070 is fixed (lvm_t TPM access); remove when trident.te grants dev_rw_tpm(lvm_t).
         - selinux-policy-2.20240226-14.azl3
+        - cryptsetup
         - curl
         - device-mapper
         - efibootmgr
@@ -52,6 +53,7 @@ config:
         - iptables
         - lvm2
         - mdadm
+        - net-tools
         - netplan
         - openssh-server
         - systemd-udev
