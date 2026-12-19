@@ -224,7 +224,7 @@ jobs:
           rm -rf "$(Build.ArtifactStagingDirectory)/images"
 
           if [ -d "$(Build.ArtifactStagingDirectory)/trident" ]; then
-            find "$(Build.ArtifactStagingDirectory)/trident" -name '*.rpm' -exec mv -t bin/RPMS {} +
+            find "$(Build.ArtifactStagingDirectory)/trident" -name '*azl3*.rpm' -exec mv -t bin/RPMS {} +
             rm -rf "$(Build.ArtifactStagingDirectory)/trident"
           fi
 
