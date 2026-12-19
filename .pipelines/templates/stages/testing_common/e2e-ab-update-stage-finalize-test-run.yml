@@ -104,7 +104,7 @@ steps:
           --version $(version) \
           --stage-ab-update \
           $PROXY_ARG
-    timeoutInMinutes: 5
+    timeoutInMinutes: ${{ iif(eq(parameters.deploymentEnvironment, 'bareMetal'), 15, 5) }}
     workingDirectory: ${{ parameters.tridentSourceDirectory }}
     displayName: "🔄 Stage A/B update"
     condition: and(succeeded(), ne(variables['abActiveVolume'], 'null'))
