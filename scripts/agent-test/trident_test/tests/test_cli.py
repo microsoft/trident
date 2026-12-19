@@ -157,8 +157,8 @@ class SchemaTests(unittest.TestCase):
                 {
                     "id": "base_vm-container/ab-update-1-ab-update",
                     "status": "known",
-                    "knownFailure": "KF-I20",
-                    "issue": 1234,
+                    "knownFailure": "KF-container-variant-id",
+                    "issue": 1069,
                 },
             ],
             "counts": {

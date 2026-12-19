@@ -8,8 +8,8 @@ from trident_test.common import DEFAULT_REPO, Paths, load_yaml
 TODAY = date(2026, 12, 18)
 
 ENTRY = {
-    "id": "KF-I20",
-    "issue": "https://github.com/microsoft/trident/issues/1234",
+    "id": "KF-container-variant-id",
+    "issue": "https://github.com/microsoft/trident/issues/1069",
     "cases": ["base_vm-container/ab-update-1-ab-update"],
     "messageRegex": "VARIANT_ID",
     "blocksDownstream": True,
@@ -96,22 +96,24 @@ class KnownFailuresTests(unittest.TestCase):
         dup = self.entry()
         problems = self.check(doc(self.entry(), dup))
         self.assertTrue(any("duplicate id" in p for p in problems))
-        self.assertTrue(any("also listed by KF-I20" in p for p in problems))
+        self.assertTrue(
+            any("also listed by KF-container-variant-id" in p for p in problems)
+        )
         self.assertIn(
             "invalid messageRegex", self.check(doc(self.entry(messageRegex="(")))[0]
         )
 
     def test_pr_closing_listed_issue_must_remove_entry(self):
         for body in (
-            "Fixes #1234",
-            "this resolves: microsoft/trident#1234",
-            "Closes https://github.com/microsoft/trident/issues/1234.",
+            "Fixes #1069",
+            "this resolves: microsoft/trident#1069",
+            "Closes https://github.com/microsoft/trident/issues/1069.",
         ):
             with self.subTest(body=body):
                 problems = self.check(doc(self.entry()), pr_body=body)
-                self.assertIn("closes #1234", problems[0])
-        self.assertEqual(self.check(doc(self.entry()), pr_body="Relates to #1234"), [])
-        self.assertEqual(self.check(doc(), pr_body="Fixes #1234"), [])
+                self.assertIn("closes #1069", problems[0])
+        self.assertEqual(self.check(doc(self.entry()), pr_body="Relates to #1069"), [])
+        self.assertEqual(self.check(doc(), pr_body="Fixes #1069"), [])
 
 
 if __name__ == "__main__":
