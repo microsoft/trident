@@ -23,7 +23,9 @@ use crate::{
     dependencies::Dependency,
     efivar,
     exe::RunAndCheck,
-    files, osrelease, path, uki,
+    files,
+    osrelease::OsRelease,
+    path, uki,
 };
 
 /// Path to the pcrlock directory where .pcrlock files are located.
@@ -631,34 +633,16 @@ fn generate_pcrlock_files(
                 ))?
             );
         }
-        // AZL4's systemd-stub loads the inner kernel directly with Secure Boot off,
-        // without the extra firmware PCR 4 measurement expected on AZL3.
-        // Remove previously generated components too: an unmatched component makes
-        // systemd-pcrlock drop PCR 4 from the generated policy.
-        if osrelease::is_azl4().context("Failed to determine Azure Linux version")? {
-            files::remove_recursively_if_exists(
-                Path::new(PCRLOCK_DIR).join(BOOT_LOADER_CODE_UKI_PCRLOCK_DIR),
-            )
-            .context("Failed to remove obsolete inner-kernel PCR4 component")?;
-        } else if !efivar::secure_boot_is_enabled() {
-            for (index, uki_path) in uki_binaries.into_iter().enumerate() {
-                let pcrlock_file =
-                    generate_pcrlock_output_path(BOOT_LOADER_CODE_UKI_PCRLOCK_DIR, index);
-                debug!(
-                    "SecureBoot is disabled, so generating .pcrlock file at '{}' \
-                    to measure .linux section of UKI PE binary at '{}'",
-                    pcrlock_file.clone().display(),
-                    uki_path.clone().display()
-                );
-                generate_linux_authenticode(uki_path.clone(), pcrlock_file.clone()).context(
-                    format!(
-                        "Failed to generate .pcrlock file at '{}' for .linux section of UKI PE binary at '{}'",
-                        pcrlock_file.display(),
-                        uki_path.display()
-                    ),
-                )?;
-            }
-        }
+        // Measurements describe the serviced host's boot, not the runtime container.
+        let host_os_release =
+            OsRelease::read_host().unstructured("Failed to determine serviced host OS release")?;
+        update_inner_kernel_pcrlock_files(
+            &host_os_release,
+            uki_binaries,
+            &Path::new(PCRLOCK_DIR).join(BOOT_LOADER_CODE_UKI_PCRLOCK_DIR),
+            efivar::secure_boot_is_enabled,
+            generate_linux_authenticode,
+        )?;
     } else {
         debug!("Skipping generating bootloader and UKI .pcrlock files as PCR 4 is not requested");
     }
@@ -670,6 +654,46 @@ fn generate_pcrlock_files(
         "Failed to validate pcrlock log to confirm all required .pcrlock files have been generated",
     )?;
 
+    Ok(())
+}
+
+/// Updates the inner-kernel PCR4 component for the serviced host's boot model.
+fn update_inner_kernel_pcrlock_files<S, G>(
+    host_os_release: &OsRelease,
+    uki_binaries: Vec<PathBuf>,
+    component_dir: &Path,
+    secure_boot_enabled: S,
+    mut generate_linux: G,
+) -> Result<(), Error>
+where
+    S: FnOnce() -> bool,
+    G: FnMut(PathBuf, PathBuf) -> Result<(), Error>,
+{
+    // AZL4's systemd-stub loads the inner kernel directly with Secure Boot off,
+    // without the extra firmware PCR 4 measurement expected on AZL3.
+    // Remove previously generated components too: an unmatched component makes
+    // systemd-pcrlock drop PCR 4 from the generated policy.
+    if host_os_release.get_distro().is_azl4() {
+        files::remove_recursively_if_exists(component_dir)
+            .context("Failed to remove obsolete inner-kernel PCR4 component")?;
+    } else if !secure_boot_enabled() {
+        for (index, uki_path) in uki_binaries.into_iter().enumerate() {
+            let pcrlock_file = component_dir.join(format!("generated-{index}.pcrlock"));
+            debug!(
+                "SecureBoot is disabled, so generating .pcrlock file at '{}' \
+                to measure .linux section of UKI PE binary at '{}'",
+                pcrlock_file.display(),
+                uki_path.display()
+            );
+            generate_linux(uki_path.clone(), pcrlock_file.clone()).with_context(|| {
+                format!(
+                    "Failed to generate .pcrlock file at '{}' for .linux section of UKI PE binary at '{}'",
+                    pcrlock_file.display(),
+                    uki_path.display()
+                )
+            })?;
+        }
+    }
     Ok(())
 }
 
@@ -858,6 +882,67 @@ mod tests {
     use super::*;
 
     use enumflags2::make_bitflags;
+
+    #[test]
+    fn test_inner_kernel_components_follow_serviced_host_release() {
+        for (host_version, container_version, secure_boot) in [
+            ("3.0", "4.0", false),
+            ("4.0", "3.0", false),
+            ("3.0", "4.0", true),
+            ("4.0", "3.0", true),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let container_root = root.path().join("container");
+            let host_root = container_root.join("host");
+            for (path, version) in [
+                (&container_root, container_version),
+                (&host_root, host_version),
+            ] {
+                fs::create_dir_all(path.join("etc")).unwrap();
+                fs::write(
+                    path.join("etc/os-release"),
+                    format!("ID=azurelinux\nVERSION_ID={version}\n"),
+                )
+                .unwrap();
+            }
+            let container_release = OsRelease::read_root(&container_root).unwrap();
+            let host_release = OsRelease::read_root(&host_root).unwrap();
+            assert_ne!(container_release.get_distro(), host_release.get_distro());
+
+            let pcrlock_root = root.path().join("pcrlock.d");
+            let component_dir = pcrlock_root.join(BOOT_LOADER_CODE_UKI_PCRLOCK_DIR);
+            fs::create_dir_all(&component_dir).unwrap();
+            let component = component_dir.join("generated-0.pcrlock");
+            fs::write(&component, "existing").unwrap();
+            let sibling = pcrlock_root.join("other.pcrlock");
+            fs::write(&sibling, "unrelated").unwrap();
+            let mut generated = 0;
+            update_inner_kernel_pcrlock_files(
+                &host_release,
+                vec![PathBuf::from("host-uki.efi")],
+                &component_dir,
+                || secure_boot,
+                |_, path| {
+                    generated += 1;
+                    fs::write(path, "generated")?;
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+            if host_version == "4.0" {
+                assert_eq!(generated, 0);
+                assert!(!component_dir.exists());
+            } else {
+                assert_eq!(generated, usize::from(!secure_boot));
+                assert_eq!(
+                    fs::read_to_string(&component).unwrap(),
+                    if secure_boot { "existing" } else { "generated" }
+                );
+            }
+            assert_eq!(fs::read_to_string(sibling).unwrap(), "unrelated");
+        }
+    }
 
     #[test]
     fn test_to_pcr_arg() {
