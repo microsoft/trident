@@ -18,8 +18,8 @@ config:
       install:
         - binutils
         - trident-static-pcrlock-files
-        - selinux-policy
-        - selinux-policy-devel
+        # Pinned until microsoft/trident#1070 is fixed (lvm_t TPM access); remove when trident.te grants dev_rw_tpm(lvm_t).
+        - selinux-policy-devel-2.20240226-14.azl3
         - audit
     services:
       enable:
