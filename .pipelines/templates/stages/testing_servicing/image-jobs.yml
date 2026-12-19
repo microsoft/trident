@@ -1,0 +1,167 @@
+# Servicing image selections retain distinct base/update-A/update-B jobs.
+parameters:
+  - name: distro
+    displayName: "Azure Linux distribution"
+    type: string
+    default: azl3
+    values:
+      - azl3
+      - azl4
+
+  - name: artifactSuffix
+    displayName: "Suffix for image artifacts"
+    type: string
+    default: ''
+
+  - name: baseimgAzlVersion
+    displayName: Base Image AZL version
+    type: string
+    default: '3.0'
+
+  - name: includeQemu
+    displayName: Include qemu testing
+    type: boolean
+    default: false
+
+  - name: includeAzure
+    displayName: Include Azure testing
+    type: boolean
+    default: false
+
+  - name: includeUKI
+    displayName: Include UKI testing
+    type: boolean
+    default: false
+
+  - name: micBuildType
+    displayName: MIC Build Type
+    type: string
+    values:
+      - dev
+      - preview
+      - release
+    default: release
+
+  - name: micVersion
+    displayName: MIC Version
+    type: string
+    default: '*.*.*'
+
+jobs:
+  - ${{ if parameters.includeQemu }}:
+      - template: ../trident_images/build-image.yml
+        parameters:
+          label: qemu-base${{ parameters.artifactSuffix }}
+          distro: ${{ parameters.distro }}
+          tailorImage: vm
+          tailorVariant: grub-verity
+          tailorScenario: base
+          tailorOutputName: trident-vm-grub-verity-testimage
+          baseimgType: qemu_guest
+          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}
+          useStagedSshKeys: true
+      - template: ../trident_images/build-image.yml
+        parameters:
+          label: qemu-update-a${{ parameters.artifactSuffix }}
+          distro: ${{ parameters.distro }}
+          tailorImage: vm
+          tailorVariant: grub-verity
+          tailorScenario: update
+          tailorOutputName: trident-vm-grub-verity-testimage
+          baseimgType: qemu_guest
+          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}
+          useStagedSshKeys: true
+      - template: ../trident_images/build-image.yml
+        parameters:
+          label: qemu-update-b${{ parameters.artifactSuffix }}
+          distro: ${{ parameters.distro }}
+          tailorImage: vm
+          tailorVariant: grub-verity
+          tailorScenario: update
+          tailorOutputName: trident-vm-grub-verity-testimage
+          baseimgType: qemu_guest
+          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}
+          useStagedSshKeys: true
+  - ${{ if parameters.includeAzure }}:
+      - template: ../trident_images/build-image.yml
+        parameters:
+          label: azure-base${{ parameters.artifactSuffix }}
+          distro: ${{ parameters.distro }}
+          tailorImage: vm
+          tailorVariant: azure-grub-verity
+          tailorScenario: base
+          tailorOutputName: trident-vm-grub-verity-azure-testimage
+          baseimgType: core_selinux
+          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}
+      - template: ../trident_images/build-image.yml
+        parameters:
+          label: azure-update-a${{ parameters.artifactSuffix }}
+          distro: ${{ parameters.distro }}
+          tailorImage: vm
+          tailorVariant: azure-grub-verity
+          tailorScenario: update
+          tailorOutputName: trident-vm-grub-verity-azure-testimage
+          baseimgType: core_selinux
+          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}
+      - template: ../trident_images/build-image.yml
+        parameters:
+          label: azure-update-b${{ parameters.artifactSuffix }}
+          distro: ${{ parameters.distro }}
+          tailorImage: vm
+          tailorVariant: azure-grub-verity
+          tailorScenario: update
+          tailorOutputName: trident-vm-grub-verity-azure-testimage
+          baseimgType: core_selinux
+          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}
+  - ${{ if parameters.includeUKI }}:
+      - template: ../trident_images/build-image.yml
+        parameters:
+          label: uki-base${{ parameters.artifactSuffix }}
+          distro: ${{ parameters.distro }}
+          tailorImage: vm
+          tailorVariant: usr-verity
+          tailorScenario: base
+          tailorOutputName: trident-vm-usr-verity-testimage
+          baseimgType: qemu_guest
+          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}
+          useStagedSshKeys: true
+      - template: ../trident_images/build-image.yml
+        parameters:
+          label: uki-update-a${{ parameters.artifactSuffix }}
+          distro: ${{ parameters.distro }}
+          tailorImage: vm
+          tailorVariant: usr-verity
+          tailorScenario: update
+          tailorOutputName: trident-vm-usr-verity-testimage
+          baseimgType: qemu_guest
+          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}
+          useStagedSshKeys: true
+      - template: ../trident_images/build-image.yml
+        parameters:
+          label: uki-update-b${{ parameters.artifactSuffix }}
+          distro: ${{ parameters.distro }}
+          tailorImage: vm
+          tailorVariant: usr-verity
+          tailorScenario: update
+          tailorOutputName: trident-vm-usr-verity-testimage
+          baseimgType: qemu_guest
+          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
+          micBuildType: ${{ parameters.micBuildType }}
+          micVersion: ${{ parameters.micVersion }}
+          useStagedSshKeys: true
