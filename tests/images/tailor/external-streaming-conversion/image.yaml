@@ -1,31 +1,41 @@
+# Convert vendor-provided streaming images without customizing their contents.
 name: external-streaming-conversion
+
 matrix:
-  arch:
-    - amd64
-    - arm64
-  variant:
-    - ubuntu2204
-    - ubuntu2404
-    - gb2002404
+  arch: [amd64, arm64]
+  variant: [ubuntu2204, ubuntu2404, gb2002404]
+
 selectors:
-  include:
+  exclude:
     - arch: amd64
-      variant: ubuntu2204
-    - arch: amd64
-      variant: ubuntu2404
-    - arch: arm64
       variant: gb2002404
-    - arch: arm64
-      variant: ubuntu2204
-    - arch: arm64
-      variant: ubuntu2404
-base:
-  ref: ubuntu_2204_amd64
+
+operation: convert
+
+base: {$select: provider}
+
 outputs:
   - format: baremetal-image
-params:
-  shellDollar: $
-operation: convert
+
+variants:
+  provider:
+    axes: [variant, arch]
+    values:
+      ubuntu2204:
+        amd64:
+          ref: ubuntu_2204_amd64
+
+        arm64:
+          ref: ubuntu_2204_arm64
+      ubuntu2404:
+        amd64:
+          ref: ubuntu_2404_amd64
+
+        arm64:
+          ref: ubuntu_2404_arm64
+      gb2002404:
+        arm64:
+          ref: gb200_2404_arm64
+
 extraDependencies:
   - image.yaml
-  - ../common/scripts

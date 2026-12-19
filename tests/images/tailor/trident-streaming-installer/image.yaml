@@ -1,4 +1,6 @@
+# Live RCP installers for direct-streaming tests; payload COSIs are defined separately.
 name: trident-streaming-installer
+
 matrix:
   arch:
     - amd64
@@ -6,86 +8,167 @@ matrix:
   distro:
     - azl3
     - azl4
-selectors:
-  include:
-    - arch: amd64
-      distro: azl3
-    - arch: amd64
-      distro: azl4
-    - arch: arm64
-      distro: azl3
-    - arch: arm64
-      distro: azl4
-base:
-  ref: baremetal
+
+imports:
+  platform: ../common/platform-values.yaml
+
+base: {$select: 'platform::native-base'}
+
+rpmSources: {$select: 'platform::rpms'}
+
+params:
+  # Leave shell ${...} substitutions for the generated script, not Tailor.
+  shellDollar: $
+
 outputs:
   - format: iso
-params:
-  shellDollar: $
-extraDependencies:
-  - image.yaml
-  - ../common/files
-  - ../../../../bin/rcp-agent
-  - ../../../../tools/cmd/rcp-agent/rcp-agent.service
-  - ../common/scripts
+
 config:
-  iso:
-    additionalFiles:
-      - destination: /pre-trident-script.sh
-        source: ../common/files/streaming-pre-trident-script.slot
-      - destination: /rcp-agent.yaml
-        source: ../common/files/streaming-rcp-agent-config.slot
-    kernelCommandLine:
-      extraCommandLine:
-        - console=tty0
+  storage:
+    bootType: efi
+
+    disks:
+      - partitionTableType: gpt
+        maxSize: 4G
+        partitions:
+          - id: esp
+            type: esp
+            size: {$select: extras#/esp-size}
+
+          - id: rootfs
+            size: grow
+
+    filesystems:
+      - deviceId: esp
+        type: fat32
+        mountPoint:
+          path: /boot/efi
+          options: umask=0077
+
+      - deviceId: rootfs
+        type: ext4
+        mountPoint:
+          path: /
+
   os:
-    additionalFiles:
-      - destination: /usr/lib/systemd/system/getty@.service
-        source: ../common/files/live-getty@.service
-      - destination: /usr/lib/systemd/system/serial-getty@.service
-        source: ../common/files/live-serial-getty@.service
-      - destination: /root/.profile
-        source: ../common/files/installer-host-root.profile
-      - destination: /usr/bin/rcp-agent
-        permissions: '755'
-        source: ../common/files/rcp-agent
-      - destination: /usr/lib/systemd/system/rcp-agent.service
-        source: ../common/files/rcp-agent.service
     bootloader:
       resetType: hard-reset
+
     hostname: trident-direct-streaming-mos-testimage
+
     packages:
+      update:
+        - systemd
+
       install:
         - binutils
         - curl
         - device-mapper
-      update:
-        - systemd
-    selinux:
-      mode: enforcing
+        - {$select: 'platform::packages#/manager'}
+        - dosfstools
+        - efibootmgr
+        - {$select: 'platform::network-tools'}
+        - lsof
+        - mdadm
+        - netplan
+        - {$select: extras#/packages}
+        - ntfs-3g
+        - ntfsprogs
+        - openssh-server
+        - squashfs-tools
+        - tar
+        - tpm2-tools
+        - veritysetup
+        - vim
+        - selinux-policy-devel
+        - setools-console
+        - trident
+        - trident-selinux
+        - trident-install-service
+
     services:
-      disable:
-        - trident-install
       enable:
         - sshd
         - rcp-agent
         - tridentd.socket
+        - {$select: 'platform::networking#/services'}
+      disable:
+        - trident-install
+
+    additionalFiles:
+      - source: ../common/files/live-getty@.service
+        destination: /usr/lib/systemd/system/getty@.service
+      - source: ../common/files/live-serial-getty@.service
+        destination: /usr/lib/systemd/system/serial-getty@.service
+      - source: ../common/files/installer-host-root.profile
+        destination: /root/.profile
+      - source: ../common/files/rcp-agent
+        destination: /usr/bin/rcp-agent
+        permissions: '755'
+      - source: ../common/files/rcp-agent.service
+        destination: /usr/lib/systemd/system/rcp-agent.service
+      - {$select: extras#/files}
+      - {$select: platform::live-networking-files}
+
+    selinux:
+      mode: enforcing
+
   scripts:
     postCustomization:
-      - arguments:
+      - content: {$include: ../common/scripts.yaml#/installer-host-post-install}
+        arguments:
           - stream-image-test
-        content:
-          $include: ../common/scripts/installer-host-post-install.yaml
         interpreter: /bin/sh
-  storage:
-    bootType: efi
-    filesystems:
-      - deviceId: esp
-        mountPoint:
-          options: umask=0077
-          path: /boot/efi
-        type: fat32
-      - deviceId: rootfs
-        mountPoint:
-          path: /
-        type: ext4
+
+  iso:
+    additionalFiles:
+      - source: ../common/files/streaming-pre-trident-script.slot
+        destination: /pre-trident-script.sh
+      - source: ../common/files/streaming-rcp-agent-config.slot
+        destination: /rcp-agent.yaml
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty0
+        - {$select: 'platform::native-serial-console'}
+        - rd.luks=0
+        - selinux=1
+
+  previewFeatures: {$select: extras#/preview-features}
+
+variants:
+  extras:
+    axes:
+      - distro
+    values:
+      azl3:
+        esp-size: 8M
+        preview-features: $unset
+        packages: []
+        files: []
+
+      azl4:
+        esp-size: 32M
+        preview-features:
+          - preview-distro-version
+        packages:
+          - dracut-live
+          - efivar
+          - netplan-default-backend-networkd
+          - policycoreutils
+          - selinux-policy
+          - audit
+          - systemd-networkd
+          - systemd-resolved
+        files:
+          - {$select: 'platform::networking#/files'}
+          - source: ../common/files/hostname-shim.sh
+            destination: /usr/local/bin/hostname
+            permissions: '755'
+
+extraDependencies:
+  - image.yaml
+  - ../common/platform-values.yaml
+  - ../common/scripts.yaml
+  - ../common/files
+  - ../../../../bin/rcp-agent
+  - ../../../../tools/cmd/rcp-agent/rcp-agent.service
