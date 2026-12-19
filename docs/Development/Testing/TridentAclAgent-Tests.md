@@ -184,10 +184,10 @@ locally — using your personal `~/.ssh/id_rsa` doesn't fail fast, it just
 hangs/retries during `check-deployment`'s SSH auth.
 :::
 
-### 4. Download the qemu_guest Base Image
+### 4. Download the Base Image
 
 Same base image as the servicing tests — see [Servicing Tests, step
-4](Servicing-Tests.md#4-download-the-qemu_guest-base-image) for details.
+4](Servicing-Tests.md#4-download-the-base-image) for details.
 
 ### 5. Build the Base and Update VM Images
 

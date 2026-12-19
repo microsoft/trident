@@ -59,52 +59,22 @@ bin/tailor --manifest "$manifest" matrix --format json
 
 ### Base OS inputs
 
-`baseImages` in `tailor.yaml` owns each local path, architecture and supported
-registry source. Download the required slot, not every architecture:
+`baseImages` in `tailor.yaml` owns each local path, architecture and source.
+Every Azure Linux image builds from one digest-pinned Azure Linux 3.0
+minimal-os image; download the slot for the selected architecture:
 
 ```bash
-bin/tailor --manifest "$manifest" bases download baremetal
+bin/tailor --manifest "$manifest" bases download minimal_os_amd64
 ```
 
-This downloads the official Azure Linux 3 baremetal image. Sourceless slots
-must be supplied from their genuine upstream feeds; a generic baremetal
-image is not a substitute for QEMU, SELinux, ARM or ACL inputs. For example:
+Recipes install everything else they need on top of minimal-os. Pipelines,
+coding agents and developers use the same command. To move to a newer base,
+update the digest of both `minimal_os_*` slots.
 
-```bash
-az artifacts universal download --organization https://dev.azure.com/mariner-org/ \
-    --project 36d030d6-1d99-4ebd-878b-09af1f4f722f --scope project \
-    --feed AzureLinuxArtifacts --name qemu_guest_vhdx-3.0-stable \
-    --version '*' --path artifacts/base-inputs/qemu_guest
-cp -- artifacts/base-inputs/qemu_guest/*.vhdx artifacts/qemu_guest.vhdx
-```
-
-For the other sourceless AZL3 slots, use the corresponding package and path:
-
-| Package | Local input |
-| --- | --- |
-| `core_selinux_vhdx-3.0-stable` | `artifacts/core_selinux.vhdx` |
-| `core_vhdx-arm64-3.0-stable` | `artifacts/core_arm64.vhdx` |
-
-Pipelines retain their existing base-image acquisition tasks. ACL uses
-`DownloadPipelineArtifact@2` for pipeline 5304's
-`drop_build_acl_template_amd64_customize_and_sign` artifact from a successful
-scheduled run with `self=refs/heads/main` and
-`azure_container_linux=refs/heads/aclmain`. For a local build, set
-`ACL_TEMPLATE_RUN_ID` to a verified matching run and download its artifact:
-
-```bash
-az pipelines runs artifact download --organization https://dev.azure.com/mariner-org/ \
-    --project ACL --run-id "${ACL_TEMPLATE_RUN_ID:?Set a verified ACL template run ID}" \
-    --artifact-name drop_build_acl_template_amd64_customize_and_sign \
-    --path artifacts/base-inputs/acl
-mapfile -d '' -t images < <(find artifacts/base-inputs/acl -type f -name acl_template_image.vhdx -print0)
-[[ "${#images[@]}" -eq 1 && -s "${images[0]}" ]]
-cp -- "${images[0]}" artifacts/acl_template_image.vhdx
-```
-
-Do not replace the ACL template or MSHV loader with ordinary VM fixtures.
-Ubuntu/GB200 conversions likewise require their genuine vendor inputs.
-Use `bases list` to see the expected paths.
+The ACL images build from the ACL template image produced by the ACL build
+pipeline, and the Ubuntu/GB200 conversions from their vendor images. Place
+those at the paths shown by `bases list`; do not replace them with ordinary
+VM fixtures.
 
 ### Other recipe inputs
 

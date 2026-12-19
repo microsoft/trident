@@ -20,24 +20,24 @@ baseImages:
   - name: acl_template_image
     path: ../../../artifacts/acl_template_image.vhdx
     arch: amd64
-  - name: baremetal
-    path: ../../../artifacts/baremetal.vhdx
-    arch: amd64
-    source:
-      oci:
-        uri: mcr.microsoft.com/azurelinux/3.0/image/baremetal:latest
-  - name: core_arm64
-    path: ../../../artifacts/core_arm64.vhdx
-    arch: arm64
   - name: core_selinux
     path: ../../../artifacts/core_selinux.vhdx
     arch: amd64
   - name: gb200_2404_arm64
     path: ../../../artifacts/gb200_2404_arm64.vhdx
     arch: arm64
-  - name: qemu_guest
-    path: ../../../artifacts/qemu_guest.vhdx
+  - name: minimal_os_amd64
+    path: ../../../artifacts/minimal_os_amd64.vhdx
     arch: amd64
+    source:
+      oci:
+        uri: mcr.microsoft.com/azurelinux/3.0/image/minimal-os:3.0.20261207@sha256:5eaa4ede544fc8dcc1ef76f9855b090f0acab4741851dab48b7157fc06613c1f
+  - name: minimal_os_arm64
+    path: ../../../artifacts/minimal_os_arm64.vhdx
+    arch: arm64
+    source:
+      oci:
+        uri: mcr.microsoft.com/azurelinux/3.0/image/minimal-os:3.0.20261207@sha256:5eaa4ede544fc8dcc1ef76f9855b090f0acab4741851dab48b7157fc06613c1f
   - name: ubuntu_2204_amd64
     path: ../../../artifacts/ubuntu_2204_amd64.vhdx
     arch: amd64

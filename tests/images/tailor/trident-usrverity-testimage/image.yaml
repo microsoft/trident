@@ -20,7 +20,7 @@ selectors:
       runtime: host
       distro: azl3
 base:
-  ref: baremetal
+  ref: "minimal_os_${arch}"
 outputs:
   - format: cosi
 params:
@@ -43,6 +43,8 @@ config:
         - rd.hostonly=0
     packages:
       install:
+        # Pinned until microsoft/trident#1070 is fixed (lvm_t TPM access); remove when trident.te grants dev_rw_tpm(lvm_t).
+        - selinux-policy-2.20240226-14.azl3
         - curl
         - device-mapper
         - efibootmgr

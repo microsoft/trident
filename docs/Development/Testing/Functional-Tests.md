@@ -49,9 +49,9 @@ and a base image also from MCR.
 1. **Download the base image:**
 
    ```bash
-   # Downloads baremetal.vhdx from mcr.microsoft.com/azurelinux/3.0/image/baremetal:latest
+   # Downloads the pinned Azure Linux 3.0 minimal-os image from MCR
    make bin/tailor
-   bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
+   bin/tailor --manifest tests/images/tailor/tailor.yaml bases download minimal_os_amd64
    ```
 
 2. **Build the functional test image:**

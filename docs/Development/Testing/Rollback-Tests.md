@@ -24,9 +24,9 @@ extensions:
 | `trident-vm-grub-verity-testimage` | grub2 | Root verity | No | Not supported | Not needed |
 
 All image configs live under `tests/images/tailor/trident-vm-testimage/`. The
-base image is `qemu_guest` (see
-[Servicing Tests — Download the qemu\_guest Base Image](Servicing-Tests.md#4-download-the-qemu_guest-base-image)
-for how to download the genuine input from the Azure DevOps feed).
+base image is minimal-os (see
+[Servicing Tests — Download the Base Image](Servicing-Tests.md#4-download-the-base-image)
+for how to download it).
 
 **`trident-vm-usr-verity-testimage`** (recommended) uses systemd-boot with a
 Unified Kernel Image (UKI) and `/usr` dm-verity. This is the only image type
@@ -98,11 +98,10 @@ make bin/netlisten
 make artifacts/id_rsa
 ```
 
-### 4. Create the qemu\_guest Base Image
+### 4. Download the Base Image
 
 Follow the instructions in
-[Servicing Tests — Download the qemu\_guest Base Image](Servicing-Tests.md#4-download-the-qemu_guest-base-image)
-to download the genuine `qemu_guest` input from the Azure DevOps feed.
+[Servicing Tests — Download the Base Image](Servicing-Tests.md#4-download-the-base-image).
 
 ### 5. Build Extension Images
 

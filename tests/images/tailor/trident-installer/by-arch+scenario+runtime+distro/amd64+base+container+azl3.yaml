@@ -29,7 +29,6 @@ config:
       install:
         - docker-cli
         - moby-engine
-        - selinux-policy
         - squashfs-tools
         - tar
         - vim
