@@ -211,6 +211,16 @@ pub fn clear_disk(disk_path: impl AsRef<Path>) -> Result<(), Error> {
     Ok(())
 }
 
+/// Refresh udev-backed observations after modifying a test block device.
+pub fn refresh_device_metadata(device: impl AsRef<Path>) -> Result<(), Error> {
+    Dependency::Udevadm
+        .cmd()
+        .args(["trigger", "--action=change"])
+        .arg(device.as_ref())
+        .run_and_check()?;
+    crate::udevadm::settle()
+}
+
 /// Generate a temporary file with the given filesystem type on it.
 pub fn make_loopback_filesystem(filesystem_type: MkfsFileSystemType) -> NamedTempFile {
     let loopback = NamedTempFile::new().unwrap();

@@ -12,3 +12,7 @@ Trident generates netplan configuration files based on the
 section of the Host Configuration file. This section allows you to specify
 network configuration by directly specifying a
 [Netplan YAML Configuration](https://netplan.readthedocs.io/en/stable/netplan-yaml/).
+
+When `os.netplan` is configured, Trident disables cloud-init networking during
+GRUB servicing by setting `network-config=disabled` on the kernel command line.
+This prevents cloud-init from competing with Trident's network configuration.
