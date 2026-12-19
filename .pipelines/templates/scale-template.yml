@@ -9,11 +9,6 @@ parameters:
       - pre
       - rel
 
-  - name: baseimgAzlVersion
-    displayName: Base Image AZL version
-    type: string
-    default: "3.0"
-
   - name: verboseLogging
     displayName: "Enable verbose logging"
     type: boolean
@@ -73,7 +68,6 @@ stages:
       workers: ${{ parameters.numberOfWorkers }}
       updateCheckTimeoutInMinutes: 200 # Generally need less than a minute per update, so with buffer, this should be updateIterationCount * 2
       verboseLogging: ${{ parameters.verboseLogging }}
-      baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
       includeQemu: ${{ parameters.includeQemu }}
       includeAzure: ${{ parameters.includeAzure }}
       includeUKI: ${{ parameters.includeUKI }}

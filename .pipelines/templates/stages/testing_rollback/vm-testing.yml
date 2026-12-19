@@ -4,11 +4,6 @@ parameters:
     type: boolean
     default: false
 
-  - name: baseimgAzlVersion
-    displayName: Base Image AZL version
-    type: string
-    default: "3.0"
-
   - name: updateCheckTimeoutInMinutes
     displayName: "Timeout for checking target OS deployment in minutes"
     type: number
@@ -81,8 +76,6 @@ stages:
                   imageFile: "artifacts/trident-vm-grub-testimage.qcow2"
                   tailorImage: vm
                   tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=grub
-                  baseimgType: qemu_guest
-                  baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
                   useStagedSshKeys: true
@@ -93,8 +86,6 @@ stages:
                   imageFile: "artifacts/trident-vm-grub-testimage.cosi"
                   tailorImage: vm
                   tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=grub
-                  baseimgType: qemu_guest
-                  baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
                   useStagedSshKeys: true
