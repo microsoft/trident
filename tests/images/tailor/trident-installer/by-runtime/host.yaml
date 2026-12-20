@@ -9,6 +9,8 @@ config:
     additionalFiles:
       - destination: /root/.profile
         source: ../common/files/installer-host-root.profile
+      - destination: /etc/systemd/system/trident-install.service.d/10-installer-network-online.conf
+        source: ../common/files/10-installer-network-online.conf
     hostname: trident-mos-testimage
     packages:
       install:
