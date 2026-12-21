@@ -2,6 +2,7 @@ config:
   os:
     packages:
       install:
+        - audit
         - cloud-init
         - cloud-utils-growpart
         - curl
