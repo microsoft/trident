@@ -60,6 +60,11 @@ parameters:
     type: boolean
     default: false
 
+  - name: azureVmSizes
+    displayName: "Comma-separated Azure VM sizes in order of preference (empty uses the Storm default)"
+    type: string
+    default: ""
+
 jobs:
   - job: UpdateTesting_${{ parameters.flavor }}_${{ parameters.batchId }}
     displayName: Update Testing - ${{ parameters.flavor }} - ${{ parameters.batchId }}
@@ -186,6 +191,11 @@ jobs:
               inlineScript: |
                 set -eux
 
+                VM_SIZE_FLAGS=()
+                if [ -n "${{ parameters.azureVmSizes }}" ]; then
+                  VM_SIZE_FLAGS=(--size "${{ parameters.azureVmSizes }}")
+                fi
+
                 cd $(TRIDENT_SOURCE_DIR)
                 ./bin/storm-trident run servicing $(STORM_FLAGS) \
                   --artifacts-dir $(Build.ArtifactStagingDirectory) \
@@ -197,6 +207,7 @@ jobs:
                   --test-resource-group $(TEST_RESOURCE_GROUP) \
                   --platform ${{ parameters.platform }} \
                   --subnet-id $(SUBNET_ID) \
+                  "${VM_SIZE_FLAGS[@]}" \
                   --ssh-private-key-path $(SSH_PRIVATE_KEY_PATH) \
                   --ssh-public-key-path $(SSH_PUBLIC_KEY_PATH) \
                   --retry-count ${{ parameters.updateIterationCount }} \

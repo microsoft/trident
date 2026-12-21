@@ -28,9 +28,14 @@ parameters:
     default: "3.0"
 
   - name: numberOfWorkers
-    displayName: Number of worker to run tests on (max of 256)
+    displayName: Number of workers (1-64 runs exactly that many; above 64 rounds up to a multiple of 64, max 256)
     type: number
     default: 256
+
+  - name: azureVmSizes
+    displayName: Comma-separated Azure VM sizes in order of preference; later sizes are used when earlier ones are unavailable or out of quota
+    type: string
+    default: "Standard_D2ds_v5,Standard_D2ds_v4,Standard_D2s_v5,Standard_D2s_v4"
 
   - name: numberOfUpdateIterations
     displayName: Number of times each worker invokes A/B Update
@@ -149,6 +154,7 @@ extends:
           baseImageArm64PipelineBuildId: ${{ parameters.baseImageArm64PipelineBuildId }}
           baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
           numberOfWorkers: ${{ parameters.numberOfWorkers }}
+          azureVmSizes: ${{ parameters.azureVmSizes }}
           numberOfUpdateIterations: ${{ parameters.numberOfUpdateIterations }}
           forceTridentRebuild: ${{ parameters.forceTridentRebuild }}
           includeQemu: ${{ parameters.runQemuTests }}
