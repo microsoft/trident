@@ -3,9 +3,11 @@ config:
     packages:
       install:
         - cloud-init
+        - cloud-utils-growpart
         - curl
         - device-mapper
         - efibootmgr
+        - gptfdisk
         - hyperv-daemons
         - iproute
         - jq
