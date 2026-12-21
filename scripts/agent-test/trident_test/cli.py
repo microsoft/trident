@@ -10,22 +10,17 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from trident_test import guard, known_failures, plan, regress, report, tiers
+from trident_test import plan, regress, report, tiers
 from trident_test.common import (
     DEFAULT_REPO,
     EXIT_HARNESS,
     EXIT_OK,
-    EXIT_TEST_FAILURE,
     EXIT_USAGE,
     TIERS,
     HarnessError,
     Paths,
     UsageError,
     write_json,
-)
-
-E2E_UNAVAILABLE = (
-    "trident-test e2e: not yet available (comes with the agent-e2e workflow)"
 )
 
 
@@ -54,7 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     run = sub.add_parser("run", help="run a local tier")
-    run.add_argument("tier", choices=["t0", "t1", "t2"])
+    run.add_argument("tier", choices=["t0", "t1"])
     run.add_argument("--only", action="append", default=[], metavar="CHECK")
     run.add_argument("--fail-fast", action="store_true")
     run.add_argument(
@@ -82,21 +77,6 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--format", choices=["md", "json"], default="md")
     rp.add_argument("--not-run", action="append", default=[], metavar="STEP=REASON")
 
-    kf = sub.add_parser("known-failures", help="known-failure policy")
-    kf_sub = kf.add_subparsers(dest="kf_command", required=True, parser_class=_Parser)
-    kfc = kf_sub.add_parser("check", help="check tests/known-failures.yaml")
-    kfc.add_argument("--pr-body", type=Path, help="file with the PR description")
-    kfc.add_argument(
-        "--offline", action="store_true", help="skip the GitHub issue-state check"
-    )
-
-    gd = sub.add_parser("guard", help="fail if the diff leaves the allow list")
-    gd.add_argument("--allow", action="append", required=True, metavar="GLOB")
-    gd.add_argument("--base", default=plan.DEFAULT_BASE)
-    gd.add_argument("--head")
-
-    e2e = sub.add_parser("e2e", help="E2E dispatch (not yet available)")
-    e2e.add_argument("rest", nargs=argparse.REMAINDER)
     return p
 
 
@@ -120,9 +100,6 @@ def _dispatch(args: argparse.Namespace, paths: Paths) -> int:
     if args.command == "plan":
         return _plan(args, paths)
     if args.command == "run":
-        if args.tier == "t2":
-            print(E2E_UNAVAILABLE, file=sys.stderr)
-            return EXIT_HARNESS
         return tiers.run_tier(
             paths,
             args.tier,
@@ -141,29 +118,6 @@ def _dispatch(args: argparse.Namespace, paths: Paths) -> int:
         if args.format == "md":
             print(f"\n(written to {md_path})", file=sys.stderr)
         return report.exit_code(rep)
-    if args.command == "known-failures":
-        body = args.pr_body.read_text(encoding="utf-8") if args.pr_body else None
-        problems = known_failures.run_check(paths, body, args.offline)
-        for p in problems:
-            print(f"known-failures: {p}", file=sys.stderr)
-        if problems:
-            return EXIT_TEST_FAILURE
-        print(
-            "known-failures: OK"
-            + (" (issue state not checked)" if args.offline else "")
-        )
-        return EXIT_OK
-    if args.command == "guard":
-        bad, total = guard.outside(paths, args.allow, args.base, args.head)
-        for p in bad:
-            print(f"guard: outside the allow list: {p}", file=sys.stderr)
-        if bad:
-            return EXIT_TEST_FAILURE
-        print(f"guard: OK ({total} changed path(s) inside the allow list)")
-        return EXIT_OK
-    if args.command == "e2e":
-        print(E2E_UNAVAILABLE, file=sys.stderr)
-        return EXIT_HARNESS
     raise UsageError(f"unknown command {args.command}")
 
 

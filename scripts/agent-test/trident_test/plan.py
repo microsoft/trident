@@ -16,8 +16,13 @@ from trident_test.common import (
 )
 
 DEFAULT_BASE = "origin/main"
-SMOKE_BATCH = "smoke"
-FUNCTIONAL_BATCH = "functional"
+# Tiers at or above this need VM-based tests that agent runners cannot run.
+E2E_TIER = "T2"
+E2E_NOT_RUN = {
+    "what": "E2E",
+    "reason": "not run on agent runners",
+    "coveredBy": "the internal pipelines",
+}
 
 
 def load_test_map(path: Path) -> Dict[str, Any]:
@@ -39,30 +44,13 @@ def load_test_map(path: Path) -> Dict[str, Any]:
     return data
 
 
-def load_batches(path: Path) -> Optional[Dict[str, Any]]:
-    """The S4 harness contract; absent until the E2E driver lands."""
-    if not path.exists():
-        return None
-    data = load_yaml(path)
-    if not isinstance(data, dict) or not isinstance(data.get("batches"), list):
-        raise UsageError(f"{path}: expected a 'batches' list")
-    return data
-
-
 def classify(test_map: Dict[str, Any], paths: Iterable[str]) -> Dict[str, Any]:
-    """Applies every rule to every path. Highest tier wins; selections union."""
+    """Applies every rule to every path. The highest tier wins."""
     default_tier = test_map["default"]["tier"]
     tier = "none"
     reasons: List[Dict[str, str]] = []
     unmapped: List[str] = []
-    sel: Dict[str, List[str]] = {"scenarios": [], "batches": [], "lanes": []}
-    ring_ci = False
     notes: List[str] = []
-
-    def add(kind: str, values: Iterable[str]) -> None:
-        for v in values:
-            if v not in sel[kind]:
-                sel[kind].append(v)
 
     for path in paths:
         matched = [r for r in test_map["rules"] if globs.match_any(r["paths"], path)]
@@ -75,10 +63,6 @@ def classify(test_map: Dict[str, Any], paths: Iterable[str]) -> Dict[str, Any]:
         reasons.append({"path": path, "rule": best["id"], "tier": best["tier"]})
         tier = max_tier(tier, best["tier"])
         for rule in matched:
-            add("scenarios", rule.get("scenarios", []))
-            add("batches", rule.get("batches", []))
-            add("lanes", rule.get("lanes", []))
-            ring_ci = ring_ci or rule.get("ring") == "ci"
             note = rule.get("note")
             if note and note not in notes:
                 notes.append(note)
@@ -87,114 +71,23 @@ def classify(test_map: Dict[str, Any], paths: Iterable[str]) -> Dict[str, Any]:
         "tier": tier,
         "reasons": reasons,
         "unmapped": unmapped,
-        "selections": sel,
-        "ringCi": ring_ci,
         "notes": notes,
     }
 
 
-def _dispatch(step_id: str, tier: str, **fields: str) -> Dict[str, str]:
-    return {"id": step_id, "kind": "dispatch", "tier": tier, **fields}
-
-
-def build_steps(
-    tier: str,
-    selections: Dict[str, List[str]],
-    ring_ci: bool,
-    batches: Optional[Dict[str, Any]],
-) -> List[Dict[str, str]]:
-    """Tier expansion. Without batches.yaml, E2E selections stay unresolved."""
+def build_steps(tier: str) -> List[Dict[str, str]]:
+    """Local steps for the tier. E2E tiers add no runnable step here."""
     rank = tier_rank(tier)
-    steps: List[Dict[str, str]] = []
-    if rank >= tier_rank("T0"):
-        steps.append(
-            {
-                "id": "t0",
-                "kind": "local",
-                "tier": "T0",
-                "command": "trident-test run t0",
-            }
-        )
-    if rank >= tier_rank("T1"):
-        steps.append(
-            {
-                "id": "t1",
-                "kind": "local",
-                "tier": "T1",
-                "command": "trident-test run t1",
-            }
-        )
-    if rank >= tier_rank("T2"):
-        steps.append(_dispatch(FUNCTIONAL_BATCH, "T2", batch=FUNCTIONAL_BATCH))
-    if rank >= tier_rank("T3"):
-        steps.append(_dispatch(SMOKE_BATCH, "T3", batch=SMOKE_BATCH))
-
-    wanted: List[Dict[str, str]] = []
-    if rank >= tier_rank("T4"):
-        picked = selections["batches"] or selections["scenarios"]
-        if ring_ci or not picked:
-            wanted.append(_dispatch("ring:ci", "T4", ring="ci"))
-        wanted += [
-            _dispatch(f"batch:{b}", "T4", batch=b) for b in selections["batches"]
-        ]
-        wanted += [
-            _dispatch(f"scenario:{s}", "T4", scenario=s)
-            for s in selections["scenarios"]
-        ]
-    if rank >= tier_rank("T5"):
-        lanes = selections["lanes"]
-        if not lanes and batches:
-            lanes = sorted(batches.get("lanes", {}))
-        if not lanes:
-            wanted.append(_dispatch("lanes:all", "T5", lane="all"))
-        wanted += [_dispatch(f"lane:{l}", "T5", lane=l) for l in lanes]
-
-    if batches:
-        wanted = _resolve(wanted, batches)
-    have = {s.get("batch") or s["id"] for s in steps}
-    for step in wanted:
-        key = step.get("batch") or step["id"]
-        if key not in have:
-            steps.append(step)
-            have.add(key)
-    return steps
-
-
-def _resolve(
-    wanted: List[Dict[str, str]], batches: Dict[str, Any]
-) -> List[Dict[str, str]]:
-    """Turns ring, scenario and lane selections into concrete batch steps."""
-    by_scenario = {}
-    for b in batches["batches"]:
-        for s in b.get("scenarios", []):
-            by_scenario.setdefault(s, b["name"])
-    lanes = batches.get("lanes", {})
-    out: List[Dict[str, str]] = []
-    for step in wanted:
-        names: List[str] = []
-        if step.get("ring") == "ci":
-            names = [
-                b["name"]
-                for b in batches["batches"]
-                if b.get("ring") == "ci" and b.get("kind", "storm") == "storm"
-            ]
-        elif "scenario" in step:
-            names = (
-                [by_scenario[step["scenario"]]]
-                if step["scenario"] in by_scenario
-                else []
-            )
-        elif step.get("lane") == "all":
-            names = list(lanes.values())
-        elif "lane" in step:
-            names = [lanes[step["lane"]]] if step["lane"] in lanes else []
-        else:
-            out.append(step)
-            continue
-        if not names:
-            out.append(step)
-        out += [_dispatch(f"batch:{n}", step["tier"], batch=n) for n in names]
-    return out
+    return [
+        {
+            "id": t,
+            "kind": "local",
+            "tier": t.upper(),
+            "command": f"trident-test run {t}",
+        }
+        for t in ("t0", "t1")
+        if rank >= tier_rank(t.upper())
+    ]
 
 
 def make_plan(
@@ -207,7 +100,6 @@ def make_plan(
     repo = paths_cfg.repo
     test_map = load_test_map(paths_cfg.test_map)
     tiers_cfg = load_yaml(paths_cfg.tiers)
-    batches = load_batches(paths_cfg.batches)
 
     try:
         changed, mb = gitops.changed_paths(repo, base, head)
@@ -232,7 +124,9 @@ def make_plan(
             raised = {"from": computed, "to": raise_to, "reason": raise_reason}
             tier = raise_to
 
-    not_runnable = tiers_cfg.get("notRunnable", []) if tier != "none" else []
+    not_runnable = list(tiers_cfg.get("notRunnable", [])) if tier != "none" else []
+    if tier_rank(tier) >= tier_rank(E2E_TIER):
+        not_runnable.insert(0, {**E2E_NOT_RUN, "tier": tier})
     return {
         "schemaVersion": SCHEMA_VERSION,
         "commit": commit,
@@ -244,7 +138,7 @@ def make_plan(
         "reasons": result["reasons"],
         "unmapped": result["unmapped"],
         "raised": raised,
-        "steps": build_steps(tier, result["selections"], result["ringCi"], batches),
+        "steps": build_steps(tier),
         "notRunnable": not_runnable,
         "notes": result["notes"],
     }
@@ -254,7 +148,6 @@ def check_map(paths_cfg: Paths) -> List[str]:
     """Problems with tests/test-map.yaml against the tracked tree; empty is OK."""
     repo = paths_cfg.repo
     test_map = load_test_map(paths_cfg.test_map)
-    batches = load_batches(paths_cfg.batches)
     try:
         files = gitops.tracked_files(repo)
     except gitops.GitError as e:
@@ -276,21 +169,6 @@ def check_map(paths_cfg: Paths) -> List[str]:
         ):
             problems.append(f"top-level directory {d!r} has no rule")
 
-    if batches:
-        names = {b["name"] for b in batches["batches"]}
-        scenarios = {s for b in batches["batches"] for s in b.get("scenarios", [])}
-        lanes = set(batches.get("lanes", {}))
-        for rule in test_map["rules"]:
-            for kind, known in (
-                ("batches", names),
-                ("scenarios", scenarios),
-                ("lanes", lanes),
-            ):
-                for name in rule.get(kind, []):
-                    if name not in known:
-                        problems.append(
-                            f"rule {rule['id']!r}: unknown {kind[:-1]} {name!r}"
-                        )
     return problems
 
 

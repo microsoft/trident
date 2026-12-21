@@ -1,20 +1,18 @@
-# Path globs -> minimum test tier and E2E selections, read by
-# `scripts/agent-test/trident-test plan`. Schema:
-# scripts/agent-test/schemas/test-map.schema.json.
+# Path globs -> minimum test tier, read by `scripts/agent-test/trident-test plan`.
+# Schema: scripts/agent-test/schemas/test-map.schema.json.
 #
-# Every changed path is checked against every rule. The highest tier wins and
-# scenarios, batches and lanes are unioned across all matching rules. A path
-# that matches no rule uses `default` and is listed as unmapped, so add a rule.
-# Because the highest tier wins, avoid broad catch-all globs: they would hide
-# cheaper, more specific rules.
+# Every changed path is checked against every rule and the highest tier wins.
+# A path that matches no rule uses `default` and is listed as unmapped, so add
+# a rule. Because the highest tier wins, avoid broad catch-all globs: they
+# would hide cheaper, more specific rules.
 #
 # Globs are gitignore-style: no "/" matches at any depth ("*.md"), a "/"
 # anchors at the repository root, "**" crosses directories.
 #
-# Tiers: none, T0 source checks, T1 unit tests and coverage, T2 functional
-# tests, T3 E2E smoke, T4 Storm ring (selected scenarios, or the whole `ci`
-# ring), T5 lanes (rollback, servicing, direct streaming, AZL ISO).
-# Scenario names are Storm's <configuration>_vm-<host|container>.
+# Tiers: none, T0 source checks, T1 unit tests and coverage. T2 to T5 label
+# the VM-based coverage a change needs (T2 functional tests, T3 E2E smoke,
+# T4 the full Storm ring, T5 rollback, servicing, direct streaming and ISO
+# lanes). Agent runners do not run those; the internal pipelines cover them.
 schemaVersion: 1
 default: {tier: T3}
 rules:
@@ -85,7 +83,6 @@ rules:
     paths:
       - "scripts/agent-test/**"
       - "tests/test-map.yaml"
-      - "tests/known-failures.yaml"
       - ".github/workflows/agent-test-lint.yml"
     tier: T1
   - id: acl-agent
@@ -188,7 +185,6 @@ rules:
   - id: storm-configurations
     paths: ["tools/storm/e2e/configurations/**"]
     tier: T4
-    ring: ci
   - id: raid
     paths:
       - "crates/trident/src/engine/storage/raid.rs"
@@ -196,13 +192,6 @@ rules:
       - "crates/osutils/src/mdadm.rs"
       - "tools/storm/e2e/scenario/rebuild_raid.go"
     tier: T4
-    scenarios:
-      - raid-mirrored_vm-host
-      - raid-resync-small_vm-host
-      - raid-small_vm-host
-      - raid-mirrored_vm-container
-      - raid-resync-small_vm-container
-      - raid-small_vm-container
   - id: encryption
     paths:
       - "crates/trident/src/engine/storage/encryption.rs"
@@ -211,13 +200,6 @@ rules:
       - "crates/osutils/src/pcrlock.rs"
       - "packaging/static-pcrlock-files/**"
     tier: T4
-    scenarios:
-      - encrypted-partition_vm-host
-      - encrypted-raid_vm-host
-      - encrypted-swap_vm-host
-      - encrypted-partition_vm-container
-      - encrypted-raid_vm-container
-      - encrypted-swap_vm-container
   - id: verity
     paths:
       - "crates/trident/src/engine/storage/verity.rs"
@@ -225,20 +207,9 @@ rules:
       - "crates/osutils/src/veritysetup.rs"
       - "crates/osutils/src/verity_roothash.rs"
     tier: T4
-    scenarios:
-      - root-verity_vm-host
-      - root-verity_vm-container
-      - usr-verity_vm-host
-      - usr-verity_vm-container
-      - usr-verity-raid_vm-host
   - id: uki
     paths: ["crates/trident/src/engine/boot/**", "crates/osutils/src/uki.rs"]
     tier: T4
-    scenarios:
-      - usr-verity_vm-host
-      - usr-verity_vm-container
-      - combined_vm-host
-      - combined_vm-container
 
   # --- Lanes ------------------------------------------------------------------
   - id: rollback
@@ -247,11 +218,9 @@ rules:
       - "crates/trident/src/engine/manual_rollback/**"
       - "tools/storm/rollback/**"
     tier: T5
-    lanes: [rollback]
   - id: servicing
     paths: ["crates/trident/src/engine/runtime_update.rs", "tools/storm/servicing/**"]
     tier: T5
-    lanes: [servicing]
   - id: direct-streaming
     paths:
       - "crates/trident/src/io_utils/**"
@@ -262,8 +231,7 @@ rules:
       - "tests/images/tailor/trident-streaming-installer/**"
       - "tests/images/tailor/external-streaming-conversion/**"
     tier: T5
-    lanes: [ds-amd64, ds-arm64]
+    note: "Direct-streaming lanes, including the Ubuntu images, run only on the internal pipelines."
   - id: azl-iso
     paths: ["tools/cmd/isopatch/**", "tools/pkg/isopatcher/**"]
     tier: T5
-    lanes: [azl-iso]

@@ -3,12 +3,10 @@ import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
-from trident_test import cli, guard, regress, schema
+from trident_test import cli, regress, schema
 from trident_test.common import (
     DEFAULT_REPO,
-    EXIT_HARNESS,
     EXIT_OK,
-    EXIT_TEST_FAILURE,
     EXIT_USAGE,
     load_json,
 )
@@ -27,17 +25,6 @@ def run_cli(argv, repo):
 
 
 class CliTests(RepoTestCase):
-    def test_e2e_and_t2_are_stubs(self):
-        for argv in (
-            ["e2e", "dispatch", "--batch", "smoke"],
-            ["e2e", "status", "1"],
-            ["run", "t2"],
-        ):
-            with self.subTest(argv=argv):
-                code, _, err = run_cli(argv, self.repo)
-                self.assertEqual(code, EXIT_HARNESS)
-                self.assertIn("not yet available", err)
-
     def test_plan_json_writes_plan_file(self):
         self.write({"crates/osutils/src/lib.rs": "// x\n"})
         code, out, _ = run_cli(["plan", "--json"], self.repo)
@@ -53,7 +40,8 @@ class CliTests(RepoTestCase):
         )
         self.assertEqual(run_cli(["plan", "--reason", "x"], self.repo)[0], EXIT_USAGE)
         self.assertEqual(run_cli(["plan", "--raise", "T9"], self.repo)[0], EXIT_USAGE)
-        self.assertEqual(run_cli(["nope"], self.repo)[0], EXIT_USAGE)
+        for argv in (["nope"], ["run", "t2"], ["e2e"], ["guard"], ["known-failures"]):
+            self.assertEqual(run_cli(argv, self.repo)[0], EXIT_USAGE, argv)
 
     def test_check_map(self):
         code, out, _ = run_cli(["plan", "--check-map"], self.repo)
@@ -66,14 +54,6 @@ class CliTests(RepoTestCase):
         code, out, _ = run_cli(["report"], self.repo)
         self.assertEqual(code, 4)
         self.assertIn("| T0 | `trident-test run t0` | Pending | no result |", out)
-
-    def test_guard(self):
-        self.write({"tests/new_test.py": "x", "crates/osutils/src/lib.rs": "// x\n"})
-        code, _, err = run_cli(["guard", "--allow", "tests/**"], self.repo)
-        self.assertEqual(code, EXIT_TEST_FAILURE)
-        self.assertIn("crates/osutils/src/lib.rs", err)
-        bad, total = guard.outside(self.paths, ["tests/**", "crates/**"], "origin/main")
-        self.assertEqual((bad, total), ([], 2))
 
 
 class RegressTests(unittest.TestCase):
@@ -113,8 +93,6 @@ class SchemaTests(unittest.TestCase):
             [
                 f"{n}.schema.json"
                 for n in (
-                    "e2e-results",
-                    "known-failures",
                     "plan",
                     "regression",
                     "report",
@@ -123,57 +101,6 @@ class SchemaTests(unittest.TestCase):
                 )
             ],
         )
-
-    def test_e2e_results_contract_example(self):
-        sha = "1a2b3c4" + "0" * 33
-        example = {
-            "schemaVersion": 1,
-            "kind": "e2e",
-            "batch": "H-R",
-            "ref": "user/x/fix",
-            "commit": sha,
-            "harnessCommit": sha,
-            "runId": 123,
-            "runAttempt": 1,
-            "dispatchId": "b9c1",
-            "pool": "amd64",
-            "startedAt": "2026-12-18T01:02:03Z",
-            "durationSeconds": 3120,
-            "status": "failed",
-            "inputs": [
-                {
-                    "name": "baremetal",
-                    "ref": "mcr.microsoft.com/azurelinux/3.0/image/baremetal@sha256:"
-                    + "a" * 64,
-                }
-            ],
-            "overlays": ["minimal-os-installer"],
-            "cases": [
-                {
-                    "id": "raid-mirrored_vm-host/install-os",
-                    "status": "passed",
-                    "durationSeconds": 101.2,
-                },
-                {
-                    "id": "base_vm-container/ab-update-1-ab-update",
-                    "status": "known",
-                    "knownFailure": "KF-container-variant-id",
-                    "issue": 1069,
-                },
-            ],
-            "counts": {
-                "passed": 30,
-                "failed": 1,
-                "known": 0,
-                "skipped": 6,
-                "notRun": 4,
-            },
-            "cleanup": {"status": "passed"},
-            "check": {"name": "agent-e2e / H-R", "conclusion": "failure"},
-        }
-        self.assertEqual(schema.validate_named(example, "e2e-results"), [])
-        example["cases"][0]["status"] = "maybe"
-        self.assertTrue(schema.validate_named(example, "e2e-results"))
 
     def test_validator_reports_problems(self):
         s = {

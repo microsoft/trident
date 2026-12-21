@@ -68,16 +68,8 @@ class Paths:
         return self.repo / "tests" / "test-map.yaml"
 
     @property
-    def known_failures(self) -> Path:
-        return self.repo / "tests" / "known-failures.yaml"
-
-    @property
     def tiers(self) -> Path:
         return self.repo / "scripts" / "agent-test" / "tiers.yaml"
-
-    @property
-    def batches(self) -> Path:
-        return self.repo / "scripts" / "agent-test" / "batches.yaml"
 
 
 def load_yaml(path: Path) -> Any:

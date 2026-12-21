@@ -1,26 +1,18 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-# Policy checks for the agent test system (scripts/agent-test):
-#   * tests/known-failures.yaml: every entry links an open microsoft/trident
-#     issue and carries ADO build proof, and a PR that closes a listed issue
-#     also removes its entry.
-#   * tests/test-map.yaml: valid, every glob matches a tracked file and every
-#     top-level directory is mapped.
-#   * the trident-test unit tests and JSON schemas.
-# This workflow runs no product build or test; those stay on ADO.
+# Checks for the agent test CLI (scripts/agent-test): its unit tests, its JSON
+# schemas, and that tests/test-map.yaml is valid and covers every top-level
+# directory. This workflow runs no product build or test.
 
 name: agent-test lint
 
 on:
   pull_request:
     branches: [main]
-    # `edited` re-runs the closing-keyword check when the PR body changes.
-    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
-  issues: read
 
 concurrency:
   group: agent-test-lint-${{ github.ref }}
@@ -28,7 +20,7 @@ concurrency:
 
 jobs:
   lint:
-    name: known failures and test map
+    name: unit tests and test map
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -48,15 +40,6 @@ jobs:
         run: |
           check-jsonschema --check-metaschema scripts/agent-test/schemas/*.schema.json
           check-jsonschema --schemafile scripts/agent-test/schemas/test-map.schema.json tests/test-map.yaml
-          check-jsonschema --schemafile scripts/agent-test/schemas/known-failures.schema.json tests/known-failures.yaml
 
       - name: Test map
         run: scripts/agent-test/trident-test plan --check-map
-
-      - name: Known failures
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
-          scripts/agent-test/trident-test known-failures check --pr-body "$RUNNER_TEMP/pr-body.md"

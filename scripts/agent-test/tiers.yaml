@@ -69,9 +69,6 @@ tiers:
       - name: test-map
         command: scripts/agent-test/trident-test plan --check-map
         timeoutMinutes: 5
-      - name: known-failures
-        command: scripts/agent-test/trident-test known-failures check
-        timeoutMinutes: 5
   t1:
     description: Unit tests and coverage
     setup:
@@ -115,4 +112,4 @@ tiers:
 notRunnable:
   - what: ACL VM, ACL agent, bare metal, Azure servicing, scale
     reason: not runnable on agent runners
-    coveredBy: ADO pipelines
+    coveredBy: the internal pipelines

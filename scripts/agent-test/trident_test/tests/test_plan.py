@@ -21,24 +21,30 @@ class PlanTests(RepoTestCase):
         self.assertEqual(p["tier"], "none", p["reasons"])
         self.assertEqual(p["steps"], [])
 
-    def test_osutils_is_t2_with_functional_step(self):
+    def test_osutils_is_t2_with_local_steps_and_e2e_not_run(self):
         self.write({"crates/osutils/src/lib.rs": "// changed\n"})
         p = self.plan()
         self.assertEqual(p["tier"], "T2")
-        self.assertEqual([s["id"] for s in p["steps"]], ["t0", "t1", "functional"])
+        self.assertEqual([s["id"] for s in p["steps"]], ["t0", "t1"])
         self.assertTrue(p["dirty"])
-        self.assertEqual(p["notRunnable"][0]["what"], "ACL, bare metal")
+        self.assertEqual(
+            [(n["what"], n.get("tier")) for n in p["notRunnable"]],
+            [("E2E", "T2"), ("ACL, bare metal", None)],
+        )
+
+    def test_t1_has_no_e2e_row(self):
+        self.write({"crates/trident_api/src/lib.rs": "// x\n"})
+        p = self.plan()
+        self.assertEqual([n["what"] for n in p["notRunnable"]], ["ACL, bare metal"])
 
     def test_unmapped_defaults_to_t3_and_is_listed(self):
         self.write({"tools/new-thing/x.go": "package x\n"})
         p = self.plan()
         self.assertEqual(p["tier"], "T3")
         self.assertEqual(p["unmapped"], ["tools/new-thing/x.go"])
-        self.assertEqual(
-            [s["id"] for s in p["steps"]], ["t0", "t1", "functional", "smoke"]
-        )
+        self.assertEqual([s["id"] for s in p["steps"]], ["t0", "t1"])
 
-    def test_highest_tier_wins_and_selections_union(self):
+    def test_highest_tier_wins_and_notes_collect(self):
         self.write(
             {
                 "crates/trident_api/src/lib.rs": "// x\n",
@@ -48,17 +54,9 @@ class PlanTests(RepoTestCase):
         )
         p = self.plan()
         self.assertEqual(p["tier"], "T5")
-        ids = [s["id"] for s in p["steps"]]
-        self.assertIn("scenario:raid-mirrored_vm-host", ids)
-        self.assertIn("lane:rollback", ids)
-        self.assertNotIn("ring:ci", ids)
+        self.assertEqual([s["id"] for s in p["steps"]], ["t0", "t1"])
+        self.assertEqual(p["notRunnable"][0]["tier"], "T5")
         self.assertEqual(p["notes"], ["raid note"])
-
-    def test_ring_ci_rule_selects_whole_ring(self):
-        self.write({"tools/storm/configs/base.yaml": "a: 2\n"})
-        p = self.plan()
-        self.assertEqual(p["tier"], "T4")
-        self.assertIn("ring:ci", [s["id"] for s in p["steps"]])
 
     def test_committed_change_and_rename_map_both_paths(self):
         self.git("mv", "crates/osutils/src/lib.rs", "docs/moved.rs")
@@ -106,26 +104,6 @@ class PlanTests(RepoTestCase):
 
         self.write({"tools/storm/configs/base.yaml": "a: 2\n", "x/new": "1"})
         self.assertEqual(schema.validate_named(self.plan(), "plan"), [])
-
-    def test_batches_yaml_resolves_selections(self):
-        self.write(
-            {
-                "scripts/agent-test/batches.yaml": (
-                    "schemaVersion: 1\n"
-                    "batches:\n"
-                    "  - {name: smoke, kind: storm, ring: ci, scenarios: [base_vm-host]}\n"
-                    "  - {name: H-R, kind: storm, ring: ci, scenarios: [raid-mirrored_vm-host]}\n"
-                    "  - {name: VM, kind: vm, scenarios: []}\n"
-                    "lanes: {rollback: VM}\n"
-                ),
-                "crates/trident/src/raid.rs": "// x\n",
-                "tools/rollback/x.go": "package z\n",
-            }
-        )
-        ids = [s["id"] for s in self.plan()["steps"]]
-        self.assertEqual(
-            ids, ["t0", "t1", "functional", "smoke", "batch:H-R", "batch:VM"]
-        )
 
 
 class CheckMapTests(RepoTestCase):

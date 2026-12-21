@@ -98,15 +98,19 @@ class ReportTests(RepoTestCase):
         self.assertEqual(rep["rows"][1]["detail"], "needs a bigger VM")
         self.assertEqual(report.exit_code(rep), EXIT_TEST_FAILURE)
 
-    def test_dispatch_steps_are_pending_until_e2e_exists(self):
+    def test_e2e_tier_reports_one_not_run_row(self):
         self.write({"crates/osutils/src/lib.rs": "// x\n"})
         self.commit("osutils")
         self.result("t0")
         self.result("t1")
         rep = report.build_report(self.paths, {})
-        self.assertEqual(rep["rows"][2]["what"], "agent-e2e batch functional")
-        self.assertEqual(rep["rows"][2]["result"], "Pending")
-        rep = report.build_report(self.paths, {"functional": "runs on ADO pr-e2e"})
+        e2e = rep["rows"][2]
+        self.assertEqual(
+            (e2e["tier"], e2e["what"], e2e["result"]), ("T2", "E2E", "Not run")
+        )
+        self.assertEqual(
+            e2e["detail"], "not run on agent runners; the internal pipelines cover it"
+        )
         self.assertEqual(report.exit_code(rep), EXIT_OK)
 
     def test_unknown_not_run_step_is_usage_error(self):

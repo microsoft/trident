@@ -37,16 +37,13 @@ TEST_MAP = textwrap.dedent(
       - id: raid
         paths: ["crates/trident/src/raid.rs"]
         tier: T4
-        scenarios: [raid-mirrored_vm-host]
         note: "raid note"
       - id: storm-configs
         paths: ["tools/storm/configs/**"]
         tier: T4
-        ring: ci
       - id: rollback
         paths: ["tools/rollback/**"]
         tier: T5
-        lanes: [rollback]
       - id: pipelines
         paths: [".pipelines/**"]
         tier: T0

@@ -250,7 +250,7 @@ class RunTierTests(RepoTestCase):
         self.assertEqual(code, EXIT_TEST_FAILURE)
         self.assertIn("61.0% < 70%", result["checks"][0]["summary"])
 
-    def test_e2e_tiers_are_rejected(self):
+    def test_only_local_tiers_run(self):
         with self.assertRaises(UsageError):
             tiers.run_tier(self.paths, "t2", echo=lambda _: None)
 

@@ -283,7 +283,7 @@ def run_tier(
 ) -> int:
     if tier not in LOCAL_TIERS:
         raise UsageError(
-            f"run supports {', '.join(LOCAL_TIERS)}; E2E tiers use `e2e dispatch`"
+            f"run supports {', '.join(LOCAL_TIERS)}; E2E tiers are not run on agent runners"
         )
     cfg = load_tiers(paths.tiers)
     spec = cfg["tiers"].get(tier)

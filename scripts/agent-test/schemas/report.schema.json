@@ -30,10 +30,9 @@
         "properties": {
           "tier": {"enum": ["-", "T0", "T1", "T2", "T3", "T4", "T5"]},
           "what": {"type": "string", "minLength": 1},
-          "result": {"type": "string", "pattern": "^(Passed|Failed|Known \\(#\\d+\\)|Not run|Pending)$"},
+          "result": {"type": "string", "pattern": "^(Passed|Failed|Not run|Pending)$"},
           "detail": {"type": "string"},
-          "source": {"enum": ["agent", "dispatched", "policy"]},
-          "runUrl": {"type": "string", "pattern": "^https://"}
+          "source": {"enum": ["agent", "policy"]}
         }
       }
     },

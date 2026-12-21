@@ -47,16 +47,12 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "kind", "tier"],
+        "required": ["id", "kind", "tier", "command"],
         "properties": {
           "id": {"type": "string", "minLength": 1},
-          "kind": {"enum": ["local", "dispatch"]},
+          "kind": {"const": "local"},
           "tier": {"$ref": "#/$defs/tier"},
-          "command": {"type": "string"},
-          "batch": {"type": "string"},
-          "scenario": {"type": "string"},
-          "ring": {"type": "string"},
-          "lane": {"type": "string"}
+          "command": {"type": "string"}
         }
       }
     },
@@ -67,6 +63,7 @@
         "additionalProperties": false,
         "required": ["what", "reason", "coveredBy"],
         "properties": {
+          "tier": {"$ref": "#/$defs/tier"},
           "what": {"type": "string"},
           "reason": {"type": "string"},
           "coveredBy": {"type": "string"}

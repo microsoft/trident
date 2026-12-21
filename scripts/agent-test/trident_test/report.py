@@ -17,10 +17,6 @@ from trident_test.common import (
 )
 from trident_test.results import load_result, staleness
 
-DISPATCH_PENDING = (
-    "E2E dispatch is not available yet; run it on ADO or mark it --not-run"
-)
-
 
 def current_plan(paths: Paths, head: str) -> Dict[str, Any]:
     """Plans HEAD plus local changes against origin/main for the report.
@@ -87,19 +83,6 @@ def _local_row(
     }
 
 
-def _dispatch_row(step: Dict[str, Any]) -> Dict[str, Any]:
-    target = next(
-        f"{k} {step[k]}" for k in ("batch", "scenario", "ring", "lane") if k in step
-    )
-    return {
-        "tier": step["tier"],
-        "what": f"agent-e2e {target}",
-        "result": "Pending",
-        "detail": DISPATCH_PENDING,
-        "source": "dispatched",
-    }
-
-
 def _plan_reason(plan: Dict[str, Any]) -> str:
     if plan["tier"] == "none":
         return "no tested paths changed"
@@ -129,18 +112,14 @@ def build_report(paths: Paths, not_run: Dict[str, str]) -> Dict[str, Any]:
 
     rows: List[Dict[str, Any]] = []
     for step in plan["steps"]:
-        row = (
-            _local_row(step, paths, head, dirty)
-            if step["kind"] == "local"
-            else _dispatch_row(step)
-        )
+        row = _local_row(step, paths, head, dirty)
         if row["result"] == "Pending" and step["id"] in not_run:
             row.update(result="Not run", detail=not_run[step["id"]], source="agent")
         rows.append(row)
     for item in plan["notRunnable"]:
         rows.append(
             {
-                "tier": "-",
+                "tier": item.get("tier", "-"),
                 "what": item["what"],
                 "result": "Not run",
                 "detail": f"{item['reason']}; {item['coveredBy']} cover it",
