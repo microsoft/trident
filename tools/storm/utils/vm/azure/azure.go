@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,10 +30,38 @@ type AzureConfig struct {
 	GalleryResourceGroup        string `help:"Azure Shared Image Gallery resource group" default:""`
 	ImageDefinition             string `help:"Azure Shared Image Gallery image definition" default:"trident-vm-grub-verity-azure-testimage"`
 	Offer                       string `help:"Azure offer for the VM" default:"trident-vm-grub-verity-azure-offer"`
-	Size                        string `help:"Azure VM size" default:"Standard_D2ds_v5"`
+	Size                        string `help:"Comma-separated Azure VM sizes in order of preference; the next size is tried when Azure reports a size as unavailable or out of quota" default:"Standard_D2ds_v5"`
 	TestResourceGroup           string `help:"Azure resource group for the VM" default:""`
 	UsePrivateIpAddress         bool   `help:"Use private IP address for Azure VM" default:"false"`
 	BuildId                     string `help:"Build ID for the ADO pipeline" default:""`
+}
+
+// Markers in `az vm create` output for failures that are specific to the
+// requested VM size (capacity, SKU restrictions or family quota), so another
+// size may still succeed.
+var vmSizeUnavailableMarkers = []string{
+	"SkuNotAvailable",
+	"AllocationFailed",
+	"OverconstrainedAllocationRequest",
+	"QuotaExceeded",
+	"exceeding approved",
+}
+
+// VmSizes returns the configured VM sizes in order of preference.
+func (cfg AzureConfig) VmSizes() []string {
+	var sizes []string
+	for _, size := range strings.Split(cfg.Size, ",") {
+		if size = strings.TrimSpace(size); size != "" {
+			sizes = append(sizes, size)
+		}
+	}
+	return sizes
+}
+
+func isVmSizeUnavailable(createVmOutput string) bool {
+	return slices.ContainsFunc(vmSizeUnavailableMarkers, func(marker string) bool {
+		return strings.Contains(createVmOutput, marker)
+	})
 }
 
 func (cfg AzureConfig) GetStorageAccountUrl() string {
@@ -113,12 +142,16 @@ func (cfg AzureConfig) DeployAzureVM(vmName string, user string) error {
 
 	imageVersion := cfg.GetImageVersion(false)
 
+	sizes := cfg.VmSizes()
+	if len(sizes) == 0 {
+		return fmt.Errorf("no Azure VM size configured")
+	}
+
 	// Create the VM
 	vmCreateArgs := []string{
 		"vm", "create",
 		"--resource-group", cfg.GetTestResourceGroup(),
 		"--name", vmName,
-		"--size", cfg.Size,
 		"--os-disk-size-gb", "60",
 		"--admin-username", user,
 		"--ssh-key-values", cfg.SshPublicKeyPath,
@@ -133,12 +166,22 @@ func (cfg AzureConfig) DeployAzureVM(vmName string, user string) error {
 	if cfg.SubnetId != "" {
 		vmCreateArgs = append(vmCreateArgs, "--subnet", cfg.SubnetId)
 	}
-	logrus.Tracef("Creating Azure VM with args: %v", vmCreateArgs)
 
-	createVmOutput, err := cfg.CallAzCli(vmCreateArgs, true)
-	logrus.Tracef("Azure VM creation (%v): %s", err, createVmOutput)
-	if err != nil {
-		return fmt.Errorf("failed to create Azure VM (%w):\n%s", err, createVmOutput)
+	for i, size := range sizes {
+		sizeArgs := append(slices.Clone(vmCreateArgs), "--size", size)
+		logrus.Tracef("Creating Azure VM with args: %v", sizeArgs)
+
+		createVmOutput, err := cfg.CallAzCli(sizeArgs, true)
+		logrus.Tracef("Azure VM creation (%v): %s", err, createVmOutput)
+		if err == nil {
+			logrus.Infof("Creating Azure VM '%s' with size %s", vmName, size)
+			break
+		}
+		if i < len(sizes)-1 && isVmSizeUnavailable(createVmOutput) {
+			logrus.Warnf("Azure VM size %s is unavailable, trying %s:\n%s", size, sizes[i+1], createVmOutput)
+			continue
+		}
+		return fmt.Errorf("failed to create Azure VM with size %s (%w):\n%s", size, err, createVmOutput)
 	}
 
 	for {
