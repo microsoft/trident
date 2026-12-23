@@ -1,0 +1,2 @@
+# The pinned public key is hashed; keep its exact upstream bytes.
+ubuntu-cloud-images-key.asc -text -diff
