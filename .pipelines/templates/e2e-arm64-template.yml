@@ -74,8 +74,7 @@ stages:
     # Run direct streaming tests for arm64 with streaming images
     - template: direct-streaming-test.yml
       parameters:
-        pipelineArchitecture: arm64
-        targetArchitecture: arm64
+        architecture: arm64
         micBuildType: ${{ parameters.micBuildType }}
         micVersion: ${{ parameters.micVersion }}
         # ${{ if ne(parameters.stageType, 'pr-e2e') }}:

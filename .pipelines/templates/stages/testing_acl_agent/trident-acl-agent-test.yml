@@ -17,11 +17,6 @@ parameters:
     type: string
     default: "*.*.*"
 
-  - name: baseimgAzlVersion
-    displayName: Base Image AZL version
-    type: string
-    default: "3.0"
-
   - name: verboseLogging
     displayName: "Enable verbose logging"
     type: boolean
@@ -69,8 +64,6 @@ stages:
           imageFile: "artifacts/trident-vm-acl-agent-testimage.qcow2"
           tailorImage: vm
           tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=acl-agent
-          baseimgType: qemu_guest
-          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}
           useStagedSshKeys: true
@@ -81,8 +74,6 @@ stages:
           imageFile: "artifacts/trident-vm-acl-agent-update-testimage.cosi"
           tailorImage: vm
           tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=acl-agent
-          baseimgType: qemu_guest
-          baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}
           useStagedSshKeys: true

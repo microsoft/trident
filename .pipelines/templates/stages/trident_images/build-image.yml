@@ -1,27 +1,25 @@
+# Builds one Tailor test-image cell in one job and publishes its outputs.
+# The base image is the slot of the selected cell (`tailor matrix .baseImage`).
 parameters:
   - name: label
     type: string
-    displayName: "Label for the image"
-    default: ""
+    displayName: "Job label"
 
   - name: labelPrefix
     type: string
-    displayName: "Prefix for the image label"
+    displayName: "Prefix for the published artifact name"
     default: "image-"
 
   - name: imageFile
     type: string
-    displayName: "Published image filename"
-    default: ""
+    displayName: "Published image filename; its stem names the outputs"
 
-  - name: baseimgType
+  - name: architecture
     type: string
-    displayName: "Base image type"
-
-  - name: baseimgAzlVersion
-    displayName: Base Image AZL version
-    type: string
-    default: "3.0"
+    values:
+      - amd64
+      - arm64
+    default: amd64
 
   - name: micBuildType
     displayName: MIC Build Type
@@ -42,24 +40,8 @@ parameters:
     type: boolean
     default: false
 
-  - name: pipelineArchitecture
-    displayName: Architecture for pipeline
-    type: string
-    values:
-      - arm64
-      - amd64
-    default: "amd64"
-
-  - name: targetArchitecture
-    displayName: Architecture for target images
-    type: string
-    values:
-      - arm64
-      - amd64
-    default: "amd64"
-
   - name: downloadGoTools
-    displayName: "Download Go Tools"
+    displayName: "Download Go tools and stage the RCP agent"
     type: boolean
     default: false
 
@@ -67,6 +49,11 @@ parameters:
     displayName: "Download Trident RPMs"
     type: boolean
     default: true
+
+  - name: clones
+    displayName: "Number of image clones"
+    type: number
+    default: 1
 
   - name: timeoutInMinutes
     displayName: "Timeout for the job in minutes"
@@ -86,24 +73,26 @@ jobs:
     displayName: Prepare Image ${{ parameters.label }}
     timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
     pool:
-      ${{ if eq(parameters.pipelineArchitecture, 'arm64') }}:
-        type: linux
+      type: linux
+      ${{ if eq(parameters.architecture, 'arm64') }}:
         name: azl3-hci-ARM64-1es-pool-westcentralus
         hostArchitecture: arm64
-      ${{ if eq(parameters.pipelineArchitecture, 'amd64') }}:
-        type: linux
+      # The Ubuntu dependency path supplies sbsign for local UKI signing.
+      ${{ elseif contains(parameters.tailorImage, 'usrverity') }}:
+        name: trident-ubuntu-1es-pool-eastus2
+        hostArchitecture: amd64
 
     variables:
       ob_outputDirectory: $(Build.SourcesDirectory)/out
       ob_artifactBaseName: "${{ parameters.labelPrefix }}${{ parameters.label }}"
-      ${{ if eq(parameters.targetArchitecture, 'amd64') }}:
+      ${{ if eq(parameters.architecture, 'amd64') }}:
         tridentArtifactName: trident-binaries
-      ${{ if eq(parameters.targetArchitecture, 'arm64') }}:
-        tridentArtifactName: trident-binaries-arm64
-      ${{ if eq(parameters.pipelineArchitecture, 'amd64') }}:
         goToolsArtifactName: go-tools
-      ${{ if eq(parameters.pipelineArchitecture, 'arm64') }}:
+        tailorArtifactName: tailor
+      ${{ else }}:
+        tridentArtifactName: trident-binaries-arm64
         goToolsArtifactName: go-tools-arm64
+        tailorArtifactName: tailor-arm64
 
     steps:
       - template: ../common_tasks/checkout_trident.yml
@@ -121,28 +110,149 @@ jobs:
             chmod +x $(TRIDENT_SOURCE_DIR)/bin/*
           displayName: "Make go tools executable"
 
+      - ${{ if parameters.useStagedSshKeys }}:
+        - task: DownloadPipelineArtifact@2
+          inputs:
+            buildType: current
+            artifactName: ssh-keys
+            targetPath: "$(Build.ArtifactStagingDirectory)/ssh"
+          displayName: Download SSH Keys
+
+      - ${{ if parameters.downloadTrident }}:
+        - task: DownloadPipelineArtifact@2
+          inputs:
+            buildType: current
+            artifactName: $(tridentArtifactName)
+            targetPath: "$(Build.ArtifactStagingDirectory)/trident"
+          displayName: Download Trident RPMs
+
       - task: DownloadPipelineArtifact@2
         inputs:
           buildType: current
-          artifactName: ssh-keys
-          targetPath: "$(Build.ArtifactStagingDirectory)/ssh"
-        displayName: Download SSH Keys
+          artifactName: $(tailorArtifactName)
+          targetPath: $(TRIDENT_SOURCE_DIR)/artifacts/tailor-tool
+        displayName: Download native Tailor
 
-      - template: ./trident-testimg-template.yml
+      - script: |
+          set -eux
+
+          if which tdnf; then
+            # nss-tools provides certutil while pesign provides efikeygen & pesign,
+            # which are required for producing a signed image to enable SecureBoot
+            sudo tdnf install -y veritysetup squashfs-tools lsof nss-tools pesign jq openssl
+            sudo systemctl start docker
+          else
+            # Ubuntu is used for building and testing of VM images suitable for
+            # servicing by Trident
+            sudo apt install -y createrepo-c swtpm squashfs-tools lsof jq openssl sbsigntool
+          fi
+          az extension add --name azure-devops
+        displayName: "Install native dependencies"
+        retryCountOnTaskFailure: 3
+
+      - bash: |
+          set -euo pipefail
+          chmod +x artifacts/tailor-tool/tailor
+          slot=$(artifacts/tailor-tool/tailor --manifest tests/images/tailor/tailor.yaml matrix "$TAILOR_IMAGE" \
+            -s "$TAILOR_SELECT" --format json | jq -er 'map(.baseImage) | unique | select(length == 1) | .[0]')
+          echo "Base image slot: $slot"
+          echo "##vso[task.setvariable variable=BASE_SLOT]$slot"
+        env:
+          TAILOR_IMAGE: ${{ parameters.tailorImage }}
+          TAILOR_SELECT: ${{ parameters.tailorSelect }}
+        displayName: Resolve base image slot
+        workingDirectory: $(TRIDENT_SOURCE_DIR)
+
+      # Release IC builds come from the registry through Tailor; only dev
+      # builds need a locally built container.
+      - ${{ if eq(parameters.micBuildType, 'dev') }}:
+        - template: common/mic-download-template.yaml@platform-pipelines
+          parameters:
+            buildType: dev
+            arch: ${{ parameters.architecture }}
+            micVersion: ${{ parameters.micVersion }}
+
+      - template: ../common_tasks/base-image-override-guard.yml
+
+      # Ubuntu and GB200 conversion inputs come from a private image cache.
+      - ${{ if eq(parameters.tailorImage, 'external-streaming-conversion') }}:
+        - task: AzureCLI@2
+          inputs:
+            azureSubscription: azlinuxbmpstaging-storage-account-read
+            scriptType: bash
+            scriptLocation: inlineScript
+            inlineScript: |
+              set -eux
+
+              case "$(BASE_SLOT)" in
+                ubuntu_2204_amd64)
+                  BLOB_NAME="ubuntu/server-cloudimg-2204-amd64/20260309/image.vhdx"
+                  ;;
+                ubuntu_2204_arm64)
+                  BLOB_NAME="ubuntu/server-cloudimg-2204-arm64/20260309/image.vhdx"
+                  ;;
+                ubuntu_2404_amd64)
+                  BLOB_NAME="ubuntu/server-cloudimg-2404-amd64/20260309/image.vhdx"
+                  ;;
+                ubuntu_2404_arm64)
+                  BLOB_NAME="ubuntu/server-cloudimg-2404-arm64/20260309/image.vhdx"
+                  ;;
+                gb200_2404_arm64)
+                  BLOB_NAME="gb200/arm64/20260318/image.vhdx"
+                  ;;
+              esac
+
+              mkdir -p $(Build.ArtifactStagingDirectory)/images
+              az storage blob download \
+                --max-connections 10 \
+                --auth-mode login \
+                --account-name azlinuxbmpstaging \
+                --container-name os-image-cache \
+                --name "$BLOB_NAME" \
+                --file $(Build.ArtifactStagingDirectory)/images/$(BASE_SLOT).vhdx
+          retryCountOnTaskFailure: 5
+          displayName: "Download base image $(BASE_SLOT)"
+      - ${{ else }}:
+        - template: common/base-images-download-template.yaml@platform-pipelines
+          parameters:
+            buildType: release
+            baseImageType: $(BASE_SLOT)
+
+      - bash: |
+          set -euxo pipefail
+
+          mkdir -p artifacts bin/RPMS
+          mv "$(Build.ArtifactStagingDirectory)/images/$(BASE_SLOT).vhdx" artifacts/
+          rm -rf "$(Build.ArtifactStagingDirectory)/images"
+
+          if [ -d "$(Build.ArtifactStagingDirectory)/trident" ]; then
+            find "$(Build.ArtifactStagingDirectory)/trident" -name '*azl3*.rpm' -exec mv -t bin/RPMS {} +
+            rm -rf "$(Build.ArtifactStagingDirectory)/trident"
+          fi
+
+          if [ -d "$(Build.ArtifactStagingDirectory)/ssh" ]; then
+            cp "$(Build.ArtifactStagingDirectory)"/ssh/id_rsa* artifacts/
+          fi
+        displayName: Stage base image, RPMs and keys
+        workingDirectory: $(TRIDENT_SOURCE_DIR)
+
+      - bash: |
+          set -euo pipefail
+          echo "##vso[task.setvariable variable=TAILOR_IMAGE_NAME]$(basename "$IMAGE_FILE" | sed 's/\.[^.]*$//')"
+        env:
+          IMAGE_FILE: ${{ parameters.imageFile }}
+        displayName: Select published image filename
+
+      - template: tailor-run.yml
         parameters:
           tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
-          target: ${{ parameters.imageFile }}
+          outputDirectory: $(ob_outputDirectory)
+          imageName: $(TAILOR_IMAGE_NAME)
+          tailorPath: artifacts/tailor-tool/tailor
           tailorImage: ${{ parameters.tailorImage }}
           tailorSelect: ${{ parameters.tailorSelect }}
-          outputDirectory: "$(ob_outputDirectory)"
           micBuildType: ${{ parameters.micBuildType }}
-          micVersion: ${{ parameters.micVersion }}
-          micArchitecture: ${{ parameters.targetArchitecture }}
-          pipelineArchitecture: ${{ parameters.pipelineArchitecture }}
-          tridentArtifactName: $(tridentArtifactName)
-          baseimgAzureLinuxVersion: ${{ parameters.baseimgAzlVersion }}
-          baseimgTypes:
-            - ${{ parameters.baseimgType }}
-          useStagedSshKeys: ${{ parameters.useStagedSshKeys }}
-          downloadTrident: ${{ parameters.downloadTrident }}
+          clones: ${{ parameters.clones }}
           stageRcpAgent: ${{ parameters.downloadGoTools }}
+          stageSshKeys: ${{ parameters.useStagedSshKeys }}
+          publishSigningCertificate: ${{ contains(parameters.tailorImage, 'usrverity') }}
