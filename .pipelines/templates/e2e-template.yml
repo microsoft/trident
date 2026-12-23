@@ -98,7 +98,7 @@ parameters:
 
 stages:
   - ${{ if ne( parameters.tridentBuildOptions, 'prebuilt') }}:
-    # Trident Build/Download, azl-validation will use trident RPMs from AZL build
+    # Trident Build/Download; skipped when the caller supplies prebuilt Trident RPMs
     - template: stages/trident_rpms/trident-stage.yml
       parameters:
         stageType: ${{ parameters.stageType }}
