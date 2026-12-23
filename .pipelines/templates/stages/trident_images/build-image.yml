@@ -146,7 +146,6 @@ jobs:
             # servicing by Trident
             sudo apt install -y createrepo-c swtpm squashfs-tools lsof jq openssl sbsigntool
           fi
-          az extension add --name azure-devops
         displayName: "Install native dependencies"
         retryCountOnTaskFailure: 3
 
@@ -166,13 +165,20 @@ jobs:
       # Release IC builds come from the registry through Tailor; only dev
       # builds need a locally built container.
       - ${{ if eq(parameters.micBuildType, 'dev') }}:
+        # Dev IC and override inputs can be artifacts of this run ("@name").
+        - bash: az extension add --name azure-devops --only-show-errors
+          displayName: Install the Azure DevOps CLI extension
+          retryCountOnTaskFailure: 3
         - template: common/mic-download-template.yaml@platform-pipelines
           parameters:
             buildType: dev
             arch: ${{ parameters.architecture }}
             micVersion: ${{ parameters.micVersion }}
-
-      - template: ../common_tasks/base-image-override-guard.yml
+        # Azure Linux pre-release validation (trident-platform-cicd-template.yml,
+        # always a dev IC) replaces the minimal-os base with the image under test.
+        - template: ../common_tasks/base-image-override.yml
+          parameters:
+            architecture: ${{ parameters.architecture }}
 
       # Ubuntu and GB200 conversion inputs come from a private image cache.
       - ${{ if eq(parameters.tailorImage, 'external-streaming-conversion') }}:
@@ -202,29 +208,27 @@ jobs:
                   ;;
               esac
 
-              mkdir -p $(Build.ArtifactStagingDirectory)/images
+              mkdir -p $(TRIDENT_SOURCE_DIR)/artifacts
               az storage blob download \
                 --max-connections 10 \
                 --auth-mode login \
                 --account-name azlinuxbmpstaging \
                 --container-name os-image-cache \
                 --name "$BLOB_NAME" \
-                --file $(Build.ArtifactStagingDirectory)/images/$(BASE_SLOT).vhdx
+                --file $(TRIDENT_SOURCE_DIR)/artifacts/$(BASE_SLOT).vhdx
           retryCountOnTaskFailure: 5
           displayName: "Download base image $(BASE_SLOT)"
       - ${{ else }}:
-        - template: common/base-images-download-template.yaml@platform-pipelines
-          parameters:
-            buildType: release
-            baseImageType: $(BASE_SLOT)
+        - bash: artifacts/tailor-tool/tailor --manifest tests/images/tailor/tailor.yaml bases download "$(BASE_SLOT)"
+          displayName: "Download base image $(BASE_SLOT)"
+          workingDirectory: $(TRIDENT_SOURCE_DIR)
+          condition: and(succeeded(), ne(variables['BASE_IMAGE_OVERRIDE'], 'true'))
+          retryCountOnTaskFailure: 3
 
       - bash: |
           set -euxo pipefail
 
-          mkdir -p artifacts bin/RPMS
-          mv "$(Build.ArtifactStagingDirectory)/images/$(BASE_SLOT).vhdx" artifacts/
-          rm -rf "$(Build.ArtifactStagingDirectory)/images"
-
+          mkdir -p bin/RPMS
           if [ -d "$(Build.ArtifactStagingDirectory)/trident" ]; then
             find "$(Build.ArtifactStagingDirectory)/trident" -name '*azl3*.rpm' -exec mv -t bin/RPMS {} +
             rm -rf "$(Build.ArtifactStagingDirectory)/trident"
@@ -233,7 +237,7 @@ jobs:
           if [ -d "$(Build.ArtifactStagingDirectory)/ssh" ]; then
             cp "$(Build.ArtifactStagingDirectory)"/ssh/id_rsa* artifacts/
           fi
-        displayName: Stage base image, RPMs and keys
+        displayName: Stage RPMs and keys
         workingDirectory: $(TRIDENT_SOURCE_DIR)
 
       - bash: |

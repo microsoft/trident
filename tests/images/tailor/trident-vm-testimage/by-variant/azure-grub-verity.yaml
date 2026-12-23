@@ -2,15 +2,24 @@ config:
   os:
     packages:
       install:
+        - audit
+        - cloud-init
+        - cloud-utils-growpart
+        - curl
         - device-mapper
         - efibootmgr
+        - gptfdisk
+        - hyperv-daemons
         - iproute
         - jq
         - kexec-tools
         - lvm2
         - openssh-server
-        - selinux-policy
+        # Pinned until microsoft/trident#1070 is fixed (lvm_t TPM access); remove when trident.te grants dev_rw_tpm(lvm_t).
+        - selinux-policy-2.20240226-14.azl3
         - systemd-udev
+        - tar
+        - tzdata
         - veritysetup
         - vim
         - WALinuxAgent
@@ -20,6 +29,7 @@ config:
       enable:
         - etc-mount
         - kdump
+        - waagent
     users:
       - name: testuser
         secondaryGroups:

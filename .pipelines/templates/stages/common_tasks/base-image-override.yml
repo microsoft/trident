@@ -1,0 +1,82 @@
+# Azure Linux pre-release validation publishes a base-image-config artifact
+# (create-base-image-config-artifact-steps.yml) naming the Azure Linux build
+# under test. When this run has one with build type "dev", download that
+# build's minimal image into the minimal-os slot and its RPMs as overrides, and
+# set BASE_IMAGE_OVERRIDE so the default slot download is skipped. Only jobs
+# with a dev IC run this (the validation pipelines always use one); it needs the
+# platform-pipelines checkout from the dev IC download. Fails closed: only a
+# missing artifact or a release config leaves the default base in place.
+parameters:
+  - name: architecture
+    type: string
+    values:
+      - amd64
+      - arm64
+
+steps:
+  - bash: |
+      set -euo pipefail
+      shopt -s inherit_errexit
+      auth="Authorization: Bearer $SYSTEM_ACCESSTOKEN"
+      api="$(System.CollectionUri)$(System.TeamProjectId)/_apis/build/builds/$(Build.BuildId)/artifacts?artifactName=base-image-config&api-version=7.1"
+      status=$(curl -sS -o artifact.json -w '%{http_code}' -H "$auth" "$api")
+      case "$status" in
+        200) ;;
+        404)
+          echo "No base-image-config artifact; using $(BASE_SLOT)."
+          exit 0
+          ;;
+        *)
+          echo "##vso[task.logissue type=error]Could not query the base-image-config artifact (HTTP $status)."
+          exit 1
+          ;;
+      esac
+      curl -sSfL -o config.zip -H "$auth" "$(jq -r .resource.downloadUrl artifact.json)"
+      config=$(unzip -p config.zip '*baseimage.json')
+      echo "$config"
+
+      build_type=$(jq -r .baseimgBuildType <<< "$config")
+      case "$build_type" in
+        dev) ;;
+        release)
+          echo "base-image-config is a release build; using $(BASE_SLOT)."
+          exit 0
+          ;;
+        *)
+          echo "##vso[task.logissue type=error]Unsupported base-image-config build type '$build_type'; expected dev or release."
+          exit 1
+          ;;
+      esac
+      if [[ "$(BASE_SLOT)" != minimal_os_* ]]; then
+        echo "$(BASE_SLOT) has no Azure Linux override."
+        exit 0
+      fi
+
+      suffix=""
+      [[ "${{ parameters.architecture }}" == arm64 ]] && suffix=Arm64
+      version() {
+        local value
+        value=$(jq -r ".$1 // empty" <<< "$config")
+        [[ -n "$value" ]] || { echo "##vso[task.logissue type=error]base-image-config has no $1." >&2; return 1; }
+        [[ "$value" == latestFromBranch ]] && value='*.*.*'
+        echo "$value"
+      }
+      image_version=$(version "baseImage${suffix}PipelineBuildId")
+      rpms_version=$(version "rpms${suffix}PipelineBuildId")
+
+      scripts="$(Pipeline.Workspace)/s/platform-pipelines"
+      (cd "$scripts" && ./common/scripts/download-base-image.sh dev minimal 3.0 "$image_version")
+      (cd "$scripts" && ./common/scripts/download-rpms.sh 3.0 "$rpms_version")
+      mv "$scripts/images/minimal.vhdx" "$(TRIDENT_SOURCE_DIR)/artifacts/$(BASE_SLOT).vhdx"
+      rpms=$(mktemp -d)
+      tar -xzf "$scripts/rpms/rpms.tar.gz" -C "$rpms"
+      mkdir -p "$(TRIDENT_SOURCE_DIR)/artifacts/rpm-overrides"
+      find "$rpms" -name '*.rpm' -exec mv -t "$(TRIDENT_SOURCE_DIR)/artifacts/rpm-overrides" {} +
+      rm -rf "$rpms"
+      echo "##vso[task.setvariable variable=BASE_IMAGE_OVERRIDE]true"
+    displayName: Apply Azure Linux base image override
+    workingDirectory: $(Agent.TempDirectory)
+    retryCountOnTaskFailure: 3
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+      AZURE_DEVOPS_EXT_PAT: $(System.AccessToken)

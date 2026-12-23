@@ -1,6 +1,3 @@
-base:
-  $set:
-    ref: core_selinux
 outputs:
   $replace:
     - format: vhd-fixed

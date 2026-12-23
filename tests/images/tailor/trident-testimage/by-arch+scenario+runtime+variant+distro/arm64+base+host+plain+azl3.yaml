@@ -1,6 +1,3 @@
-base:
-  $set:
-    ref: core_arm64
 rpmSources:
   - ../../../../bin/RPMS/azl3/arm64
   - ../../../../artifacts/rpm-overrides/azl3/arm64
@@ -19,8 +16,16 @@ config:
         - grub2-efi-binary-noprefix
         - dnf
         - iptables
+    selinux:
+      mode:
+        $set: disabled
     services:
       enable:
         - sshd
         - trident
         - tridentd.socket
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/selinux-label-disabled.yaml
+        interpreter: /bin/bash

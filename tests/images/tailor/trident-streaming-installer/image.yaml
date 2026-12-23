@@ -12,7 +12,7 @@ selectors:
     - arch: arm64
       distro: azl3
 base:
-  ref: baremetal
+  ref: "minimal_os_${arch}"
 outputs:
   - format: iso
 params:
@@ -49,11 +49,20 @@ config:
         source: ../common/files/rcp-agent
       - destination: /usr/lib/systemd/system/rcp-agent.service
         source: ../common/files/rcp-agent.service
+      - destination: /etc/systemd/network/05-installer-dhcp.network
+        source: ../common/files/05-installer-dhcp.network
+      - destination: /etc/systemd/system/systemd-networkd-wait-online.service.d/10-installer-wait-online.conf
+        source: ../common/files/10-installer-wait-online.conf
+      - destination: /etc/systemd/system/rcp-agent.service.d/10-installer-network-online.conf
+        source: ../common/files/10-installer-network-online.conf
     bootloader:
       resetType: hard-reset
     hostname: trident-direct-streaming-mos-testimage
     packages:
       install:
+        # Pinned until microsoft/trident#1070 is fixed (lvm_t TPM access); remove when trident.te grants dev_rw_tpm(lvm_t).
+        - selinux-policy-2.20240226-14.azl3
+        - cryptsetup
         - binutils
         - curl
         - device-mapper
@@ -73,7 +82,8 @@ config:
         - tpm2-tools
         - veritysetup
         - vim
-        - selinux-policy-devel
+        # Pinned until microsoft/trident#1070 is fixed (lvm_t TPM access); remove when trident.te grants dev_rw_tpm(lvm_t).
+        - selinux-policy-devel-2.20240226-14.azl3
         - setools-console
         - trident
         - trident-selinux
@@ -88,6 +98,8 @@ config:
       enable:
         - sshd
         - rcp-agent
+        - systemd-networkd
+        - systemd-networkd-wait-online
         - tridentd.socket
   scripts:
     postCustomization:

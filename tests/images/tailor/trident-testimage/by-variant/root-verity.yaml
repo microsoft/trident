@@ -12,7 +12,8 @@ config:
         - iptables
         - systemd-udev
     selinux:
-      mode: disabled
+      mode:
+        $set: disabled
     services:
       enable:
         - etc-mount

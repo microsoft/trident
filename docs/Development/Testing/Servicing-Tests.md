@@ -13,7 +13,7 @@ from a QCOW2 image that already has Trident and an OS installed, then run
 repeated A/B updates with optional rollback testing.
 
 The VM images are defined in `tests/images/tailor/trident-vm-testimage/` and built
-with Image Customizer from a `qemu_guest` base image downloaded from MCR.
+with Image Customizer from the Azure Linux 3.0 minimal-os base image on MCR.
 
 ## VM Image Types
 
@@ -27,8 +27,8 @@ image types are:
 | `trident-vm-usr-verity-testimage` | systemd-boot | `/usr` verity | Yes | `baseimg-usr-verity.yaml` |
 
 All image configs live under `tests/images/tailor/trident-vm-testimage/`. The
-base image is `qemu_guest` (see [step 4](#4-download-the-qemu_guest-base-image)
-for how to obtain it).
+base image is minimal-os (see [step 4](#4-download-the-base-image) for how to
+obtain it).
 
 **`trident-vm-grub-verity-testimage`** uses grub2 with root dm-verity. The root
 filesystem is read-only and integrity-protected, with `/var` on a separate
@@ -87,20 +87,12 @@ make bin/netlisten
 make artifacts/id_rsa
 ```
 
-### 4. Download the qemu\_guest Base Image
-
-Download the genuine AZL3 `qemu_guest` provider from the canonical Azure
-DevOps feed. This requires Azure CLI authentication and authorized feed access.
+### 4. Download the Base Image
 
 ```bash
-az artifacts universal download --organization https://dev.azure.com/mariner-org/ \
-    --project 36d030d6-1d99-4ebd-878b-09af1f4f722f --scope project \
-    --feed AzureLinuxArtifacts --name qemu_guest_vhdx-3.0-stable \
-    --version '*' --path artifacts/base-inputs/qemu_guest
-cp -- artifacts/base-inputs/qemu_guest/*.vhdx artifacts/qemu_guest.vhdx
+make bin/tailor
+bin/tailor --manifest tests/images/tailor/tailor.yaml bases download minimal_os_amd64
 ```
-
-Do not rename a different base image to satisfy this provider path.
 
 ### 5. Build the VM Image
 

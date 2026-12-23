@@ -20,3 +20,8 @@ config:
       enable:
         - trident-container
         - sshd
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/selinux-label-disabled.yaml
+        interpreter: /bin/bash

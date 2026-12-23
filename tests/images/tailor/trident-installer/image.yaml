@@ -30,7 +30,7 @@ selectors:
       runtime: host
       distro: azl3
 base:
-  ref: baremetal
+  ref: "minimal_os_${arch}"
 outputs:
   - format: iso
 params:
@@ -52,10 +52,17 @@ config:
         source: ../common/files/live-getty@.service
       - destination: /usr/lib/systemd/system/serial-getty@.service
         source: ../common/files/live-serial-getty@.service
+      - destination: /etc/systemd/network/05-installer-dhcp.network
+        source: ../common/files/05-installer-dhcp.network
+      - destination: /etc/systemd/system/systemd-networkd-wait-online.service.d/10-installer-wait-online.conf
+        source: ../common/files/10-installer-wait-online.conf
     bootloader:
       resetType: hard-reset
     packages:
       install:
+        # Pinned until microsoft/trident#1070 is fixed (lvm_t TPM access); remove when trident.te grants dev_rw_tpm(lvm_t).
+        - selinux-policy-2.20240226-14.azl3
+        - cryptsetup
         - curl
         - device-mapper
         - dnf
@@ -63,6 +70,12 @@ config:
         - iptables
         - mdadm
         - openssh-server
+    selinux:
+      mode: enforcing
+    services:
+      enable:
+        - systemd-networkd
+        - systemd-networkd-wait-online
   storage:
     bootType: efi
     disks:
