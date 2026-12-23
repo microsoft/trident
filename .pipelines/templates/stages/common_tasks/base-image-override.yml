@@ -16,6 +16,7 @@ parameters:
 steps:
   - bash: |
       set -euo pipefail
+      shopt -s inherit_errexit
       auth="Authorization: Bearer $SYSTEM_ACCESSTOKEN"
       api="$(System.CollectionUri)$(System.TeamProjectId)/_apis/build/builds/$(Build.BuildId)/artifacts?artifactName=base-image-config&api-version=7.1"
       status=$(curl -sS -o artifact.json -w '%{http_code}' -H "$auth" "$api")
@@ -55,7 +56,8 @@ steps:
       [[ "${{ parameters.architecture }}" == arm64 ]] && suffix=Arm64
       version() {
         local value
-        value=$(jq -er ".$1" <<< "$config")
+        value=$(jq -r ".$1 // empty" <<< "$config")
+        [[ -n "$value" ]] || { echo "##vso[task.logissue type=error]base-image-config has no $1." >&2; return 1; }
         [[ "$value" == latestFromBranch ]] && value='*.*.*'
         echo "$value"
       }
