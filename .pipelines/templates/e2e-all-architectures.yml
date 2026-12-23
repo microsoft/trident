@@ -1,0 +1,136 @@
+# Compose purpose groups once, then retain architecture-specific build/tool/test gates.
+parameters:
+  - name: testDistros
+    displayName: "Azure Linux distributions to test"
+    type: object
+    default:
+      - azl3
+      - azl4
+
+  - name: acrServiceConnectionName
+    displayName: "Service connection used to push extension/COSI images to ACR"
+    type: string
+    default: trident-dev-acr-write-umi-ECF
+    values:
+      - maritimus-dev-acr-write-umi
+      - trident-dev-acr-write-umi-ECF
+
+  - name: stageType
+    displayName: Pipeline configuration type
+    type: string
+    default: ci
+    values:
+      - pr-e2e
+      - pr-e2e-azure
+      - ci
+      - pre
+      - rel
+      - full-validation
+      - azl-validation
+
+  - name: blockPublishing
+    displayName: Block publishing to artifact feed
+    type: boolean
+    default: false
+
+  - name: tridentBuildOptions
+    displayName: Trident Build Options
+    type: string
+    default: default
+    values:
+      - default
+      - forceBuild
+      - prebuilt
+
+  - name: includeAzure
+    displayName: Include Azure testing
+    type: boolean
+    default: false
+
+  - name: micBuildType
+    displayName: MIC Build Type
+    type: string
+    values:
+      - dev
+      - preview
+      - release
+    default: release
+
+  - name: micVersion
+    displayName: MIC Version
+    type: string
+    default: '*.*.*'
+
+  - name: numberOfUpdateIterations
+    displayName: Number of times each worker invokes A/B Update
+    type: number
+    default: 3
+
+  - name: aclAgentTestParallelJobs
+    displayName: Number of parallel ACL-agent test jobs
+    type: number
+    default: 1
+
+  - name: baremetalTestsEnabled
+    displayName: "Enable baremetal testing"
+    type: boolean
+    default: true
+
+  - name: forceFunctionalTestImageRebuild
+    displayName: "Force functional test image rebuild"
+    type: boolean
+    default: false
+
+  - name: baseImageArtifactStage
+    displayName: "Stage providing the base image artifacts"
+    type: string
+    default: ''
+
+  - name: testSecureBoot
+    displayName: "Test Secure Boot"
+    type: boolean
+    default: true
+
+stages:
+  - template: purpose-image-stages.yml
+    parameters:
+      testDistros: ${{ parameters.testDistros }}
+      forceFunctionalTestImageRebuild: ${{ parameters.forceFunctionalTestImageRebuild }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      stageType: ${{ parameters.stageType }}
+      baseImageArtifactStage: ${{ parameters.baseImageArtifactStage }}
+      testSecureBoot: ${{ parameters.testSecureBoot }}
+      tridentBuildOptions: ${{ parameters.tridentBuildOptions }}
+      includeAzure: ${{ parameters.includeAzure }}
+      includeArm64ImageGroups: ${{ in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}
+      streamingArchitectures:
+        - amd64
+        - ${{ if in(parameters.stageType, 'pr-e2e', 'ci', 'pre', 'full-validation') }}:
+            - arm64
+  - template: e2e-template.yml
+    parameters:
+      testDistros: ${{ parameters.testDistros }}
+      acrServiceConnectionName: ${{ parameters.acrServiceConnectionName }}
+      micBuildType: ${{ parameters.micBuildType }}
+      forceFunctionalTestImageRebuild: ${{ parameters.forceFunctionalTestImageRebuild }}
+      micVersion: ${{ parameters.micVersion }}
+      stageType: ${{ parameters.stageType }}
+      aclAgentTestParallelJobs: ${{ parameters.aclAgentTestParallelJobs }}
+      baseImageArtifactStage: ${{ parameters.baseImageArtifactStage }}
+      blockPublishing: ${{ parameters.blockPublishing }}
+      tridentBuildOptions: ${{ parameters.tridentBuildOptions }}
+      baremetalTestsEnabled: ${{ parameters.baremetalTestsEnabled }}
+      testSecureBoot: ${{ parameters.testSecureBoot }}
+      numberOfUpdateIterations: ${{ parameters.numberOfUpdateIterations }}
+      includeAzure: ${{ parameters.includeAzure }}
+      composeImageGroups: false
+  - template: e2e-arm64-template.yml
+    parameters:
+      testDistros: ${{ parameters.testDistros }}
+      micBuildType: ${{ parameters.micBuildType }}
+      micVersion: ${{ parameters.micVersion }}
+      stageType: ${{ parameters.stageType }}
+      baseImageArtifactStage: ${{ parameters.baseImageArtifactStage }}
+      tridentBuildOptions: ${{ parameters.tridentBuildOptions }}
+      composeImageGroups: false
