@@ -36,7 +36,7 @@ func TestMatrixSecureBootOptions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := parser.Parse(append([]string{"ci"}, tc.flags...)); err != nil {
+			if _, err := parser.Parse(append([]string{"azl-validation"}, tc.flags...)); err != nil {
 				t.Fatal(err)
 			}
 			if matrix.SecureBoot != tc.want {
