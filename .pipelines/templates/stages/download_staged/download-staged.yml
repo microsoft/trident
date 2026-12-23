@@ -15,6 +15,7 @@ parameters:
       - pre
       - rel
       - full-validation
+      - azl-validation
 
   - name: specificVersion
     type: string

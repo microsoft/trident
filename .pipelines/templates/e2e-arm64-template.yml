@@ -1,5 +1,11 @@
 # e2e-arm64-template will run arm64 trident tests for each of our scenarios.
 # This includes unit tests, integration tests, and end-to-end tests.
+#
+# Azure Linux pre-release validation calls this template through
+# trident-platform-cicd-template.yml with stageType azl-validation and
+# baseImageArtifactStage set to the stage that publishes its base-image-config
+# artifact, so image stages wait for that artifact.
+#
 parameters:
   - name: "stageType"
     displayName: "Pipeline configuration type"
@@ -26,6 +32,10 @@ parameters:
       - forceBuild
       - prebuilt
 
+  - name: baseImageArtifactStage
+    type: string
+    default: ""
+
   - name: micVersion
     displayName: MIC Version
     type: string
@@ -48,6 +58,7 @@ stages:
       tridentArtifactName: trident-binaries
       codeCoverage: false
       tridentBuildOptions: ${{ parameters.tridentBuildOptions }}
+      dependsOnStage: ${{ parameters.baseImageArtifactStage }}
       targetArchitecture: arm64
 
   - ${{ if or(eq(parameters.stageType, 'pr-e2e'), eq(parameters.stageType, 'ci'), eq(parameters.stageType, 'pre'), eq(parameters.stageType, 'full-validation')) }}:
