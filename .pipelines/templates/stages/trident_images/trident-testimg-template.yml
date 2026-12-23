@@ -165,6 +165,8 @@ steps:
       arch: ${{ parameters.micArchitecture }}
       micVersion: ${{ parameters.micVersion }}
 
+  - template: ../common_tasks/base-image-override-guard.yml
+
   - ${{ each baseimgType in parameters.baseimgTypes }}:
     - ${{ if or(contains(baseimgType, 'gb200'), contains(baseimgType, 'ubuntu')) }}:
       - task: AzureCLI@2

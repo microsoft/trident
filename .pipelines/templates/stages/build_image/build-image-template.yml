@@ -103,6 +103,8 @@ steps:
       buildType: ${{ parameters.micBuildType }}
       arch: ${{ parameters.architecture }}
       micVersion: ${{ parameters.micVersion }}
+
+  - template: ../common_tasks/base-image-override-guard.yml
   
 # Note: DHCP packages are not being installed in this image template.
 # If needed use template download-dhcp.yml on test-images.
