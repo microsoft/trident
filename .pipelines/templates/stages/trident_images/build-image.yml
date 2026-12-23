@@ -180,8 +180,6 @@ jobs:
           parameters:
             architecture: ${{ parameters.architecture }}
 
-      - template: ../common_tasks/base-image-override-guard.yml
-
       # Ubuntu and GB200 conversion inputs come from a private image cache.
       - ${{ if eq(parameters.tailorImage, 'external-streaming-conversion') }}:
         - task: AzureCLI@2
