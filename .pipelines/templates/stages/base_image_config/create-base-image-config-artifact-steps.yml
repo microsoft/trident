@@ -1,3 +1,5 @@
+# Writes baseimage.json, which the caller publishes as the base-image-config
+# artifact. Called by the Azure Linux pre-release validation pipelines.
 parameters:
   - name: baseimgBuildType
     type: string

@@ -38,25 +38,6 @@ parameters:
     type: string
     default: "*.*.*"
 
-  - name: baseimgBuildType
-    displayName: Base Image build type
-    type: string
-    default: "release"
-    # values:
-    #   - dev
-    #   - preview
-    #   - release
-
-  - name: baseimgVersion
-    displayName: Base Image Version
-    type: string
-    default: "*.*.*"
-
-  - name: rpmsVersion
-    displayName: RPM Version
-    type: string
-    default: "*.*.*"
-
   - name: baseimgAzureLinuxVersion
     displayName: Version of AzureLinux for the Base Image
     type: string
@@ -184,6 +165,8 @@ steps:
       arch: ${{ parameters.micArchitecture }}
       micVersion: ${{ parameters.micVersion }}
 
+  - template: ../common_tasks/base-image-override-guard.yml
+
   - ${{ each baseimgType in parameters.baseimgTypes }}:
     - ${{ if or(contains(baseimgType, 'gb200'), contains(baseimgType, 'ubuntu')) }}:
       - task: AzureCLI@2
@@ -226,19 +209,9 @@ steps:
     - ${{ else }}:
       - template: common/base-images-download-template.yaml@platform-pipelines
         parameters:
-          buildType: ${{ parameters.baseimgBuildType }}
+          buildType: release
           baseImageType: ${{ baseimgType }}
-          imageVersion: ${{ parameters.baseimgVersion }}
           azureLinuxVersion: ${{ parameters.baseimgAzureLinuxVersion }}
-
-  # For dev builds, the RPMs are not necessarily published, so download them here. The
-  # parameter is set based on a runtime variable, so we cannot use ${{ if }}, so the
-  # template is always run and contains logic to skip if not needed.
-  - template: common/rpms-download-template.yaml@platform-pipelines
-    parameters:
-      rpmsVersion: ${{ parameters.rpmsVersion }}
-      azureLinuxVersion: ${{ parameters.baseimgAzureLinuxVersion }}
-      runtimeBuildType: ${{ parameters.baseimgBuildType }}
 
   - bash: |
       set -ex
@@ -253,14 +226,6 @@ steps:
       else
         echo "No base image found"
         exit 1
-      fi
-
-      if ls "$(Build.ArtifactStagingDirectory)/rpms/" | grep -q "rpms.tar.gz"; then
-        mkdir -p $base_dir/rpm-overrides
-        tar -xvf $(Build.ArtifactStagingDirectory)/rpms/rpms.tar.gz \
-          --strip-components=2 \
-          -C $base_dir/rpm-overrides
-        rm $(Build.ArtifactStagingDirectory)/rpms/rpms.tar.gz
       fi
 
       DISTRO=azl3

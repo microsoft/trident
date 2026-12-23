@@ -56,11 +56,6 @@ stages:
             displayName: Flatten nested RPMs
             workingDirectory: $(TRIDENT_SOURCE_DIR)
 
-          - template: ../common_tasks/preview-container.yml
-            parameters:
-              dockerfilePath: $(TRIDENT_SOURCE_DIR)/packaging/docker/Dockerfile.runtime
-              tridentSourceDirectory: $(TRIDENT_SOURCE_DIR)
-
           - script: |
               set -euxo pipefail
 

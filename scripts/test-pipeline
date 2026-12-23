@@ -37,13 +37,6 @@ pipeline_metadata_map: Dict[str, PipelineMetadata] = {
     "tester": PipelineMetadata(id=5071),
     "scale": PipelineMetadata(id=5077),
     "scale-official": PipelineMetadata(id=5076),
-    "azl-cicd": PipelineMetadata(
-        id=5068,
-        parameters={
-            "baseImagePipelineBuildId": "730139",
-            "baseImageArm64PipelineBuildId": "730138",
-        },
-    ),
     "prism-cicd": PipelineMetadata(id=5069),
     "full-validation": PipelineMetadata(id=5070),
     "publish-crates": PipelineMetadata(id=5324, project="polar"),

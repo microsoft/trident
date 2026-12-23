@@ -1,26 +1,8 @@
 parameters:
-  - name: baseimgBuildType
-    displayName: Base Image build type
-    type: string
-    values:
-      - preview
-      - release
-    default: "release"
-
   - name: "debug"
     displayName: "Enable debug output"
     type: boolean
     default: false
-
-  - name: baseImagePipelineBuildId
-    displayName: "Build Id of the pipeline run, default will select latest successful run from pipeline 2116 ([AMD64-6-OneBranch]-Prod-BuildImages) with tag 3.0-preview"
-    type: string
-    default: "latestFromBranch"
-
-  - name: baseImageArm64PipelineBuildId
-    displayName: "Build Id of the pipeline run, default will select latest successful run from pipeline 2117 ([ARM64-6-OneBranch]-Prod-BuildImages) with tag 3.0-preview"
-    type: string
-    default: "latestFromBranch"
 
   - name: baseimgAzlVersion
     displayName: Base Image AZL version
@@ -101,20 +83,6 @@ resources:
       type: git
       ref: refs/heads/main
 
-  pipelines:
-    - pipeline: "[AMD64-6-OneBranch]-Prod-BuildImages"
-      source: "[AMD64-6-OneBranch]-Prod-BuildImages"
-      project: mariner
-      branch: master
-      tags:
-        - "3.0-preview"
-    - pipeline: "[ARM64-6-OneBranch]-Prod-BuildImages"
-      source: "[ARM64-6-OneBranch]-Prod-BuildImages"
-      project: mariner
-      branch: master
-      tags:
-        - "3.0-preview"
-
 extends:
   template: v2/OneBranch.Official.CrossPlat.yml@templates
   parameters:
@@ -143,10 +111,7 @@ extends:
       - template: templates/scale-template.yml
         parameters:
           stageType: pre
-          baseimgBuildType: ${{ parameters.baseimgBuildType }}
           verboseLogging: ${{ parameters.debug }}
-          baseImagePipelineBuildId: ${{ parameters.baseImagePipelineBuildId }}
-          baseImageArm64PipelineBuildId: ${{ parameters.baseImageArm64PipelineBuildId }}
           baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
           numberOfWorkers: ${{ parameters.numberOfWorkers }}
           numberOfUpdateIterations: ${{ parameters.numberOfUpdateIterations }}

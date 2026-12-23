@@ -1,7 +1,6 @@
-# TRIDENT PLATFORM CICD TEMPLATE
-# This template is used by the platform-cicd-preview pipeline to
-# build and test trident deployment scenarios for a specified AZL
-# preview build.
+# Entry point for the Azure Linux pre-release validation pipelines, which live
+# outside this repository and pin a Trident branch. Keep the parameters and the
+# stage names they depend on stable.
 
 parameters:
   - name: baremetalTestsEnabled
