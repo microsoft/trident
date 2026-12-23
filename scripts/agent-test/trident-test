@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Entry point for the Trident agent test CLI. Run with --help for usage.
+
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m trident_test "$@"

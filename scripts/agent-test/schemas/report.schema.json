@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "trident-test/report.schema.json",
+  "title": "trident-test PR validation report (report.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "commit", "base", "dirty", "plan", "rows", "notes", "regression", "complete"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "base": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "dirty": {"type": "boolean"},
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tier", "reason", "raised", "unmapped"],
+      "properties": {
+        "tier": {"enum": ["none", "T0", "T1", "T2", "T3", "T4", "T5"]},
+        "reason": {"type": "string"},
+        "raised": {"type": ["object", "null"]},
+        "unmapped": {"type": "integer", "minimum": 0}
+      }
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tier", "what", "result", "detail", "source"],
+        "properties": {
+          "tier": {"enum": ["-", "T0", "T1", "T2", "T3", "T4", "T5"]},
+          "what": {"type": "string", "minLength": 1},
+          "result": {"type": "string", "pattern": "^(Passed|Failed|Not run|Pending)$"},
+          "detail": {"type": "string"},
+          "source": {"enum": ["agent", "policy"]}
+        }
+      }
+    },
+    "notes": {"type": "array", "items": {"type": "string"}},
+    "regression": {
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["test", "parentCommit", "parent", "head", "status"],
+          "properties": {
+            "test": {"type": "string"},
+            "parentCommit": {"type": "string"},
+            "parent": {"type": "string"},
+            "head": {"type": "string"},
+            "status": {"enum": ["passed", "failed", "error"]}
+          }
+        }
+      ]
+    },
+    "complete": {"type": "boolean"}
+  }
+}

@@ -1,0 +1,237 @@
+# Path globs -> minimum test tier, read by `scripts/agent-test/trident-test plan`.
+# Schema: scripts/agent-test/schemas/test-map.schema.json.
+#
+# Every changed path is checked against every rule and the highest tier wins.
+# A path that matches no rule uses `default` and is listed as unmapped, so add
+# a rule. Because the highest tier wins, avoid broad catch-all globs: they
+# would hide cheaper, more specific rules.
+#
+# Globs are gitignore-style: no "/" matches at any depth ("*.md"), a "/"
+# anchors at the repository root, "**" crosses directories.
+#
+# Tiers: none, T0 source checks, T1 unit tests and coverage. T2 to T5 label
+# the VM-based coverage a change needs (T2 functional tests, T3 E2E smoke,
+# T4 the full Storm ring, T5 rollback, servicing, direct streaming and ISO
+# lanes). Agent runners do not run those; the internal pipelines cover them.
+schemaVersion: 1
+default: {tier: T3}
+rules:
+  # --- No tests -------------------------------------------------------------
+  - id: docs
+    paths: ["docs/**", "*.md", "/LICENSE"]
+    tier: none
+  - id: repo-meta
+    paths:
+      - ".github/CODEOWNERS"
+      - ".github/dependabot.yml"
+      - ".github/DISCUSSION_TEMPLATE/**"
+      - ".config/merlinbot/**"
+      - ".config/CredScanSuppressions.json"
+      - ".vscode/**"
+      - "/.gitattributes"
+      - "/.gitignore"
+    tier: none
+
+  # --- Source checks only ---------------------------------------------------
+  - id: website
+    paths: ["website/**"]
+    tier: T0
+    note: "Website changes are built by deploy-website.yaml; run `make website-build` for layout changes."
+  - id: pipelines
+    paths: [".pipelines/**", "/azurepipelines-coverage.yml", "scripts/test-pipeline"]
+    tier: T0
+    note: "ADO pipeline YAML can't be validated outside ADO; say so in the PR."
+  - id: github-workflows
+    paths: [".github/workflows/**"]
+    tier: T0
+    note: "GitHub workflow changes are only exercised by running the workflow; say how it was validated."
+  - id: source-config
+    paths: ["/rustfmt.toml", "/deny.toml"]
+    tier: T0
+  - id: notice
+    paths: ["/NOTICE", "packaging/notice/**"]
+    tier: T0
+  - id: dev-scripts
+    paths:
+      - "scripts/loop-update/**"
+      - "scripts/log-explorer"
+      - "scripts/compare-cosi.py"
+      - "scripts/validate-baremetal.sh"
+    tier: T0
+    note: "Developer helper scripts have no automated tests; describe manual validation."
+
+  # --- Unit tests -------------------------------------------------------------
+  - id: cargo-config
+    paths: [".cargo/**", ".config/nextest.toml"]
+    tier: T1
+  - id: trident-api
+    paths: ["crates/trident_api/**"]
+    tier: T1
+  - id: trident-client
+    paths: ["crates/trident-client/**"]
+    tier: T1
+  - id: docbuilder
+    paths: ["crates/docbuilder/**"]
+    tier: T1
+  - id: cosi-samples
+    paths: ["tests/cosi/**"]
+    tier: T1
+  - id: cloud-agent
+    paths: ["scripts/cloud-agent/**"]
+    tier: T1
+  - id: agent-test
+    paths:
+      - "scripts/agent-test/**"
+      - "tests/test-map.yaml"
+      - ".github/workflows/agent-test-lint.yml"
+    tier: T1
+  - id: acl-agent
+    paths: ["crates/trident-acl-agent/**"]
+    tier: T1
+    note: "ACL VM and ACL agent scenarios run only on ADO; say so in the PR."
+  - id: bmc
+    paths: ["tools/pkg/bmc/**"]
+    tier: T1
+    note: "Bare-metal paths run only on ADO; say so in the PR."
+
+  # --- Functional tests -----------------------------------------------------
+  - id: sysdefs
+    paths: ["crates/sysdefs/**"]
+    tier: T2
+  - id: osutils
+    paths: ["crates/osutils/**"]
+    tier: T2
+  - id: proto
+    paths: ["proto/**", "crates/trident-proto/**"]
+    tier: T2
+  - id: pytest-macros
+    paths: ["crates/pytest/**", "crates/pytest_gen/**"]
+    tier: T2
+  - id: functional-tests
+    paths: ["tests/functional_tests/**"]
+    tier: T2
+  - id: virtdeploy
+    paths: ["tools/cmd/virtdeploy/**", "tools/pkg/virtdeploy/**", "tools/virtdeploy/**", "tools/virt-deploy"]
+    tier: T2
+
+  # --- E2E smoke --------------------------------------------------------------
+  - id: trident
+    paths: ["crates/trident/**"]
+    tier: T3
+  - id: osmodifier
+    paths: ["crates/osmodifier/**"]
+    tier: T3
+  - id: installer
+    paths: ["crates/installer/**"]
+    tier: T3
+  - id: workspace
+    paths: ["/Cargo.toml", "/Cargo.lock", "/Makefile"]
+    tier: T3
+    note: "Workspace or dependency changes affect every component; run `make update-notice` after dependency changes."
+  - id: packaging
+    paths:
+      - "packaging/docker/**"
+      - "packaging/etc/**"
+      - "packaging/rpm/**"
+      - "packaging/selinux-policy-trident/**"
+      - "packaging/systemd/**"
+      - "/.dockerignore"
+    tier: T3
+  - id: build-scripts
+    paths:
+      - "scripts/get-version.py"
+      - "scripts/get-packages.py"
+      - "scripts/extract-binary.sh"
+      - "scripts/patch.py"
+      - "scripts/runtime-deps.py"
+      - "scripts/cosi-sha384.py"
+    tier: T3
+  - id: test-images
+    paths: ["tests/images/**"]
+    tier: T3
+  - id: tailor
+    paths: ["tools/tailor/**"]
+    tier: T3
+  - id: storm
+    paths: ["tools/storm/**", "tools/cmd/storm-trident/**"]
+    tier: T3
+  - id: storm-acl
+    paths: ["tools/storm/acl/**", "tools/storm/aclagent/**"]
+    tier: T3
+    note: "Storm ACL scenarios run only on ADO; say so in the PR."
+  - id: e2e-tools
+    paths:
+      - "tools/go.mod"
+      - "tools/go.sum"
+      - "tools/cmd/mkcosi/**"
+      - "tools/cmd/netlaunch/**"
+      - "tools/cmd/netlisten/**"
+      - "tools/cmd/miniproxy/**"
+      - "tools/pkg/hostconfig/**"
+      - "tools/pkg/netfinder/**"
+      - "tools/pkg/netlaunch/**"
+      - "tools/pkg/netlisten/**"
+      - "tools/pkg/phonehome/**"
+      - "tools/pkg/ref/**"
+      - "tools/pkg/serial/**"
+      - "tools/pkg/tridentgrpc/**"
+    tier: T3
+  - id: e2e-python
+    paths: ["tests/e2e_tests/**"]
+    tier: T3
+    note: "The Python E2E suite runs only on ADO; say so in the PR."
+
+  # --- Storm ring -------------------------------------------------------------
+  - id: storm-configurations
+    paths: ["tools/storm/e2e/configurations/**"]
+    tier: T4
+  - id: raid
+    paths:
+      - "crates/trident/src/engine/storage/raid.rs"
+      - "crates/trident/src/subsystems/storage/raid.rs"
+      - "crates/osutils/src/mdadm.rs"
+      - "tools/storm/e2e/scenario/rebuild_raid.go"
+    tier: T4
+  - id: encryption
+    paths:
+      - "crates/trident/src/engine/storage/encryption.rs"
+      - "crates/trident/src/subsystems/storage/encryption.rs"
+      - "crates/osutils/src/encryption.rs"
+      - "crates/osutils/src/pcrlock.rs"
+      - "packaging/static-pcrlock-files/**"
+    tier: T4
+  - id: verity
+    paths:
+      - "crates/trident/src/engine/storage/verity.rs"
+      - "crates/trident/src/subsystems/storage/verity.rs"
+      - "crates/osutils/src/veritysetup.rs"
+      - "crates/osutils/src/verity_roothash.rs"
+    tier: T4
+  - id: uki
+    paths: ["crates/trident/src/engine/boot/**", "crates/osutils/src/uki.rs"]
+    tier: T4
+
+  # --- Lanes ------------------------------------------------------------------
+  - id: rollback
+    paths:
+      - "crates/trident/src/engine/rollback.rs"
+      - "crates/trident/src/engine/manual_rollback/**"
+      - "tools/storm/rollback/**"
+    tier: T5
+  - id: servicing
+    paths: ["crates/trident/src/engine/runtime_update.rs", "tools/storm/servicing/**"]
+    tier: T5
+  - id: direct-streaming
+    paths:
+      - "crates/trident/src/io_utils/**"
+      - "crates/trident/src/stream.rs"
+      - "tools/cmd/rcp-agent/**"
+      - "tools/pkg/rcp/**"
+      - "tests/images/tailor/azurelinux-direct-streaming-testimage/**"
+      - "tests/images/tailor/trident-streaming-installer/**"
+      - "tests/images/tailor/external-streaming-conversion/**"
+    tier: T5
+    note: "Direct-streaming lanes, including the Ubuntu images, run only on the internal pipelines."
+  - id: azl-iso
+    paths: ["tools/cmd/isopatch/**", "tools/pkg/isopatcher/**"]
+    tier: T5

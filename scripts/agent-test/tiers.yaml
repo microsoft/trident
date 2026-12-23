@@ -1,0 +1,115 @@
+# Local tier definitions for scripts/agent-test/trident-test (`run t0|t1`).
+#
+# Every check runs from the repository root with `bash -c`. Before a tier
+# starts, a preflight checks free disk (`diskGiB` per check, minus what its
+# `cacheDir` under the Cargo target dir already holds) and tools that cannot
+# be installed automatically. Its output goes to
+# target/trident-test/logs/<tier>-<name>.log; the result goes to
+# target/trident-test/results/<tier>.json (schemas/results.schema.json).
+schemaVersion: 1
+
+# Tools installed on first use. `install` runs outside the repository so the
+# repository's private crates.io replacement does not apply, and installs under
+# $TRIDENT_TEST_TOOLS (target/trident-test/tools, on the data disk).
+tools:
+  jq:
+    check: jq --version
+  llvm-tools:
+    check: rustup component list --installed | grep -q '^llvm-tools'
+    install: rustup component add llvm-tools-preview
+  cargo-nextest:
+    check: cargo nextest --version
+    install: cargo install --locked --root "$TRIDENT_TEST_TOOLS" cargo-nextest@0.9.97
+  cargo-llvm-cov:
+    check: cargo llvm-cov --version
+    install: cargo install --locked --root "$TRIDENT_TEST_TOOLS" cargo-llvm-cov@0.6.16
+  cargo-about:
+    check: cargo about --version
+    install: CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo install --locked --root "$TRIDENT_TEST_TOOLS" cargo-about@0.9.2 --features cli
+  # Versions match scripts/cloud-agent/setup.sh.
+  protoc-gen-go:
+    check: command -v protoc-gen-go
+    install: GOBIN="$TRIDENT_TEST_TOOLS/bin" go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11
+  protoc-gen-go-grpc:
+    check: command -v protoc-gen-go-grpc
+    install: GOBIN="$TRIDENT_TEST_TOOLS/bin" go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+  rust-1.98.1:
+    check: rustup run 1.98.1 rustc --version
+    install: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy
+  sbsign:
+    check: command -v sbsign
+    hint: needs root; scripts/cloud-agent/setup.sh installs the sbsigntool package
+
+tiers:
+  t0:
+    description: Source checks
+    setup:
+      # Always regenerates .cargo/config with the private feed replacement
+      # commented out, so Cargo uses crates.io even if a newer copy exists.
+      - make -B OVERRIDE_RUST_FEED=true .cargo/config
+    checks:
+      - name: format
+        command: scripts/cloud-agent/validate.sh format
+        timeoutMinutes: 15
+      - name: clippy
+        command: make check
+        diskGiB: 9
+        cacheDir: debug
+        timeoutMinutes: 45
+      - name: api-schema
+        command: make validate-api-schema
+        timeoutMinutes: 30
+      - name: notice
+        command: make validate-notice
+        requires: [cargo-about]
+        timeoutMinutes: 20
+      - name: shell-syntax
+        command: git ls-files -z -- '*.sh' | xargs -0 -r -n1 bash -n
+        timeoutMinutes: 5
+      - name: test-map
+        command: scripts/agent-test/trident-test plan --check-map
+        timeoutMinutes: 5
+  t1:
+    description: Unit tests and coverage
+    setup:
+      - make -B OVERRIDE_RUST_FEED=true .cargo/config
+    checks:
+      - name: rust-unit
+        command: make test
+        diskGiB: 9
+        cacheDir: debug
+        summary: cargo-test
+        timeoutMinutes: 60
+      - name: go-unit
+        command: scripts/cloud-agent/validate.sh go
+        requires: [protoc-gen-go, protoc-gen-go-grpc]
+        summary: go-test
+        timeoutMinutes: 30
+      - name: tailor
+        command: scripts/cloud-agent/validate.sh tailor
+        requires: [rust-1.98.1, sbsign]
+        diskGiB: 3
+        cacheDir: tailor
+        summary: cargo-test
+        timeoutMinutes: 45
+      - name: agent-test-unit
+        command: python3 -m unittest discover -s scripts/agent-test/trident_test/tests -t scripts/agent-test
+        summary: unittest
+        timeoutMinutes: 10
+      - name: unit-coverage
+        command: make coverage-llvm
+        requires: [jq, llvm-tools, cargo-nextest, cargo-llvm-cov]
+        diskGiB: 9
+        cacheDir: llvm-cov-target
+        summary: nextest
+        timeoutMinutes: 75
+        gate:
+          kind: coverage
+          file: target/coverage.json
+          minimumLinePercent: 70
+
+# Shown as "Not run" in every non-empty plan and report.
+notRunnable:
+  - what: ACL VM, ACL agent, bare metal, Azure servicing, scale
+    reason: not runnable on agent runners
+    coveredBy: the internal pipelines

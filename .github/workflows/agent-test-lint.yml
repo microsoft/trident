@@ -1,0 +1,45 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+# Checks for the agent test CLI (scripts/agent-test): its unit tests, its JSON
+# schemas, and that tests/test-map.yaml is valid and covers every top-level
+# directory. This workflow runs no product build or test.
+
+name: agent-test lint
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-test-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: unit tests and test map
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+
+      - name: Install dependencies
+        run: pip install pyyaml check-jsonschema
+
+      - name: trident-test unit tests
+        run: python3 -m unittest discover -s scripts/agent-test/trident_test/tests -t scripts/agent-test -v
+
+      - name: Schemas are valid JSON Schema
+        run: |
+          check-jsonschema --check-metaschema scripts/agent-test/schemas/*.schema.json
+          check-jsonschema --schemafile scripts/agent-test/schemas/test-map.schema.json tests/test-map.yaml
+
+      - name: Test map
+        run: scripts/agent-test/trident-test plan --check-map

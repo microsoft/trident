@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "trident-test/plan.schema.json",
+  "title": "trident-test plan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "commit", "base", "baseRef", "dirty", "tier", "computedTier", "reasons", "unmapped", "raised", "steps", "notRunnable", "notes"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "commit": {"$ref": "#/$defs/sha"},
+    "base": {"$ref": "#/$defs/sha"},
+    "baseRef": {"type": "string", "minLength": 1},
+    "dirty": {"type": "boolean"},
+    "tier": {"$ref": "#/$defs/tier"},
+    "computedTier": {"$ref": "#/$defs/tier"},
+    "reasons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "rule", "tier"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "rule": {"type": "string", "minLength": 1},
+          "tier": {"$ref": "#/$defs/tier"}
+        }
+      }
+    },
+    "unmapped": {"type": "array", "items": {"type": "string"}},
+    "raised": {
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "to", "reason"],
+          "properties": {
+            "from": {"$ref": "#/$defs/tier"},
+            "to": {"$ref": "#/$defs/tier"},
+            "reason": {"type": "string", "minLength": 1}
+          }
+        }
+      ]
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "tier", "command"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "kind": {"const": "local"},
+          "tier": {"$ref": "#/$defs/tier"},
+          "command": {"type": "string"}
+        }
+      }
+    },
+    "notRunnable": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["what", "reason", "coveredBy"],
+        "properties": {
+          "tier": {"$ref": "#/$defs/tier"},
+          "what": {"type": "string"},
+          "reason": {"type": "string"},
+          "coveredBy": {"type": "string"}
+        }
+      }
+    },
+    "notes": {"type": "array", "items": {"type": "string"}}
+  },
+  "$defs": {
+    "sha": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "tier": {"enum": ["none", "T0", "T1", "T2", "T3", "T4", "T5"]}
+  }
+}
