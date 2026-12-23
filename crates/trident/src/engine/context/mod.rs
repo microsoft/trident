@@ -8,10 +8,7 @@ use anyhow::{bail, Context, Error};
 use filesystem::FileSystemData;
 use log::{debug, trace};
 
-use osutils::{
-    container,
-    osrelease::{Distro, OsRelease},
-};
+use osutils::osrelease::{Distro, OsRelease};
 use trident_api::{
     config::{HostConfiguration, Partition, VerityDevice},
     constants::{
@@ -163,14 +160,7 @@ impl EngineContext {
                 )))?
                 .to_path_buf();
 
-        let os_release = if container::is_running_in_container()? {
-            OsRelease::read_root(container::get_host_root_path()?)
-        } else {
-            OsRelease::read()
-        }
-        .structured(InternalError::Internal(
-            "Failed to read OS release information",
-        ))?;
+        let os_release = OsRelease::read_host()?;
         let bootloader = params.image.as_ref().and_then(OsImage::bootloader);
         Ok(Self {
             spec: params.spec,
@@ -469,8 +459,20 @@ impl EngineContext {
     }
 
     /// Retrieves the distribution of the OS image.
+    ///
+    /// Prefers the image's own os-release (e.g., from the COSI being installed).
+    /// Falls back to the host os-release only when no image is mounted
+    /// (functional tests, runtime operations outside an install flow).
+    ///
+    /// If an image IS present but its distro is unrecognized, the image's
+    /// distro is returned as-is (Distro::Other) so callers can bail
+    /// explicitly rather than silently using the host's distro.
     pub(crate) fn image_distro(&self) -> Distro {
-        self.image_os_release().get_distro()
+        if self.image.is_some() {
+            self.image_os_release().get_distro()
+        } else {
+            self.host_os_release.get_distro()
+        }
     }
 }
 

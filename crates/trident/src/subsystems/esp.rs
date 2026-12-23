@@ -17,6 +17,7 @@ use osutils::{
     fatlabel, files,
     filesystems::MountFileSystemType,
     mount::{self, MountGuard},
+    osrelease::Distro,
     path,
 };
 use trident_api::{
@@ -371,8 +372,9 @@ fn copy_file_artifacts(
 
     // Validate source files before removing target-slot UKIs or boot files.
     let is_uki = ctx.is_uki().unstructured("UKI setting unknown")?;
-    let boot_files = generate_boot_filepaths(temp_mount_dir, is_uki, ctx.bootloader())
-        .context("Failed to generate boot filepaths")?;
+    let boot_files =
+        generate_boot_filepaths(temp_mount_dir, is_uki, ctx.bootloader(), ctx.image_distro())
+            .context("Failed to generate boot filepaths")?;
     if is_uki {
         uki::cleanup_ukis_before_staging(ctx, mount_point, &ctx.esp_mount_path)?;
     }
@@ -439,8 +441,14 @@ fn copy_file_artifacts(
                 )?;
             }
         }
-    } else {
-        // In non-UKI mode, bail if grub_noprefix.efi is not found in the image.
+    } else if !ctx.image_distro().is_azl4() {
+        // AZL3 ships two GRUB variants: grub2-efi-binary (prefix-relative
+        // config lookup) and grub2-efi-binary-noprefix (root-device-relative
+        // config lookup). Trident's A/B update path requires the noprefix
+        // variant. If the image shipped the wrong one, fail early rather
+        // than producing an unbootable machine.
+        // Keep this check for legacy images without VERSION_ID; only explicit
+        // AZL4 images can use native GRUB without the noprefix variant.
         ensure!(
             grub_noprefix
                 || ctx
@@ -658,7 +666,6 @@ fn copy_boot_files(
     esp_dir: &Path,
     boot_files: Vec<PathBuf>,
 ) -> Result<bool, Error> {
-    // Track whether grub-noprefix.efi is used
     let mut no_prefix = false;
     // Copy the specified files from temp_mount_path to esp_dir_path
     for boot_file in boot_files.iter() {
@@ -726,6 +733,7 @@ fn generate_boot_filepaths(
     temp_mount_dir: &Path,
     is_uki: bool,
     bootloader: Option<&Bootloader>,
+    distro: Distro,
 ) -> Result<Vec<PathBuf>, Error> {
     let mut paths = Vec::new();
     let uses_efitreeloader = bootloader.is_some_and(Bootloader::uses_efitreeloader);
@@ -758,16 +766,16 @@ fn generate_boot_filepaths(
         paths.push(selected_grub_config_path);
     }
 
-    // Check if the grub-noprefix EFI executable exists; otherwise, use the standard
-    // grub EFI executable (e.g., grubx64.efi). For example, on AMD64 systems, with
-    // the package update to use the grub2-efi-binary-noprefix RPM, the EFI executable
-    // would be installed as grubx64-noprefix.efi.
-    let grub_efi_noprefix_path = Path::new(temp_mount_dir)
-        .join(EFI_DEFAULT_BIN_RELATIVE_PATH)
+    // Discover the GRUB EFI executable by searching known locations.
+    // Priority order:
+    //   1. EFI/BOOT/grubx64-noprefix.efi (AZL3 noprefix package)
+    //   2. EFI/BOOT/grubx64.efi (standard UEFI fallback location)
+    //   3. EFI/azurelinux/grubx64.efi (AZL4 only)
+    let efi_dir = Path::new(temp_mount_dir).join(ESP_EFI_DIRECTORY);
+    let grub_efi_noprefix_path = efi_dir
+        .join(EFI_DEFAULT_BIN_DIRECTORY)
         .join(GRUB_NOPREFIX_EFI);
-    let grub_efi_path = Path::new(temp_mount_dir)
-        .join(EFI_DEFAULT_BIN_RELATIVE_PATH)
-        .join(GRUB_EFI);
+    let grub_efi_default_path = efi_dir.join(EFI_DEFAULT_BIN_DIRECTORY).join(GRUB_EFI);
 
     // Efitreeloader uses GRUB_EFI's filename, not the GRUB noprefix binary.
     let selected_grub_binary_path = if !uses_efitreeloader
@@ -775,8 +783,15 @@ fn generate_boot_filepaths(
         && grub_efi_noprefix_path.is_file()
     {
         grub_efi_noprefix_path
-    } else if grub_efi_path.exists() && grub_efi_path.is_file() {
-        grub_efi_path
+    } else if grub_efi_default_path.exists() && grub_efi_default_path.is_file() {
+        grub_efi_default_path
+    } else if distro.is_azl4() && !uses_efitreeloader {
+        let vendor_path = efi_dir.join("azurelinux").join(GRUB_EFI);
+        ensure!(
+            vendor_path.is_file(),
+            "Failed to find GRUB EFI executable in EFI/BOOT or EFI/azurelinux"
+        );
+        vendor_path
     } else {
         bail!("Failed to find GRUB EFI executable");
     };
@@ -898,6 +913,8 @@ mod tests {
 
     use std::{fs::File, io::Write};
 
+    use osutils::osrelease::AzureLinuxRelease;
+
     use trident_api::{
         config::{HostConfiguration, Os},
         constants::{DEFAULT_ESP_RELATIVE_MOUNT_POINT_PATH, GRUB2_RELATIVE_PATH},
@@ -946,7 +963,9 @@ mod tests {
             b"unrelated GRUB binary",
         )
         .unwrap();
-        let files = generate_boot_filepaths(source.path(), true, ctx.bootloader()).unwrap();
+        let files =
+            generate_boot_filepaths(source.path(), true, ctx.bootloader(), ctx.image_distro())
+                .unwrap();
         assert!(files
             .iter()
             .any(|path| path.ends_with(ETL_SECOND_STAGE_EFI_FILENAME)));
@@ -992,7 +1011,8 @@ mod tests {
             fs::remove_file(boot.join(name)).unwrap();
             fs::create_dir(boot.join(name)).unwrap();
             boot_mshv::validate_boot_components(&boot).unwrap();
-            generate_boot_filepaths(source.path(), true, ctx.bootloader()).unwrap_err();
+            generate_boot_filepaths(source.path(), true, ctx.bootloader(), ctx.image_distro())
+                .unwrap_err();
         }
 
         let (source, _esp, ctx) = boot_file_staging_fixture(false, true);
@@ -1003,7 +1023,9 @@ mod tests {
                 .join(ETL_SECOND_STAGE_EFI_FILENAME),
         )
         .unwrap();
-        let paths = generate_boot_filepaths(source.path(), true, ctx.bootloader()).unwrap();
+        let paths =
+            generate_boot_filepaths(source.path(), true, ctx.bootloader(), ctx.image_distro())
+                .unwrap();
         assert!(!paths
             .iter()
             .any(|path| path.ends_with(ETL_SECOND_STAGE_EFI_FILENAME)));
@@ -2049,7 +2071,7 @@ mod tests {
         File::create(&boot_efi_path).unwrap();
 
         let generated_paths_efi_boot =
-            generate_boot_filepaths(temp_mount_dir.path(), false, None).unwrap();
+            generate_boot_filepaths(temp_mount_dir.path(), false, None, Distro::Other).unwrap();
         // Define your expected paths here when file exists
         let expected_paths_efi_boot = vec![
             efi_boot_grub_path.clone(),
@@ -2065,14 +2087,14 @@ mod tests {
         // Remove the GRUB config from the temp dir and create a new one, under GRUB2_RELATIVE_PATH
         fs::remove_file(&efi_boot_grub_path).unwrap();
         assert_eq!(
-            generate_boot_filepaths(temp_mount_dir.path(), false, None)
+            generate_boot_filepaths(temp_mount_dir.path(), false, None, Distro::Other)
                 .unwrap_err()
                 .root_cause()
                 .to_string(),
             "Failed to find grub.cfg",
             "generate_boot_filepaths() should fail if grub.cfg does not exist"
         );
-        generate_boot_filepaths(temp_mount_dir.path(), true, None).unwrap();
+        generate_boot_filepaths(temp_mount_dir.path(), true, None, Distro::Other).unwrap();
 
         // Test case 3: Run generate_boot_filepaths() with GRUB under GRUB2_RELATIVE_PATH
         let boot_grub2_grub_path = temp_mount_dir
@@ -2083,7 +2105,7 @@ mod tests {
         File::create(&boot_grub2_grub_path).unwrap();
 
         let generated_paths_boot_grub2 =
-            generate_boot_filepaths(temp_mount_dir.path(), false, None).unwrap();
+            generate_boot_filepaths(temp_mount_dir.path(), false, None, Distro::Other).unwrap();
         // Define expected paths here when EFI/BOOT/grub.cfg does not exist and boot/grub2/grub.cfg
         // is used instead
         let expected_paths_boot_grub2 = vec![
@@ -2099,12 +2121,12 @@ mod tests {
         // Test case 4: Run generate_boot_filepaths() without grub EFI executable
         // Remove old grub EFI executable
         fs::remove_file(&grub_efi_path).unwrap();
-        assert_eq!(
-            generate_boot_filepaths(temp_mount_dir.path(), false, None)
+        assert!(
+            generate_boot_filepaths(temp_mount_dir.path(), false, None, Distro::Other)
                 .unwrap_err()
                 .root_cause()
-                .to_string(),
-            "Failed to find GRUB EFI executable"
+                .to_string()
+                .contains("Failed to find GRUB EFI executable")
         );
 
         // Test case 5: Run generate_boot_filepaths() with a grub EFI executable with noprefix name
@@ -2116,7 +2138,7 @@ mod tests {
         File::create(&grub_efi_noprefix_path).unwrap();
 
         let generated_paths_noprefix =
-            generate_boot_filepaths(temp_mount_dir.path(), false, None).unwrap();
+            generate_boot_filepaths(temp_mount_dir.path(), false, None, Distro::Other).unwrap();
         // Define expected paths here when EFI/BOOT/grub.cfg does not exist and boot/grub2/grub.cfg
         // is used instead
         let expected_paths_noprefix = vec![
@@ -2133,7 +2155,7 @@ mod tests {
         // Remove old boot EFI executable
         fs::remove_file(&boot_efi_path).unwrap();
         assert_eq!(
-            generate_boot_filepaths(temp_mount_dir.path(), false, None)
+            generate_boot_filepaths(temp_mount_dir.path(), false, None, Distro::Other)
                 .unwrap_err()
                 .root_cause()
                 .to_string(),
@@ -2166,13 +2188,24 @@ mod tests {
                 expected.push(boot.join(GRUB2_CONFIG_FILENAME));
             }
             expected.sort();
-            let mut paths =
-                generate_boot_filepaths(source.path(), is_uki, ctx.bootloader()).unwrap();
+            let mut paths = generate_boot_filepaths(
+                source.path(),
+                is_uki,
+                ctx.bootloader(),
+                ctx.image_distro(),
+            )
+            .unwrap();
             paths.sort();
             assert_eq!(paths, expected);
 
             fs::remove_file(boot.join("lxhvloader.dll")).unwrap();
-            assert!(generate_boot_filepaths(source.path(), is_uki, ctx.bootloader()).is_err());
+            assert!(generate_boot_filepaths(
+                source.path(),
+                is_uki,
+                ctx.bootloader(),
+                ctx.image_distro()
+            )
+            .is_err());
         }
     }
 
@@ -2194,7 +2227,8 @@ mod tests {
                 }
                 for bootloader in [None, Some(&ordinary)] {
                     let mut paths =
-                        generate_boot_filepaths(source.path(), is_uki, bootloader).unwrap();
+                        generate_boot_filepaths(source.path(), is_uki, bootloader, Distro::Other)
+                            .unwrap();
                     paths.sort();
                     assert_eq!(
                         paths, expected,
@@ -2228,13 +2262,14 @@ mod tests {
                     .join(ETL_SECOND_STAGE_EFI_FILENAME);
 
                 assert_eq!(
-                    generate_boot_filepaths(source.path(), is_uki, None).unwrap(),
+                    generate_boot_filepaths(source.path(), is_uki, None, Distro::Other).unwrap(),
                     expected_paths,
                     "absent second stage: is_uki={is_uki}, grub={grub_filename}"
                 );
 
                 fs::write(&second_stage, [0, 0xff, 1, 0x80]).unwrap();
-                let generated_paths = generate_boot_filepaths(source.path(), is_uki, None).unwrap();
+                let generated_paths =
+                    generate_boot_filepaths(source.path(), is_uki, None, Distro::Other).unwrap();
                 assert_eq!(
                     generated_paths, expected_paths,
                     "unrelated second-stage file: is_uki={is_uki}, grub={grub_filename}"
@@ -2253,7 +2288,7 @@ mod tests {
                 fs::remove_file(&second_stage).unwrap();
                 fs::create_dir(&second_stage).unwrap();
                 assert_eq!(
-                    generate_boot_filepaths(source.path(), is_uki, None).unwrap(),
+                    generate_boot_filepaths(source.path(), is_uki, None, Distro::Other).unwrap(),
                     expected_paths,
                     "unrelated second-stage directory: is_uki={is_uki}, grub={grub_filename}"
                 );
@@ -2308,5 +2343,90 @@ mod tests {
             0o755,
             "an existing staging directory should be left untouched"
         );
+    }
+
+    #[test]
+    fn test_generate_boot_filepaths_vendor_fallback_is_azl4_only() {
+        let source = TempDir::new().unwrap();
+        let boot = source.path().join(EFI_DEFAULT_BIN_RELATIVE_PATH);
+        fs::create_dir_all(&boot).unwrap();
+        fs::write(boot.join(BOOT_EFI), b"shim").unwrap();
+        fs::write(boot.join(GRUB2_CONFIG_FILENAME), b"configuration").unwrap();
+        let vendor_binary = source.path().join("EFI/azurelinux").join(GRUB_EFI);
+        fs::create_dir_all(vendor_binary.parent().unwrap()).unwrap();
+        fs::write(&vendor_binary, b"vendor").unwrap();
+        let managed_binary = source.path().join("EFI/AZL2A").join(GRUB_EFI);
+        fs::create_dir_all(managed_binary.parent().unwrap()).unwrap();
+        fs::write(&managed_binary, b"managed slot").unwrap();
+
+        for is_uki in [false, true] {
+            for distro in [
+                Distro::AzureLinux(AzureLinuxRelease::AzL2),
+                Distro::AzureLinux(AzureLinuxRelease::AzL3),
+                Distro::AzureLinux(AzureLinuxRelease::AzL4),
+                Distro::AzureContainerLinux,
+                Distro::Ubuntu,
+                Distro::Other,
+            ] {
+                let paths = generate_boot_filepaths(source.path(), is_uki, None, distro);
+                if distro.is_azl4() {
+                    assert!(paths.unwrap().contains(&vendor_binary));
+                } else {
+                    assert_eq!(
+                        paths.unwrap_err().to_string(),
+                        "Failed to find GRUB EFI executable"
+                    );
+                }
+            }
+        }
+
+        fs::remove_file(&vendor_binary).unwrap();
+        generate_boot_filepaths(
+            source.path(),
+            true,
+            None,
+            Distro::AzureLinux(AzureLinuxRelease::AzL4),
+        )
+        .unwrap_err();
+    }
+
+    #[test]
+    fn test_generate_boot_filepaths_rejects_other_vendors() {
+        let distro = Distro::AzureLinux(AzureLinuxRelease::AzL4);
+        for vendor in ["debian", "fedora"] {
+            for is_uki in [false, true] {
+                let source = TempDir::new().unwrap();
+                let boot = source.path().join(EFI_DEFAULT_BIN_RELATIVE_PATH);
+                fs::create_dir_all(&boot).unwrap();
+                fs::write(boot.join(BOOT_EFI), b"shim").unwrap();
+                fs::write(boot.join(GRUB2_CONFIG_FILENAME), b"configuration").unwrap();
+                let unrelated = source.path().join("EFI").join(vendor).join(GRUB_EFI);
+                fs::create_dir_all(unrelated.parent().unwrap()).unwrap();
+                fs::write(&unrelated, b"unrelated loader").unwrap();
+
+                assert_eq!(
+                    generate_boot_filepaths(source.path(), is_uki, None, distro)
+                        .unwrap_err()
+                        .to_string(),
+                    "Failed to find GRUB EFI executable in EFI/BOOT or EFI/azurelinux"
+                );
+
+                let azurelinux = source.path().join("EFI/azurelinux").join(GRUB_EFI);
+                fs::create_dir_all(azurelinux.parent().unwrap()).unwrap();
+                fs::write(&azurelinux, b"AZL4 loader").unwrap();
+                let paths = generate_boot_filepaths(source.path(), is_uki, None, distro).unwrap();
+                assert!(paths.contains(&azurelinux));
+                assert!(!paths.contains(&unrelated));
+
+                for binary in [GRUB_EFI, GRUB_NOPREFIX_EFI] {
+                    let default = boot.join(binary);
+                    fs::write(&default, b"default loader").unwrap();
+                    let paths =
+                        generate_boot_filepaths(source.path(), is_uki, None, distro).unwrap();
+                    assert!(paths.contains(&default));
+                    assert!(!paths.contains(&azurelinux));
+                }
+            }
+        }
     }
 }

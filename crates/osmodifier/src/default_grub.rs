@@ -493,4 +493,47 @@ mod tests {
             Some("AzureLinux".to_string())
         );
     }
+
+    #[test]
+    fn test_cmdline_updates_preserve_shell_references_and_literals() {
+        for initial in [
+            r#"custom=\$kernelopts"#,
+            r#"custom=\`printf marker\`"#,
+            "custom=$kernelopts",
+            r#"param2=\"value2 value3\""#,
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let ctx = OsModifierContext {
+                root: tmp.path().to_path_buf(),
+            };
+            let path = ctx.path("/etc/default/grub");
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(
+                &path,
+                format!(
+                    "GRUB_CMDLINE_LINUX=\"{initial}\"\n\
+                     GRUB_CMDLINE_LINUX_DEFAULT=\"{initial}\"\n"
+                ),
+            )
+            .unwrap();
+
+            for pass in 0..2 {
+                let mut grub = DefaultGrub::read(&ctx).unwrap();
+                grub.update_cmdline_args(&["selinux"], &["selinux=1".to_owned()])
+                    .unwrap();
+                if pass == 0 {
+                    grub.add_extra_cmdline(&["console=tty0".to_owned()]);
+                }
+                grub.write().unwrap();
+
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    format!(
+                        "GRUB_CMDLINE_LINUX=\"{initial} selinux=1\"\n\
+                         GRUB_CMDLINE_LINUX_DEFAULT=\"{initial} console=tty0\"\n"
+                    )
+                );
+            }
+        }
+    }
 }

@@ -11,6 +11,26 @@
 
 %global selinuxtype targeted
 
+# Select SELinux compatibility from the native RPM target, not policy headers.
+%if "%{?azl}" != "" && "%{?azurelinux}" != "" && "%{?azl}" != "%{?azurelinux}"
+# Do not hide a conflicting target by preferring one macro spelling.
+%{error:Conflicting native Azure Linux target macros: azl=%{?azl}, azurelinux=%{?azurelinux}}
+%endif
+
+%if "%{?azl}" != ""
+# Prefer %%{azl} when both native macros are defined and agree.
+%global trident_azl_major %{azl}
+%elif "%{?azurelinux}" != ""
+# Native builders may expose only the %%{azurelinux} spelling.
+%global trident_azl_major %{azurelinux}
+%else
+%{error:Native Azure Linux target macros azl or azurelinux must select major 3 or 4}
+%endif
+
+%if "%{trident_azl_major}" != "3" && "%{trident_azl_major}" != "4"
+%{error:Unsupported Azure Linux target major %{trident_azl_major}; expected 3 or 4}
+%endif
+
 Summary:        Declarative, security-first OS lifecycle agent designed primarily for Azure Linux
 Name:           trident
 # Use hard-coded versions for distro build
@@ -58,6 +78,11 @@ Requires:       shadow-utils
 Requires:       systemd >= 255
 Requires:       systemd-udev
 Requires:       (%{name}-selinux = %{version}-%{release} if selinux-policy-%{selinuxtype})
+
+%if "%{trident_azl_major}" == "4"
+# AZL4 packages the efivar CLI separately from the libraries used by efibootmgr.
+Requires:       efivar
+%endif
 
 # Optional dependencies for various optional features
 
@@ -299,6 +324,18 @@ EOF
 %endif
 
 %build
+# M4PARAM is the SELinux devel Makefile's existing m4-argument variable.
+# Preserve its incoming flags, but reject a preselected target: this spec
+# owns trident_azl_major and derives it from the RPM target macros above.
+# Pass M4PARAM via the environment below so make can append its MLS/MCS flags;
+# force rebuilding (-B) to avoid reusing a module built for another target.
+case "${M4PARAM-}" in
+    *trident_azl_major*)
+        echo "M4PARAM must not predefine the Trident-owned target selector" >&2
+        exit 1
+        ;;
+esac
+trident_m4param="${M4PARAM:+$M4PARAM }-D trident_azl_major=%{trident_azl_major}"
 %if %{undefined rpm_ver}
 # Use %{version}-%{release} for TRIDENT_VERSION in distro build
 export TRIDENT_VERSION="%{version}-%{release}"
@@ -313,7 +350,7 @@ cp -p packaging/selinux-policy-trident/trident.fc selinux/
 cp -p packaging/selinux-policy-trident/trident.if selinux/
 cp -p packaging/selinux-policy-trident/trident.te selinux/
 
-make -f %{_datadir}/selinux/devel/Makefile %{name}.pp
+M4PARAM="$trident_m4param" make -B -f %{_datadir}/selinux/devel/Makefile %{name}.pp
 bzip2 -9 %{name}.pp
 
 %check

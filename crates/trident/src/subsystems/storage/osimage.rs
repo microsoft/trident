@@ -1652,6 +1652,7 @@ mod functional_test {
     fn test_validate_filesystem_uniqueness_update() {
         repart::clear_disk(Path::new(TEST_DISK_DEVICE_PATH)).unwrap();
         mkfs::run(Path::new(TEST_DISK_DEVICE_PATH), MkfsFileSystemType::Ext4).unwrap();
+        repart::refresh_device_metadata(TEST_DISK_DEVICE_PATH).unwrap();
         let root_block_device = lsblk::get(Path::new(TEST_DISK_DEVICE_PATH)).unwrap();
 
         // Make sure filesystem was created
