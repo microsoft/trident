@@ -1,0 +1,71 @@
+base:
+  $set:
+    ref: azl4_minimal_os_arm64
+rpmSources:
+  - ../../../../bin/RPMS/azl4/arm64
+config:
+  os:
+    additionalFiles:
+      - destination: /usr/local/bin/hostname
+        permissions: '755'
+        source: ../common/files/hostname-shim.sh
+      - destination: /etc/systemd/system/trident.service.d/override.conf
+        source: ../common/files/use-grpc-client-commit.conf
+    hostname: trident-azl4-testimg
+    kernelCommandLine:
+      extraCommandLine:
+        - console=ttyAMA0
+        - rd.info
+        - log_buf_len=1M
+        - loglevel=6
+        - systemd.journald.forward_to_console=1
+        - rd.auto=1
+    packages:
+      install:
+        - attr
+        - cryptsetup
+        - dnf5
+        - grub2-efi-aa64
+        - grub2-efi-aa64-modules
+        - grub2-tools
+        - iptables-nft
+        - netplan-default-backend-networkd
+        - openssh-clients
+        - policycoreutils
+        - selinux-policy
+        - shim-aa64
+        - sudo
+        - systemd-networkd
+        - systemd-resolved
+        - systemd-sysext
+        - systemd-confext
+        - systemd-dissect
+    selinux:
+      mode: enforcing
+    services:
+      enable:
+        - systemd-networkd
+        - systemd-resolved
+        - trident
+        - tridentd.socket
+        - netplan-configure.service
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/audit-directory.yaml
+        interpreter: /bin/bash
+      - arguments:
+          - ahci ata_piix sata_sil
+        content:
+          $include: ../common/scripts/azl4-rebuild-initrd.yaml
+        interpreter: /bin/bash
+  storage:
+    disks:
+      - maxSize: 5G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            size: 16M
+            type: esp
+          - id: rootfs
+            size: grow

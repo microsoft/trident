@@ -13,6 +13,7 @@ matrix:
     - root-verity
   distro:
     - azl3
+    - azl4
 selectors:
   include:
     - arch: amd64
@@ -23,8 +24,18 @@ selectors:
     - arch: amd64
       scenario: base
       runtime: container
+      variant: plain
+      distro: azl4
+    - arch: amd64
+      scenario: base
+      runtime: container
       variant: root-verity
       distro: azl3
+    - arch: amd64
+      scenario: base
+      runtime: container
+      variant: root-verity
+      distro: azl4
     - arch: amd64
       scenario: base
       runtime: host
@@ -33,13 +44,28 @@ selectors:
     - arch: amd64
       scenario: base
       runtime: host
+      variant: plain
+      distro: azl4
+    - arch: amd64
+      scenario: base
+      runtime: host
       variant: root-verity
       distro: azl3
+    - arch: amd64
+      scenario: base
+      runtime: host
+      variant: root-verity
+      distro: azl4
     - arch: arm64
       scenario: base
       runtime: host
       variant: plain
       distro: azl3
+    - arch: arm64
+      scenario: base
+      runtime: host
+      variant: plain
+      distro: azl4
 base:
   ref: baremetal
 outputs:
@@ -57,9 +83,6 @@ config:
     kernelCommandLine:
       extraCommandLine:
         - console=tty0
-        - console=ttyS0
-        - rd.info
-        - log_buf_len=1M
     packages:
       install:
         - curl
@@ -75,8 +98,6 @@ config:
         - dosfstools
         - lvm2
         - veritysetup
-      remove:
-        - grub2-efi-binary
   storage:
     bootType: efi
     filesystems:

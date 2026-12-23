@@ -1,0 +1,40 @@
+base:
+  $set:
+    ref: azl4_minimal_os
+config:
+  os:
+    packages:
+      install:
+        - docker-cli
+        - moby-engine
+        - squashfs-tools
+        - tar
+        - attr
+        - cryptsetup
+        - sudo
+        - openssh-clients
+        - hostname
+        - selinux-policy
+        - policycoreutils
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-default-backend-networkd
+  storage:
+    disks:
+      - maxSize: 5G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            label: esp
+            size: 500M
+            type: esp
+          - id: boot
+            size: 150M
+          - id: root
+            size: 2G
+          - id: usr-data
+            label: usr
+            size: 1200M
+          - id: usr-hash
+            label: usr-hash
+            size: 128M

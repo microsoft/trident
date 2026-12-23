@@ -4,3 +4,10 @@ base:
 rpmSources:
   - ../../../../bin/RPMS/azl3/arm64
   - ../../../../artifacts/rpm-overrides/azl3/arm64
+config:
+  iso:
+    kernelCommandLine:
+      extraCommandLine:
+        - console=ttyS0
+        - rd.luks=0
+        - selinux=1

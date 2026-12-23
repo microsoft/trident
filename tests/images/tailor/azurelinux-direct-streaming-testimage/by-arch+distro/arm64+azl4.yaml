@@ -1,0 +1,19 @@
+base:
+  $set:
+    ref: azl4_minimal_os_arm64
+rpmSources:
+  - ../../../../bin/RPMS/azl4/arm64
+config:
+  os:
+    kernelCommandLine:
+      extraCommandLine:
+        - console=ttyAMA0
+        - rd.info
+        - log_buf_len=1M
+  scripts:
+    postCustomization:
+      - arguments:
+          - ahci ata_piix sata_sil
+        content:
+          $include: ../common/scripts/azl4-rebuild-initrd.yaml
+        interpreter: /bin/bash
