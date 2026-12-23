@@ -2,8 +2,10 @@
 # (create-base-image-config-artifact-steps.yml) naming the Azure Linux build
 # under test. When this run has one with build type "dev", download that
 # build's minimal image into the minimal-os slot and its RPMs as overrides, and
-# set BASE_IMAGE_OVERRIDE so the default slot download is skipped. Requires the
-# platform-pipelines checkout from the dev IC download.
+# set BASE_IMAGE_OVERRIDE so the default slot download is skipped. Only jobs
+# with a dev IC run this (the validation pipelines always use one); it needs the
+# platform-pipelines checkout from the dev IC download. Fails closed: only a
+# missing artifact or a release config leaves the default base in place.
 parameters:
   - name: architecture
     type: string
@@ -17,18 +19,33 @@ steps:
       auth="Authorization: Bearer $SYSTEM_ACCESSTOKEN"
       api="$(System.CollectionUri)$(System.TeamProjectId)/_apis/build/builds/$(Build.BuildId)/artifacts?artifactName=base-image-config&api-version=7.1"
       status=$(curl -sS -o artifact.json -w '%{http_code}' -H "$auth" "$api")
-      if [[ "$status" != 200 ]]; then
-        echo "No base-image-config artifact (HTTP $status); using $(BASE_SLOT)."
-        exit 0
-      fi
+      case "$status" in
+        200) ;;
+        404)
+          echo "No base-image-config artifact; using $(BASE_SLOT)."
+          exit 0
+          ;;
+        *)
+          echo "##vso[task.logissue type=error]Could not query the base-image-config artifact (HTTP $status)."
+          exit 1
+          ;;
+      esac
       curl -sSfL -o config.zip -H "$auth" "$(jq -r .resource.downloadUrl artifact.json)"
       config=$(unzip -p config.zip '*baseimage.json')
       echo "$config"
 
-      if [[ "$(jq -r .baseimgBuildType <<< "$config")" != dev ]]; then
-        echo "base-image-config is not a dev build; using $(BASE_SLOT)."
-        exit 0
-      fi
+      build_type=$(jq -r .baseimgBuildType <<< "$config")
+      case "$build_type" in
+        dev) ;;
+        release)
+          echo "base-image-config is a release build; using $(BASE_SLOT)."
+          exit 0
+          ;;
+        *)
+          echo "##vso[task.logissue type=error]Unsupported base-image-config build type '$build_type'; expected dev or release."
+          exit 1
+          ;;
+      esac
       if [[ "$(BASE_SLOT)" != minimal_os_* ]]; then
         echo "$(BASE_SLOT) has no Azure Linux override."
         exit 0

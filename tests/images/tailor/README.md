@@ -76,9 +76,10 @@ coding agents and developers use the same command. To move to a newer base,
 update the digest of both `minimal_os_*` slots.
 
 Azure Linux pre-release validation runs the same recipes on the build under
-test: when a run publishes a `base-image-config` artifact, image jobs place
-that build's minimal image in the `minimal_os_*` slot and its RPMs in
-`artifacts/rpm-overrides` (`.pipelines/templates/stages/common_tasks/base-image-override.yml`).
+test: when a run publishes a `base-image-config` artifact (dev builds only),
+image jobs place that build's minimal image in the `minimal_os_*` slot and its
+RPMs in `artifacts/rpm-overrides`
+(`.pipelines/templates/stages/common_tasks/base-image-override.yml`).
 
 The ACL images build from the ACL template image produced by the ACL build
 pipeline, and the Ubuntu/GB200 conversions from their vendor images. Place
