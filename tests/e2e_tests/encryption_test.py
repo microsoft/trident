@@ -217,10 +217,11 @@ def check_cryptsetup_status(
         status["cipher"] == expected_cipher
     ), f"Expected cipher to be {expected_cipher!r}, got {status['cipher']!r}"
 
-    expected_keysize = "512 bits"
+    # Newer cryptsetup brackets the bit unit in status output.
+    expected_keysizes = ("512 bits", "512 [bits]")
     assert (
-        status["keysize"] == expected_keysize
-    ), f"Expected keysize to be {expected_keysize!r}, got {status['keysize']!r}"
+        status["keysize"] in expected_keysizes
+    ), f"Expected keysize to be one of {expected_keysizes!r}, got {status['keysize']!r}"
 
     return status
 

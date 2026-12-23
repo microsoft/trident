@@ -250,7 +250,9 @@ func checkCryptsetupStatus(sa *SoftAsserter, client *ssh.Client, name string, is
 	if cipher, _ := status.Get("cipher"); cipher != expectedCipher {
 		sa.Failf("encryption/cryptsetup-cipher", "cipher = %q, want %q", cipher, expectedCipher)
 	}
-	if keysize, _ := status.Get("keysize"); keysize != expectedKeysize {
+	keysize, _ := status.Get("keysize")
+	// Newer cryptsetup versions bracket the unit in their status output.
+	if strings.ReplaceAll(keysize, "[bits]", "bits") != expectedKeysize {
 		sa.Failf("encryption/cryptsetup-keysize", "keysize = %q, want %q", keysize, expectedKeysize)
 	}
 }

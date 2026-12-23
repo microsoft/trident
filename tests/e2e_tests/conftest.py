@@ -4,6 +4,8 @@ import os
 import pytest
 import yaml
 
+from helpers.scenario_metadata import marker_instructions, read_selection
+
 # A key in the following path and the user name in the hostConfiguration are expected
 file_directory_path = os.path.dirname(os.path.realpath(__file__))
 key_path = os.path.join(file_directory_path, "helpers/key")
@@ -20,6 +22,7 @@ EXECUTE_TRIDENT_CONTAINER = (
 
 
 def pytest_addoption(parser):
+    parser.addoption("--distro", choices=["azl3", "azl4"], default="azl3")
     parser.addoption(
         "-H",
         "--host",
@@ -151,13 +154,14 @@ def expectedHostStatusState(request):
     return request.config.getoption("--expected-host-status-state")
 
 
-def define_tests(file_path):
-    with open(file_path, "r") as stream:
-        try:
-            test_markers = yaml.safe_load(stream)
-        except yaml.YAMLError as exc:
-            print(exc)
-            return
+def define_tests(file_path, distro="azl3"):
+    test_markers = marker_instructions(read_selection(file_path))
+    compatible = [
+        marker for marker in test_markers.get("compatible", []) if marker != "azl4"
+    ]
+    if distro == "azl4":
+        compatible.append("azl4")
+    test_markers["compatible"] = compatible
 
     # Define tests:
     special_markers = [
@@ -190,7 +194,7 @@ def define_tests(file_path):
 def pytest_collection_modifyitems(config, items):
     configuration_path = config.getoption("--configuration")
     tests_path = os.path.join(configuration_path, "test-selection.yaml")
-    test_markers = define_tests(tests_path)
+    test_markers = define_tests(tests_path, config.getoption("--distro"))
 
     # Add special markers to functions (tests)
     modules_per_marker = {marker: set() for marker in test_markers}

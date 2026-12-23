@@ -154,3 +154,29 @@ func splitLines(s string) []string {
 	}
 	return lines
 }
+
+func TestCryptsetupKeysizeAcceptsBothUnitFormats(t *testing.T) {
+	for _, tc := range []struct {
+		keysize string
+		fails   bool
+	}{
+		{"512 bits", false},
+		{"512 [bits]", false},
+		{"256 bits", true},
+		{"256 [bits]", true},
+		{"512 bytes", true},
+		{"", true},
+	} {
+		t.Run(tc.keysize, func(t *testing.T) {
+			client := expectationTestClient(t, map[string]string{
+				"sudo cryptsetup status 'web'": "/dev/mapper/web is active and is in use.\n" +
+					"  cipher: aes-xts-plain64\n  keysize: " + tc.keysize + "\n",
+			})
+			var sa SoftAsserter
+			checkCryptsetupStatus(&sa, client, "web", true)
+			if sa.HasFailures() != tc.fails {
+				t.Fatalf("unexpected keysize validation result: %s", sa.Summary())
+			}
+		})
+	}
+}
