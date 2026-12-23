@@ -15,11 +15,12 @@ use serde_yaml_ng::{Mapping, Value};
 use crate::{
     error::ConfigError,
     fragment::{self, LoadedFragment},
-    include, interpolate, matrix,
+    interpolate, matrix,
     matrix::AxisTuple,
     merge,
     schema::{BaseSource, ExtraParam, ImageDefinition, OutputSpec},
     types::{OutputFormat, ParamValue},
+    values::{Resolver, ValueSelection},
 };
 
 const BASE_FIELD: &str = "base";
@@ -114,6 +115,8 @@ pub struct MergeStep {
     pub reason: String,
     /// Repo-relative `$include` targets this fragment splices in (in document order).
     pub includes: Vec<String>,
+    /// Selected declarations and fields used by this step.
+    pub selections: Vec<ValueSelection>,
 }
 
 /// The ordered list of fragment files that merge into one cell — the literal `merge_into` sequence
@@ -125,15 +128,30 @@ pub fn merge_plan(
     axes: &BTreeMap<String, String>,
 ) -> Result<Vec<MergeStep>, ConfigError> {
     let fragments = fragment::discover(image_dir.as_ref(), image.matrix.as_ref(), &image.features)?;
-    Ok(fragments
+    let root = image_dir.as_ref();
+    let mut bindings = Resolver::new(
+        root,
+        axes,
+        image.matrix.as_ref(),
+        &image.name,
+        &image.imports,
+        &image.variants,
+    )?;
+    let mut steps = Vec::new();
+    for fragment in fragments
         .iter()
         .filter(|f| f.applies(axes, &image.features))
-        .map(|f| MergeStep {
-            label: f.label.clone(),
-            reason: f.reason(),
-            includes: collect_includes(f.doc.config.as_ref()),
-        })
-        .collect())
+    {
+        let mut resolved = fragment.clone();
+        resolve_fragment_values(&mut resolved, &mut bindings)?;
+        steps.push(MergeStep {
+            label: fragment.label.clone(),
+            reason: fragment.reason(),
+            includes: collect_includes(fragment.doc.config.as_ref()),
+            selections: bindings.take_trace(),
+        });
+    }
+    Ok(steps)
 }
 
 /// Collect the `$include` targets referenced anywhere in a fragment's `config:` tree, in order.
@@ -170,10 +188,24 @@ fn render_cell(
     tuple: AxisTuple,
 ) -> Result<RenderedCell, ConfigError> {
     let axes: BTreeMap<String, String> = tuple.values.iter().cloned().collect();
-    let matched: Vec<&LoadedFragment> = fragments
+    let mut resolved: Vec<LoadedFragment> = fragments
         .iter()
         .filter(|f| f.applies(&axes, &image.features))
+        .cloned()
         .collect();
+    let cell = slug(image, &tuple);
+    let mut bindings = Resolver::new(
+        image_dir,
+        &axes,
+        image.matrix.as_ref(),
+        &cell,
+        &image.imports,
+        &image.variants,
+    )?;
+    for fragment in &mut resolved {
+        resolve_fragment_values(fragment, &mut bindings)?;
+    }
+    let matched: Vec<&LoadedFragment> = resolved.iter().collect();
 
     let params = merge_params(&matched)?;
     let context = interpolate::build_context(&axes, &params)?;
@@ -183,8 +215,6 @@ fn render_cell(
         let Some(delta) = fragment.doc.config.clone() else {
             continue;
         };
-        let mut delta = delta;
-        include::resolve_includes(&mut delta, image_dir)?;
         let Value::Mapping(delta) = delta else {
             return Err(ConfigError::InvalidField {
                 slug: slug(image, &tuple),
@@ -204,10 +234,13 @@ fn render_cell(
     for output in &outputs {
         validate_output_compression(image, &tuple, output)?;
     }
-    let rpm_sources = matched
-        .iter()
-        .flat_map(|f| f.doc.rpm_sources.clone())
-        .collect();
+    let mut rpm_sources = Vec::new();
+    for fragment in &matched {
+        if let Some(value) = fragment.doc.rpm_sources.clone() {
+            let sources: Vec<PathBuf> = deserialize_field(value, image, &tuple, "rpmSources")?;
+            rpm_sources.extend(sources);
+        }
+    }
     let extra_params = matched
         .iter()
         .flat_map(|f| f.doc.extra_params.clone())
@@ -235,6 +268,23 @@ fn render_cell(
         skip,
         skip_pins,
     })
+}
+
+fn resolve_fragment_values(
+    fragment: &mut LoadedFragment,
+    bindings: &mut Resolver<'_>,
+) -> Result<(), ConfigError> {
+    for (field, value) in [
+        ("config", &mut fragment.doc.config),
+        ("base", &mut fragment.doc.base),
+        ("outputs", &mut fragment.doc.outputs),
+        ("rpmSources", &mut fragment.doc.rpm_sources),
+    ] {
+        if let Some(value) = value {
+            bindings.resolve(value, &format!("{}#/{field}", fragment.label))?;
+        }
+    }
+    Ok(())
 }
 
 fn merge_params(matched: &[&LoadedFragment]) -> Result<IndexMap<String, String>, ConfigError> {
@@ -372,6 +422,13 @@ fn deserialize_field<T: DeserializeOwned>(
     tuple: &AxisTuple,
     field: &'static str,
 ) -> Result<T, ConfigError> {
+    if value.is_null() {
+        return Err(ConfigError::InvalidField {
+            slug: slug(image, tuple),
+            field,
+            detail: "null is distinct from an omitted field or an empty list".to_owned(),
+        });
+    }
     serde_yaml_ng::from_value(value).map_err(|source| ConfigError::InvalidField {
         slug: slug(image, tuple),
         field,

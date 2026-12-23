@@ -350,8 +350,8 @@ fn mint_ca(ca_key: &Path, ca_cert: &Path) -> Result<(), SignError> {
     )
 }
 
-/// Mint a code-signing leaf (`extendedKeyUsage=codeSigning`) signed by the CA. The leaf CN embeds the
-/// per-cell `leaf_id` so parallel cells never share a leaf.
+/// Mint a code-signing leaf for the per-cell key/certificate paths.
+/// The informational CN is limited to OpenSSL's 64-character maximum.
 fn mint_leaf(
     ca_key: &Path,
     ca_cert: &Path,
@@ -361,6 +361,10 @@ fn mint_leaf(
     work: &Path,
 ) -> Result<(), SignError> {
     let csr = work.join("leaf.csr");
+    let common_name = format!("tailor leaf {leaf_id}")
+        .chars()
+        .take(64)
+        .collect::<String>();
     run(
         OPENSSL,
         &[
@@ -373,7 +377,7 @@ fn mint_leaf(
             "-out",
             &lossy(&csr),
             "-subj",
-            &format!("/CN=tailor leaf {leaf_id}"),
+            &format!("/CN={common_name}"),
         ],
     )?;
     // codeSigning EKU via an ext file (process substitution isn't available through `Command`).
@@ -643,6 +647,34 @@ mod tests {
             signed_bytes, b"deadbeef root hash bytes",
             "artifact should be re-signed in place"
         );
+    }
+
+    #[test]
+    fn mint_leaf_accepts_long_cell_ids() {
+        if !openssl_available() {
+            eprintln!("skipping: openssl not on PATH");
+            return;
+        }
+        let dir = tempdir().unwrap();
+        let ca_key = dir.path().join("ca.key");
+        let ca_cert = dir.path().join("ca.pem");
+        let leaf_key = dir.path().join("leaf.key");
+        let leaf_cert = dir.path().join("leaf.pem");
+        mint_ca(&ca_key, &ca_cert).unwrap();
+        mint_leaf(
+            &ca_key,
+            &ca_cert,
+            &leaf_key,
+            &leaf_cert,
+            "trident-usrverity-testimage_amd64_base_container_azl4_cosi_clone0",
+            dir.path(),
+        )
+        .unwrap();
+        run(
+            OPENSSL,
+            &["verify", "-CAfile", &lossy(&ca_cert), &lossy(&leaf_cert)],
+        )
+        .unwrap();
     }
 
     #[test]

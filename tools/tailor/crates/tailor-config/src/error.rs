@@ -8,6 +8,14 @@ use std::path::PathBuf;
 pub enum ConfigError {
     #[error("invalid work order at `{field}`: {detail}")]
     WorkOrder { field: String, detail: String },
+    #[error("cell `{cell}` at `{at}` in `{}`: {detail}; reference chain: {chain}", .file.display())]
+    ValueReference {
+        cell: String,
+        at: String,
+        file: PathBuf,
+        detail: String,
+        chain: String,
+    },
 
     #[error("failed to read config file `{}`", .path.display())]
     Read {
@@ -131,7 +139,7 @@ pub enum ConfigError {
     #[error("parameter interpolation cycle: {chain}")]
     ParamCycle { chain: String },
 
-    #[error("`$include` cycle detected: {chain}")]
+    #[error("YAML reference cycle detected: {chain}")]
     IncludeCycle { chain: String },
 
     #[error("`$include` at `{path}` must be a repo-root-relative path string")]
