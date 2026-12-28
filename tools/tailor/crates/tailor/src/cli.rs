@@ -202,6 +202,12 @@ pub(crate) enum BasesCommand {
         /// Re-download even when the slot file already exists.
         #[arg(long)]
         force: bool,
+        /// Notation executable for signature verification; requires --notation-cert.
+        #[arg(long, value_name = "PATH", requires = "notation_cert")]
+        notation_path: Option<PathBuf>,
+        /// Trusted CA certificate for signature verification; requires --notation-path.
+        #[arg(long, value_name = "CRT", requires = "notation_path")]
+        notation_cert: Option<PathBuf>,
     },
     /// Verify catalogue slot files exist on disk, failing with the missing names/paths.
     Verify {
