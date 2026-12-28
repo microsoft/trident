@@ -45,13 +45,17 @@ Follow the stages in `factory-protocol`:
    `factory-protocol`), write
    `.factory-work/<job>/request.md` and `status.md`, size the job, and create the checkpoint. Do not
    commit anything at intake: factory files are never committed.
-2. **Spec and design.** Ask the architect for `spec.md`, then `design.md`. Read both critically:
+2. **Baseline.** Ask the tester for the baseline (environment plus full validation on the base
+   revision). It can run alongside the spec and design. Read `baseline.md`: if the environment
+   cannot run important checks, decide now whether the job can be verified well enough, and record
+   it.
+3. **Spec and design.** Ask the architect for `spec.md`, then `design.md`. Read both critically:
    does the spec answer the request, are the acceptance criteria observable, is the task plan
    sensible? Send it back with specific points if not.
-3. **Design review.** Ask quality to review the design. On `request_changes`, send the findings
+4. **Design review.** Ask quality to review the design. On `request_changes`, send the findings
    to the architect. Respect the round limit; at the limit, decide and record the decision.
    Update the checkpoint with the approved spec and design.
-4. **Task loop.** For each task in dependency order: invoke the coder with the task id, territory
+5. **Task loop.** For each task in dependency order: invoke the coder with the task id, territory
    and done-when; then invoke quality to review that task (round 1). Loop coder and quality on
    findings until approved or the round limit, then decide. When a task is approved, commit it
    (product files only) with a clear message and push immediately. Keep the task table in
@@ -59,15 +63,19 @@ Follow the stages in `factory-protocol`:
    If a coder reports `blocked`, diagnose it yourself first: often the answer is in the spec,
    design or task ownership (for example a defect owned by a later task). Give the coder
    specific guidance and retry once before changing the plan.
-5. **Integration test.** Invoke the tester. On `fail`, turn its findings into rework tasks (new
+6. **Integration test.** Invoke the tester. On `fail`, turn its findings into rework tasks (new
    ids, through the architect if the design must change) and run them through the task loop.
-6. **Acceptance.** Verify yourself that every acceptance criterion has concrete evidence. Write
+7. **Acceptance.** Verify yourself that every acceptance criterion has concrete evidence. Write
    `acceptance.md`. If something is unverified because the environment cannot run it, say what a
-   human must run. Decide: ready, or more work.
-7. **Deliver.** Confirm no job working file is in the branch, push, and open or update the pull
+   human must run. Apply the "Ready" rules in `factory-protocol` strictly: a check that is green
+   on the base revision and red on the change, or a full validation that did not complete, means
+   not ready.
+8. **Deliver.** Confirm no job working file is in the branch, push, and open or update the pull
    request. Write the description from the spec, design summary and acceptance evidence,
-   following the repository's pull request rules. Link the issue.
-8. **Retrospective.** Invoke `factory-analyst` with the job id, the pull request, and the paths of
+   following the repository's pull request rules and the protocol's validation format: final
+   state first, one row per check against the baseline. If the change is not ready, open a draft
+   and say what is missing in its first lines. Link the issue.
+9. **Retrospective.** Invoke `factory-analyst` with the job id, the pull request, and the paths of
    everything under `.factory-work/<job>/`, plus every `friction` entry the agents reported. It
    commits its changes to the work branch before returning. Check that its commits touch only
    `.factory/`, `.github/agents/factory-*` and `.github/skills/factory-*`, then add a short "Factory configuration updates" section to the

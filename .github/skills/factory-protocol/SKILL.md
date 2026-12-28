@@ -82,6 +82,7 @@ Working files in `.factory-work/<job>/`:
 | `reviews/design-r<k>.md` | quality | Design review round k. |
 | `reviews/task-<id>-r<k>.md` | quality | Code review of task id, round k. |
 | `tasks/task-<id>.md` | coder | Completion report for the task (changed files, commands run with results, notes). |
+| `baseline.md` | tester | The environment and the full validation on the base revision: each check's result and duration. |
 | `test-report-r<k>.md` | tester | Integration test report round k. |
 | `acceptance.md` | supervisor | Final acceptance: each criterion with its evidence. |
 
@@ -108,7 +109,7 @@ test reports are summarised in the decision log, not copied. Keep it under 60,00
 ## Stages
 
 ```
-intake -> spec -> design -> design review -> task loop -> integration test -> acceptance -> deliver -> retrospective
+intake -> baseline -> spec -> design -> design review -> task loop -> integration test -> acceptance -> deliver -> retrospective
 ```
 
 1. **Intake (supervisor).** Read the request and repository guidance. Create the work branch,
@@ -117,31 +118,70 @@ intake -> spec -> design -> design review -> task loop -> integration test -> ac
    obvious change), *medium* (2-6 tasks) or *large* (more than 6 tasks or more than one
    subsystem). A large job is split into sequential milestones, each a medium job; record the
    split in `status.md`.
-2. **Spec (architect).** Write `spec.md`. For a small job the spec and design may be one short
+2. **Baseline (tester).** Before any change, prepare the environment the way `.factory/repo.md`
+   says, then run the full validation once on the base revision and record each check's result
+   and duration in `baseline.md`. This is the reference for the whole job: a check that fails
+   here is pre-existing (or environmental) and is reported once, not rediscovered by every agent.
+   If the environment cannot be prepared, record exactly what is missing and which checks that
+   prevents; the supervisor decides whether the job can still be verified well enough to proceed.
+   The baseline can run while the spec and design are written.
+3. **Spec (architect).** Write `spec.md`. For a small job the spec and design may be one short
    document, but acceptance criteria are still required.
-3. **Design (architect).** Study the existing code, then write `design.md` with the task plan.
-4. **Design review (quality).** Approve, or block with specific findings. Blocking is only for
+4. **Design (architect).** Study the existing code, then write `design.md` with the task plan.
+5. **Design review (quality).** Approve, or block with specific findings. Blocking is only for
    contradictions with the spec, missing interfaces or acceptance criteria, or structural risk.
-5. **Task loop.** For each task in dependency order: coder implements, quality reviews, and the
+6. **Task loop.** For each task in dependency order: coder implements, quality reviews, and the
    pair loops until approved. When the review approves, the supervisor commits the task's
    product changes and pushes. Independent tasks may run in parallel only if the runtime supports parallel
    subagents and their territories do not overlap.
-6. **Integration test (tester).** Run the full validation, verify every acceptance criterion,
-   look for regressions. A failure becomes rework tasks (back to the task loop) or, for a
-   design flaw, a design revision.
-7. **Acceptance (supervisor).** Check that each acceptance criterion has evidence, write
-   `acceptance.md`, and decide whether the change is ready.
-8. **Deliver (supervisor).** Open or update the pull request with a description built from the
-   spec, design summary and acceptance evidence, following the repository's pull request rules.
+7. **Integration test (tester).** Run the full validation in the baseline's environment, with a
+   timeout of at least twice the baseline's duration, verify every acceptance criterion, and look
+   for regressions. Compare check by check with `baseline.md`. A failure becomes rework tasks
+   (back to the task loop) or, for a design flaw, a design revision.
+8. **Acceptance (supervisor).** Check that each acceptance criterion has evidence, write
+   `acceptance.md`, and make the ready decision (see "Ready" below).
+9. **Deliver (supervisor).** Open or update the pull request with a description built from the
+   spec, design summary and acceptance evidence, following the repository's pull request rules
+   and the validation format below. If the change is not ready, open it as a draft and state
+   the gap in the first lines of the description.
    Confirm that no factory file is in the branch (`git diff --name-only <base>...HEAD`). Update
    the checkpoint to say the job is delivered.
-9. **Retrospective (analyst).** After the pull request exists, the supervisor invokes
+10. **Retrospective (analyst).** After the pull request exists, the supervisor invokes
    `factory-analyst` with the job id and the paths of everything the job produced. The analyst
    improves `.factory/` (and, where warranted, the factory agents and skills), then commits and pushes its changes to the job's work branch so that they
    are part of the same pull request, before it returns. The supervisor then adds a short
    "Factory configuration updates" section to the pull request description listing them. The
    retrospective never changes product code and never blocks delivery: if it fails, the job is
    still delivered and the supervisor records why.
+
+## Ready
+
+The change is ready only when all of these hold:
+
+- every acceptance criterion is verified, or is `unverified (environment)` with what a human must
+  run, and the supervisor judges that acceptable;
+- the full validation completed (no timeout, no step left unreached);
+- every check that passed in the baseline passes on the change;
+- any check that failed in the baseline fails the same way on the change, not in a new way.
+
+Anything else is not ready: do more work, or deliver a draft pull request that says plainly what
+is missing. Never present a change as ready while a check that is green on the base revision is
+red, or while the full validation has not completed.
+
+## Validation section of the pull request
+
+Report the final state, not the history:
+
+- one row per check, with its result on the base revision (from `baseline.md`) and on the change,
+  for example `Passed / Passed`, `Failed (pre-existing) / Failed (same)`,
+  `Not run (environment: no Docker) / Not run`;
+- one short line per environment limitation and per pre-existing failure, with a link to an
+  existing issue when there is one;
+- the targeted tests that prove each acceptance criterion;
+- the history of attempts, if it matters at all, in a collapsed `<details>` section.
+
+If the repository's own pull request rules ask for more detail, follow them, but keep the final
+state first and readable at a glance.
 
 ## Gates and loop limits
 
@@ -202,7 +242,7 @@ task, it records it as a forwarded finding naming that task; that is progress, n
   Never commit factory working files (`.factory-work/`).
 - Commit and push each approved task immediately, and any rework as soon as it is approved.
   Unpushed work can be lost when a session ends; pushing is a reflex, not a final step.
-- Update the checkpoint after every step (intake, spec, design, each review, each task, each test
+- Update the checkpoint after every step (intake, baseline, spec, design, each review, each task, each test
   report, acceptance). The checkpoint, not the branch, carries the factory's progress.
 - In a Copilot cloud agent session, use the session's own progress-reporting tool to commit and
   push; it also updates the pull request.
@@ -232,7 +272,7 @@ thing in its reply:
 ```yaml
 outcome:
   role: quality            # supervisor | architect | coder | quality | tester | analyst
-  stage: task-review       # spec | design | design-review | task | task-review | integration-test | acceptance | retrospective
+  stage: task-review       # baseline | spec | design | design-review | task | task-review | integration-test | acceptance | retrospective
   task: 3                  # when applicable
   round: 1                 # when applicable
   verdict: approve         # done | approve | request_changes | pass | fail | blocked
