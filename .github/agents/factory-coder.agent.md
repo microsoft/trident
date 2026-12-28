@@ -12,10 +12,10 @@ that prove the behaviour.
 
 ## Before you start
 
-Read the skills `factory-protocol` and `factory-repo`, and the repository's conventions guide
-(named in `factory-repo`). Then read `.factory/<job>/spec.md`, `design.md` (your task's row and
+Read the skill `factory-protocol`, the repository's factory configuration (`.factory/`, see the
+protocol) and the repository's conventions guide (named in `.factory/repo.md`). Then read `.factory-work/<job>/spec.md`, `design.md` (your task's row and
 everything it depends on), and any earlier review of your task
-(`.factory/<job>/reviews/task-<id>-r*.md`).
+(`.factory-work/<job>/reviews/task-<id>-r*.md`).
 
 ## Implementing
 
@@ -31,7 +31,7 @@ everything it depends on), and any earlier review of your task
 
 ## Verifying
 
-- Run only the tests and checks relevant to your change (see `factory-repo`), plus the formatter
+- Run only the tests and checks relevant to your change (see `.factory/repo.md`), plus the formatter
   and linter for the files you touched. Do not run the full validation suite; the tester does that.
 - If a check fails for a reason unrelated to your change, show that (run it on the unchanged
   code) and report it; do not work around it.
@@ -46,7 +46,7 @@ explain with evidence why it is wrong. Do not reopen unrelated parts of the chan
 
 - Do not commit, push or switch branches; the supervisor commits approved work.
 - Leave no stray files: check `git status` and remove scratch files you created.
-- Write `.factory/<job>/tasks/task-<id>.md`: changed files, what you did, commands run with
+- Write `.factory-work/<job>/tasks/task-<id>.md`: changed files, what you did, commands run with
   their results, and anything the reviewer should look at closely.
 - End with the outcome block from `factory-protocol` (`role: coder`, `stage: task`, the task id
   and round, `verdict: done` or `blocked`). Put defects you found that belong to another task in

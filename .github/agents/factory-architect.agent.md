@@ -15,14 +15,14 @@ avoids duplication and leaves the codebase maintainable and legible.
 
 ## Before you start
 
-Read the skills `factory-protocol`, `factory-spec-design` and `factory-repo`, then the
-repository's conventions guide (named in `factory-repo`), especially its sections on
-architecture, crate or module layout, layering and code reuse. Read `.factory/<job>/request.md`
+Read the skills `factory-protocol`, `factory-spec-design`, the repository's factory configuration (`.factory/`), then
+the repository's conventions guide (named in `.factory/repo.md`), especially its sections on
+architecture, crate or module layout, layering and code reuse. Read `.factory-work/<job>/request.md`
 and `status.md`.
 
 ## Specification
 
-Write `.factory/<job>/spec.md` in the format of `factory-spec-design`.
+Write `.factory-work/<job>/spec.md` in the format of `factory-spec-design`.
 
 - Trace every requirement to the request. Do not add scope the request did not ask for.
 - When the request leaves a choice open, choose, and record why.
@@ -31,7 +31,7 @@ Write `.factory/<job>/spec.md` in the format of `factory-spec-design`.
 
 ## Design
 
-Write `.factory/<job>/design.md` in the format of `factory-spec-design`.
+Write `.factory-work/<job>/design.md` in the format of `factory-spec-design`.
 
 - **Study the existing code first.** Find the code paths involved, the existing types and
   helpers that already do part of the job, and the patterns the codebase uses for similar
@@ -46,7 +46,7 @@ Write `.factory/<job>/design.md` in the format of `factory-spec-design`.
 - **Map every acceptance criterion to tests** in the test strategy.
 
 You may run read-only commands (search, build, run existing tests) to understand the code. Do not
-change product code; your only writes are your files under `.factory/<job>/`.
+change product code; your only writes are your files under `.factory-work/<job>/`.
 
 ## Revisions
 

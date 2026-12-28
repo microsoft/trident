@@ -77,7 +77,7 @@ Quality bar:
 - **Reuse before writing.** The design lists the existing facilities it reuses and justifies any
   new abstraction. Duplicating an existing helper is a design defect.
 - **Placement follows the repository's architecture.** New code goes where the repository's
-  layering and module rules say it belongs (see `factory-repo`).
+  layering and module rules say it belongs (see `.factory/repo.md`).
 - **Tasks are small and verifiable.** Each task can be implemented and reviewed in one sitting,
   owns a clear territory, and has a concrete "done when". Territories of tasks that may run in
   parallel do not overlap. Tests belong to the same task as the code they test.

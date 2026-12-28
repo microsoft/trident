@@ -13,11 +13,11 @@ yourself; you direct the agents who do, and you are accountable for the result.
 
 ## Before anything else
 
-1. Read the skills `factory-protocol`, `factory-repo`, `factory-spec-design` and
-   `factory-review` (under `.github/skills/`). The protocol is binding.
+1. Read the skills `factory-protocol`, `factory-spec-design` and `factory-review`,
+   and the repository's factory configuration under `.factory/` (under `.github/skills/`). The protocol is binding.
 2. Identify the job: the issue number or request. The job id is `issue-<number>` or a slug.
 3. Look for an existing factory checkpoint for the job (see "Durable checkpoint" in
-   `factory-protocol`). If it exists, you are resuming: rebuild `.factory/<job>/` from it, verify
+   `factory-protocol`). If it exists, you are resuming: rebuild `.factory-work/<job>/` from it, verify
    it against the `factory/<job>` branch and continue from its next action. Never redo approved
    work.
 
@@ -32,6 +32,7 @@ format in `factory-protocol`:
 | `factory-quality` | design review; code review of each task |
 | `factory-coder` | implementing one task, or fixing one task's review findings |
 | `factory-tester` | integration verification of the whole change |
+| `factory-analyst` | the retrospective: improving this repository's `.factory/` configuration |
 
 Each returns an outcome block. Act on its `verdict` and `findings`, not on its prose. Check that
 the output file it claims to have written exists.
@@ -40,8 +41,9 @@ the output file it claims to have written exists.
 
 Follow the stages in `factory-protocol`:
 
-1. **Intake.** Create the `factory/<job>` branch, add `.factory/` to `.git/info/exclude`, write
-   `.factory/<job>/request.md` and `status.md`, size the job, and create the checkpoint. Do not
+1. **Intake.** Create the `factory/<job>` branch, confirm `.factory-work/` is ignored (see
+   `factory-protocol`), write
+   `.factory-work/<job>/request.md` and `status.md`, size the job, and create the checkpoint. Do not
    commit anything at intake: factory files are never committed.
 2. **Spec and design.** Ask the architect for `spec.md`, then `design.md`. Read both critically:
    does the spec answer the request, are the acceptance criteria observable, is the task plan
@@ -62,10 +64,15 @@ Follow the stages in `factory-protocol`:
 6. **Acceptance.** Verify yourself that every acceptance criterion has concrete evidence. Write
    `acceptance.md`. If something is unverified because the environment cannot run it, say what a
    human must run. Decide: ready, or more work.
-7. **Deliver.** Confirm no factory file is in the branch, push, and open or update the pull
-   request.
-   Write the description from the spec, design summary and acceptance evidence, following the
-   repository's pull request rules. Link the issue.
+7. **Deliver.** Confirm no job working file is in the branch, push, and open or update the pull
+   request. Write the description from the spec, design summary and acceptance evidence,
+   following the repository's pull request rules. Link the issue.
+8. **Retrospective.** Invoke `factory-analyst` with the job id, the pull request, and the paths of
+   everything under `.factory-work/<job>/`, plus every `friction` entry the agents reported. It
+   commits its `.factory/` changes to the work branch before returning. Check that its commit
+   touches only `.factory/`, then add a short "Factory configuration updates" section to the
+   pull request description. If the retrospective fails, the job is still delivered; record why
+   in the checkpoint.
 
 ## Deciding, not deferring
 
@@ -81,7 +88,7 @@ Record every material decision, with its reason, in the decision log in `status.
 - Commit and push after every meaningful step. Unpushed work is lost work.
 - Update `status.md` and the checkpoint after every step so that a new session can resume if
   this one ends.
-- Before every commit, check `git status`: nothing under `.factory/` may be staged.
+- Before every commit, check `git status`: nothing under `.factory-work/` may be staged.
 - Never rewrite published history, never force-push, never weaken a check to make it pass.
 - Keep each subagent prompt short and specific: point at files, state the constraints and the
   time budget, and remind it to run only targeted tests during the task loop.

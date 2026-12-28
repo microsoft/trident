@@ -5,35 +5,58 @@ description: The shared operating protocol of the software factory agents (facto
 
 # Software factory protocol
 
-The software factory is a team of five agents that takes one job (usually a GitHub issue) from
+The software factory is a team of six agents that takes one job (usually a GitHub issue) from
 request to a reviewed, tested pull request:
 
 | Agent | Owns |
 |---|---|
-| `factory-supervisor` | The flow, the status, the job's input and output, and the final "ready" decision. The only agent that commits, pushes or opens the pull request. |
+| `factory-supervisor` | The flow, the status, the job's input and output, and the final "ready" decision. Commits and pushes the product changes and opens the pull request. |
 | `factory-architect` | Requirements (functional, non-functional, technical), goals, non-goals, scope, the specification, the design and the task plan. |
 | `factory-coder` | Implementing one planned task at a time inside its territory. |
 | `factory-quality` | Adversarial review of designs and code: correctness, design adherence, repository conventions and the strength of the tests. Grades each task. |
 | `factory-tester` | Whole-change verification after the task loop: no regressions, every acceptance criterion proven by a test or observation. |
+| `factory-analyst` | The repository's factory configuration in `.factory/`. Runs last, studies how the job went and improves the configuration so the next job on this repository runs better. |
 
-All five follow this protocol. Format details live in two companion skills:
+All six follow this protocol. Format details live in two companion skills:
 `factory-spec-design` (specification and design documents) and `factory-review` (review and test
-rubric). Repository specifics (build, test and validation commands, where conventions are
-documented) live in `factory-repo`.
+rubric). Everything specific to this repository lives in its factory configuration, `.factory/`.
+
+## Repository factory configuration (`.factory/`)
+
+The agents and skills are generic. Each repository that uses the factory has a committed
+`.factory/` directory with what the factory has learned about that repository:
+
+| Path | Content |
+|---|---|
+| `.factory/README.md` | What the directory is, its layout and its publication policy. |
+| `.factory/repo.md` | Build, test and validation commands, where conventions are documented, repository rules. |
+| `.factory/roles/<role>.md` | Optional extra instructions for one role (`supervisor`, `architect`, `coder`, `quality`, `tester`, `analyst`). |
+| `.factory/knowledge/*.md` | Durable knowledge: architecture notes, validation tricks, known flaky tests, pitfalls, environment limits. |
+
+Every agent, before working, reads `.factory/README.md`, `.factory/repo.md`, its own
+`.factory/roles/<role>.md` if present, and the knowledge files relevant to its task. Repository
+configuration adds to this protocol; where they conflict, the protocol wins on process and the
+repository configuration wins on repository facts.
+
+Only `factory-analyst` changes `.factory/`. Other agents that notice something worth recording
+put it in the `friction` field of their outcome block.
 
 ## Runtimes
 
 The same agents run in two ways. Behaviour must be identical; only the transport differs.
 
 1. **Standalone.** One session runs `factory-supervisor`, which invokes the other agents as
-   subagents (the `agent` tool). Working files live in an uncommitted `.factory/<job>/`
+   subagents (the `agent` tool). Working files live in an uncommitted `.factory-work/<job>/`
    directory and a durable checkpoint lives outside the repository (see below). This works in a Copilot cloud agent session ("work on issue #N"), in Copilot CLI and in
    VS Code.
 2. **Orchestrated.** An external orchestrator runs each role as its own session and owns
    scheduling, parallelism and storage. It tells each agent where its inputs are and how to
    return its outcome (for example an outcome tool). When the orchestrator provides an outcome
    tool, call it with the same fields as the outcome block below instead of only writing the
-   block. Everything else in this protocol still applies.
+   block. If the orchestrator owns commits, follow its instructions for how changes reach the
+   job's branch (for example leave them in the working tree and declare them in the outcome);
+   the requirement that the analyst's changes are on the job's pull request before it returns
+   still holds. Everything else in this protocol still applies.
 
 If you are not told otherwise, assume standalone.
 
@@ -41,13 +64,14 @@ If you are not told otherwise, assume standalone.
 
 The job id is `issue-<number>` for an issue, or a short kebab-case slug otherwise.
 
-**Factory state is never committed.** The only things the factory commits are the product changes
-the job asks for. The factory's working files live in `.factory/<job>/`, which the supervisor
-excludes from Git at intake by adding `.factory/` to `.git/info/exclude` (a local, uncommitted
-ignore file). Never `git add` anything under `.factory/`, and check `git status` before every
-commit to make sure no factory file is staged.
+**Job state is never committed.** The factory's working files for a job live in
+`.factory-work/<job>/`, which the repository's `.gitignore` ignores. At intake the supervisor
+confirms that `git check-ignore .factory-work/` succeeds; if it does not (for example in a
+repository that has not adopted the factory yet), it adds the line to `.git/info/exclude` for
+this job and records that the `.gitignore` entry is missing. Never `git add` anything under
+`.factory-work/`, never force-add it, and check `git status` before every commit.
 
-Working files in `.factory/<job>/`:
+Working files in `.factory-work/<job>/`:
 
 | File | Written by | Content |
 |---|---|---|
@@ -84,11 +108,11 @@ test reports are summarised in the decision log, not copied. Keep it under 60,00
 ## Stages
 
 ```
-intake -> spec -> design -> design review -> task loop -> integration test -> acceptance -> deliver
+intake -> spec -> design -> design review -> task loop -> integration test -> acceptance -> deliver -> retrospective
 ```
 
 1. **Intake (supervisor).** Read the request and repository guidance. Create the work branch,
-   exclude `.factory/` from Git, write `request.md` and `status.md`, and create the checkpoint.
+   confirm `.factory-work/` is ignored, write `request.md` and `status.md`, and create the checkpoint.
    Size the job: *small* (one task, an
    obvious change), *medium* (2-6 tasks) or *large* (more than 6 tasks or more than one
    subsystem). A large job is split into sequential milestones, each a medium job; record the
@@ -111,6 +135,13 @@ intake -> spec -> design -> design review -> task loop -> integration test -> ac
    spec, design summary and acceptance evidence, following the repository's pull request rules.
    Confirm that no factory file is in the branch (`git diff --name-only <base>...HEAD`). Update
    the checkpoint to say the job is delivered.
+9. **Retrospective (analyst).** After the pull request exists, the supervisor invokes
+   `factory-analyst` with the job id and the paths of everything the job produced. The analyst
+   improves `.factory/`, then commits and pushes its changes to the job's work branch so that they
+   are part of the same pull request, before it returns. The supervisor then adds a short
+   "Factory configuration updates" section to the pull request description listing them. The
+   retrospective never changes product code and never blocks delivery: if it fails, the job is
+   still delivered and the supervisor records why.
 
 ## Gates and loop limits
 
@@ -163,9 +194,12 @@ task, it records it as a forwarded finding naming that task; that is progress, n
 
 ## Commits, pushes and branches
 
-- Only the supervisor commits and pushes. Workers leave their changes in the working tree.
+- The supervisor commits and pushes product changes. The analyst commits and pushes only its own
+  `.factory/` changes, during the retrospective. All other agents leave their changes in the
+  working tree.
 - Use one work branch per job, named `factory/<job>`. Never rewrite published history.
-- Commits contain product changes only, never factory working files.
+- Commits contain product changes, plus the analyst's `.factory/` changes in their own commit.
+  Never commit factory working files (`.factory-work/`).
 - Commit and push each approved task immediately, and any rework as soon as it is approved.
   Unpushed work can be lost when a session ends; pushing is a reflex, not a final step.
 - Update the checkpoint after every step (intake, spec, design, each review, each task, each test
@@ -177,7 +211,7 @@ task, it records it as a forwarded finding naming that task; that is progress, n
 
 Sessions can end before the job does (for example a cloud session time limit). On start, the
 supervisor looks for the checkpoint (the issue comment, or the pull request description). If it
-exists, recreate `.factory/<job>/` from it (status, spec and design), verify its claims against
+exists, recreate `.factory-work/<job>/` from it (status, spec and design), verify its claims against
 the work branch (the commits for each approved task), and continue from the recorded next action.
 Never redo approved work. Update the checkpoint after every step so that a new session can always
 resume.
@@ -197,8 +231,8 @@ thing in its reply:
 
 ```yaml
 outcome:
-  role: quality            # supervisor | architect | coder | quality | tester
-  stage: task-review       # spec | design | design-review | task | task-review | integration-test | acceptance
+  role: quality            # supervisor | architect | coder | quality | tester | analyst
+  stage: task-review       # spec | design | design-review | task | task-review | integration-test | acceptance | retrospective
   task: 3                  # when applicable
   round: 1                 # when applicable
   verdict: approve         # done | approve | request_changes | pass | fail | blocked
@@ -209,6 +243,9 @@ outcome:
       issue: What is wrong and the evidence.
       fix: What must change.
   forwarded: []            # findings that belong to another task: {task, issue}
+  friction: []             # what cost time or went wrong for reasons the factory could fix:
+                           # missing repository knowledge, wrong commands, flaky checks, unclear
+                           # instructions. One line each, no secrets or local paths.
   evidence:                # commands run and what they showed
     - "cargo test -p some-crate parse:: -> 14 passed"
 ```

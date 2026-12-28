@@ -1,12 +1,7 @@
----
-name: factory-repo
-description: Repository-specific settings for the software factory agents in this repository (Trident): where conventions are documented, how to build, test and validate, and repository rules the factory must respect.
----
+# Repository settings for the software factory
 
-# Factory settings for this repository
-
-Every factory agent reads this before working. It is the only part of the factory that is
-specific to this repository; the other factory skills and agents are generic.
+Build, test and validation commands and repository rules for factory agents working on Trident.
+Maintained by `factory-analyst`.
 
 ## Conventions
 

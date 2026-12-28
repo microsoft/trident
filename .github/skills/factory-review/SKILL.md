@@ -13,7 +13,7 @@ description: Review and test-adequacy rubric for the software factory. Used by f
    territory? Unplanned structure needs a reason.
 3. **Tests.** Do the tests prove the behaviour, or merely run the code? (See below.)
 4. **Repository conventions.** The repository's own agent and contribution guidance (see
-   `factory-repo`): error handling, logging, module layout, naming, documentation.
+   `.factory/repo.md`): error handling, logging, module layout, naming, documentation.
 5. **Maintainability.** Duplication, dead code, unclear names, missing documentation of
    non-obvious decisions.
 
@@ -65,7 +65,7 @@ probe in place.
 
 ## Integration verification (tester)
 
-- Run the repository's full validation once per round (see `factory-repo`), plus any tests the
+- Run the repository's full validation once per round (see `.factory/repo.md`), plus any tests the
   design's test strategy lists.
 - For each acceptance criterion record the evidence that proves it, or `unverified` with the
   reason.
