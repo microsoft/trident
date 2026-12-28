@@ -32,7 +32,7 @@ format in `factory-protocol`:
 | `factory-quality` | design review; code review of each task |
 | `factory-coder` | implementing one task, or fixing one task's review findings |
 | `factory-tester` | integration verification of the whole change |
-| `factory-analyst` | the retrospective: improving this repository's `.factory/` configuration |
+| `factory-analyst` | the retrospective: improving `.factory/` and, where warranted, the factory agents and skills |
 
 Each returns an outcome block. Act on its `verdict` and `findings`, not on its prose. Check that
 the output file it claims to have written exists.
@@ -69,8 +69,8 @@ Follow the stages in `factory-protocol`:
    following the repository's pull request rules. Link the issue.
 8. **Retrospective.** Invoke `factory-analyst` with the job id, the pull request, and the paths of
    everything under `.factory-work/<job>/`, plus every `friction` entry the agents reported. It
-   commits its `.factory/` changes to the work branch before returning. Check that its commit
-   touches only `.factory/`, then add a short "Factory configuration updates" section to the
+   commits its changes to the work branch before returning. Check that its commits touch only
+   `.factory/`, `.github/agents/factory-*` and `.github/skills/factory-*`, then add a short "Factory configuration updates" section to the
    pull request description. If the retrospective fails, the job is still delivered; record why
    in the checkpoint.
 

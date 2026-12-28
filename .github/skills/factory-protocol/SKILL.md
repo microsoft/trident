@@ -15,7 +15,7 @@ request to a reviewed, tested pull request:
 | `factory-coder` | Implementing one planned task at a time inside its territory. |
 | `factory-quality` | Adversarial review of designs and code: correctness, design adherence, repository conventions and the strength of the tests. Grades each task. |
 | `factory-tester` | Whole-change verification after the task loop: no regressions, every acceptance criterion proven by a test or observation. |
-| `factory-analyst` | The repository's factory configuration in `.factory/`. Runs last, studies how the job went and improves the configuration so the next job on this repository runs better. |
+| `factory-analyst` | Improving the factory. Runs last, studies how the job went, and improves the repository's `.factory/` configuration and, when the job shows a sound improvement, the factory agents and skills. |
 
 All six follow this protocol. Format details live in two companion skills:
 `factory-spec-design` (specification and design documents) and `factory-review` (review and test
@@ -38,7 +38,7 @@ Every agent, before working, reads `.factory/README.md`, `.factory/repo.md`, its
 configuration adds to this protocol; where they conflict, the protocol wins on process and the
 repository configuration wins on repository facts.
 
-Only `factory-analyst` changes `.factory/`. Other agents that notice something worth recording
+Only `factory-analyst` changes `.factory/` or the factory's agent and skill files. Other agents that notice something worth recording
 put it in the `friction` field of their outcome block.
 
 ## Runtimes
@@ -137,7 +137,7 @@ intake -> spec -> design -> design review -> task loop -> integration test -> ac
    the checkpoint to say the job is delivered.
 9. **Retrospective (analyst).** After the pull request exists, the supervisor invokes
    `factory-analyst` with the job id and the paths of everything the job produced. The analyst
-   improves `.factory/`, then commits and pushes its changes to the job's work branch so that they
+   improves `.factory/` (and, where warranted, the factory agents and skills), then commits and pushes its changes to the job's work branch so that they
    are part of the same pull request, before it returns. The supervisor then adds a short
    "Factory configuration updates" section to the pull request description listing them. The
    retrospective never changes product code and never blocks delivery: if it fails, the job is
@@ -195,10 +195,10 @@ task, it records it as a forwarded finding naming that task; that is progress, n
 ## Commits, pushes and branches
 
 - The supervisor commits and pushes product changes. The analyst commits and pushes only its own
-  `.factory/` changes, during the retrospective. All other agents leave their changes in the
+  factory changes (`.factory/`, factory agents and skills), during the retrospective. All other agents leave their changes in the
   working tree.
 - Use one work branch per job, named `factory/<job>`. Never rewrite published history.
-- Commits contain product changes, plus the analyst's `.factory/` changes in their own commit.
+- Commits contain product changes, plus the analyst's factory changes in their own commits.
   Never commit factory working files (`.factory-work/`).
 - Commit and push each approved task immediately, and any rework as soon as it is approved.
   Unpushed work can be lost when a session ends; pushing is a reflex, not a final step.
