@@ -34,6 +34,7 @@ mod entries;
 mod error;
 mod extensions;
 mod metadata;
+mod slot_store;
 mod validation;
 
 use entries::{CosiEntries, CosiEntry};
