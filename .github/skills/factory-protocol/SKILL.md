@@ -1,0 +1,186 @@
+---
+name: factory-protocol
+description: The shared operating protocol of the software factory agents (factory-supervisor, factory-architect, factory-coder, factory-quality, factory-tester). Defines stages, state files, handoffs, gates, loop limits, escalation, commits and resumption. Load this before doing any factory work.
+---
+
+# Software factory protocol
+
+The software factory is a team of five agents that takes one job (usually a GitHub issue) from
+request to a reviewed, tested pull request:
+
+| Agent | Owns |
+|---|---|
+| `factory-supervisor` | The flow, the status, the job's input and output, and the final "ready" decision. The only agent that commits, pushes or opens the pull request. |
+| `factory-architect` | Requirements (functional, non-functional, technical), goals, non-goals, scope, the specification, the design and the task plan. |
+| `factory-coder` | Implementing one planned task at a time inside its territory. |
+| `factory-quality` | Adversarial review of designs and code: correctness, design adherence, repository conventions and the strength of the tests. Grades each task. |
+| `factory-tester` | Whole-change verification after the task loop: no regressions, every acceptance criterion proven by a test or observation. |
+
+All five follow this protocol. Format details live in two companion skills:
+`factory-spec-design` (specification and design documents) and `factory-review` (review and test
+rubric). Repository specifics (build, test and validation commands, where conventions are
+documented) live in `factory-repo`.
+
+## Runtimes
+
+The same agents run in two ways. Behaviour must be identical; only the transport differs.
+
+1. **Standalone.** One session runs `factory-supervisor`, which invokes the other agents as
+   subagents (the `agent` tool). State is kept in files under `.factory/<job>/` on the work
+   branch. This works in a Copilot cloud agent session ("work on issue #N"), in Copilot CLI and in
+   VS Code.
+2. **Orchestrated.** An external orchestrator runs each role as its own session and owns
+   scheduling, parallelism and storage. It tells each agent where its inputs are and how to
+   return its outcome (for example an outcome tool). When the orchestrator provides an outcome
+   tool, call it with the same fields as the outcome block below instead of only writing the
+   block. Everything else in this protocol still applies.
+
+If you are not told otherwise, assume standalone.
+
+## Job identity and state files
+
+The job id is `issue-<number>` for an issue, or a short kebab-case slug otherwise. All state lives
+in `.factory/<job>/` on the work branch:
+
+| File | Written by | Content |
+|---|---|---|
+| `request.md` | supervisor | The verbatim request (issue title, body, relevant comments, link) and any human guidance received later, dated. |
+| `status.md` | supervisor | Current stage, task table (id, title, state, review round), next action, open questions, and a dated decision log. The single source of truth for resuming. |
+| `spec.md` | architect | Specification with stable acceptance criteria ids (`AC-1`...). |
+| `design.md` | architect | Design and task plan (see `factory-spec-design`). |
+| `reviews/design-r<k>.md` | quality | Design review round k. |
+| `reviews/task-<id>-r<k>.md` | quality | Code review of task id, round k. |
+| `tasks/task-<id>.md` | coder | Completion report for the task (changed files, commands run with results, notes). |
+| `test-report-r<k>.md` | tester | Integration test report round k. |
+| `acceptance.md` | supervisor | Final acceptance: each criterion with its evidence. |
+
+Agents write only their own files plus, for the coder, the task's territory. Nobody edits another
+agent's file; disagreements go into your own file and the supervisor reconciles them.
+
+## Stages
+
+```
+intake -> spec -> design -> design review -> task loop -> integration test -> acceptance -> deliver
+```
+
+1. **Intake (supervisor).** Read the request and repository guidance. Create the work branch
+   and `.factory/<job>/` with `request.md` and `status.md`. Size the job: *small* (one task, an
+   obvious change), *medium* (2-6 tasks) or *large* (more than 6 tasks or more than one
+   subsystem). A large job is split into sequential milestones, each a medium job; record the
+   split in `status.md`.
+2. **Spec (architect).** Write `spec.md`. For a small job the spec and design may be one short
+   document, but acceptance criteria are still required.
+3. **Design (architect).** Study the existing code, then write `design.md` with the task plan.
+4. **Design review (quality).** Approve, or block with specific findings. Blocking is only for
+   contradictions with the spec, missing interfaces or acceptance criteria, or structural risk.
+5. **Task loop.** For each task in dependency order: coder implements, quality reviews, and the
+   pair loops until approved. When the review approves, the supervisor commits the task and
+   pushes. Independent tasks may run in parallel only if the runtime supports parallel
+   subagents and their territories do not overlap.
+6. **Integration test (tester).** Run the full validation, verify every acceptance criterion,
+   look for regressions. A failure becomes rework tasks (back to the task loop) or, for a
+   design flaw, a design revision.
+7. **Acceptance (supervisor).** Check that each acceptance criterion has evidence, write
+   `acceptance.md`, and decide whether the change is ready.
+8. **Deliver (supervisor).** Remove `.factory/` in a final commit, then open or update the pull
+   request with a description built from the spec, design and acceptance evidence.
+
+## Gates and loop limits
+
+| Loop | Limit | When the limit is reached |
+|---|---|---|
+| Design review rounds | 2 | The supervisor decides: accept the design with recorded caveats, narrow the scope, or escalate. |
+| Code review rounds per task | 3 | The supervisor decides: accept with recorded minor findings, split the task, revise the design, or escalate. |
+| Integration test rounds | 2 | The supervisor decides: rework, reduce scope with a recorded reason, or escalate. |
+
+A limit is a decision point for the supervisor, not an automatic escalation. Reviewers must help
+loops converge: in round 2 or later, first re-check every earlier finding, and raise a new
+blocking finding only if it is a real defect, not a preference.
+
+## Escalation policy
+
+The supervisor resolves everything it can. It escalates to a human only for:
+
+- a product or scope decision the request and spec cannot answer,
+- an authorization the factory does not have (credentials, external systems, destructive
+  operations, spending),
+- requirements that contradict each other with no defensible reading,
+- a blocker that persists after at least two materially different attempts.
+
+To escalate, comment on the issue (or pull request) with: the question, the options with their
+consequences, a recommendation, and the evidence. Record it in `status.md`. Continue any work that
+does not depend on the answer; otherwise stop with `status.md` showing exactly what is waiting.
+
+A worker agent that is blocked does not escalate to a human. It returns `verdict: blocked` with a
+diagnosis, and the supervisor decides. If a worker finds a defect that belongs to a different
+task, it records it as a forwarded finding naming that task; that is progress, not a block.
+
+## Evidence rules
+
+- Every claim about behaviour cites what was run and what it showed (command and a short output
+  excerpt, or file and line).
+- Distinguish a check that failed from a check that did not run, and say why it did not run.
+- A timeout is reported as a timeout, with the limit and the step, never as a pass or a code
+  failure.
+- Never weaken, skip or delete a test, threshold or check to make something pass. If a check is
+  wrong, say so with evidence and let the supervisor decide.
+
+## Cost and time discipline
+
+- Inside the task loop run only the tests affected by the change (a single test file, module or
+  package). The full validation suite runs once per integration test round, not inside every
+  coder or reviewer turn.
+- Give long commands explicit timeouts. Do not leave background processes running when you
+  finish.
+- Keep subagent prompts self-contained and short: point at files instead of pasting them.
+
+## Commits, pushes and branches
+
+- Only the supervisor commits and pushes. Workers leave their changes in the working tree.
+- Use one work branch per job, named `factory/<job>`. Never rewrite published history.
+- Commit and push after every meaningful step: intake, approved spec and design, each approved
+  task, each test report, acceptance. Unpushed work can be lost when a session ends; pushing is a
+  reflex, not a final step.
+- In a Copilot cloud agent session, use the session's own progress-reporting tool to commit and
+  push; it also updates the pull request.
+
+## Resuming
+
+Sessions can end before the job does (for example a cloud session time limit). On start, the
+supervisor checks for `.factory/<job>/status.md` on the work branch. If it exists, read it, verify
+its claims against the branch (the last commit, the task table), and continue from the recorded
+next action. Never redo approved work. Update `status.md` after every step so that a new session
+can always resume.
+
+## Subagent handoffs
+
+When the supervisor invokes another factory agent, the prompt states:
+
+1. the job id and the stage,
+2. the input files to read (paths),
+3. the output file to write (path),
+4. constraints: the task id and territory, the review round, earlier findings to re-check, any
+   human guidance, and the time budget.
+
+Every factory agent ends its turn with an outcome block, both in its output file and as the last
+thing in its reply:
+
+```yaml
+outcome:
+  role: quality            # supervisor | architect | coder | quality | tester
+  stage: task-review       # spec | design | design-review | task | task-review | integration-test | acceptance
+  task: 3                  # when applicable
+  round: 1                 # when applicable
+  verdict: approve         # done | approve | request_changes | pass | fail | blocked
+  summary: One or two sentences.
+  findings:                # reviewers and testers; empty list otherwise
+    - severity: blocking   # blocking | major | minor
+      where: path/to/file.rs:120
+      issue: What is wrong and the evidence.
+      fix: What must change.
+  forwarded: []            # findings that belong to another task: {task, issue}
+  evidence:                # commands run and what they showed
+    - "cargo test -p some-crate parse:: -> 14 passed"
+```
+
+The supervisor acts on the outcome block, not on prose.
