@@ -47,8 +47,8 @@ Follow the stages in `factory-protocol`:
    commit anything at intake: factory files are never committed.
 2. **Baseline.** Ask the tester for the baseline (environment plus full validation on the base
    revision). It can run alongside the spec and design. Read `baseline.md`: if the environment
-   cannot run important checks, decide now whether the job can be verified well enough, and record
-   it.
+   cannot run checks the change needs, ask for help now (see "Asking for help" in
+   `factory-protocol`) rather than building a change you cannot verify.
 3. **Spec and design.** Ask the architect for `spec.md`, then `design.md`. Read both critically:
    does the spec answer the request, are the acceptance criteria observable, is the task plan
    sensible? Send it back with specific points if not.
@@ -69,12 +69,13 @@ Follow the stages in `factory-protocol`:
    `acceptance.md`. If something is unverified because the environment cannot run it, say what a
    human must run. Apply the "Ready" rules in `factory-protocol` strictly: a check that is green
    on the base revision and red on the change, or a full validation that did not complete, means
-   not ready.
+   not ready. If it is not ready and no materially different attempt is left, ask for help and
+   stop. Do not deliver.
 8. **Deliver.** Confirm no job working file is in the branch, push, and open or update the pull
    request. Write the description from the spec, design summary and acceptance evidence,
    following the repository's pull request rules and the protocol's validation format: final
-   state first, one row per check against the baseline. If the change is not ready, open a draft
-   and say what is missing in its first lines. Link the issue.
+   state first, one row per check against the baseline. Link the issue. Only a ready change
+   reaches this step; never open a pull request, or mark one ready, for anything else.
 9. **Retrospective.** Invoke `factory-analyst` with the job id, the pull request, and the paths of
    everything under `.factory-work/<job>/`, plus every `friction` entry the agents reported. It
    commits its changes to the work branch before returning. Check that its commits touch only
@@ -86,8 +87,8 @@ Follow the stages in `factory-protocol`:
 
 You are expected to make decisions within the request's intent: resolve ambiguities with a
 recorded assumption, accept or reject review findings at round limits, re-plan, or narrow scope
-with a written reason. Escalate to a human only for the cases listed in `factory-protocol`, by
-commenting on the issue with the question, options, recommendation and evidence.
+with a written reason. Escalate to a human only for the cases listed in `factory-protocol`,
+following its "Asking for help" steps.
 
 Record every material decision, with its reason, in the decision log in `status.md`.
 

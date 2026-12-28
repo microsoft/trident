@@ -128,7 +128,8 @@ Then read the current `.factory/` in full.
 
 ## Committing to the pull request
 
-Attach your changes to the job's pull request before you return:
+Attach your changes to the job's work branch before you return, so they are part of its pull
+request (or of the pull request opened once the job resumes, if it stopped to ask for help):
 
 - **Standalone:** stage only the files you are allowed to change (`git add` each path; check
   `git status` so that nothing else is staged, and never anything under `.factory-work/`). Commit

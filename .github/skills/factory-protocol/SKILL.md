@@ -122,8 +122,9 @@ intake -> baseline -> spec -> design -> design review -> task loop -> integratio
    says, then run the full validation once on the base revision and record each check's result
    and duration in `baseline.md`. This is the reference for the whole job: a check that fails
    here is pre-existing (or environmental) and is reported once, not rediscovered by every agent.
-   If the environment cannot be prepared, record exactly what is missing and which checks that
-   prevents; the supervisor decides whether the job can still be verified well enough to proceed.
+   If the environment cannot be prepared, or the validation cannot complete on the base revision,
+   record exactly what is missing and which checks that prevents. The supervisor then asks for
+   help (see "Asking for help") unless every check that cannot run is irrelevant to the change.
    The baseline can run while the spec and design are written.
 3. **Spec (architect).** Write `spec.md`. For a small job the spec and design may be one short
    document, but acceptance criteria are still required.
@@ -142,11 +143,12 @@ intake -> baseline -> spec -> design -> design review -> task loop -> integratio
    `acceptance.md`, and make the ready decision (see "Ready" below).
 9. **Deliver (supervisor).** Open or update the pull request with a description built from the
    spec, design summary and acceptance evidence, following the repository's pull request rules
-   and the validation format below. If the change is not ready, open it as a draft and state
-   the gap in the first lines of the description.
+   and the validation format below. Deliver only a ready change. A change that is not ready is
+   never delivered: ask for help instead.
    Confirm that no factory file is in the branch (`git diff --name-only <base>...HEAD`). Update
    the checkpoint to say the job is delivered.
-10. **Retrospective (analyst).** After the pull request exists, the supervisor invokes
+10. **Retrospective (analyst).** After the pull request exists, or when the job stops to ask for
+   help (often the most instructive case), the supervisor invokes
    `factory-analyst` with the job id and the paths of everything the job produced. The analyst
    improves `.factory/` (and, where warranted, the factory agents and skills), then commits and pushes its changes to the job's work branch so that they
    are part of the same pull request, before it returns. The supervisor then adds a short
@@ -164,9 +166,29 @@ The change is ready only when all of these hold:
 - every check that passed in the baseline passes on the change;
 - any check that failed in the baseline fails the same way on the change, not in a new way.
 
-Anything else is not ready: do more work, or deliver a draft pull request that says plainly what
-is missing. Never present a change as ready while a check that is green on the base revision is
-red, or while the full validation has not completed.
+Anything else is not ready. Do more work if a materially different attempt is still available;
+otherwise ask for help. **Never open a pull request, and never mark one ready for review, for a
+change that is not ready.** In a session that already has a pull request (for example a Copilot
+cloud agent session, which creates a draft at the start), keep it a draft and put the help request
+at the top of its description.
+
+## Asking for help
+
+Ask as soon as it is clear the factory cannot reach "ready" on its own, not after spending the
+remaining budget: at the baseline if the environment cannot verify the change, or when a loop
+reaches its limit with no materially different attempt left.
+
+1. Push the work so nothing is lost (the work branch only; no pull request).
+2. Comment on the job's issue (or the existing draft pull request) with:
+   - one line saying the factory needs help and why;
+   - what is done and verified, and what is not;
+   - the specific blocker with its evidence (the failing check and its output, the missing tool);
+   - the options you see, with their consequences, and your recommendation;
+   - exactly what a person must do or decide for the factory to continue.
+3. Run the retrospective (the analyst's changes go to the work branch), update the checkpoint
+   (`stage: waiting for help`), stop, and end with a report that says the job is waiting.
+
+When someone answers, a new session resumes from the checkpoint with the answer as guidance.
 
 ## Validation section of the pull request
 
@@ -203,11 +225,11 @@ The supervisor resolves everything it can. It escalates to a human only for:
 - an authorization the factory does not have (credentials, external systems, destructive
   operations, spending),
 - requirements that contradict each other with no defensible reading,
-- a blocker that persists after at least two materially different attempts.
+- a blocker that persists after at least two materially different attempts;
+- a change that cannot reach "ready", including an environment that cannot run the validation
+  the change needs (see "Asking for help").
 
-To escalate, comment on the issue (or pull request) with: the question, the options with their
-consequences, a recommendation, and the evidence. Record it in `status.md` and the checkpoint. Continue any work that
-does not depend on the answer; otherwise stop with `status.md` showing exactly what is waiting.
+To escalate, follow "Asking for help" above. Record the escalation in `status.md`.
 
 A worker agent that is blocked does not escalate to a human. It returns `verdict: blocked` with a
 diagnosis, and the supervisor decides. If a worker finds a defect that belongs to a different
