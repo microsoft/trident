@@ -4322,6 +4322,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "trident-slot-loader"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "indoc",
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "strum 0.26.3",
+ "strum_macros 0.26.4",
+ "tempfile",
+]
+
+[[package]]
 name = "trident_api"
 version = "0.1.0"
 dependencies = [
