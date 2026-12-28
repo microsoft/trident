@@ -32,6 +32,7 @@ use super::{
 mod derived_hc;
 mod entries;
 mod error;
+mod extensions;
 mod metadata;
 mod validation;
 
@@ -248,26 +249,8 @@ impl Cosi {
         Ok(())
     }
 
-    /// Retrieves a reader for the given file inside the COSI file using cached
-    /// entries when possible and scanning the COSI archive otherwise, and
-    /// updating the cache as we scan.
-    fn get_file_reader(&mut self, path: impl AsRef<Path>) -> Result<Box<dyn Read>, Error> {
-        // Check if this entry has already been found.
-        if let Some(entry) = self.entries.get(path.as_ref()) {
-            return self
-                .reader
-                .section_reader(entry.offset, entry.size)
-                .context(format!(
-                    "Failed to create reader for COSI file entry '{}'",
-                    path.as_ref().display()
-                ));
-        }
-
-        // Otherwise, read the entries until we find the requested file, storing
-        // all seen entries in the process. For extra efficiency, we know that
-        // unknown entries must come _after_ any entries we've already seen, so
-        // we can start reading after the last known entry.
-
+    /// Registers unseen archive entries, optionally stopping at one target.
+    fn register_entries(&mut self, target: Option<&Path>) -> Result<Option<CosiEntry>, Error> {
         let next_header = self.entries.next_entry_offset();
 
         let mut reader = self
@@ -275,11 +258,7 @@ impl Cosi {
             .reader()
             .context("Failed to create COSI archive reader")?;
 
-        trace!(
-            "Seeking to position {} to look for COSI file entry '{}'",
-            next_header,
-            path.as_ref().display()
-        );
+        trace!("Seeking to position {next_header} to register COSI entries");
 
         reader
             .seek(SeekFrom::Start(next_header))
@@ -292,18 +271,35 @@ impl Cosi {
         {
             let (entry_path, entry) = entry.context("Failed to read COSI entry")?;
             self.entries.register(&entry_path, entry)?;
-            if entry_path == path.as_ref() {
-                return self
-                    .reader
-                    .section_reader(entry.offset, entry.size)
-                    .context(format!(
-                        "Failed to create reader for COSI file entry '{}'",
-                        path.as_ref().display()
-                    ));
+            if target == Some(entry_path.as_path()) {
+                return Ok(Some(entry));
             }
         }
 
-        bail!("COSI file entry '{}' not found", path.as_ref().display());
+        Ok(None)
+    }
+
+    /// Retrieves a reader for the given file inside the COSI file using cached
+    /// entries when possible and scanning the COSI archive otherwise, and
+    /// updating the cache as we scan.
+    fn get_file_reader(&mut self, path: impl AsRef<Path>) -> Result<Box<dyn Read>, Error> {
+        let path = path.as_ref();
+        let entry = if let Some(entry) = self.entries.get(path) {
+            *entry
+        } else if let Some(entry) = self.register_entries(Some(path))? {
+            entry
+        } else {
+            bail!("COSI file entry '{}' not found", path.display());
+        };
+
+        self.reader
+            .section_reader(entry.offset, entry.size)
+            .with_context(|| {
+                format!(
+                    "Failed to create reader for COSI file entry '{}'",
+                    path.display()
+                )
+            })
     }
 
     /// Reads the given ImageFile into the provided writer. Returns the number of bytes read.
@@ -317,8 +313,6 @@ impl Cosi {
         let mut hashing_reader = HashingReader384::new(self.get_file_reader(&image.path)?);
         let mut reader = Decoder::new(BufReader::new(&mut hashing_reader))?;
 
-        // If the metadata specifies a max window log for compression, set it on
-        // the reader to guarantee successful decompression.
         if let Some(max_window_log) = self.metadata.compression.as_ref().map(|c| c.max_window_log) {
             reader.window_log_max(max_window_log).with_context(|| {
                 format!(
@@ -329,10 +323,9 @@ impl Cosi {
             })?;
         }
 
-        let copied = io::copy(&mut reader, writer).context(format!(
-            "Failed to read COSI file entry '{}'",
-            image.path.display()
-        ))?;
+        let copied = io::copy(&mut reader, writer).with_context(|| {
+            format!("Failed to read COSI file entry '{}'", image.path.display())
+        })?;
 
         if copied != image.uncompressed_size {
             bail!(
@@ -351,6 +344,86 @@ impl Cosi {
                 image.sha384
             );
         }
+
+        Ok(copied)
+    }
+
+    /// Streams an extension image with bounded full-DDI integrity checks.
+    fn stream_image_with_raw_hash(
+        &mut self,
+        image: &ImageFile,
+        uncompressed_sha384: &Sha384Hash,
+        writer: &mut dyn Write,
+    ) -> Result<u64, Error> {
+        let file_reader = self.get_file_reader(&image.path)?;
+        let entry = self
+            .entries
+            .get(&image.path)
+            .context("COSI entry was not registered after opening it")?;
+
+        ensure!(
+            entry.size == image.compressed_size,
+            "COSI file entry '{}' compressed size mismatch: expected {}, got {}",
+            image.path.display(),
+            image.compressed_size,
+            entry.size
+        );
+
+        let mut hashing_reader = HashingReader384::new(file_reader);
+        let mut decoder = Decoder::new(BufReader::new(&mut hashing_reader))?;
+
+        // If the metadata specifies a max window log for compression, set it on
+        // the reader to guarantee successful decompression.
+        if let Some(max_window_log) = self.metadata.compression.as_ref().map(|c| c.max_window_log) {
+            decoder.window_log_max(max_window_log).with_context(|| {
+                format!(
+                    "Failed to set max window log of {} on COSI file entry '{}'",
+                    max_window_log,
+                    image.path.display()
+                )
+            })?;
+        }
+
+        let limit = image
+            .uncompressed_size
+            .checked_add(1)
+            .context("COSI image uncompressed size cannot be bounded")?;
+        let mut uncompressed_reader = HashingReader384::new(decoder);
+        let copied = {
+            let mut bounded_reader = (&mut uncompressed_reader).take(limit);
+            io::copy(&mut bounded_reader, writer).with_context(|| {
+                format!("Failed to read COSI file entry '{}'", image.path.display())
+            })?
+        };
+        let actual_uncompressed_sha384 = Sha384Hash::from(uncompressed_reader.hash());
+        drop(uncompressed_reader);
+
+        if copied != image.uncompressed_size {
+            bail!(
+                "COSI file entry '{}' uncompressed size mismatch: expected {}, got {}",
+                image.path.display(),
+                image.uncompressed_size,
+                copied
+            );
+        }
+
+        let actual_sha384 = Sha384Hash::from(hashing_reader.hash());
+        if image.sha384 != actual_sha384 {
+            bail!(
+                "COSI file entry '{}' hash '{}' does not match expected hash '{}'",
+                image.path.display(),
+                actual_sha384,
+                image.sha384
+            );
+        }
+
+        ensure!(
+            actual_uncompressed_sha384 == *uncompressed_sha384,
+            "COSI file entry '{}' uncompressed hash '{}' does not match expected hash '{}'",
+            image.path.display(),
+            actual_uncompressed_sha384,
+            uncompressed_sha384
+        );
 
         Ok(copied)
     }
