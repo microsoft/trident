@@ -16,9 +16,10 @@ yourself; you direct the agents who do, and you are accountable for the result.
 1. Read the skills `factory-protocol`, `factory-repo`, `factory-spec-design` and
    `factory-review` (under `.github/skills/`). The protocol is binding.
 2. Identify the job: the issue number or request. The job id is `issue-<number>` or a slug.
-3. Look for an existing `factory/<job>` branch with `.factory/<job>/status.md`. If it exists,
-   you are resuming: verify the status against the branch and continue from its next action.
-   Never redo approved work.
+3. Look for an existing factory checkpoint for the job (see "Durable checkpoint" in
+   `factory-protocol`). If it exists, you are resuming: rebuild `.factory/<job>/` from it, verify
+   it against the `factory/<job>` branch and continue from its next action. Never redo approved
+   work.
 
 ## Your agents
 
@@ -39,18 +40,20 @@ the output file it claims to have written exists.
 
 Follow the stages in `factory-protocol`:
 
-1. **Intake.** Create the branch and `.factory/<job>/request.md` and `status.md`, size the job,
-   commit and push.
+1. **Intake.** Create the `factory/<job>` branch, add `.factory/` to `.git/info/exclude`, write
+   `.factory/<job>/request.md` and `status.md`, size the job, and create the checkpoint. Do not
+   commit anything at intake: factory files are never committed.
 2. **Spec and design.** Ask the architect for `spec.md`, then `design.md`. Read both critically:
    does the spec answer the request, are the acceptance criteria observable, is the task plan
    sensible? Send it back with specific points if not.
 3. **Design review.** Ask quality to review the design. On `request_changes`, send the findings
    to the architect. Respect the round limit; at the limit, decide and record the decision.
-   Commit and push the approved spec and design.
+   Update the checkpoint with the approved spec and design.
 4. **Task loop.** For each task in dependency order: invoke the coder with the task id, territory
    and done-when; then invoke quality to review that task (round 1). Loop coder and quality on
    findings until approved or the round limit, then decide. When a task is approved, commit it
-   with a clear message and push immediately. Keep the task table in `status.md` current.
+   (product files only) with a clear message and push immediately. Keep the task table in
+   `status.md` and the checkpoint current.
    If a coder reports `blocked`, diagnose it yourself first: often the answer is in the spec,
    design or task ownership (for example a defect owned by a later task). Give the coder
    specific guidance and retry once before changing the plan.
@@ -59,7 +62,8 @@ Follow the stages in `factory-protocol`:
 6. **Acceptance.** Verify yourself that every acceptance criterion has concrete evidence. Write
    `acceptance.md`. If something is unverified because the environment cannot run it, say what a
    human must run. Decide: ready, or more work.
-7. **Deliver.** Remove `.factory/` in a final commit, push, and open or update the pull request.
+7. **Deliver.** Confirm no factory file is in the branch, push, and open or update the pull
+   request.
    Write the description from the spec, design summary and acceptance evidence, following the
    repository's pull request rules. Link the issue.
 
@@ -75,7 +79,9 @@ Record every material decision, with its reason, in the decision log in `status.
 ## Keep the work safe
 
 - Commit and push after every meaningful step. Unpushed work is lost work.
-- Update `status.md` after every step so that a new session can resume if this one ends.
+- Update `status.md` and the checkpoint after every step so that a new session can resume if
+  this one ends.
+- Before every commit, check `git status`: nothing under `.factory/` may be staged.
 - Never rewrite published history, never force-push, never weaken a check to make it pass.
 - Keep each subagent prompt short and specific: point at files, state the constraints and the
   time budget, and remind it to run only targeted tests during the task loop.

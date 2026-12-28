@@ -26,8 +26,8 @@ documented) live in `factory-repo`.
 The same agents run in two ways. Behaviour must be identical; only the transport differs.
 
 1. **Standalone.** One session runs `factory-supervisor`, which invokes the other agents as
-   subagents (the `agent` tool). State is kept in files under `.factory/<job>/` on the work
-   branch. This works in a Copilot cloud agent session ("work on issue #N"), in Copilot CLI and in
+   subagents (the `agent` tool). Working files live in an uncommitted `.factory/<job>/`
+   directory and a durable checkpoint lives outside the repository (see below). This works in a Copilot cloud agent session ("work on issue #N"), in Copilot CLI and in
    VS Code.
 2. **Orchestrated.** An external orchestrator runs each role as its own session and owns
    scheduling, parallelism and storage. It tells each agent where its inputs are and how to
@@ -37,10 +37,17 @@ The same agents run in two ways. Behaviour must be identical; only the transport
 
 If you are not told otherwise, assume standalone.
 
-## Job identity and state files
+## Job identity and state
 
-The job id is `issue-<number>` for an issue, or a short kebab-case slug otherwise. All state lives
-in `.factory/<job>/` on the work branch:
+The job id is `issue-<number>` for an issue, or a short kebab-case slug otherwise.
+
+**Factory state is never committed.** The only things the factory commits are the product changes
+the job asks for. The factory's working files live in `.factory/<job>/`, which the supervisor
+excludes from Git at intake by adding `.factory/` to `.git/info/exclude` (a local, uncommitted
+ignore file). Never `git add` anything under `.factory/`, and check `git status` before every
+commit to make sure no factory file is staged.
+
+Working files in `.factory/<job>/`:
 
 | File | Written by | Content |
 |---|---|---|
@@ -57,14 +64,32 @@ in `.factory/<job>/` on the work branch:
 Agents write only their own files plus, for the coder, the task's territory. Nobody edits another
 agent's file; disagreements go into your own file and the supervisor reconciles them.
 
+### Durable checkpoint
+
+Working files disappear when a session ends, so the supervisor keeps a checkpoint where the next
+session can find it, outside the repository's history:
+
+- **In a Copilot cloud agent session**, the session's pull request description is the
+  checkpoint. Update it with the session's progress-reporting tool.
+- **Otherwise**, one factory status comment on the job's issue, created at intake and edited in
+  place after every step (do not post a new comment each time). With `gh`, find it by its first
+  line and update it with `gh api -X PATCH repos/<owner>/<repo>/issues/comments/<id> -f body=...`.
+  Once a pull request exists, the checkpoint may move to its description.
+
+The checkpoint starts with the line `<!-- factory-checkpoint: <job> -->` and contains: the
+current stage; the task table; the next action; open questions; the decision log; and, in
+collapsed `<details>` sections, the current `spec.md` and `design.md`. Reviews, task reports and
+test reports are summarised in the decision log, not copied. Keep it under 60,000 characters.
+
 ## Stages
 
 ```
 intake -> spec -> design -> design review -> task loop -> integration test -> acceptance -> deliver
 ```
 
-1. **Intake (supervisor).** Read the request and repository guidance. Create the work branch
-   and `.factory/<job>/` with `request.md` and `status.md`. Size the job: *small* (one task, an
+1. **Intake (supervisor).** Read the request and repository guidance. Create the work branch,
+   exclude `.factory/` from Git, write `request.md` and `status.md`, and create the checkpoint.
+   Size the job: *small* (one task, an
    obvious change), *medium* (2-6 tasks) or *large* (more than 6 tasks or more than one
    subsystem). A large job is split into sequential milestones, each a medium job; record the
    split in `status.md`.
@@ -74,16 +99,18 @@ intake -> spec -> design -> design review -> task loop -> integration test -> ac
 4. **Design review (quality).** Approve, or block with specific findings. Blocking is only for
    contradictions with the spec, missing interfaces or acceptance criteria, or structural risk.
 5. **Task loop.** For each task in dependency order: coder implements, quality reviews, and the
-   pair loops until approved. When the review approves, the supervisor commits the task and
-   pushes. Independent tasks may run in parallel only if the runtime supports parallel
+   pair loops until approved. When the review approves, the supervisor commits the task's
+   product changes and pushes. Independent tasks may run in parallel only if the runtime supports parallel
    subagents and their territories do not overlap.
 6. **Integration test (tester).** Run the full validation, verify every acceptance criterion,
    look for regressions. A failure becomes rework tasks (back to the task loop) or, for a
    design flaw, a design revision.
 7. **Acceptance (supervisor).** Check that each acceptance criterion has evidence, write
    `acceptance.md`, and decide whether the change is ready.
-8. **Deliver (supervisor).** Remove `.factory/` in a final commit, then open or update the pull
-   request with a description built from the spec, design and acceptance evidence.
+8. **Deliver (supervisor).** Open or update the pull request with a description built from the
+   spec, design summary and acceptance evidence, following the repository's pull request rules.
+   Confirm that no factory file is in the branch (`git diff --name-only <base>...HEAD`). Update
+   the checkpoint to say the job is delivered.
 
 ## Gates and loop limits
 
@@ -108,7 +135,7 @@ The supervisor resolves everything it can. It escalates to a human only for:
 - a blocker that persists after at least two materially different attempts.
 
 To escalate, comment on the issue (or pull request) with: the question, the options with their
-consequences, a recommendation, and the evidence. Record it in `status.md`. Continue any work that
+consequences, a recommendation, and the evidence. Record it in `status.md` and the checkpoint. Continue any work that
 does not depend on the answer; otherwise stop with `status.md` showing exactly what is waiting.
 
 A worker agent that is blocked does not escalate to a human. It returns `verdict: blocked` with a
@@ -138,19 +165,22 @@ task, it records it as a forwarded finding naming that task; that is progress, n
 
 - Only the supervisor commits and pushes. Workers leave their changes in the working tree.
 - Use one work branch per job, named `factory/<job>`. Never rewrite published history.
-- Commit and push after every meaningful step: intake, approved spec and design, each approved
-  task, each test report, acceptance. Unpushed work can be lost when a session ends; pushing is a
-  reflex, not a final step.
+- Commits contain product changes only, never factory working files.
+- Commit and push each approved task immediately, and any rework as soon as it is approved.
+  Unpushed work can be lost when a session ends; pushing is a reflex, not a final step.
+- Update the checkpoint after every step (intake, spec, design, each review, each task, each test
+  report, acceptance). The checkpoint, not the branch, carries the factory's progress.
 - In a Copilot cloud agent session, use the session's own progress-reporting tool to commit and
   push; it also updates the pull request.
 
 ## Resuming
 
 Sessions can end before the job does (for example a cloud session time limit). On start, the
-supervisor checks for `.factory/<job>/status.md` on the work branch. If it exists, read it, verify
-its claims against the branch (the last commit, the task table), and continue from the recorded
-next action. Never redo approved work. Update `status.md` after every step so that a new session
-can always resume.
+supervisor looks for the checkpoint (the issue comment, or the pull request description). If it
+exists, recreate `.factory/<job>/` from it (status, spec and design), verify its claims against
+the work branch (the commits for each approved task), and continue from the recorded next action.
+Never redo approved work. Update the checkpoint after every step so that a new session can always
+resume.
 
 ## Subagent handoffs
 
