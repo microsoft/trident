@@ -19,7 +19,7 @@ on:
 jobs:
   # This job name is required by GitHub Copilot coding agent.
   copilot-setup-steps:
-    runs-on: trident-github-runner-ubuntu2204-amd64
+    runs-on: ubuntu-latest
     timeout-minutes: 59
     permissions:
       contents: read
@@ -35,6 +35,12 @@ jobs:
         with:
           go-version: "1.25.x"
           cache: false
+
+      - name: Provide the data disk mount expected by setup.sh (fork only)
+        run: |
+          sudo mkdir -p /mnt/storage
+          sudo mount --bind /mnt /mnt/storage
+          df -h / /mnt/storage
 
       - name: Set up Trident dependencies
         run: scripts/cloud-agent/setup.sh
