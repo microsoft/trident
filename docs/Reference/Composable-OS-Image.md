@@ -9,6 +9,7 @@ title: COSI Spec
 
 | Revision            | Spec Date  |
 | ------------------- | ---------- |
+| [1.4](#revision-14) | TBD        |
 | [1.3](#revision-13) | TBD        |
 | [1.2](#revision-12) | 2026-01-30 |
 | [1.1](#revision-11) | 2025-05-08 |
@@ -240,6 +241,7 @@ compatibility.
 
 Machine-readable JSON Schema:
 
+- [1.4](https://raw.githubusercontent.com/microsoft/trident/main/docs/Reference/Composable-OS-Image/cosi-metadata-v1.4.schema.json)
 - [1.3](https://raw.githubusercontent.com/microsoft/trident/main/docs/Reference/Composable-OS-Image/cosi-metadata-v1.3.schema.json)
 - [1.2](https://raw.githubusercontent.com/microsoft/trident/main/docs/Reference/Composable-OS-Image/cosi-metadata-v1.2.schema.json)
 
@@ -337,6 +339,7 @@ Omitted arrays and empty arrays select no images of that kind. An empty
 | `image` | [ImageFile](#imagefile-object) | 1.3 | Yes | Compressed DDI member under `images/extensions/`. |
 | `uncompressedSha384` | string | 1.3 | Yes | SHA-384 of the complete uncompressed DDI, as 96 hexadecimal characters, case-insensitive. |
 | `path` | string | 1.3 | No | Requested absolute destination ending in `.raw`. Omit to let the consumer choose placement. |
+| `activation` | string | 1.4 | No | Producer-declared activation policy: `automatic` (default) or `explicit`. |
 
 The array determines the extension kind. The `id` MUST match `SYSEXT_ID` or
 `CONFEXT_ID` in the DDI's `extension-release` file, according to its kind.
@@ -357,10 +360,24 @@ Recompression does not change this identity. The raw hash has the same scope as
 Host Configuration's `Extension.sha384`; reuse does not waive extension
 compatibility checks.
 
-This specification does not define placement policy, slot-store layout or
-boot-time activation. Consumers that require bundled extensions MUST ensure
-the reader supports them: a version number alone does not establish feature
-support, and older readers ignore the unknown metadata and additional members.
+`activation` is desired policy, not observed status. `automatic`, including an
+omitted field, permits the normal boot activation path to select, publish or
+mount the image. `explicit` requires identical delivery, verification, staging
+and retention, but the normal boot path MUST NOT publish a native discovery
+link or mount the confext. A separate capable consumer MAY explicitly select
+it. The policy applies equally to sysexts and confexts.
+
+`explicit` does not mean masked, invalid, unavailable or human-only, and does
+not define a Kubernetes selection policy. Scope, phase, signing, health and
+delivery ownership remain separate concerns.
+
+This specification does not define placement policy, slot-store layout or the
+loader manifest/capability protocol. Supporting `explicit` requires
+policy-aware servicing and a capable target loader. A 1.4 version alone does
+not establish that capability: older readers may accept unknown 1.x versions
+and ignore the field, while legacy loader manifests may ignore unknown
+per-image fields. Deployments MUST NOT route `explicit` images through such
+consumers and assume equivalent semantics.
 
 ##### `Disk` Object
 
@@ -724,6 +741,13 @@ making them invalid JSON. They are provided for illustration purposes only.
 ```
 
 ## Changelog
+
+### Revision 1.4
+
+- Added `ExtensionImage.activation` with `automatic` and `explicit` policies.
+- Defined `automatic` as the default when `activation` is omitted.
+- Required policy-aware servicing and loader capability before using
+  `explicit`.
 
 ### Revision 1.3
 

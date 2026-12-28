@@ -25,10 +25,10 @@ The gate pairs each `docs/.../cosi-metadata-v<X.Y>.schema.json` with the
 - asserts every `invalid/*.json` is rejected (each violating exactly one
   constraint, so the schema is proven to actually constrain its input).
 
-## Adding a new revision (e.g. v1.3)
+## Adding a new revision (e.g. v1.4)
 
-1. Add `docs/Reference/Composable-OS-Image/cosi-metadata-v1.3.schema.json`.
-2. Add `tests/cosi/metadata_samples/v1.3/valid/` and `.../invalid/` samples.
+1. Add `docs/Reference/Composable-OS-Image/cosi-metadata-v1.4.schema.json`.
+2. Add `tests/cosi/metadata_samples/v1.4/valid/` and `.../invalid/` samples.
 
 The workflow discovers versions from the schema filenames, so no workflow change
 is needed.
