@@ -1,40 +1,30 @@
-//! Development-only replay through the live model and renderer; no servicing or power calls.
+//! Terminal presentation for the development-only replay.
 
 use std::{
     io::{self, IsTerminal},
     time::{Duration, Instant},
-    vec::IntoIter,
 };
 
-use anyhow::{bail, ensure, Context, Error};
-use clap::ValueEnum;
+use anyhow::{ensure, Error};
 use crossterm::event::{self, Event as TerminalEvent, KeyCode, KeyEventKind};
-use log::Level;
 use tokio::{signal, time};
 
-use trident_client::{
-    Completion, LogLevel, LogRecord, RebootDisposition, RemoteError, RemoteErrorCategory,
-    ServicingEvent, ServicingKind,
+use crate::{
+    engine::{Command, Update},
+    preview::{Replay, Scenario},
 };
-
-use crate::{client::Event, config::SerialVerbosity, ui};
 
 use super::{
-    model::{Action, Model, Screen},
-    render, Display, FRAME_INTERVAL, INPUT_EVENTS_PER_FRAME,
+    model::{Model, Screen},
+    render, Display,
 };
 
+/// Match the live console's refresh rate without coupling its controller to preview timing.
+const FRAME_INTERVAL: Duration = Duration::from_millis(100);
+/// Drain pasted input without starving replay updates.
+const INPUT_EVENTS_PER_FRAME: usize = 256;
 /// Keep replay slow enough to change verbosity while messages are arriving.
 const RECORD_INTERVAL: Duration = Duration::from_millis(150);
-/// Real VM log excerpts plus command-trace samples, with machine-specific values removed.
-const LOG_SAMPLE: &str = include_str!("preview-logs.json");
-
-/// Selects the final servicing result after the same sample log stream.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum Scenario {
-    Success,
-    Error,
-}
 
 /// Runs on the caller's terminal; Q exits without starting any live installer setup.
 pub(crate) async fn run(scenario: Scenario) -> Result<(), Error> {
@@ -43,17 +33,13 @@ pub(crate) async fn run(scenario: Scenario) -> Result<(), Error> {
         "--ui-preview requires an interactive terminal"
     );
     let mut model = Model::new();
-    let mut pending = replay(scenario)?;
+    let mut replay = Replay::new(scenario)?;
     let mut next_record = Instant::now();
-    let mut active = true;
     let mut display = Display::new(false)?;
     loop {
-        if active && Instant::now() >= next_record {
-            match pending.next() {
-                Some(event) => {
-                    model.event(ui::redact_event(event));
-                }
-                None => active = false,
+        if replay.active() && Instant::now() >= next_record {
+            if let Some(record) = replay.next() {
+                model.update(replay.state(), Update::Record(record));
             }
             next_record = Instant::now() + RECORD_INTERVAL;
         }
@@ -76,8 +62,8 @@ pub(crate) async fn run(scenario: Scenario) -> Result<(), Error> {
             {
                 return Ok(());
             }
-            if let Some(action) = model.key(key, active) {
-                handle_action(&mut model, action, &mut active, &mut pending, scenario)?;
+            if let Some(action) = model.key(key, replay.active()) {
+                handle_action(&mut model, action, &mut replay)?;
             }
         }
         tokio::select! {
@@ -90,98 +76,11 @@ pub(crate) async fn run(scenario: Scenario) -> Result<(), Error> {
     }
 }
 
-/// Recovery sources restart the sample; machine actions only add a visible notice.
-fn handle_action(
-    model: &mut Model,
-    action: Action,
-    active: &mut bool,
-    pending: &mut IntoIter<Event>,
-    scenario: Scenario,
-) -> Result<(), Error> {
-    match action {
-        Action::Start(_) if !*active => {
-            *pending = replay(scenario)?;
-            *active = true;
-            model.screen = Screen::Progress;
-            model.started = Instant::now();
-            model.selected = 0;
-            model.scroll = 0;
-        }
-        Action::Start(_) => {
-            model.event(Event::InstallerLog {
-                level: Level::Warn,
-                message: "UI PREVIEW: wait for the current replay to finish".into(),
-            });
-        }
-        Action::Shell | Action::Reboot | Action::Poweroff | Action::BlockedPower => {
-            let message = format!("UI PREVIEW: {action:?} is simulated");
-            model.source = format!("{message} - Q: quit");
-            if model.screen == Screen::Recovery {
-                model.details = message.clone();
-            }
-            model.event(Event::InstallerLog {
-                level: Level::Info,
-                message,
-            });
-        }
-    }
+/// Translates a simulated controller update into the same presentation used for live events.
+fn handle_action(model: &mut Model, action: Command, replay: &mut Replay) -> Result<(), Error> {
+    let update = replay.command(action, model.screen == Screen::Recovery)?;
+    model.update(replay.state(), update);
     Ok(())
-}
-
-/// Builds the same domain events the live gRPC worker passes to the UI.
-fn replay(scenario: Scenario) -> Result<IntoIter<Event>, Error> {
-    let mut events = vec![
-        Event::Prepared {
-            description: format!("UI PREVIEW ({scenario:?}) - Q: quit"),
-            reboot: false,
-            serial_verbosity: SerialVerbosity::Debug,
-        },
-        Event::Response(ServicingEvent::Started { timestamp: None }),
-    ];
-    let records: Vec<(String, String)> =
-        serde_json::from_str(LOG_SAMPLE).context("Invalid UI preview log sample")?;
-    for (level, message) in records {
-        let level = match level.as_str() {
-            "trace" => LogLevel::Trace,
-            "debug" => LogLevel::Debug,
-            "info" => LogLevel::Info,
-            "warn" => LogLevel::Warn,
-            other => bail!("Unsupported UI preview log level '{other}'"),
-        };
-        events.push(Event::Response(ServicingEvent::Log(LogRecord {
-            timestamp: None,
-            level,
-            message,
-            module: String::new(),
-            target: String::new(),
-            location: None,
-        })));
-    }
-    let completed = match scenario {
-        Scenario::Success => Ok(Completion {
-            reboot: RebootDisposition::Required,
-            servicing_kind: Some(ServicingKind::CleanInstall),
-            image_hash: None,
-        }),
-        Scenario::Error => Err(RemoteError {
-            category: RemoteErrorCategory::Servicing,
-            subkind: "write-netplan-config".into(),
-            message: concat!(
-                "Trident failed due to a servicing error\n\nContext:\n",
-                "    0: Failed to execute a clean install\n",
-                "    1: Failed to execute in chroot\n",
-                "    2: Step 'Configure' failed for subsystem 'network'\n",
-                "    3: Failed to write Netplan config\n",
-                "    4: Failed to open Netplan configuration file /etc/netplan/99-trident.yaml\n",
-                "    5: No such file or directory (os error 2)"
-            )
-            .into(),
-            error_message: "Failed to write Netplan config".into(),
-            location: None,
-        }),
-    };
-    events.push(Event::Response(ServicingEvent::Completed(completed)));
-    Ok(events.into_iter())
 }
 
 #[cfg(test)]
@@ -207,13 +106,14 @@ mod tests {
             (Scenario::Error, Screen::Error),
         ] {
             let mut model = Model::new();
-            for event in replay(scenario).unwrap() {
-                model.event(ui::redact_event(event));
+            let mut replay = Replay::new(scenario).unwrap();
+            while let Some(record) = replay.next() {
+                model.update(replay.state(), Update::Record(record));
             }
             assert_eq!(model.screen, screen);
-            assert!(model.reboot_at.is_none());
+            assert!(model.state.reboot_at.is_none());
             if scenario == Scenario::Error {
-                assert!(model.details.contains("No such file or directory"));
+                assert!(model.state.details.contains("No such file or directory"));
             }
         }
     }
@@ -225,8 +125,10 @@ mod tests {
             let mut model = Model::new();
             verbosity(&mut model, '4');
             assert_eq!(model.verbosity, LevelFilter::Info);
-            for event in replay(Scenario::Success).unwrap().take(32) {
-                model.event(ui::redact_event(event));
+            let mut replay = Replay::new(Scenario::Success).unwrap();
+            for _ in 0..32 {
+                let record = replay.next().unwrap();
+                model.update(replay.state(), Update::Record(record));
             }
             let history = model
                 .logs
@@ -278,19 +180,14 @@ mod tests {
     #[test]
     fn machine_actions_are_replaced_with_notices() {
         let mut model = Model::new();
-        let mut active = false;
-        let mut pending = replay(Scenario::Success).unwrap();
-        for action in [Action::Shell, Action::Reboot, Action::Poweroff] {
-            handle_action(
-                &mut model,
-                action,
-                &mut active,
-                &mut pending,
-                Scenario::Success,
-            )
-            .unwrap();
+        let mut replay = Replay::new(Scenario::Success).unwrap();
+        while let Some(record) = replay.next() {
+            model.update(replay.state(), Update::Record(record));
+        }
+        for action in [Command::Shell, Command::Reboot, Command::Poweroff] {
+            handle_action(&mut model, action, &mut replay).unwrap();
             assert!(model.logs.back().unwrap().message.contains("is simulated"));
-            assert!(!active);
+            assert!(!replay.active());
         }
     }
 }

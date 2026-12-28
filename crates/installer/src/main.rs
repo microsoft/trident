@@ -10,16 +10,19 @@ use std::{
 use anyhow::{Context, Error};
 use clap::Parser;
 use log::{warn, LevelFilter, Record};
-use tokio::runtime::Builder;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::{runtime::Builder, sync::mpsc::UnboundedSender};
 
 use osutils::systemd;
 
-use crate::{client::Event, config::DEFAULT_CONFIG, serial::SerialMirrors, ui::Output};
+use crate::{client::Event, config::DEFAULT_CONFIG, diagnostics::Output, serial::SerialMirrors};
 
 mod client;
 mod config;
+mod diagnostics;
+mod engine;
 mod ipmi;
+#[cfg(feature = "ui-preview")]
+mod preview;
 mod serial;
 mod source;
 mod terminal;
@@ -33,7 +36,7 @@ const PRIVATE_FILE_MODE: u32 = 0o600;
 const WORKER_THREADS: usize = 2;
 /// One name for the command help and console header.
 const APPLICATION_NAME: &str = "Trident Linux Installer";
-/// The logger forwards records here after the UI starts; earlier records use stderr.
+/// The logger forwards records after the engine starts; earlier records use stderr.
 static INSTALLER_LOG_TX: OnceLock<UnboundedSender<Event>> = OnceLock::new();
 
 /// Bootstrap options; installation details come from installer TOML and the Host Configuration.
@@ -56,7 +59,7 @@ struct Args {
     /// Replay success or error events without root, a daemon, or machine actions.
     #[cfg(feature = "ui-preview")]
     #[arg(long, value_enum, conflicts_with_all = ["config", "plain", "system_console"])]
-    ui_preview: Option<ui::PreviewScenario>,
+    ui_preview: Option<preview::Scenario>,
 }
 
 /// Starts logging and the installer runtime, returning a failing exit code on startup errors.
@@ -158,7 +161,8 @@ async fn run(args: Args) -> Result<(), Error> {
             }
         }
     }
-    ui::run(args.config, args.plain, linux_vt, output).await
+    let mut console = ui::Console::new(args.plain, linux_vt);
+    engine::run(args.config, &mut console, output).await
 }
 
 #[cfg(test)]
