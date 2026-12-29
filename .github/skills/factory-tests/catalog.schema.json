@@ -8,7 +8,7 @@
   "required": ["schema_version", "rules"],
   "properties": {
     "schema_version": {
-      "description": "Version of this schema. Readers reject versions they do not know.",
+      "description": "Version of this schema. Readers must reject an unknown schema_version. Additive optional fields keep the version; any change an older reader would misread (including layout changes) bumps it.",
       "const": 1
     },
     "always": {

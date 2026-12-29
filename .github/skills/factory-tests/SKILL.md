@@ -25,6 +25,10 @@ before: the full validation in `.factory/repo.md`.
 
 The catalog has four parts:
 
+Versioning: readers must reject an unknown `schema_version`. Additive optional fields keep the
+version; anything an older reader would misread bumps it, including layout changes such as moving
+items to other files (an older reader would not find them).
+
 The capability tokens are a stable contract: runtimes declare which ones they provide. Add new
 tokens to the schema when needed, but never rename or remove one.
 
