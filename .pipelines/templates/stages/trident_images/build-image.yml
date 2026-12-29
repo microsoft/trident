@@ -233,6 +233,7 @@ jobs:
 
         # Release builds use the digest-pinned minimal-os slot. Preview and dev
         # builds use the minimal image of the selected Azure Linux build.
+        # Needs the platform-pipelines checkout from rpms-download (preview/dev).
         - bash: |
             set -euo pipefail
             case "$BUILD_TYPE" in
