@@ -75,6 +75,11 @@ Recipes install everything else they need on top of minimal-os. Pipelines,
 coding agents and developers use the same command. To move to a newer base,
 update the digest of both `minimal_os_*` slots.
 
+Azure Linux preview and dev validation runs publish a `base-image-config`
+artifact naming the Azure Linux build to test. Their image jobs place that
+build's minimal image in the `minimal_os_*` slot instead, and dev runs also
+add its RPMs as overrides; other runs use the pinned slot.
+
 The ACL images build from the ACL template image produced by the ACL build
 pipeline, and the Ubuntu/GB200 conversions from their vendor images. Place
 those at the paths shown by `bases list`; do not replace them with ordinary
