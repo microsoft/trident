@@ -3,6 +3,8 @@ package azure
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -36,16 +38,31 @@ type AzureConfig struct {
 	BuildId                     string `help:"Build ID for the ADO pipeline" default:""`
 }
 
-// Markers in `az vm create` output for failures that are specific to the
-// requested VM size (capacity, SKU restrictions or family quota), so another
-// size may still succeed.
+// Markers in Azure error output for failures specific to the requested VM size
+// (capacity or SKU restrictions), so another size may still succeed.
 var vmSizeUnavailableMarkers = []string{
 	"SkuNotAvailable",
-	"AllocationFailed",
+	"AllocationFailed", // Also matches ZonalAllocationFailed.
 	"OverconstrainedAllocationRequest",
-	"QuotaExceeded",
-	"exceeding approved",
+	"OverconstrainedZonalAllocationRequest",
 }
+
+// Per-family core quota errors name the family, e.g. "exceeding approved
+// standardDDSv4Family Cores quota". Another family may still have room.
+var familyQuotaExceeded = regexp.MustCompile(`(?i)exceeding approved \S+Family Cores quota`)
+
+// Regional core quota is shared by every size, so falling back cannot help.
+var regionalQuotaExceeded = regexp.MustCompile(`(?i)Total Regional\b.*Cores quota`)
+
+const (
+	// How often an attempt checks whether Azure allocated its VM.
+	allocationPollInterval = 5 * time.Second
+	// Faster polling until boot diagnostics are on, matching the previous
+	// enable retry, so the serial log still covers the first boot.
+	bootDiagnosticsPollInterval = 1 * time.Second
+	// How long an attempt waits for Azure to allocate or reject its VM.
+	allocationTimeout = 15 * time.Minute
+)
 
 // VmSizes returns the configured VM sizes in order of preference.
 func (cfg AzureConfig) VmSizes() []string {
@@ -58,10 +75,106 @@ func (cfg AzureConfig) VmSizes() []string {
 	return sizes
 }
 
-func isVmSizeUnavailable(createVmOutput string) bool {
-	return slices.ContainsFunc(vmSizeUnavailableMarkers, func(marker string) bool {
-		return strings.Contains(createVmOutput, marker)
-	})
+// isVmSizeUnavailable reports whether an Azure error means this VM size cannot
+// be placed right now while another size might be.
+func isVmSizeUnavailable(azureOutput string) bool {
+	if regionalQuotaExceeded.MatchString(azureOutput) {
+		return false
+	}
+	return familyQuotaExceeded.MatchString(azureOutput) ||
+		slices.ContainsFunc(vmSizeUnavailableMarkers, func(marker string) bool {
+			return strings.Contains(azureOutput, marker)
+		})
+}
+
+// vmSizeUnavailableError marks a create attempt that failed because of its VM
+// size. resourcesCreated is set when Azure accepted the request before failing,
+// so the attempt may have left resources behind.
+type vmSizeUnavailableError struct {
+	size             string
+	detail           string
+	resourcesCreated bool
+}
+
+func (e *vmSizeUnavailableError) Error() string {
+	return fmt.Sprintf("Azure VM size %s is unavailable:\n%s", e.size, e.detail)
+}
+
+// createWithFallback tries each size in order until attempt succeeds, and
+// returns the size that was used. It moves to the next size only on a
+// vmSizeUnavailableError, calling reset first if that attempt created
+// resources.
+func createWithFallback(sizes []string, attempt func(size string) error, reset func() error) (string, error) {
+	if len(sizes) == 0 {
+		return "", fmt.Errorf("no Azure VM size configured")
+	}
+	for i, size := range sizes {
+		err := attempt(size)
+		if err == nil {
+			return size, nil
+		}
+		var unavailable *vmSizeUnavailableError
+		if !errors.As(err, &unavailable) || i == len(sizes)-1 {
+			return "", fmt.Errorf("failed to create Azure VM with size %s: %w", size, err)
+		}
+		logrus.Warnf("Azure VM size %s is unavailable, trying %s:\n%s", size, sizes[i+1], unavailable.detail)
+		if unavailable.resourcesCreated {
+			if err := reset(); err != nil {
+				return "", fmt.Errorf("failed to clean up after Azure VM size %s: %w", size, err)
+			}
+		}
+	}
+	return "", fmt.Errorf("unreachable: no Azure VM size attempted")
+}
+
+type allocationState int
+
+const (
+	allocationPending allocationState = iota
+	allocationSucceeded
+	allocationFailed
+)
+
+// vmInstanceView is the subset of `az vm get-instance-view` used to follow
+// allocation.
+type vmInstanceView struct {
+	State string   `json:"state"`
+	Codes []string `json:"codes"`
+}
+
+// classifyAllocation decides whether a submitted VM has been allocated, failed
+// or is still pending. instanceViewJson is empty while the VM resource does not
+// exist yet. deploymentErrorsJson lists errors from failed deployments in the
+// resource group, which also covers failures before the VM resource exists.
+func classifyAllocation(instanceViewJson string, deploymentErrorsJson string) (allocationState, string) {
+	deploymentFailed := func() bool {
+		var errs []any
+		return json.Unmarshal([]byte(deploymentErrorsJson), &errs) == nil && len(errs) > 0
+	}
+
+	if strings.TrimSpace(instanceViewJson) != "" {
+		var view vmInstanceView
+		if err := json.Unmarshal([]byte(instanceViewJson), &view); err != nil {
+			return allocationPending, ""
+		}
+		failed := view.State == "Failed" || slices.ContainsFunc(view.Codes, func(code string) bool {
+			return strings.HasPrefix(code, "ProvisioningState/failed")
+		})
+		if failed {
+			return allocationFailed, strings.Join(append(view.Codes, deploymentErrorsJson), "\n")
+		}
+		allocated := view.State == "Succeeded" || slices.ContainsFunc(view.Codes, func(code string) bool {
+			return code == "PowerState/starting" || code == "PowerState/running"
+		})
+		if allocated {
+			return allocationSucceeded, ""
+		}
+	}
+
+	if deploymentFailed() {
+		return allocationFailed, deploymentErrorsJson
+	}
+	return allocationPending, ""
 }
 
 func (cfg AzureConfig) GetStorageAccountUrl() string {
@@ -167,21 +280,30 @@ func (cfg AzureConfig) DeployAzureVM(vmName string, user string) error {
 		vmCreateArgs = append(vmCreateArgs, "--subnet", cfg.SubnetId)
 	}
 
-	for i, size := range sizes {
+	attempt := func(size string) error {
 		sizeArgs := append(slices.Clone(vmCreateArgs), "--size", size)
 		logrus.Tracef("Creating Azure VM with args: %v", sizeArgs)
 
 		createVmOutput, err := cfg.CallAzCli(sizeArgs, true)
 		logrus.Tracef("Azure VM creation (%v): %s", err, createVmOutput)
-		if err == nil {
-			logrus.Infof("Creating Azure VM '%s' with size %s", vmName, size)
-			break
+		if err != nil {
+			// Synchronous rejections fail ARM validation, so nothing was created.
+			if isVmSizeUnavailable(createVmOutput) {
+				return &vmSizeUnavailableError{size: size, detail: createVmOutput}
+			}
+			return fmt.Errorf("%w:\n%s", err, createVmOutput)
 		}
-		if i < len(sizes)-1 && isVmSizeUnavailable(createVmOutput) {
-			logrus.Warnf("Azure VM size %s is unavailable, trying %s:\n%s", size, sizes[i+1], createVmOutput)
-			continue
-		}
-		return fmt.Errorf("failed to create Azure VM with size %s (%w):\n%s", size, err, createVmOutput)
+		logrus.Infof("Creating Azure VM '%s' with size %s", vmName, size)
+		return cfg.waitForAllocation(vmName, size)
+	}
+	// The test resource group belongs to this VM alone and was already
+	// recreated above, so recreating it again removes everything a failed
+	// attempt left behind.
+	reset := func() error {
+		return cfg.EnsureGroupExists(cfg.GetTestResourceGroup(), true)
+	}
+	if _, err := createWithFallback(sizes, attempt, reset); err != nil {
+		return err
 	}
 
 	for {
@@ -217,7 +339,11 @@ func (cfg AzureConfig) DeployAzureVM(vmName string, user string) error {
 			[]string{"vm", "show", "-d", "-g", cfg.GetTestResourceGroup(), "-n", vmName, "--query", "provisioningState", "-o", "tsv"},
 			false,
 		)
-		if err != nil || strings.TrimSpace(string(out)) != "Succeeded" {
+		state := strings.TrimSpace(string(out))
+		if err == nil && state == "Failed" {
+			return fmt.Errorf("Azure VM '%s' provisioning failed", vmName)
+		}
+		if err != nil || state != "Succeeded" {
 			logrus.Tracef("VM '%s' provisioning state is not 'Succeeded': %s", vmName, out)
 			time.Sleep(1 * time.Second) // Wait before retrying
 			continue                    // Retry until the VM is successfully provisioned
@@ -225,6 +351,71 @@ func (cfg AzureConfig) DeployAzureVM(vmName string, user string) error {
 		break
 	}
 	return nil
+}
+
+// waitForAllocation polls a VM submitted with --no-wait until Azure either
+// allocates it or reports a failure. Size-related failures are returned as a
+// vmSizeUnavailableError so the caller can try another size.
+func (cfg AzureConfig) waitForAllocation(vmName string, size string) error {
+	resourceGroup := cfg.GetTestResourceGroup()
+	deadline := time.Now().Add(allocationTimeout)
+	bootDiagnosticsEnabled := false
+	for {
+		instanceView, err := cfg.CallAzCli(
+			[]string{"vm", "get-instance-view", "-g", resourceGroup, "-n", vmName,
+				"--query", "{state: provisioningState, codes: instanceView.statuses[].code}", "-o", "json"},
+			false,
+		)
+		if err != nil {
+			// The VM resource does not exist yet.
+			instanceView = ""
+		}
+		// Enable boot diagnostics as soon as the VM exists, so the serial log
+		// covers the first boot. DeployAzureVM retries this after allocation.
+		if instanceView != "" && !bootDiagnosticsEnabled {
+			_, err := cfg.CallAzCli(
+				[]string{"vm", "boot-diagnostics", "enable", "--name", vmName, "--resource-group", resourceGroup},
+				true,
+			)
+			bootDiagnosticsEnabled = err == nil
+		}
+		// The instance view decides most polls on its own. Failed deployments
+		// are only needed when the VM is missing or has failed, to find the
+		// cause.
+		state, detail := classifyAllocation(instanceView, "[]")
+		if instanceView == "" || state == allocationFailed {
+			deploymentErrors, err := cfg.CallAzCli(
+				[]string{"deployment", "group", "list", "-g", resourceGroup,
+					"--query", "[?properties.provisioningState=='Failed'].properties.error", "-o", "json"},
+				false,
+			)
+			if err != nil {
+				deploymentErrors = ""
+			}
+			state, detail = classifyAllocation(instanceView, deploymentErrors)
+		}
+
+		switch state {
+		case allocationSucceeded:
+			logrus.Infof("Azure VM '%s' allocated with size %s", vmName, size)
+			return nil
+		case allocationFailed:
+			if isVmSizeUnavailable(detail) {
+				return &vmSizeUnavailableError{size: size, detail: detail, resourcesCreated: true}
+			}
+			return fmt.Errorf("Azure VM '%s' failed to deploy with size %s:\n%s", vmName, size, detail)
+		}
+
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out after %s waiting for Azure VM '%s' to be allocated with size %s", allocationTimeout, vmName, size)
+		}
+		logrus.Tracef("Waiting for Azure VM '%s' to be allocated: %s", vmName, instanceView)
+		if bootDiagnosticsEnabled {
+			time.Sleep(allocationPollInterval)
+		} else {
+			time.Sleep(bootDiagnosticsPollInterval)
+		}
+	}
 }
 
 func (cfg AzureConfig) CleanupAzureVM() error {
