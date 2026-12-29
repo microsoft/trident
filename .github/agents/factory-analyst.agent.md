@@ -136,6 +136,10 @@ request (or of the pull request opened once the job resumes, if it stopped to as
   `.factory/` changes with a message starting `factory: `, and agent or skill changes in a
   separate commit starting `factory(agents): `, then push to the job's work branch. In a Copilot cloud agent session, use
   the session's progress-reporting tool to commit and push.
+- **When only the supervisor can commit** (see "Runtime differences" in `factory-protocol`), do
+  not commit: leave your changes in the working tree and list every changed path in the `files`
+  field of your outcome. If the runtime does not allow editing `.github/agents/`, put the
+  proposed agent change in your `summary` instead.
 - **Orchestrated:** follow the orchestrator's instructions for getting changes onto the job's
   branch; if it owns commits, leave the changes in the working tree and declare them in your
   outcome.
@@ -147,5 +151,5 @@ before returning.
 
 End with the outcome block from `factory-protocol` (`role: analyst`, `stage: retrospective`,
 `verdict: done`), with `summary` listing what you changed and why, one line per change (marking
-agent and skill changes clearly, each with the evidence from this job), and `evidence` naming the
-commits. If you changed nothing, say why.
+agent and skill changes clearly, each with the evidence from this job), `files` listing every
+path you changed, and `evidence` naming the commits. If you changed nothing, say why.

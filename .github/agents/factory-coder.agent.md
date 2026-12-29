@@ -49,5 +49,5 @@ explain with evidence why it is wrong. Do not reopen unrelated parts of the chan
 - Write `.factory-work/<job>/tasks/task-<id>.md`: changed files, what you did, commands run with
   their results, and anything the reviewer should look at closely.
 - End with the outcome block from `factory-protocol` (`role: coder`, `stage: task`, the task id
-  and round, `verdict: done` or `blocked`). Put defects you found that belong to another task in
+  and round, `verdict: done` or `blocked`, and every path you changed in `files`). Put defects you found that belong to another task in
   `forwarded`.

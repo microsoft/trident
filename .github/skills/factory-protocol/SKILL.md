@@ -60,6 +60,43 @@ The same agents run in two ways. Behaviour must be identical; only the transport
 
 If you are not told otherwise, assume standalone.
 
+## Runtime differences
+
+Some runtimes impose rules of their own. These are the only permitted departures from the rest of
+this protocol; everything else applies unchanged.
+
+- **Work branch.** The work branch is `factory/<job>`, unless the runtime assigns one (a Copilot
+  cloud agent session works on its own branch; an orchestrator may name one). Then use the assigned
+  branch. Record the branch in `status.md` and the checkpoint, and always take it from there; never
+  derive it from the job id.
+- **Working file names.** `.md` is the canonical extension for every working file. If the runtime
+  forbids creating Markdown working files, use the same names with `.txt` in the same layout.
+  Every agent accepts either extension and prefers `.md` when both exist.
+- **Who commits.** If only the supervisor can commit (in a Copilot cloud agent session, commits go
+  through the session's progress-reporting tool), the analyst leaves its changes in the working
+  tree and lists every changed path in the `files` field of its outcome. The supervisor commits
+  exactly those paths and nothing else: `.factory/` changes in one commit starting `factory: `,
+  agent and skill changes in a separate commit starting `factory(agents): `. If the tool commits
+  the whole working tree, first check `git status` shows nothing else, and make the two commits
+  one at a time (for example `git stash push -- <agent and skill paths>`, report, `git stash pop`,
+  report).
+- **Checkpoint in a Copilot cloud agent session.** The pull request description is the
+  checkpoint. Write it with the first progress report at intake and include it in every progress
+  report after that, because each report replaces the description. Until delivery the description
+  is the checkpoint itself. At delivery it becomes the final pull request description followed by
+  the checkpoint in a collapsed `<details>` section, whose first line is still the checkpoint
+  marker.
+- **Protected agent files.** If the runtime does not allow editing `.github/agents/`, the analyst
+  changes only what it may and returns the proposed agent or skill change in its `summary`; the
+  supervisor lists it under "Factory configuration updates" as a proposal for a human.
+- **Draft pull requests.** If the runtime opens a draft pull request at the start and the change
+  becomes ready, mark it ready for review if the runtime allows it; otherwise say in the final
+  report that it is ready for a human to mark ready. A change that is not ready stays a draft.
+
+Do not invent further restrictions. In particular, the supervisor never tells a subagent not to
+read the factory's agent or skill files, and never narrows a subagent's role beyond its agent
+file, this protocol and the runtime's own rules.
+
 ## Job identity and state
 
 The job id is `issue-<number>` for an issue, or a short kebab-case slug otherwise.
@@ -95,7 +132,8 @@ Working files disappear when a session ends, so the supervisor keeps a checkpoin
 session can find it, outside the repository's history:
 
 - **In a Copilot cloud agent session**, the session's pull request description is the
-  checkpoint. Update it with the session's progress-reporting tool.
+  checkpoint, written from intake onwards with every progress report (see "Runtime
+  differences").
 - **Otherwise**, one factory status comment on the job's issue, created at intake and edited in
   place after every step (do not post a new comment each time). With `gh`, find it by its first
   line and update it with `gh api -X PATCH repos/<owner>/<repo>/issues/comments/<id> -f body=...`.
@@ -112,7 +150,8 @@ test reports are summarised in the decision log, not copied. Keep it under 60,00
 intake -> baseline -> spec -> design -> design review -> task loop -> integration test -> acceptance -> deliver -> retrospective
 ```
 
-1. **Intake (supervisor).** Read the request and repository guidance. Create the work branch,
+1. **Intake (supervisor).** Read the request and repository guidance. Create or adopt the work
+   branch (see "Runtime differences"),
    confirm `.factory-work/` is ignored, write `request.md` and `status.md`, and create the checkpoint.
    Size the job: *small* (one task, an
    obvious change), *medium* (2-6 tasks) or *large* (more than 6 tasks or more than one
@@ -147,6 +186,7 @@ intake -> baseline -> spec -> design -> design review -> task loop -> integratio
    never delivered: ask for help instead.
    Confirm that no factory file is in the branch (`git diff --name-only <base>...HEAD`). Update
    the checkpoint to say the job is delivered.
+   Before publishing the description, check it against "Pull request description" below.
 10. **Retrospective (analyst).** After the pull request exists, or when the job stops to ask for
    help (often the most instructive case), the supervisor invokes
    `factory-analyst` with the job id and the paths of everything the job produced. The analyst
@@ -189,6 +229,19 @@ reaches its limit with no materially different attempt left.
    (`stage: waiting for help`), stop, and end with a report that says the job is waiting.
 
 When someone answers, a new session resumes from the checkpoint with the answer as guidance.
+
+## Pull request description
+
+The description is the record of the change. Before publishing it, the supervisor checks that it:
+
+- links the job's issue (`Fixes #<n>` when the change resolves it);
+- follows the repository's pull request template and rules;
+- explains, when the spec chose between alternatives the request offered, which one and why;
+- has a validation section in the format below, always: a documentation-only change still lists
+  every check that was run with its result, and every check that was not run with the reason;
+- keeps product changes and factory configuration changes apart: the analyst's work goes only in
+  the "Factory configuration updates" section, never in the description of the product change;
+- states nothing that the job's evidence does not support.
 
 ## Validation section of the pull request
 
@@ -259,7 +312,7 @@ task, it records it as a forwarded finding naming that task; that is progress, n
 - The supervisor commits and pushes product changes. The analyst commits and pushes only its own
   factory changes (`.factory/`, factory agents and skills), during the retrospective. All other agents leave their changes in the
   working tree.
-- Use one work branch per job, named `factory/<job>`. Never rewrite published history.
+- Use one work branch per job (see "Runtime differences"). Never rewrite published history.
 - Commits contain product changes, plus the analyst's factory changes in their own commits.
   Never commit factory working files (`.factory-work/`).
 - Commit and push each approved task immediately, and any rework as soon as it is approved.
@@ -305,6 +358,7 @@ outcome:
       issue: What is wrong and the evidence.
       fix: What must change.
   forwarded: []            # findings that belong to another task: {task, issue}
+  files: []                # paths this agent changed (coder, analyst); empty otherwise
   friction: []             # what cost time or went wrong for reasons the factory could fix:
                            # missing repository knowledge, wrong commands, flaky checks, unclear
                            # instructions. One line each, no secrets or local paths.

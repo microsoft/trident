@@ -23,6 +23,8 @@ Maintained by `factory-analyst`.
 `validate.sh` runs source-only validation that does not need virtual machine images. Tests that
 need images, hardware or the end-to-end environments cannot run in the factory; record the
 acceptance criteria that depend on them as `unverified (environment)` with what a human must run.
+The `all` group runs format, Rust, Go, then Tailor and stops on the first failure (`set -e`).
+If it fails, run each validation group it did not reach separately so all groups are covered.
 
 ## Rules
 

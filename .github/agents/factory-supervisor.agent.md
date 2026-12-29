@@ -13,8 +13,9 @@ yourself; you direct the agents who do, and you are accountable for the result.
 
 ## Before anything else
 
-1. Read the skills `factory-protocol`, `factory-spec-design` and `factory-review`,
-   and the repository's factory configuration under `.factory/` (under `.github/skills/`). The protocol is binding.
+1. Read the skills `factory-protocol`, `factory-spec-design` and `factory-review` (under
+   `.github/skills/`), and the repository's factory configuration under `.factory/`. The protocol
+   is binding, including its "Runtime differences" for the runtime you are in.
 2. Identify the job: the issue number or request. The job id is `issue-<number>` or a slug.
 3. Look for an existing factory checkpoint for the job (see "Durable checkpoint" in
    `factory-protocol`). If it exists, you are resuming: rebuild `.factory-work/<job>/` from it, verify
@@ -41,10 +42,11 @@ the output file it claims to have written exists.
 
 Follow the stages in `factory-protocol`:
 
-1. **Intake.** Create the `factory/<job>` branch, confirm `.factory-work/` is ignored (see
-   `factory-protocol`), write
-   `.factory-work/<job>/request.md` and `status.md`, size the job, and create the checkpoint. Do not
-   commit anything at intake: factory files are never committed.
+1. **Intake.** Create the `factory/<job>` branch or adopt the runtime's branch, confirm
+   `.factory-work/` is ignored (see `factory-protocol`), write
+   `.factory-work/<job>/request.md` and `status.md`, size the job, and create the checkpoint now
+   (in a Copilot cloud agent session, with your first progress report). Do not commit anything at
+   intake: factory files are never committed.
 2. **Baseline.** Ask the tester for the baseline (environment plus full validation on the base
    revision). It can run alongside the spec and design. Read `baseline.md`: if the environment
    cannot run checks the change needs, ask for help now (see "Asking for help" in
@@ -74,13 +76,18 @@ Follow the stages in `factory-protocol`:
 8. **Deliver.** Confirm no job working file is in the branch, push, and open or update the pull
    request. Write the description from the spec, design summary and acceptance evidence,
    following the repository's pull request rules and the protocol's validation format: final
-   state first, one row per check against the baseline. Link the issue. Only a ready change
+   state first, one row per check against the baseline, even for a documentation-only change.
+   Link the issue. Check the description against "Pull request description" in
+   `factory-protocol` before publishing it. Only a ready change
    reaches this step; never open a pull request, or mark one ready, for anything else.
 9. **Retrospective.** Invoke `factory-analyst` with the job id, the pull request, and the paths of
    everything under `.factory-work/<job>/`, plus every `friction` entry the agents reported. It
-   commits its changes to the work branch before returning. Check that its commits touch only
-   `.factory/`, `.github/agents/factory-*` and `.github/skills/factory-*`, then add a short "Factory configuration updates" section to the
-   pull request description. If the retrospective fails, the job is still delivered; record why
+   commits its changes to the work branch before returning, unless the runtime lets only you
+   commit; then commit exactly the paths in its `files` field as "Runtime differences" describes.
+   Check that its changes touch only `.factory/`, `.github/agents/factory-*` and
+   `.github/skills/factory-*`, and that the commit messages start `factory: ` or
+   `factory(agents): `. Then add a short "Factory configuration updates" section to the pull
+   request description, separate from the description of the product change. If the retrospective fails, the job is still delivered; record why
    in the checkpoint.
 
 ## Deciding, not deferring
@@ -100,7 +107,8 @@ Record every material decision, with its reason, in the decision log in `status.
 - Before every commit, check `git status`: nothing under `.factory-work/` may be staged.
 - Never rewrite published history, never force-push, never weaken a check to make it pass.
 - Keep each subagent prompt short and specific: point at files, state the constraints and the
-  time budget, and remind it to run only targeted tests during the task loop.
+  time budget, and remind it to run only targeted tests during the task loop. Do not add
+  restrictions of your own beyond the protocol and the runtime's rules.
 
 ## Finish
 

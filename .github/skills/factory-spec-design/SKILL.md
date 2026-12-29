@@ -41,7 +41,9 @@ Quality bar:
   what is needed to keep the codebase correct (for example updating documentation that would
   otherwise become wrong).
 - When the request offers alternatives (for example "change the docs or change the behaviour"),
-  the spec picks one and says why.
+  the spec picks one and says why. Prefer the alternative that removes the impact the request
+  describes. Choose one that leaves that impact in place (for example documenting a limitation
+  instead of fixing it) only when the fix is disproportionate or risky, and say so explicitly.
 
 ## Design (`design.md`)
 
