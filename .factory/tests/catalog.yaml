@@ -1,0 +1,1348 @@
+# Test-impact catalog for Trident.
+#
+# The factory's tester reads this file to choose which test suites a change
+# needs beyond the standard source validation. The selector matches the paths
+# a change touches against `areas[].paths`, applies `rules` (area -> must /
+# should suites) and splits the result by each suite's `requires`.
+# Schema: .github/skills/factory-tests/catalog.schema.json
+#
+# Conventions used in this file:
+# - `run` is executed from the repository root. Multi-line values are shell
+#   scripts: run them line by line and stop at the first failure.
+# - `requires` lists what the suite really needs, not where it runs today.
+#   Suites needing kvm/libvirt/vm-image/root expect the host prepared with
+#   `scripts/cloud-agent/setup.sh --profile e2e` (libvirt, qemu-kvm, OVMF,
+#   swtpm, docker-buildx, python3-libvirt).
+# - `vm-image` means "needs a test image built from tests/images"; the `run`
+#   script includes the Tailor build steps. Builds that start from the public
+#   `baremetal` base download it from MCR (network). Builds that start from the
+#   `qemu_guest` base need it downloaded from an authenticated Azure DevOps feed
+#   first (see docs/Development/Testing/Servicing-Tests.md, step 4), so those
+#   suites also require `azure`.
+# - `minutes` is a planning upper bound taken from the pipeline timeout of the
+#   job or step that runs the suite. Where the suite also builds images, the
+#   description says how long the pipeline allows for those builds.
+# - Storm e2e scenario names are `<configuration>_vm-<runtime>`; list them with
+#   `bin/storm-trident list scenarios -t e2e`. Configurations live in
+#   tools/storm/e2e/configurations/trident_configurations/ and their test
+#   rings in tools/storm/e2e/configurations/configurations.yaml.
+
+schema_version: 1
+
+always:
+  - source-format
+  - source-rust
+  - source-go
+
+suites:
+  # ---------------------------------------------------------------------------
+  # Source validation (scripts/cloud-agent/validate.sh). No VM, no root.
+  # Crate and Go module downloads are assumed cached by setup.sh.
+  # ---------------------------------------------------------------------------
+  - id: source-format
+    kind: lint
+    description: Formatting of Rust (cargo fmt), Python (black) and Go (gofmt -s on tools/).
+    run: scripts/cloud-agent/validate.sh format
+    pipeline: ".pipelines/templates/stages/trident_rpms/build-source.yml: CheckTrident"
+    requires: [rust, python, go]
+    sources: [scripts/cloud-agent/validate.sh]
+
+  - id: source-rust
+    kind: unit
+    description: >-
+      make check (fmt, cargo check and clippy with and without all features,
+      trident-client rustdoc), make validate-api-schema (generated Host
+      Configuration schema equals the checked-in one) and make test (cargo test
+      for the whole workspace plus trident-client with all features).
+    run: scripts/cloud-agent/validate.sh rust
+    pipeline: ".pipelines/templates/stages/trident_rpms/build-source.yml: CheckTrident, TestTrident"
+    requires: [rust, protoc]
+    sources: [scripts/cloud-agent/validate.sh, "crates/**"]
+    behaviours:
+      - Rust unit tests of every workspace crate
+      - Host Configuration JSON schema is in sync with trident_api
+      - Clippy clean with all feature combinations
+
+  - id: source-go
+    kind: unit
+    description: >-
+      Regenerates the Go protobuf/gRPC bindings and test certificates, then runs
+      go test for every package under tools/ (storm, netlaunch, virtdeploy,
+      mkcosi, rcp...). Docker-backed proxy tests skip without Docker; the
+      failure-VM scenario test is skipped unless TRIDENT_TEST_FAILURE_VM=1.
+    run: scripts/cloud-agent/validate.sh go
+    requires: [go, protoc]
+    sources: ["tools/**/*_test.go"]
+
+  - id: source-tailor
+    kind: unit
+    description: >-
+      The separate tools/tailor Rust workspace (pinned toolchain): fmt, clippy
+      and cargo test, plus the Python unit tests of the Tailor e2e verification
+      helpers.
+    run: |
+      scripts/cloud-agent/validate.sh tailor
+      cd tools/tailor && python3 -m unittest discover -b -s e2e -p 'test_*.py'
+    pipeline: ".github/workflows/tailor.yml: check"
+    requires: [rust, python]
+    sources: ["tools/tailor/crates/**", tools/tailor/e2e/test_verify.py]
+
+  # ---------------------------------------------------------------------------
+  # Targeted Rust unit-test subsets. All of them are also part of source-rust;
+  # they exist so a change can be re-tested quickly and so rules can name the
+  # crate whose tests are the main evidence.
+  # ---------------------------------------------------------------------------
+  - id: rust-unit-trident
+    kind: unit
+    description: Unit tests of the trident crate (engine, subsystems, server, CLI, COSI reader, I/O utilities).
+    run: cargo test --locked -p trident
+    requires: [rust, protoc]
+    sources: ["crates/trident/src/**"]
+
+  - id: rust-unit-api
+    kind: unit
+    description: Unit tests of trident_api (Host Configuration model, storage graph rules, validation) and sysdefs.
+    run: cargo test --locked -p trident_api -p sysdefs
+    requires: [rust]
+    sources: ["crates/trident_api/src/**", "crates/sysdefs/src/**"]
+
+  - id: rust-unit-os
+    kind: unit
+    description: Unit tests of osutils (wrappers around system tools) and osmodifier (OS configuration editing).
+    run: cargo test --locked -p osutils -p osmodifier
+    requires: [rust]
+    sources: ["crates/osutils/src/**", "crates/osmodifier/src/**"]
+
+  - id: rust-unit-grpc
+    kind: unit
+    description: Unit tests of the protobuf crate and the Rust gRPC client library, including preview APIs.
+    run: |
+      cargo test --locked -p trident-proto
+      cargo test --locked -p trident-client --all-features
+    requires: [rust, protoc]
+    sources: ["crates/trident-client/src/**", "crates/trident-proto/**"]
+
+  - id: rust-unit-acl-agent
+    kind: unit
+    description: Unit tests of trident-acl-agent (update-server protocol client, annotations, Trident client mock).
+    run: cargo test --locked -p trident-acl-agent
+    requires: [rust, protoc]
+    sources: ["crates/trident-acl-agent/src/**"]
+
+  - id: rust-unit-installer
+    kind: unit
+    description: Unit tests of the interactive installer (installer crate, binary trident-installer).
+    run: cargo test --locked -p installer
+    requires: [rust, protoc]
+    sources: ["crates/installer/src/**"]
+
+  # ---------------------------------------------------------------------------
+  # Build, packaging, generated-content and documentation checks.
+  # ---------------------------------------------------------------------------
+  - id: api-docs-sync
+    kind: lint
+    description: >-
+      Regenerates the Host Configuration reference docs, samples, schema, CLI
+      docs and storage rules with docbuilder and fails if the checked-in copies
+      differ (the workflow the API schema check asks contributors to follow).
+    run: |
+      make build-api-docs
+      git diff --exit-code -- docs crates/trident_api/schemas
+    requires: [rust]
+    sources: ["crates/docbuilder/**"]
+
+  - id: make-build
+    kind: integration
+    description: >-
+      Validates every checked-in Host Configuration YAML with `trident
+      validate`, builds the Trident RPMs and the runtime container image, and
+      syntax-checks every shell script.
+    run: |
+      make validate-configs
+      make bin/trident-rpms.tar.gz
+      make docker-build
+      make check-sh
+    pipeline: ".pipelines/templates/stages/validate_makefile/dev-build.yml: Make"
+    requires: [rust, protoc, docker, network]
+    minutes: 30
+    sources: [Makefile, packaging/rpm/trident.spec, packaging/docker/Dockerfile.runtime]
+    behaviours:
+      - RPM packaging and spec %check
+      - Runtime container image build
+      - Sample Host Configurations stay valid
+
+  - id: license-check
+    kind: lint
+    description: >-
+      cargo deny licence check over the workspace and regeneration of NOTICE
+      with cargo-about (make validate-notice). cargo-deny 0.16.2 and cargo-about
+      0.9.2 (feature cli) must be available; the pipeline installs them with
+      cargo install.
+    run: |
+      cargo deny --all-features --workspace check licenses
+      make validate-notice
+    pipeline: ".pipelines/templates/stages/validate_makefile/dev-build.yml: Check_Licenses"
+    requires: [rust, network]
+    minutes: 30
+    sources: [deny.toml, packaging/notice/render_notice.py, packaging/notice/about.toml]
+
+  - id: check-pipelines
+    kind: lint
+    description: >-
+      Queues dry-run validations of the Azure DevOps pipeline definitions on the
+      current branch with scripts/test-pipeline (az pipelines). Needs Azure
+      DevOps credentials.
+    run: make check-pipelines
+    pipeline: ".pipelines/templates/stages/validate_makefile/dev-build.yml: Make_Pipelines"
+    requires: [azure, network]
+    minutes: 30
+    sources: [scripts/test-pipeline]
+
+  - id: tailor-manifest-validate
+    kind: lint
+    description: Builds Tailor and strictly validates the test-image manifest and recipes under tests/images/tailor.
+    run: |
+      make bin/tailor
+      bin/tailor --manifest tests/images/tailor/tailor.yaml validate --strict
+    requires: [rust]
+    sources: [tests/images/tailor/tailor.yaml]
+
+  - id: tailor-e2e
+    kind: e2e
+    description: >-
+      Tailor end-to-end: pure verbs (list, matrix, validate, explain, render)
+      on the tools/tailor/e2e manifest, then real Image Customizer builds of the
+      appliance and derived images using Docker and loop devices.
+    run: |
+      make bin/tailor
+      cd tools/tailor/e2e && ../../../bin/tailor validate && ../../../bin/tailor render
+      cd tools/tailor/e2e && sudo ../../../bin/tailor build appliance derived
+    pipeline: ".github/workflows/tailor.yml: e2e-plan, e2e"
+    requires: [rust, docker, root, network]
+    minutes: 30
+    sources: ["tools/tailor/e2e/**"]
+
+  - id: cosi-schema
+    kind: lint
+    description: >-
+      Checks each published COSI metadata JSON schema against the metaschema,
+      then requires every tests/cosi sample under valid/ to pass and every
+      sample under invalid/ to be rejected (check-jsonschema, installed with
+      pip in the workflow).
+    run: |
+      for v in 1.2 1.3; do s=docs/Reference/Composable-OS-Image/cosi-metadata-v$v.schema.json; check-jsonschema --check-metaschema $s && check-jsonschema --schemafile $s tests/cosi/metadata_samples/v$v/valid/*.json || exit 1; for f in tests/cosi/metadata_samples/v$v/invalid/*.json; do if check-jsonschema --schemafile $s $f >/dev/null 2>&1; then echo "accepted invalid sample $f"; exit 1; fi; done; done
+    pipeline: ".github/workflows/cosi-schema-validation.yaml"
+    requires: [python, network]
+    sources: ["tests/cosi/metadata_samples/**"]
+
+  - id: website-build
+    kind: other
+    description: Copies docs/ into the Docusaurus site and builds it (npm ci, npm run build); catches broken links and MDX errors.
+    run: make website-build
+    pipeline: ".github/workflows/deploy-website.yaml"
+    requires: [node, network]
+    sources: [website/docusaurus.config.js, website/sidebars.js]
+
+  # ---------------------------------------------------------------------------
+  # Functional tests: pytest against a libvirt VM booted from a test image,
+  # running Rust tests built with the `functional-test` feature.
+  # Needs setup.sh --profile e2e.
+  # ---------------------------------------------------------------------------
+  - id: functional-tests
+    kind: functional
+    description: >-
+      Builds artifacts/trident-functest.qcow2 with Tailor (trident-functest
+      recipe, baremetal base), deploys it with virtdeploy and runs the
+      functional-test Rust tests of trident, osutils and osmodifier inside the
+      VM through pytest (tests/functional_tests). Exercises real block devices:
+      partitioning, RAID, encryption, verity, filesystems, mounts, bootloader
+      tools. The pipeline allows 20 minutes for the image build. Narrow with
+      FILTER="<pytest selector>".
+    run: |
+      make bin/tailor
+      bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
+      make functional-test
+    pipeline: ".pipelines/templates/stages/testing_functional/functional-testing.yml: FunctionalTests"
+    requires: [rust, protoc, python, go, docker, root, kvm, libvirt, vm-image, network]
+    minutes: 50
+    sources: ["tests/functional_tests/**", "crates/pytest/**", "crates/pytest_gen/**", tests/images/tailor/trident-functest/image.yaml]
+    behaviours:
+      - Storage operations on real block devices
+      - osutils wrappers against real system tools
+      - Engine and datastore behaviour on a live system
+
+  # ---------------------------------------------------------------------------
+  # Storm e2e scenarios on a local libvirt VM (netlaunch installs from an
+  # installer ISO, A/B updates are served by netlisten). Each suite runs one
+  # representative scenario; the description lists sibling configurations.
+  # Every scenario needs setup.sh --profile e2e, Trident RPMs, Tailor, the
+  # baremetal base from MCR and the images named in its run script. The
+  # pipeline allows 20-30 minutes per image build and 50 minutes per scenario.
+  # Docs: docs/Development/Testing/E2E-Tests.md.
+  # ---------------------------------------------------------------------------
+  - id: storm-e2e-base
+    kind: e2e
+    description: >-
+      Configuration `base` on the host runtime: clean install from the
+      installer ISO, swap, SELinux, then A/B updates and commit. Siblings with
+      the same images: simple (install only).
+    run: |
+      make bin/trident-rpms.tar.gz bin/storm-trident bin/tailor artifacts/id_rsa
+      bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
+      sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-installer -s arch=amd64,distro=azl3,runtime=host,scenario=base --output-dir artifacts
+      mkdir -p artifacts/test-image
+      sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-testimage -s arch=amd64,distro=azl3,runtime=host,scenario=base,variant=plain --output-dir artifacts/test-image --clones 2
+      mv artifacts/test-image/trident-testimage_amd64_base_host_plain_azl3_cosi_clone0.cosi artifacts/test-image/regular.cosi
+      mv artifacts/test-image/trident-testimage_amd64_base_host_plain_azl3_cosi_clone1.cosi artifacts/test-image/regular_v2.cosi
+      sudo bin/storm-trident run base_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
+    pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+    requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
+    minutes: 50
+    sources: ["tools/storm/e2e/**", tools/storm/e2e/configurations/trident_configurations/base/trident-config.yaml]
+    behaviours:
+      - Clean install through netlaunch
+      - A/B update and commit
+      - Swap and SELinux on the installed OS
+
+  - id: storm-e2e-health-checks
+    kind: e2e
+    description: >-
+      Configuration `health-checks-install` on the host runtime: health-check
+      scripts run during install and their failures are reported. Uses the same
+      ISO and regular.cosi as storm-e2e-base (build them as there).
+    run: sudo bin/storm-trident run health-checks-install_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
+    pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+    requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
+    minutes: 50
+    sources: [tools/storm/e2e/configurations/trident_configurations/health-checks-install/trident-config.yaml]
+
+  - id: storm-e2e-split
+    kind: e2e
+    description: >-
+      Configuration `split` (host runtime only): install from the split
+      installer ISO, where the install is driven in separate steps. Uses
+      regular.cosi as in storm-e2e-base.
+    run: |
+      sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-installer -s arch=amd64,distro=azl3,runtime=host,scenario=split --output-dir artifacts
+      sudo bin/storm-trident run split_vm-host -- --iso artifacts/trident-installer_amd64_split_host_azl3_iso.iso
+    pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+    requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
+    minutes: 50
+    sources: [tools/storm/e2e/configurations/trident_configurations/split/trident-config.yaml]
+
+  - id: storm-e2e-raid
+    kind: e2e
+    description: >-
+      Configuration `raid-resync-small` on the host runtime: software RAID
+      install, A/B update with RAID resync, RAID rebuild helpers. Siblings:
+      raid-mirrored, raid-small (ci ring). Uses the ISO and regular.cosi from
+      storm-e2e-base.
+    run: sudo bin/storm-trident run raid-resync-small_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
+    pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+    requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
+    minutes: 50
+    sources:
+      - tools/storm/e2e/configurations/trident_configurations/raid-resync-small/trident-config.yaml
+      - tools/storm/e2e/configurations/trident_configurations/raid-mirrored/trident-config.yaml
+      - tools/storm/e2e/configurations/trident_configurations/raid-small/trident-config.yaml
+    behaviours:
+      - RAID creation, resync and rebuild
+
+  - id: storm-e2e-encryption
+    kind: e2e
+    description: >-
+      Configuration `encrypted-raid` (LUKS on RAID with TPM-sealed keys).
+      Siblings: encrypted-partition, encrypted-swap. On the host runtime these
+      are in the ci ring; the container runtime runs them per PR. Uses the ISO
+      and regular.cosi from storm-e2e-base; needs swtpm.
+    run: sudo bin/storm-trident run encrypted-raid_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
+    pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+    requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
+    minutes: 50
+    sources:
+      - tools/storm/e2e/configurations/trident_configurations/encrypted-raid/trident-config.yaml
+      - tools/storm/e2e/configurations/trident_configurations/encrypted-partition/trident-config.yaml
+      - tools/storm/e2e/configurations/trident_configurations/encrypted-swap/trident-config.yaml
+    behaviours:
+      - Disk encryption and TPM key sealing
+      - Encrypted swap
+
+  - id: storm-e2e-root-verity
+    kind: e2e
+    description: >-
+      Configuration `root-verity` on the host runtime: GRUB boot with a
+      dm-verity protected root filesystem, A/B update of a verity image.
+    run: |
+      sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-testimage -s arch=amd64,distro=azl3,runtime=host,scenario=base,variant=root-verity --output-dir artifacts/test-image --clones 2
+      mv artifacts/test-image/trident-testimage_amd64_base_host_root-verity_azl3_cosi_clone0.cosi artifacts/test-image/verity.cosi
+      mv artifacts/test-image/trident-testimage_amd64_base_host_root-verity_azl3_cosi_clone1.cosi artifacts/test-image/verity_v2.cosi
+      sudo bin/storm-trident run root-verity_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
+    pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+    requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
+    minutes: 50
+    sources: [tools/storm/e2e/configurations/trident_configurations/root-verity/trident-config.yaml]
+    behaviours:
+      - Root verity install and update with GRUB
+
+  - id: storm-e2e-usr-verity
+    kind: e2e
+    description: >-
+      Configuration `usr-verity` on the host runtime: UKI boot with a
+      dm-verity protected /usr, Secure Boot with the image signing
+      certificate, A/B update. Sibling: usr-verity-raid.
+    run: |
+      sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build usrverity -s arch=amd64,distro=azl3,runtime=host,scenario=base --output-dir artifacts/test-image --clones 2
+      mv artifacts/test-image/usrverity_amd64_base_host_azl3_cosi_clone0.cosi artifacts/test-image/usrverity.cosi
+      mv artifacts/test-image/usrverity_amd64_base_host_azl3_cosi_clone1.cosi artifacts/test-image/usrverity_v2.cosi
+      cp artifacts/test-image/usrverity_amd64_base_host_azl3_cosi.ca_cert.pem artifacts/test-image/ca_cert.pem
+      sudo bin/storm-trident run usr-verity_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso --signing-cert artifacts/test-image/ca_cert.pem
+    pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+    requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
+    minutes: 50
+    sources:
+      - tools/storm/e2e/configurations/trident_configurations/usr-verity/trident-config.yaml
+      - tools/storm/e2e/configurations/trident_configurations/usr-verity-raid/trident-config.yaml
+    behaviours:
+      - UKI boot and usr verity
+      - Secure Boot with signed UKIs
+
+  - id: storm-e2e-combined
+    kind: e2e
+    description: >-
+      Configuration `combined` on the host runtime: UKI with usr verity,
+      RAID and encryption together, A/B update. Siblings: rerun (re-running an
+      interrupted install/update), memory-constraint-combined (ci ring, low
+      memory). Uses the usrverity images built as in storm-e2e-usr-verity.
+    run: sudo bin/storm-trident run combined_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso --signing-cert artifacts/test-image/ca_cert.pem
+    pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+    requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
+    minutes: 50
+    sources:
+      - tools/storm/e2e/configurations/trident_configurations/combined/trident-config.yaml
+      - tools/storm/e2e/configurations/trident_configurations/rerun/trident-config.yaml
+      - tools/storm/e2e/configurations/trident_configurations/memory-constraint-combined/trident-config.yaml
+    behaviours:
+      - Combined storage stack with UKI
+      - Idempotent re-run of servicing
+
+  - id: storm-e2e-container
+    kind: e2e
+    description: >-
+      Configuration `base` on the container runtime: Trident runs from the
+      runtime container image inside the installer OS and the target OS. All
+      other enabled configurations also run as *_vm-container scenarios, with
+      container variants of the images (runtime=container in the Tailor
+      selectors).
+    run: |
+      make bin/trident-rpms.tar.gz bin/storm-trident bin/tailor artifacts/id_rsa docker-build artifacts/test-image/trident-container.tar.gz
+      bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
+      sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-installer -s arch=amd64,distro=azl3,runtime=container,scenario=base --output-dir artifacts
+      sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-testimage -s arch=amd64,distro=azl3,runtime=container,scenario=base,variant=plain --output-dir artifacts/test-image --clones 2
+      mv artifacts/test-image/trident-testimage_amd64_base_container_plain_azl3_cosi_clone0.cosi artifacts/test-image/regular.cosi
+      mv artifacts/test-image/trident-testimage_amd64_base_container_plain_azl3_cosi_clone1.cosi artifacts/test-image/regular_v2.cosi
+      sudo bin/storm-trident run base_vm-container -- --iso artifacts/trident-installer_amd64_base_container_azl3_iso.iso
+    pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+    requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
+    minutes: 50
+    sources: [packaging/docker/Dockerfile.runtime, tests/images/tailor/trident-installer/image.yaml]
+    behaviours:
+      - Containerised Trident runtime
+
+  - id: storm-e2e-extensions
+    kind: e2e
+    description: >-
+      Configurations `extensions` and `misc`: system/configuration extensions
+      and OCI-hosted images pulled from an Azure Container Registry. Disabled in
+      every ring until test guests can authenticate to the registry.
+    run: sudo bin/storm-trident run extensions_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso --sysext-acr <acr> --sysext-repo <repo> --sysext-tag <tag> --sysext-file <sysext.raw>
+    pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+    requires: [rust, go, docker, root, kvm, libvirt, vm-image, network, azure]
+    minutes: 50
+    sources:
+      - tools/storm/e2e/configurations/trident_configurations/extensions/trident-config.yaml
+      - tools/storm/e2e/configurations/trident_configurations/misc/trident-config.yaml
+
+  # ---------------------------------------------------------------------------
+  # Other storm scenarios on a local libvirt VM. Needs setup.sh --profile e2e.
+  # ---------------------------------------------------------------------------
+  - id: direct-streaming
+    kind: e2e
+    description: >-
+      Direct streaming of an Azure Linux COSI to disk from the streaming
+      installer ISO (storm helper direct-streaming), validating the COSI
+      metadata hash. The pipeline allows 30 minutes for each image build.
+    run: |
+      make bin/storm-trident bin/tailor bin/netlaunch bin/virtdeploy
+      bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
+      sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-streaming-installer -s arch=amd64,distro=azl3 --output-dir artifacts
+      sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build azurelinux-direct-streaming-testimage -s arch=amd64,distro=azl3 --output-dir artifacts
+      ./tools/virt-deploy create --mem 12 --disks 32,32
+      sudo ./bin/storm-trident helper direct-streaming -a --netlaunch-config-file ./tools/vm-netlaunch.yaml --cosi-file artifacts/azurelinux-direct-streaming-testimage_amd64_azl3_baremetal-image.cosi --cosi-metadata-sha384 $(./scripts/cosi-sha384.py artifacts/azurelinux-direct-streaming-testimage_amd64_azl3_baremetal-image.cosi) --iso-file artifacts/trident-streaming-installer_amd64_azl3_iso.iso --port 4000 --timeout-in-seconds 2400
+    pipeline: ".pipelines/templates/stages/direct-streaming/netlaunch-testing.yml"
+    requires: [rust, go, python, docker, root, kvm, libvirt, vm-image, network]
+    minutes: 50
+    sources: [tools/storm/helpers/direct_streaming.go, tests/images/tailor/trident-streaming-installer/image.yaml, tests/images/tailor/azurelinux-direct-streaming-testimage/image.yaml]
+    behaviours:
+      - Stream-image install from an installer ISO
+
+  - id: servicing
+    kind: e2e
+    description: >-
+      Servicing loop on a qemu VM built from the qemu_guest base: deploy, then
+      repeated A/B updates through `trident grpc-client update` (stage and
+      finalize) served by netlisten, optionally followed by rollback. Image
+      variant grub-verity or usr-verity. Docs:
+      docs/Development/Testing/Servicing-Tests.md.
+    run: |
+      make build bin/trident-rpms.tar.gz bin/storm-trident bin/netlisten artifacts/id_rsa
+      bin/tailor --manifest tests/images/tailor/tailor.yaml build vm -s arch=amd64,distro=azl3,scenario=base,variant=grub-verity --output-dir artifacts
+      cp artifacts/vm_amd64_grub-verity_base_azl3_qcow2.qcow2 artifacts/trident-vm-grub-verity-testimage.qcow2
+      mkdir -p artifacts/update-a artifacts/update-b
+      sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build vm -s arch=amd64,distro=azl3,scenario=update,variant=grub-verity --output-dir artifacts --clones 2
+      mv artifacts/vm_amd64_grub-verity_update_azl3_cosi_clone0.cosi artifacts/update-a/trident-vm-grub-verity-testimage.cosi
+      mv artifacts/vm_amd64_grub-verity_update_azl3_cosi_clone1.cosi artifacts/update-b/trident-vm-grub-verity-testimage.cosi
+      sudo bin/storm-trident run servicing -- --artifacts-dir ./artifacts --output-path ./target/servicing-output --platform qemu --ssh-private-key-path ./artifacts/id_rsa --verbose
+    pipeline: ".pipelines/templates/stages/testing_servicing/vm-testing.yml"
+    requires: [rust, go, docker, root, kvm, libvirt, vm-image, network, azure]
+    minutes: 30
+    sources: ["tools/storm/servicing/**", tests/images/tailor/trident-vm-testimage/image.yaml]
+    behaviours:
+      - Repeated A/B updates over gRPC
+      - Update staging and finalization
+
+  - id: rollback
+    kind: e2e
+    description: >-
+      Rollback chain on a qemu VM (qemu_guest base, usr-verity UKI image):
+      A/B updates, runtime updates of sysext extensions and netplan, manual and
+      automatic rollback. Docs: docs/Development/Testing/Rollback-Tests.md.
+    run: |
+      make build bin/trident-rpms.tar.gz bin/storm-trident artifacts/id_rsa
+      mkdir -p artifacts && cd artifacts && ../bin/storm-trident script build-extension-images --build-sysexts --num-clones 3 && cd ..
+      bin/tailor --manifest tests/images/tailor/tailor.yaml build vm -s arch=amd64,distro=azl3,variant=usr-verity,scenario=base --output-dir target/rollback-images
+      bin/tailor --manifest tests/images/tailor/tailor.yaml build vm -s arch=amd64,distro=azl3,variant=usr-verity,scenario=update --output-dir target/rollback-images
+      cp target/rollback-images/vm_amd64_usr-verity_base_azl3_qcow2.qcow2 artifacts/trident-vm-usr-verity-testimage.qcow2
+      cp target/rollback-images/vm_amd64_usr-verity_update_azl3_cosi.cosi artifacts/trident-vm-usr-verity-testimage.cosi
+      sudo ./bin/storm-trident run rollback -w --verbose --artifacts-dir ./artifacts/ --output-path ./target/rollback-output --platform qemu --ssh-private-key-path ./artifacts/id_rsa --uki
+    pipeline: ".pipelines/templates/stages/testing_rollback/vm-testing.yml"
+    requires: [rust, go, docker, root, kvm, libvirt, vm-image, network, azure]
+    minutes: 30
+    sources: ["tools/storm/rollback/**"]
+    behaviours:
+      - Manual and automatic rollback
+      - Runtime update of extensions and netplan
+
+  - id: aclagent
+    kind: e2e
+    description: >-
+      trident-acl-agent end to end on a qemu VM (qemu_guest base, acl-agent
+      image variant): the agent talks to a local update server backed by a
+      Postgres container and drives Trident through an update. Rebuild both
+      images after any agent change. Docs:
+      docs/Development/Testing/TridentAclAgent-Tests.md.
+    run: |
+      make target/release/trident target/release/trident-acl-agent bin/trident-rpms.tar.gz bin/storm-trident artifacts/id_rsa
+      bin/tailor --manifest tests/images/tailor/tailor.yaml build vm -s arch=amd64,distro=azl3,scenario=base,variant=acl-agent --output-dir artifacts
+      bin/tailor --manifest tests/images/tailor/tailor.yaml build vm -s arch=amd64,distro=azl3,scenario=update,variant=acl-agent --output-dir artifacts
+      sudo bin/storm-trident run aclagent --artifacts-dir ./artifacts --output-path ./target/aclagent-output --ssh-private-key-path ./artifacts/id_rsa --postgres-image postgres:16-alpine --image-pattern '^vm_amd64_acl-agent_base_azl3_qcow2\.qcow2$' --cosi-pattern '^vm_amd64_acl-agent_update_azl3_cosi\.cosi$' --verbose
+    pipeline: ".pipelines/templates/stages/testing_acl_agent/trident-acl-agent-test.yml"
+    requires: [rust, go, docker, root, kvm, libvirt, vm-image, network, azure]
+    minutes: 30
+    sources: ["tools/storm/aclagent/**"]
+    behaviours:
+      - Agent-driven update through the update-server protocol
+
+  # ---------------------------------------------------------------------------
+  # Suites that need inputs only the CI pipelines can provide (pipeline-built
+  # images from other pipelines, non-public base images, physical hardware).
+  # ---------------------------------------------------------------------------
+  - id: acl-native
+    kind: e2e
+    description: >-
+      Native Azure Container Linux adoption: deploy a pre-created ACL image,
+      then A/B updates, rollback and persistence checks, in standard and MSHV
+      variants. Runs locally on KVM only if the base qcow2, update COSI and
+      matching key are supplied; the pipeline prepares them from images and
+      packages produced elsewhere (60 minutes). Docs:
+      docs/Development/Testing/ACL-Tests.md.
+    run: sudo ./bin/storm-trident run acl -a -- --variant standard --expected-first-slot a --deploy-slot-validation NoDatastore --artifacts-dir <dir with base.qcow2, update.cosi, id_rsa> --output-path ./target/acl-results
+    pipeline: ".pipelines/templates/stages/testing_acl/vm_testing.yml"
+    requires: [go, root, kvm, libvirt, pipeline-only]
+    minutes: 90
+    sources: ["tools/storm/acl/**", "tests/images/tailor/acl/**"]
+    behaviours:
+      - ACL adoption, A/B update and rollback
+      - MSHV boot path
+
+  - id: direct-streaming-external
+    kind: e2e
+    description: >-
+      Direct streaming of converted non-Azure-Linux images (Ubuntu variants of
+      external-streaming-conversion) and the GB200 variant, plus arm64. Their
+      base images are not publicly downloadable.
+    pipeline: ".pipelines/templates/direct-streaming-test.yml"
+    requires: [go, docker, root, kvm, libvirt, vm-image, pipeline-only]
+    minutes: 60
+    sources: ["tests/images/tailor/external-streaming-conversion/**"]
+
+  - id: baremetal-e2e
+    kind: e2e
+    description: >-
+      Legacy pytest e2e suite (tests/e2e_tests) on physical machines through
+      BMC: install, A/B update, encryption, verity, extensions and rollback
+      checks against the configurations in tests/e2e_tests/trident_configurations.
+    pipeline: ".pipelines/templates/stages/testing_baremetal/baremetal-testing.yml"
+    requires: [python, hardware, pipeline-only]
+    minutes: 90
+    sources: ["tests/e2e_tests/**", scripts/validate-baremetal.sh]
+
+areas:
+  # ---- Storage --------------------------------------------------------------
+  - id: storage-partitioning
+    description: Disk selection, partition table creation, adoption of existing partitions and safety checks.
+    paths:
+      - "crates/trident/src/engine/storage/partitioning/**"
+      - crates/trident/src/engine/storage/mod.rs
+      - crates/trident/src/engine/storage/common.rs
+      - crates/trident/src/engine/storage/aliases.rs
+      - "crates/trident/src/disk_selector/**"
+      - crates/osutils/src/repart.rs
+      - crates/osutils/src/sfdisk.rs
+      - crates/osutils/src/wipefs.rs
+      - crates/osutils/src/lsblk.rs
+      - crates/osutils/src/blkid.rs
+      - crates/osutils/src/block_devices.rs
+      - crates/sysdefs/src/partition_types.rs
+      - crates/trident_api/src/config/host/storage/disks.rs
+      - crates/trident_api/src/config/host/storage/partitions.rs
+    behaviours:
+      - Partition creation and adoption
+      - Disk selection by capacity and inventory
+
+  - id: storage-filesystems
+    description: Filesystem creation, mounting, fstab, swap and writing OS image contents to block devices.
+    paths:
+      - crates/trident/src/engine/storage/filesystem.rs
+      - crates/trident/src/engine/storage/swap.rs
+      - crates/trident/src/engine/storage/image.rs
+      - crates/trident/src/subsystems/storage/mod.rs
+      - crates/trident/src/subsystems/storage/fstab.rs
+      - crates/trident/src/subsystems/storage/osimage.rs
+      - crates/osutils/src/mkfs.rs
+      - crates/osutils/src/filesystems.rs
+      - crates/osutils/src/mount.rs
+      - crates/osutils/src/mountpoint.rs
+      - crates/osutils/src/findmnt.rs
+      - crates/osutils/src/e2fsck.rs
+      - crates/osutils/src/resize2fs.rs
+      - crates/osutils/src/tune2fs.rs
+      - crates/osutils/src/fatlabel.rs
+      - crates/osutils/src/swap.rs
+      - crates/osutils/src/overlay.rs
+      - crates/sysdefs/src/filesystems.rs
+      - crates/trident_api/src/config/host/storage/filesystem.rs
+      - crates/trident_api/src/config/host/storage/filesystem_types.rs
+      - crates/trident_api/src/config/host/storage/swap.rs
+    behaviours:
+      - Filesystem creation and resize
+      - fstab generation
+      - Swap
+
+  - id: storage-raid
+    description: Software RAID (mdadm) creation, resync and rebuild.
+    paths:
+      - crates/trident/src/engine/storage/raid.rs
+      - crates/trident/src/engine/storage/rebuild.rs
+      - crates/trident/src/subsystems/storage/raid.rs
+      - crates/trident/src/server/tridentserver/services/rebuild_raid.rs
+      - crates/osutils/src/mdadm.rs
+      - crates/trident_api/src/config/host/storage/raid.rs
+      - tools/storm/helpers/rebuild_raid.go
+    behaviours:
+      - RAID creation and resync
+      - RAID rebuild after disk replacement
+
+  - id: storage-encryption
+    description: LUKS encryption, TPM 2.0 sealing and PCR lock policies.
+    paths:
+      - crates/trident/src/engine/storage/encryption.rs
+      - crates/trident/src/subsystems/storage/encryption.rs
+      - crates/osutils/src/encryption.rs
+      - crates/osutils/src/pcrlock.rs
+      - crates/sysdefs/src/tpm2.rs
+      - crates/trident_api/src/config/host/storage/encryption.rs
+      - "packaging/static-pcrlock-files/**"
+    behaviours:
+      - Volume encryption with TPM-sealed keys
+      - PCR lock policy generation
+
+  - id: storage-verity
+    description: dm-verity for root and /usr filesystems.
+    paths:
+      - crates/trident/src/engine/storage/verity.rs
+      - crates/trident/src/subsystems/storage/verity.rs
+      - crates/osutils/src/veritysetup.rs
+      - crates/osutils/src/verity_roothash.rs
+      - crates/trident_api/src/config/host/storage/verity.rs
+    behaviours:
+      - Root verity
+      - usr verity
+
+  # ---- Servicing flows ------------------------------------------------------
+  - id: clean-install
+    description: Clean-install orchestration, engine context, new-root setup and provisioning network.
+    paths:
+      - crates/trident/src/engine/clean_install.rs
+      - crates/trident/src/engine/mod.rs
+      - "crates/trident/src/engine/context/**"
+      - crates/trident/src/engine/install_index.rs
+      - crates/trident/src/engine/newroot.rs
+      - crates/trident/src/engine/provisioning_network.rs
+      - crates/trident/src/subsystems/mod.rs
+      - crates/trident/src/orchestrate.rs
+      - crates/trident/src/validation.rs
+      - crates/trident/src/reboot.rs
+    behaviours:
+      - Clean install
+      - Host Configuration validation before servicing
+
+  - id: ab-update
+    description: A/B update staging and finalization, /etc overlay handling, update services.
+    paths:
+      - crates/trident/src/engine/ab_update.rs
+      - crates/trident/src/engine/update.rs
+      - crates/trident/src/engine/etc_overlay.rs
+      - crates/trident/src/server/tridentserver/services/update.rs
+      - crates/trident/src/server/tridentserver/servicingmgr.rs
+      - crates/trident_api/src/config/host/storage/abupdate.rs
+      - tools/storm/helpers/ab_update.go
+    behaviours:
+      - A/B update stage and finalize
+      - Servicing state machine
+
+  - id: rollback
+    description: Automatic and manual rollback, commit of a new boot.
+    paths:
+      - crates/trident/src/engine/rollback.rs
+      - "crates/trident/src/engine/manual_rollback/**"
+      - crates/trident/src/server/tridentserver/services/rollback.rs
+      - crates/trident/src/server/tridentserver/services/commit.rs
+      - tools/storm/helpers/manual_rollback.go
+    behaviours:
+      - Automatic rollback on failed boot
+      - Manual rollback
+      - Commit after reboot
+
+  - id: runtime-update-extensions
+    description: Runtime (no-reboot) updates and systemd system/configuration extensions.
+    paths:
+      - crates/trident/src/engine/runtime_update.rs
+      - "crates/trident/src/subsystems/extensions/**"
+      - crates/trident_api/src/config/host/os/extensions.rs
+    behaviours:
+      - Runtime update of sysexts and confexts
+
+  # ---- Boot -----------------------------------------------------------------
+  - id: boot
+    description: Bootloader and boot path setup (GRUB, ESP, UKI, MSHV, boot entries, initrd, kexec).
+    paths:
+      - "crates/trident/src/engine/boot/**"
+      - crates/trident/src/engine/bootentries.rs
+      - crates/trident/src/engine/kexec.rs
+      - crates/trident/src/engine/mshv.rs
+      - crates/trident/src/subsystems/esp.rs
+      - "crates/trident/src/subsystems/esp/**"
+      - "crates/trident/src/subsystems/grub/**"
+      - crates/trident/src/subsystems/initrd.rs
+      - crates/trident/src/osimage/bootloader.rs
+      - crates/osutils/src/bootloaders.rs
+      - crates/osutils/src/efibootmgr.rs
+      - crates/osutils/src/efivar.rs
+      - crates/osutils/src/grub.rs
+      - crates/osutils/src/grub_mkconfig.rs
+      - crates/osutils/src/mkinitrd.rs
+      - crates/osutils/src/uki.rs
+      - crates/osutils/src/cmdline.rs
+      - crates/osmodifier/src/grub_cfg.rs
+      - crates/osmodifier/src/default_grub.rs
+    behaviours:
+      - GRUB and UKI boot
+      - UEFI boot entries and fallback
+      - MSHV boot
+
+  # ---- OS configuration -----------------------------------------------------
+  - id: osconfig
+    description: OS configuration of the target (users, services, modules, hostname, SELinux, additional files).
+    paths:
+      - "crates/trident/src/subsystems/osconfig/**"
+      - crates/trident/src/subsystems/selinux.rs
+      - "crates/osmodifier/**"
+      - crates/osutils/src/hostname.rs
+      - crates/osutils/src/machine_id.rs
+      - "crates/trident_api/src/config/host/os/**"
+      - "packaging/selinux-policy-trident/**"
+    behaviours:
+      - Users, services, kernel modules, hostname
+      - SELinux mode and Trident policy
+
+  - id: network
+    description: Network configuration of the target OS via netplan.
+    paths:
+      - crates/trident/src/subsystems/network.rs
+      - crates/osutils/src/netplan.rs
+      - crates/trident_api/src/config/host/os/network.rs
+      - packaging/systemd/trident-network.service
+    behaviours:
+      - Netplan network configuration
+
+  - id: management-datastore
+    description: Trident's persistent datastore, Host Status, management subsystem and agent configuration.
+    paths:
+      - crates/trident/src/subsystems/management.rs
+      - crates/trident/src/datastore.rs
+      - crates/trident/src/agentconfig.rs
+      - crates/trident/src/server/tridentserver/datastore.rs
+      - crates/trident_api/src/status.rs
+    behaviours:
+      - Host Status persistence across servicing
+      - Datastore migration between versions
+
+  - id: hooks-health
+    description: User scripts (pre/post servicing hooks) and health checks.
+    paths:
+      - crates/trident/src/subsystems/hooks.rs
+      - "crates/trident/src/health/**"
+      - crates/osutils/src/scripts.rs
+      - crates/trident_api/src/config/host/scripts.rs
+      - crates/trident_api/src/config/host/health.rs
+    behaviours:
+      - Script hooks
+      - Health checks and rollback on failure
+
+  # ---- Image handling -------------------------------------------------------
+  - id: image-streaming
+    description: COSI parsing and validation, HTTP/OCI image access, image streaming and the stream-image flow.
+    paths:
+      - "crates/trident/src/osimage/**"
+      - "crates/trident/src/io_utils/**"
+      - crates/trident/src/stream.rs
+      - crates/trident/src/server/tridentserver/services/streaming.rs
+      - crates/trident/bin/cosi_reader.rs
+      - crates/trident_api/src/config/host/image.rs
+    behaviours:
+      - COSI metadata parsing and validation
+      - HTTP range reads and OCI image pulls
+      - Direct streaming to disk
+
+  # ---- Daemon, API and clients ----------------------------------------------
+  - id: daemon-cli
+    description: Trident binary entry point, CLI, gRPC server, activity tracking and the local gRPC client.
+    paths:
+      - crates/trident/src/main.rs
+      - crates/trident/src/lib.rs
+      - "crates/trident/src/cli/**"
+      - "crates/trident/src/server/**"
+      - "crates/trident/src/grpc_client/**"
+      - packaging/systemd/tridentd.service
+      - packaging/systemd/tridentd.socket
+      - packaging/systemd/trident.service
+      - packaging/systemd/trident-install.service
+    behaviours:
+      - tridentd gRPC daemon and socket activation
+      - trident CLI commands
+
+  - id: grpc-api
+    description: Protobuf API definitions, generated Rust bindings and the public Rust client library.
+    paths:
+      - "proto/**"
+      - "crates/trident-proto/**"
+      - "crates/trident-client/**"
+      - "tools/pkg/tridentgrpc/**"
+    behaviours:
+      - gRPC API compatibility
+      - Rust and Go client bindings
+
+  - id: host-config-api
+    description: Host Configuration data model, storage graph rules, primitives and the published JSON schema.
+    paths:
+      - "crates/trident_api/**"
+      - "crates/sysdefs/**"
+    behaviours:
+      - Host Configuration parsing and validation
+      - Storage graph rules
+      - JSON schema generation
+
+  - id: logging-telemetry
+    description: Logging, log/trace streaming, metrics and diagnostics bundles.
+    paths:
+      - "crates/trident/src/logging/**"
+      - crates/trident/src/telemetry.rs
+      - crates/trident/src/monitor_metrics.rs
+      - crates/trident/src/diagnostics.rs
+      - "crates/osutils/src/logging/**"
+      - scripts/log-explorer
+    behaviours:
+      - Logstream and tracestream
+      - Diagnostics collection
+
+  - id: init-offline
+    description: Offline initialisation of the datastore from an existing install, including ACL adoption.
+    paths:
+      - "crates/trident/src/init/**"
+      - crates/sysdefs/src/acl.rs
+    behaviours:
+      - Offline init from installation history
+      - ACL adoption
+
+  - id: osutils-core
+    description: Other osutils wrappers around system tools (exec, chroot, systemd, udev, files, dependencies, IPMI).
+    paths:
+      - "crates/osutils/**"
+    behaviours:
+      - Command execution and dependency checks
+      - chroot and systemd helpers
+
+  - id: trident-crate-build
+    description: Trident crate manifest, build script and workspace-level Rust configuration.
+    paths:
+      - crates/trident/Cargo.toml
+      - crates/trident/build.rs
+      - Cargo.toml
+      - Cargo.lock
+      - rustfmt.toml
+      - .cargo/config.toml
+      - .config/nextest.toml
+    behaviours:
+      - Dependency set and feature flags
+
+  # ---- Other crates ---------------------------------------------------------
+  - id: acl-agent
+    description: trident-acl-agent, the update agent that polls an update server and drives Trident.
+    paths:
+      - "crates/trident-acl-agent/**"
+      - packaging/systemd/trident-acl-agent.service
+    behaviours:
+      - Update-server protocol client
+      - Annotation-driven update orchestration
+
+  - id: installer
+    description: Interactive installer UI (trident-installer) and its systemd units.
+    paths:
+      - "crates/installer/**"
+      - packaging/etc/installer.toml
+      - packaging/systemd/trident-installer.service
+      - "packaging/systemd/getty@tty1.service.d/**"
+      - "packaging/systemd/serial-getty@.service.d/**"
+    behaviours:
+      - Interactive install UI
+
+  - id: docbuilder
+    description: Generator for Host Configuration reference docs, samples, schema and CLI docs.
+    paths:
+      - "crates/docbuilder/**"
+      - "docs/Reference/Host-Configuration/**"
+    behaviours:
+      - Generated API reference
+
+  # ---- Test harnesses and tooling -------------------------------------------
+  - id: functional-test-harness
+    description: Functional-test pytest harness and the Rust pytest/pytest_gen helper crates.
+    paths:
+      - "tests/functional_tests/**"
+      - "crates/pytest/**"
+      - "crates/pytest_gen/**"
+      - "tests/images/tailor/trident-functest/**"
+
+  - id: storm-e2e-harness
+    description: Storm e2e scenarios, configurations, shared storm utilities and helpers.
+    paths:
+      - "tools/storm/e2e/**"
+      - "tools/storm/utils/**"
+      - "tools/storm/helpers/**"
+      - "tools/storm/scripts/**"
+      - "tools/cmd/storm-trident/**"
+
+  - id: storm-servicing-harness
+    description: Storm servicing and rollback scenarios and the loop-update scripts.
+    paths:
+      - "tools/storm/servicing/**"
+      - "tools/storm/rollback/**"
+      - "scripts/loop-update/**"
+
+  - id: storm-acl-harness
+    description: Storm ACL native and ACL agent scenarios and the ACL test-image recipe.
+    paths:
+      - "tools/storm/acl/**"
+      - "tools/storm/aclagent/**"
+      - "tests/images/tailor/acl/**"
+
+  - id: vm-tooling
+    description: Go and Python tools used to boot and drive test VMs (netlaunch, netlisten, virtdeploy, isopatch, mkcosi, rcp, phonehome).
+    paths:
+      - "tools/cmd/**"
+      - "tools/pkg/**"
+      - "tools/virtdeploy/**"
+      - tools/virt-deploy
+      - tools/go.mod
+      - tools/go.sum
+    behaviours:
+      - VM creation and ISO boot for tests
+      - Host Configuration delivery over netlaunch
+
+  - id: tailor
+    description: Tailor, the image-build orchestrator used for all test images.
+    paths:
+      - "tools/tailor/**"
+      - .github/workflows/tailor.yml
+
+  - id: test-images
+    description: Tailor manifest and recipes for test images, installer ISOs and streaming images.
+    paths:
+      - "tests/images/tailor/**"
+    behaviours:
+      - Test COSI and installer ISO contents
+
+  - id: legacy-e2e
+    description: Legacy pytest e2e tests and bare-metal validation scripts.
+    paths:
+      - "tests/e2e_tests/**"
+      - scripts/validate-baremetal.sh
+
+  # ---- Packaging, CI and repository infrastructure --------------------------
+  - id: packaging
+    description: RPM spec, container images and build helper scripts.
+    paths:
+      - "packaging/rpm/**"
+      - "packaging/docker/**"
+      - .dockerignore
+      - scripts/get-packages.py
+      - scripts/get-version.py
+      - scripts/runtime-deps.py
+      - scripts/extract-binary.sh
+      - scripts/patch.py
+    behaviours:
+      - RPM and container image contents
+
+  - id: build-system
+    description: Makefile and cloud-agent setup/validation scripts.
+    paths:
+      - Makefile
+      - "scripts/cloud-agent/**"
+      - .github/workflows/copilot-setup-steps.yml
+
+  - id: pipelines
+    description: Azure DevOps pipeline definitions and their helper scripts.
+    paths:
+      - ".pipelines/**"
+      - scripts/test-pipeline
+      - azurepipelines-coverage.yml
+
+  - id: cosi-format
+    description: Published COSI metadata schemas, samples and COSI helper scripts.
+    paths:
+      - "docs/Reference/Composable-OS-Image/**"
+      - "tests/cosi/**"
+      - scripts/cosi-sha384.py
+      - scripts/compare-cosi.py
+      - .github/workflows/cosi-schema-validation.yaml
+
+  - id: licensing
+    description: Third-party licence policy and attribution notice.
+    paths:
+      - deny.toml
+      - NOTICE
+      - "packaging/notice/**"
+
+  - id: docs-website
+    description: Documentation sources and the Docusaurus website.
+    paths:
+      - "docs/**"
+      - "website/**"
+      - .github/workflows/deploy-website.yaml
+
+rules:
+  # ---- Storage --------------------------------------------------------------
+  - areas: [storage-partitioning, storage-filesystems]
+    must: [rust-unit-trident, functional-tests, storm-e2e-base]
+    should: [rust-unit-os, storm-e2e-raid, storm-e2e-split]
+    reason: >-
+      Partitioning and filesystem code runs against real block devices; the
+      functional tests exercise it on a VM disk and the base scenario proves a
+      full install and A/B update still boot.
+
+  - areas: [storage-raid]
+    must: [rust-unit-trident, functional-tests, storm-e2e-raid]
+    should: [storm-e2e-combined, storm-e2e-encryption]
+    reason: >-
+      RAID creation, resync and rebuild are only exercised end to end by the
+      raid-* configurations; combined and encrypted-raid layer other features on
+      top of RAID.
+
+  - areas: [storage-encryption]
+    must: [rust-unit-trident, functional-tests, storm-e2e-encryption]
+    should: [storm-e2e-combined, rust-unit-os]
+    reason: >-
+      LUKS and TPM sealing need a VM with a (software) TPM; the encrypted-*
+      configurations are the main evidence, and combined adds encryption under
+      UKI with PCR locking.
+
+  - areas: [storage-verity]
+    must: [rust-unit-trident, functional-tests, storm-e2e-root-verity, storm-e2e-usr-verity]
+    should: [storm-e2e-combined, rollback]
+    reason: >-
+      Verity changes can break booting of verity images; root-verity (GRUB) and
+      usr-verity (UKI) are the scenarios that install and update them.
+
+  # ---- Servicing flows ------------------------------------------------------
+  - areas: [clean-install]
+    must: [rust-unit-trident, storm-e2e-base]
+    should: [functional-tests, storm-e2e-split, storm-e2e-container, storm-e2e-combined]
+    reason: >-
+      Clean install is the first step of every e2e scenario; base is the
+      canonical install path, split and container cover the other installer
+      shapes.
+
+  - areas: [ab-update]
+    must: [rust-unit-trident, storm-e2e-base, servicing]
+    should: [storm-e2e-usr-verity, storm-e2e-combined, storm-e2e-container, rollback]
+    reason: >-
+      A/B updates are verified by the base scenario's update test cases and by
+      the servicing loop, which repeats stage/finalize over gRPC.
+
+  - areas: [rollback]
+    must: [rust-unit-trident, rollback]
+    should: [servicing, storm-e2e-health-checks, acl-native]
+    reason: >-
+      The rollback scenario is the only suite that drives manual and automatic
+      rollback chains; health-check failures and ACL also trigger rollback.
+
+  - areas: [runtime-update-extensions]
+    must: [rust-unit-trident, rollback]
+    should: [storm-e2e-extensions]
+    reason: >-
+      The rollback scenario performs runtime updates of sysext/confext images
+      and netplan; the extensions e2e configuration needs a container registry.
+
+  # ---- Boot -----------------------------------------------------------------
+  - areas: [boot]
+    must: [rust-unit-trident, storm-e2e-base, storm-e2e-usr-verity]
+    should: [functional-tests, storm-e2e-root-verity, rollback, acl-native]
+    reason: >-
+      Boot changes can make the installed or updated OS unbootable; base covers
+      GRUB, usr-verity covers UKI and Secure Boot, ACL native covers MSHV.
+
+  # ---- OS configuration -----------------------------------------------------
+  - areas: [osconfig]
+    must: [rust-unit-trident, rust-unit-os]
+    should: [functional-tests, storm-e2e-base, make-build]
+    reason: >-
+      User, service and SELinux configuration is applied in every install;
+      unit tests cover the editing logic and the base scenario checks SELinux
+      on a booted system. The SELinux policy ships in the RPM.
+
+  - areas: [network]
+    must: [rust-unit-trident]
+    should: [storm-e2e-base, rollback]
+    reason: >-
+      Netplan configuration must leave the VM reachable for every later e2e
+      step; the rollback scenario also changes netplan at runtime.
+
+  - areas: [management-datastore]
+    must: [rust-unit-trident, functional-tests]
+    should: [storm-e2e-base, servicing]
+    reason: >-
+      The datastore persists Host Status across reboots and versions; the
+      functional tests cover it on a live system and servicing re-reads it on
+      every update.
+
+  - areas: [hooks-health]
+    must: [rust-unit-trident, storm-e2e-health-checks]
+    should: [rollback]
+    reason: >-
+      The health-checks-install configuration is the scenario that runs hook
+      and health-check scripts and expects their failures to be reported.
+
+  # ---- Image handling -------------------------------------------------------
+  - areas: [image-streaming]
+    must: [rust-unit-trident, direct-streaming, storm-e2e-base]
+    should: [functional-tests, storm-e2e-extensions, direct-streaming-external]
+    reason: >-
+      COSI reading and HTTP streaming are on the critical path of every
+      install; direct streaming exercises the stream-image flow.
+
+  - areas: [cosi-format]
+    must: [cosi-schema]
+    should: [rust-unit-trident, direct-streaming]
+    reason: >-
+      The published COSI schemas must accept the samples; Trident's COSI
+      reader consumes the same metadata.
+
+  # ---- Daemon, API and clients ----------------------------------------------
+  - areas: [daemon-cli]
+    must: [rust-unit-trident, storm-e2e-base]
+    should: [servicing, rollback, storm-e2e-container, make-build]
+    reason: >-
+      The daemon and CLI are the entry point for every servicing operation;
+      servicing and rollback drive Trident over gRPC.
+
+  - areas: [grpc-api]
+    must: [rust-unit-grpc, rust-unit-trident]
+    should: [servicing, rollback, aclagent, rust-unit-acl-agent]
+    reason: >-
+      Protocol changes affect the server, the Rust client and the Go bindings
+      used by storm (source-go regenerates them); scenarios that call Trident
+      over gRPC catch wire-level breakage.
+
+  - areas: [host-config-api]
+    must: [rust-unit-api, api-docs-sync]
+    should: [rust-unit-trident, make-build, storm-e2e-base, functional-tests]
+    reason: >-
+      The data model drives the published schema and reference docs and must
+      still accept every checked-in configuration (make validate-configs).
+
+  - areas: [logging-telemetry]
+    must: [rust-unit-trident]
+    should: [storm-e2e-base]
+    reason: >-
+      Storm scenarios consume logstream and tracestream output and fail if they
+      cannot read it.
+
+  - areas: [init-offline]
+    must: [rust-unit-trident]
+    should: [acl-native, functional-tests]
+    reason: >-
+      Offline init is used for ACL adoption, which only the ACL native scenario
+      exercises end to end.
+
+  - areas: [osutils-core]
+    must: [rust-unit-os]
+    should: [functional-tests, rust-unit-trident]
+    reason: >-
+      osutils wrappers are unit tested with fixtures and functionally tested
+      against real system tools in the functional-test VM.
+
+  - areas: [trident-crate-build]
+    must: [make-build]
+    should: [license-check, functional-tests]
+    reason: >-
+      Dependency and build changes affect RPM and container builds and the
+      licence set.
+
+  # ---- Other crates ---------------------------------------------------------
+  - areas: [acl-agent]
+    must: [rust-unit-acl-agent, aclagent]
+    should: [make-build]
+    reason: >-
+      The aclagent scenario is the single supported end-to-end validation of
+      the agent; it is packaged into the RPMs.
+
+  - areas: [installer]
+    must: [rust-unit-installer]
+    should: [make-build]
+    reason: >-
+      The installer UI has unit tests only; its units and binary ship in the
+      RPMs.
+
+  - areas: [docbuilder]
+    must: [api-docs-sync]
+    should: [website-build]
+    reason: >-
+      Generated reference docs must match docbuilder output and still render in
+      the website.
+
+  # ---- Test harnesses and tooling -------------------------------------------
+  - areas: [functional-test-harness]
+    must: [functional-tests]
+    reason: Harness changes can only be proven by running the functional tests.
+
+  - areas: [storm-e2e-harness]
+    must: [storm-e2e-base]
+    should: [storm-e2e-raid, storm-e2e-usr-verity, storm-e2e-container, direct-streaming]
+    reason: >-
+      Storm scenario and utility changes need at least one real scenario run;
+      the Go unit tests in source-go cover only parsers and helpers.
+
+  - areas: [storm-servicing-harness]
+    must: [servicing, rollback]
+    reason: Scenario code changes need the scenario itself to run.
+
+  - areas: [storm-acl-harness]
+    must: [aclagent]
+    should: [acl-native]
+    reason: Scenario code changes need the scenario itself to run.
+
+  - areas: [vm-tooling]
+    must: [storm-e2e-base]
+    should: [functional-tests, direct-streaming, servicing]
+    reason: >-
+      netlaunch, netlisten and virtdeploy boot and serve every VM scenario;
+      functional tests use virtdeploy.
+
+  - areas: [tailor]
+    must: [source-tailor]
+    should: [tailor-e2e, tailor-manifest-validate]
+    reason: >-
+      Tailor has its own workspace and checks; its e2e job performs real image
+      builds, and the test-image manifest must still validate.
+
+  - areas: [test-images]
+    must: [tailor-manifest-validate]
+    should: [storm-e2e-base, storm-e2e-usr-verity, functional-tests, servicing, direct-streaming]
+    reason: >-
+      Recipe changes alter the images every VM suite boots; validate the
+      manifest and run the scenarios that consume the changed recipe.
+
+  - areas: [legacy-e2e]
+    should: [baremetal-e2e]
+    reason: Only the bare-metal pipeline runs the legacy pytest e2e suite.
+
+  # ---- Packaging, CI and repository infrastructure --------------------------
+  - areas: [packaging]
+    must: [make-build]
+    should: [storm-e2e-base, storm-e2e-container]
+    reason: >-
+      RPM and container changes are proven by building them; scenarios install
+      from those packages.
+
+  - areas: [build-system]
+    must: [make-build]
+    should: [source-tailor, functional-tests]
+    reason: >-
+      Makefile and setup script changes affect every build and test entry
+      point.
+
+  - areas: [pipelines]
+    should: [check-pipelines]
+    reason: Pipeline definitions can only be validated by the Azure DevOps dry run.
+
+  - areas: [licensing]
+    must: [license-check]
+    reason: NOTICE and deny.toml are checked against the dependency graph.
+
+  - areas: [docs-website]
+    should: [website-build]
+    reason: Documentation must still build into the website without broken links.
+
+ignore:
+  - LICENSE
+  - README.md
+  - CONTRIBUTING.md
+  - CODE_OF_CONDUCT.md
+  - SECURITY.md
+  - SUPPORT.md
+  - .gitignore
+  - .gitattributes
+  - "report.*.json"
+  - .github/CODEOWNERS
+  - .github/copilot-instructions.md
+  - .github/dependabot.yml
+  - .github/pull_request_template.md
+  - ".github/DISCUSSION_TEMPLATE/**"
+  - ".github/agents/**"
+  - ".github/skills/**"
+  - ".github/workflows/codeql.yml"
+  - ".github/workflows/copilot-code-review.yml"
+  - ".vscode/**"
+  - .config/CredScanSuppressions.json
+  - ".config/merlinbot/**"
+  - ".factory/**"
