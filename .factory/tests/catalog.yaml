@@ -13,6 +13,11 @@
 #   Suites needing kvm/libvirt/vm-image/root expect the host prepared with
 #   `scripts/cloud-agent/setup.sh --profile e2e` (libvirt, qemu-kvm, OVMF,
 #   swtpm, docker-buildx, python3-libvirt).
+# - storm-trident runs without sudo: the e2e setup profile adds the user to the
+#   libvirt group and opens the libvirtd socket, so virt-install works unprivileged.
+#   Some pipelines and docs still prefix it with sudo; do not copy that here.
+#   Image builds with Tailor (`build trident-installer`, `trident-testimage`, ...)
+#   still need sudo, which is why suites that build images keep `root`.
 # - `vm-image` means "needs a test image built from tests/images"; the `run`
 #   script includes the Tailor build steps. Builds that start from the public
 #   `baremetal` base download it from MCR (network). Builds that start from the
@@ -294,7 +299,7 @@ suites:
       sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-testimage -s arch=amd64,distro=azl3,runtime=host,scenario=base,variant=plain --output-dir artifacts/test-image --clones 2
       mv artifacts/test-image/trident-testimage_amd64_base_host_plain_azl3_cosi_clone0.cosi artifacts/test-image/regular.cosi
       mv artifacts/test-image/trident-testimage_amd64_base_host_plain_azl3_cosi_clone1.cosi artifacts/test-image/regular_v2.cosi
-      sudo bin/storm-trident run base_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
+      bin/storm-trident run base_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
     pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
     requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
     minutes: 50
@@ -310,7 +315,7 @@ suites:
       Configuration `health-checks-install` on the host runtime: health-check
       scripts run during install and their failures are reported. Uses the same
       ISO and regular.cosi as storm-e2e-base (build them as there).
-    run: sudo bin/storm-trident run health-checks-install_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
+    run: bin/storm-trident run health-checks-install_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
     pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
     requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
     minutes: 50
@@ -324,7 +329,7 @@ suites:
       regular.cosi as in storm-e2e-base.
     run: |
       sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-installer -s arch=amd64,distro=azl3,runtime=host,scenario=split --output-dir artifacts
-      sudo bin/storm-trident run split_vm-host -- --iso artifacts/trident-installer_amd64_split_host_azl3_iso.iso
+      bin/storm-trident run split_vm-host -- --iso artifacts/trident-installer_amd64_split_host_azl3_iso.iso
     pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
     requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
     minutes: 50
@@ -337,7 +342,7 @@ suites:
       install, A/B update with RAID resync, RAID rebuild helpers. Siblings:
       raid-mirrored, raid-small (ci ring). Uses the ISO and regular.cosi from
       storm-e2e-base.
-    run: sudo bin/storm-trident run raid-resync-small_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
+    run: bin/storm-trident run raid-resync-small_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
     pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
     requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
     minutes: 50
@@ -355,7 +360,7 @@ suites:
       Siblings: encrypted-partition, encrypted-swap. On the host runtime these
       are in the ci ring; the container runtime runs them per PR. Uses the ISO
       and regular.cosi from storm-e2e-base; needs swtpm.
-    run: sudo bin/storm-trident run encrypted-raid_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
+    run: bin/storm-trident run encrypted-raid_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
     pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
     requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
     minutes: 50
@@ -376,7 +381,7 @@ suites:
       sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-testimage -s arch=amd64,distro=azl3,runtime=host,scenario=base,variant=root-verity --output-dir artifacts/test-image --clones 2
       mv artifacts/test-image/trident-testimage_amd64_base_host_root-verity_azl3_cosi_clone0.cosi artifacts/test-image/verity.cosi
       mv artifacts/test-image/trident-testimage_amd64_base_host_root-verity_azl3_cosi_clone1.cosi artifacts/test-image/verity_v2.cosi
-      sudo bin/storm-trident run root-verity_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
+      bin/storm-trident run root-verity_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
     pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
     requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
     minutes: 50
@@ -395,7 +400,7 @@ suites:
       mv artifacts/test-image/usrverity_amd64_base_host_azl3_cosi_clone0.cosi artifacts/test-image/usrverity.cosi
       mv artifacts/test-image/usrverity_amd64_base_host_azl3_cosi_clone1.cosi artifacts/test-image/usrverity_v2.cosi
       cp artifacts/test-image/usrverity_amd64_base_host_azl3_cosi.ca_cert.pem artifacts/test-image/ca_cert.pem
-      sudo bin/storm-trident run usr-verity_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso --signing-cert artifacts/test-image/ca_cert.pem
+      bin/storm-trident run usr-verity_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso --signing-cert artifacts/test-image/ca_cert.pem
     pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
     requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
     minutes: 50
@@ -413,7 +418,7 @@ suites:
       RAID and encryption together, A/B update. Siblings: rerun (re-running an
       interrupted install/update), memory-constraint-combined (ci ring, low
       memory). Uses the usrverity images built as in storm-e2e-usr-verity.
-    run: sudo bin/storm-trident run combined_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso --signing-cert artifacts/test-image/ca_cert.pem
+    run: bin/storm-trident run combined_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso --signing-cert artifacts/test-image/ca_cert.pem
     pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
     requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
     minutes: 50
@@ -440,7 +445,7 @@ suites:
       sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-testimage -s arch=amd64,distro=azl3,runtime=container,scenario=base,variant=plain --output-dir artifacts/test-image --clones 2
       mv artifacts/test-image/trident-testimage_amd64_base_container_plain_azl3_cosi_clone0.cosi artifacts/test-image/regular.cosi
       mv artifacts/test-image/trident-testimage_amd64_base_container_plain_azl3_cosi_clone1.cosi artifacts/test-image/regular_v2.cosi
-      sudo bin/storm-trident run base_vm-container -- --iso artifacts/trident-installer_amd64_base_container_azl3_iso.iso
+      bin/storm-trident run base_vm-container -- --iso artifacts/trident-installer_amd64_base_container_azl3_iso.iso
     pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
     requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
     minutes: 50
@@ -454,7 +459,7 @@ suites:
       Configurations `extensions` and `misc`: system/configuration extensions
       and OCI-hosted images pulled from an Azure Container Registry. Disabled in
       every ring until test guests can authenticate to the registry.
-    run: sudo bin/storm-trident run extensions_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso --sysext-acr <acr> --sysext-repo <repo> --sysext-tag <tag> --sysext-file <sysext.raw>
+    run: bin/storm-trident run extensions_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso --sysext-acr <acr> --sysext-repo <repo> --sysext-tag <tag> --sysext-file <sysext.raw>
     pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
     requires: [rust, go, docker, root, kvm, libvirt, vm-image, network, azure]
     minutes: 50
@@ -477,7 +482,7 @@ suites:
       sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-streaming-installer -s arch=amd64,distro=azl3 --output-dir artifacts
       sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build azurelinux-direct-streaming-testimage -s arch=amd64,distro=azl3 --output-dir artifacts
       ./tools/virt-deploy create --mem 12 --disks 32,32
-      sudo ./bin/storm-trident helper direct-streaming -a --netlaunch-config-file ./tools/vm-netlaunch.yaml --cosi-file artifacts/azurelinux-direct-streaming-testimage_amd64_azl3_baremetal-image.cosi --cosi-metadata-sha384 $(./scripts/cosi-sha384.py artifacts/azurelinux-direct-streaming-testimage_amd64_azl3_baremetal-image.cosi) --iso-file artifacts/trident-streaming-installer_amd64_azl3_iso.iso --port 4000 --timeout-in-seconds 2400
+      ./bin/storm-trident helper direct-streaming -a --netlaunch-config-file ./tools/vm-netlaunch.yaml --cosi-file artifacts/azurelinux-direct-streaming-testimage_amd64_azl3_baremetal-image.cosi --cosi-metadata-sha384 $(./scripts/cosi-sha384.py artifacts/azurelinux-direct-streaming-testimage_amd64_azl3_baremetal-image.cosi) --iso-file artifacts/trident-streaming-installer_amd64_azl3_iso.iso --port 4000 --timeout-in-seconds 2400
     pipeline: ".pipelines/templates/stages/direct-streaming/netlaunch-testing.yml"
     requires: [rust, go, python, docker, root, kvm, libvirt, vm-image, network]
     minutes: 50
@@ -501,7 +506,7 @@ suites:
       sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build vm -s arch=amd64,distro=azl3,scenario=update,variant=grub-verity --output-dir artifacts --clones 2
       mv artifacts/vm_amd64_grub-verity_update_azl3_cosi_clone0.cosi artifacts/update-a/trident-vm-grub-verity-testimage.cosi
       mv artifacts/vm_amd64_grub-verity_update_azl3_cosi_clone1.cosi artifacts/update-b/trident-vm-grub-verity-testimage.cosi
-      sudo bin/storm-trident run servicing -- --artifacts-dir ./artifacts --output-path ./target/servicing-output --platform qemu --ssh-private-key-path ./artifacts/id_rsa --verbose
+      bin/storm-trident run servicing -- --artifacts-dir ./artifacts --output-path ./target/servicing-output --platform qemu --ssh-private-key-path ./artifacts/id_rsa --verbose
     pipeline: ".pipelines/templates/stages/testing_servicing/vm-testing.yml"
     requires: [rust, go, docker, root, kvm, libvirt, vm-image, network, azure]
     minutes: 30
@@ -523,7 +528,7 @@ suites:
       bin/tailor --manifest tests/images/tailor/tailor.yaml build vm -s arch=amd64,distro=azl3,variant=usr-verity,scenario=update --output-dir target/rollback-images
       cp target/rollback-images/vm_amd64_usr-verity_base_azl3_qcow2.qcow2 artifacts/trident-vm-usr-verity-testimage.qcow2
       cp target/rollback-images/vm_amd64_usr-verity_update_azl3_cosi.cosi artifacts/trident-vm-usr-verity-testimage.cosi
-      sudo ./bin/storm-trident run rollback -w --verbose --artifacts-dir ./artifacts/ --output-path ./target/rollback-output --platform qemu --ssh-private-key-path ./artifacts/id_rsa --uki
+      ./bin/storm-trident run rollback -w --verbose --artifacts-dir ./artifacts/ --output-path ./target/rollback-output --platform qemu --ssh-private-key-path ./artifacts/id_rsa --uki
     pipeline: ".pipelines/templates/stages/testing_rollback/vm-testing.yml"
     requires: [rust, go, docker, root, kvm, libvirt, vm-image, network, azure]
     minutes: 30
@@ -544,7 +549,7 @@ suites:
       make target/release/trident target/release/trident-acl-agent bin/trident-rpms.tar.gz bin/storm-trident artifacts/id_rsa
       bin/tailor --manifest tests/images/tailor/tailor.yaml build vm -s arch=amd64,distro=azl3,scenario=base,variant=acl-agent --output-dir artifacts
       bin/tailor --manifest tests/images/tailor/tailor.yaml build vm -s arch=amd64,distro=azl3,scenario=update,variant=acl-agent --output-dir artifacts
-      sudo bin/storm-trident run aclagent --artifacts-dir ./artifacts --output-path ./target/aclagent-output --ssh-private-key-path ./artifacts/id_rsa --postgres-image postgres:16-alpine --image-pattern '^vm_amd64_acl-agent_base_azl3_qcow2\.qcow2$' --cosi-pattern '^vm_amd64_acl-agent_update_azl3_cosi\.cosi$' --verbose
+      bin/storm-trident run aclagent --artifacts-dir ./artifacts --output-path ./target/aclagent-output --ssh-private-key-path ./artifacts/id_rsa --postgres-image postgres:16-alpine --image-pattern '^vm_amd64_acl-agent_base_azl3_qcow2\.qcow2$' --cosi-pattern '^vm_amd64_acl-agent_update_azl3_cosi\.cosi$' --verbose
     pipeline: ".pipelines/templates/stages/testing_acl_agent/trident-acl-agent-test.yml"
     requires: [rust, go, docker, root, kvm, libvirt, vm-image, network, azure]
     minutes: 30
@@ -565,7 +570,7 @@ suites:
       matching key are supplied; the pipeline prepares them from images and
       packages produced elsewhere (60 minutes). Docs:
       docs/Development/Testing/ACL-Tests.md.
-    run: sudo ./bin/storm-trident run acl -a -- --variant standard --expected-first-slot a --deploy-slot-validation NoDatastore --artifacts-dir <dir with base.qcow2, update.cosi, id_rsa> --output-path ./target/acl-results
+    run: ./bin/storm-trident run acl -a -- --variant standard --expected-first-slot a --deploy-slot-validation NoDatastore --artifacts-dir <dir with base.qcow2, update.cosi, id_rsa> --output-path ./target/acl-results
     pipeline: ".pipelines/templates/stages/testing_acl/vm_testing.yml"
     requires: [go, root, kvm, libvirt, pipeline-only]
     minutes: 90
