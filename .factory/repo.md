@@ -27,6 +27,19 @@ On a standard hosted runner with a cold build cache, `validate.sh all` takes abo
 give it a timeout of at least 25 minutes and the integration run at least twice the baseline.
 The `all` group runs format, Rust, Go, then Tailor and stops on the first failure (`set -e`).
 If it fails, run each validation group it did not reach separately so all groups are covered.
+Within Rust, `make test` also stops at the first failing command. If the workspace tests fail,
+run the unreached client check separately:
+`cargo test --locked -p trident-client --all-features --no-fail-fast`.
+
+Baseline observations to recheck, not assumed current failures:
+- Storage tests in `crates/trident/src/subsystems/storage/mod.rs` use a fixture disk path
+  that may not exist on a runner. Missing it caused two tests to fail at base `8f3b28e`;
+  compare the actual error and environment before classifying a failure.
+- At the same base, `TestUefiFallbackScriptMatchesLegacy` failed because the embedded script
+  in `tools/storm/e2e/scenario/uefi_fallback.go` differed from
+  `tests/e2e_tests/helpers/uefi_fallback_validation_script.txt`. This was a source/test
+  failure, not an environment limitation; recheck it on each baseline.
+Do not skip these tests; compare baseline and change results.
 
 ## Rules
 

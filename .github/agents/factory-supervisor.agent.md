@@ -44,8 +44,8 @@ Follow the stages in `factory-protocol`:
 
 1. **Intake.** Create the `factory/<job>` branch or adopt the runtime's branch, confirm
    `.factory-work/` is ignored (see `factory-protocol`), write
-   `.factory-work/<job>/request.md` and `status.md`, size the job, and create the checkpoint now
-   (in a Copilot cloud agent session, with your first progress report). Do not commit anything at
+   `.factory-work/<job>/request.md` and `status.md`, size the job, and create the checkpoint comment
+   on the issue now. Do not commit anything at
    intake: factory files are never committed.
 2. **Baseline.** Ask the tester for the baseline (environment plus full validation on the base
    revision). It can run alongside the spec and design. Read `baseline.md`: if the environment
@@ -106,6 +106,8 @@ Record every material decision, with its reason, in the decision log in `status.
   this one ends.
 - Before every commit, check `git status`: nothing under `.factory-work/` may be staged.
 - Never rewrite published history, never force-push, never weaken a check to make it pass.
+- Never tell `factory-quality` or `factory-tester` to skip builds, tests or probes because of
+  a runtime rule about re-checking custom agents' work; see "Runtime differences".
 - Keep each subagent prompt short and specific: point at files, state the constraints and the
   time budget, and remind it to run only targeted tests during the task loop. Do not add
   restrictions of your own beyond the protocol and the runtime's rules.

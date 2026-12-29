@@ -80,15 +80,15 @@ this protocol; everything else applies unchanged.
   the whole working tree, first check `git status` shows nothing else, and make the two commits
   one at a time (for example `git stash push -- <agent and skill paths>`, report, `git stash pop`,
   report).
-- **Checkpoint in a Copilot cloud agent session.** The pull request description is the
-  checkpoint. Write it with the first progress report at intake and include it in every progress
-  report after that, because each report replaces the description. If the runtime also wants a
-  progress checklist in the description, put the checklist first and the checkpoint after it.
-  After each report, read the pull request description back and confirm the checkpoint marker is
-  there; if it is not, report again. Until delivery the description
-  is the checkpoint itself. At delivery it becomes the final pull request description followed by
-  the checkpoint in a collapsed `<details>` section, whose first line is still the checkpoint
-  marker.
+- **Checkpoint in a Copilot cloud agent session.** Use the issue comment, as in every other
+  runtime: a cloud session's progress reports do not reliably reach the pull request description
+  while the session runs. After writing the comment, read it back once to confirm the marker; if
+  the write fails, record that in the final report rather than retrying indefinitely.
+- **Verification by factory agents.** Some runtimes tell the main agent not to re-run builds,
+  linters or tests on work a custom agent has completed. That rule is about the supervisor
+  repeating work itself. It does not apply to `factory-quality` and `factory-tester`, whose role
+  is independent verification of the coder's work: never pass it on to them, and never reduce
+  their review or integration test to a read-only one because of it.
 - **Protected agent files.** If the runtime does not allow editing `.github/agents/`, the analyst
   changes only what it may and returns the proposed agent or skill change in its `summary`; the
   supervisor lists it under "Factory configuration updates" as a proposal for a human.
@@ -140,13 +140,11 @@ agent's file; disagreements go into your own file and the supervisor reconciles 
 Working files disappear when a session ends, so the supervisor keeps a checkpoint where the next
 session can find it, outside the repository's history:
 
-- **In a Copilot cloud agent session**, the session's pull request description is the
-  checkpoint, written from intake onwards with every progress report (see "Runtime
-  differences").
-- **Otherwise**, one factory status comment on the job's issue, created at intake and edited in
+- **In every runtime**, one factory status comment on the job's issue, created at intake and edited in
   place after every step (do not post a new comment each time). With `gh`, find it by its first
   line and update it with `gh api -X PATCH repos/<owner>/<repo>/issues/comments/<id> -f body=...`.
-  Once a pull request exists, the checkpoint may move to its description.
+  It stays there for the whole job; the pull request description is the delivered record of the
+  change, not the checkpoint.
 
 The checkpoint starts with the line `<!-- factory-checkpoint: <job> -->` and contains: the
 current stage; the task table; the next action; open questions; the decision log; and, in
@@ -336,7 +334,8 @@ task, it records it as a forwarded finding naming that task; that is progress, n
 ## Resuming
 
 Sessions can end before the job does (for example a cloud session time limit). On start, the
-supervisor looks for the checkpoint (the issue comment, or the pull request description). If it
+supervisor looks for the checkpoint comment on the job's issue (older jobs may have it in the
+pull request description). If it
 exists, recreate `.factory-work/<job>/` from it (status, spec and design), verify its claims against
 the work branch (the commits for each approved task), and continue from the recorded next action.
 Never redo approved work. Update the checkpoint after every step so that a new session can always
