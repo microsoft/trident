@@ -192,8 +192,8 @@ jobs:
                 set -eux
 
                 VM_SIZE_FLAGS=()
-                if [ -n "${{ parameters.azureVmSizes }}" ]; then
-                  VM_SIZE_FLAGS=(--size "${{ parameters.azureVmSizes }}")
+                if [ -n "${AZURE_VM_SIZES:-}" ]; then
+                  VM_SIZE_FLAGS=(--size "$AZURE_VM_SIZES")
                 fi
 
                 cd $(TRIDENT_SOURCE_DIR)
@@ -220,6 +220,8 @@ jobs:
             displayName: "Servicing test (${{ parameters.platform }})"
             env:
               AZCOPY_AUTO_LOGIN_TYPE: "AZCLI"
+              # Passed as data, not script text, so the value is never parsed by Bash.
+              AZURE_VM_SIZES: ${{ parameters.azureVmSizes }}
           - task: AzureCLI@2
             inputs:
               azureSubscription: trident-servicing-test
