@@ -991,5 +991,5 @@ func (cfg AzureConfig) callAzCliSplit(azArgs []string) (string, string, error) {
 // isResourceNotFound reports whether an az error means the requested resource
 // does not exist yet, as opposed to an auth, throttling or service failure.
 func isResourceNotFound(azStderr string) bool {
-	return strings.Contains(azStderr, "ResourceNotFound")
+	return strings.Contains(azStderr, "(ResourceNotFound)")
 }
