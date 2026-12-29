@@ -1,0 +1,6 @@
+id: storm-servicing-harness
+description: Storm servicing and rollback scenarios and the loop-update scripts.
+paths:
+  - "tools/storm/servicing/**"
+  - "tools/storm/rollback/**"
+  - "scripts/loop-update/**"

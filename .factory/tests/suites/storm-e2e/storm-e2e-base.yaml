@@ -1,0 +1,30 @@
+# Storm e2e scenarios on a local libvirt VM (netlaunch installs from an
+# installer ISO, A/B updates are served by netlisten). Each suite runs one
+# representative scenario; the description lists sibling configurations.
+# Every scenario needs setup.sh --profile e2e, Trident RPMs, Tailor, the
+# baremetal base from MCR and the images named in its run script. The
+# pipeline allows 20-30 minutes per image build and 50 minutes per scenario.
+# Docs: docs/Development/Testing/E2E-Tests.md.
+id: storm-e2e-base
+kind: e2e
+description: >-
+  Configuration `base` on the host runtime: clean install from the
+  installer ISO, swap, SELinux, then A/B updates and commit. Siblings with
+  the same images: simple (install only).
+run: |
+  make bin/trident-rpms.tar.gz bin/storm-trident bin/tailor artifacts/id_rsa
+  bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
+  sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-installer -s arch=amd64,distro=azl3,runtime=host,scenario=base --output-dir artifacts
+  mkdir -p artifacts/test-image
+  sudo bin/tailor --manifest tests/images/tailor/tailor.yaml build trident-testimage -s arch=amd64,distro=azl3,runtime=host,scenario=base,variant=plain --output-dir artifacts/test-image --clones 2
+  mv artifacts/test-image/trident-testimage_amd64_base_host_plain_azl3_cosi_clone0.cosi artifacts/test-image/regular.cosi
+  mv artifacts/test-image/trident-testimage_amd64_base_host_plain_azl3_cosi_clone1.cosi artifacts/test-image/regular_v2.cosi
+  bin/storm-trident run base_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
+pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
+minutes: 50
+sources: ["tools/storm/e2e/**", tools/storm/e2e/configurations/trident_configurations/base/trident-config.yaml]
+behaviours:
+  - Clean install through netlaunch
+  - A/B update and commit
+  - Swap and SELinux on the installed OS

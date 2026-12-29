@@ -1,0 +1,12 @@
+id: vm-tooling
+description: Go and Python tools used to boot and drive test VMs (netlaunch, netlisten, virtdeploy, isopatch, mkcosi, rcp, phonehome).
+paths:
+  - "tools/cmd/**"
+  - "tools/pkg/**"
+  - "tools/virtdeploy/**"
+  - tools/virt-deploy
+  - tools/go.mod
+  - tools/go.sum
+behaviours:
+  - VM creation and ISO boot for tests
+  - Host Configuration delivery over netlaunch

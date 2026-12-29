@@ -1,0 +1,6 @@
+id: storm-acl-harness
+description: Storm ACL native and ACL agent scenarios and the ACL test-image recipe.
+paths:
+  - "tools/storm/acl/**"
+  - "tools/storm/aclagent/**"
+  - "tests/images/tailor/acl/**"

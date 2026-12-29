@@ -1,0 +1,12 @@
+# Suites that need inputs only the CI pipelines can provide (pipeline-built
+# images from other pipelines, non-public base images, physical hardware).
+id: baremetal-e2e
+kind: e2e
+description: >-
+  Legacy pytest e2e suite (tests/e2e_tests) on physical machines through
+  BMC: install, A/B update, encryption, verity, extensions and rollback
+  checks against the configurations in tests/e2e_tests/trident_configurations.
+pipeline: ".pipelines/templates/stages/testing_baremetal/baremetal-testing.yml"
+requires: [python, hardware, pipeline-only]
+minutes: 90
+sources: ["tests/e2e_tests/**", scripts/validate-baremetal.sh]

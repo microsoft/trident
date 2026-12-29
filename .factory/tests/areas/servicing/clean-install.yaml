@@ -1,0 +1,16 @@
+id: clean-install
+description: Clean-install orchestration, engine context, new-root setup and provisioning network.
+paths:
+  - crates/trident/src/engine/clean_install.rs
+  - crates/trident/src/engine/mod.rs
+  - "crates/trident/src/engine/context/**"
+  - crates/trident/src/engine/install_index.rs
+  - crates/trident/src/engine/newroot.rs
+  - crates/trident/src/engine/provisioning_network.rs
+  - crates/trident/src/subsystems/mod.rs
+  - crates/trident/src/orchestrate.rs
+  - crates/trident/src/validation.rs
+  - crates/trident/src/reboot.rs
+behaviours:
+  - Clean install
+  - Host Configuration validation before servicing

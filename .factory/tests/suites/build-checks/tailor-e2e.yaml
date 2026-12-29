@@ -1,0 +1,15 @@
+# Build, packaging, generated-content and documentation checks.
+id: tailor-e2e
+kind: e2e
+description: >-
+  Tailor end-to-end: pure verbs (list, matrix, validate, explain, render)
+  on the tools/tailor/e2e manifest, then real Image Customizer builds of the
+  appliance and derived images using Docker and loop devices.
+run: |
+  make bin/tailor
+  cd tools/tailor/e2e && ../../../bin/tailor validate && ../../../bin/tailor render
+  cd tools/tailor/e2e && sudo ../../../bin/tailor build appliance derived
+pipeline: ".github/workflows/tailor.yml: e2e-plan, e2e"
+requires: [rust, docker, root, network]
+minutes: 30
+sources: ["tools/tailor/e2e/**"]

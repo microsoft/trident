@@ -1,0 +1,12 @@
+id: trident-crate-build
+description: Trident crate manifest, build script and workspace-level Rust configuration.
+paths:
+  - crates/trident/Cargo.toml
+  - crates/trident/build.rs
+  - Cargo.toml
+  - Cargo.lock
+  - rustfmt.toml
+  - .cargo/config.toml
+  - .config/nextest.toml
+behaviours:
+  - Dependency set and feature flags

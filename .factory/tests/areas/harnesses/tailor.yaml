@@ -1,0 +1,5 @@
+id: tailor
+description: Tailor, the image-build orchestrator used for all test images.
+paths:
+  - "tools/tailor/**"
+  - .github/workflows/tailor.yml

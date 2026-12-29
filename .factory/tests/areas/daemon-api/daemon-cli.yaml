@@ -1,0 +1,15 @@
+id: daemon-cli
+description: Trident binary entry point, CLI, gRPC server, activity tracking and the local gRPC client.
+paths:
+  - crates/trident/src/main.rs
+  - crates/trident/src/lib.rs
+  - "crates/trident/src/cli/**"
+  - "crates/trident/src/server/**"
+  - "crates/trident/src/grpc_client/**"
+  - packaging/systemd/tridentd.service
+  - packaging/systemd/tridentd.socket
+  - packaging/systemd/trident.service
+  - packaging/systemd/trident-install.service
+behaviours:
+  - tridentd gRPC daemon and socket activation
+  - trident CLI commands

@@ -1,0 +1,25 @@
+# Storm e2e scenarios on a local libvirt VM (netlaunch installs from an
+# installer ISO, A/B updates are served by netlisten). Each suite runs one
+# representative scenario; the description lists sibling configurations.
+# Every scenario needs setup.sh --profile e2e, Trident RPMs, Tailor, the
+# baremetal base from MCR and the images named in its run script. The
+# pipeline allows 20-30 minutes per image build and 50 minutes per scenario.
+# Docs: docs/Development/Testing/E2E-Tests.md.
+id: storm-e2e-encryption
+kind: e2e
+description: >-
+  Configuration `encrypted-raid` (LUKS on RAID with TPM-sealed keys).
+  Siblings: encrypted-partition, encrypted-swap. On the host runtime these
+  are in the ci ring; the container runtime runs them per PR. Uses the ISO
+  and regular.cosi from storm-e2e-base; needs swtpm.
+run: bin/storm-trident run encrypted-raid_vm-host -- --iso artifacts/trident-installer_amd64_base_host_azl3_iso.iso
+pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
+minutes: 50
+sources:
+  - tools/storm/e2e/configurations/trident_configurations/encrypted-raid/trident-config.yaml
+  - tools/storm/e2e/configurations/trident_configurations/encrypted-partition/trident-config.yaml
+  - tools/storm/e2e/configurations/trident_configurations/encrypted-swap/trident-config.yaml
+behaviours:
+  - Disk encryption and TPM key sealing
+  - Encrypted swap

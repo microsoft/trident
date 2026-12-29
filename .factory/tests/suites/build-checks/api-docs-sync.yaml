@@ -1,0 +1,12 @@
+# Build, packaging, generated-content and documentation checks.
+id: api-docs-sync
+kind: lint
+description: >-
+  Regenerates the Host Configuration reference docs, samples, schema, CLI
+  docs and storage rules with docbuilder and fails if the checked-in copies
+  differ (the workflow the API schema check asks contributors to follow).
+run: |
+  make build-api-docs
+  git diff --exit-code -- docs crates/trident_api/schemas
+requires: [rust]
+sources: ["crates/docbuilder/**"]

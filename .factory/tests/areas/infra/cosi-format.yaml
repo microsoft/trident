@@ -1,0 +1,8 @@
+id: cosi-format
+description: Published COSI metadata schemas, samples and COSI helper scripts.
+paths:
+  - "docs/Reference/Composable-OS-Image/**"
+  - "tests/cosi/**"
+  - scripts/cosi-sha384.py
+  - scripts/compare-cosi.py
+  - .github/workflows/cosi-schema-validation.yaml

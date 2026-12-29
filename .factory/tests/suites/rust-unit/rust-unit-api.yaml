@@ -1,0 +1,9 @@
+# Targeted Rust unit-test subsets. All of them are also part of source-rust;
+# they exist so a change can be re-tested quickly and so rules can name the
+# crate whose tests are the main evidence.
+id: rust-unit-api
+kind: unit
+description: Unit tests of trident_api (Host Configuration model, storage graph rules, validation) and sysdefs.
+run: cargo test --locked -p trident_api -p sysdefs
+requires: [rust]
+sources: ["crates/trident_api/src/**", "crates/sysdefs/src/**"]

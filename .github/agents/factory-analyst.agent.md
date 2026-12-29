@@ -70,7 +70,8 @@ Then read the current `.factory/` in full.
 
 If the repository has a test catalog (`.factory/tests/catalog.yaml`), keep it current as the
 skill `factory-tests` describes: cover every path a tester reported in `unmapped`, fix rules that
-picked the wrong suites or missed one, update durations, and remove what no longer exists. Run its
+picked the wrong suites or missed one, update durations, and remove what no longer exists. Where
+suites and areas live in their own files, add new ones as new files in the matching group. Run its
 `check` before committing and keep it passing.
 
 ## What to look for

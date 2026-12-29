@@ -1,0 +1,6 @@
+id: test-images
+description: Tailor manifest and recipes for test images, installer ISOs and streaming images.
+paths:
+  - "tests/images/tailor/**"
+behaviours:
+  - Test COSI and installer ISO contents

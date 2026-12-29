@@ -1,0 +1,10 @@
+id: installer
+description: Interactive installer UI (trident-installer) and its systemd units.
+paths:
+  - "crates/installer/**"
+  - packaging/etc/installer.toml
+  - packaging/systemd/trident-installer.service
+  - "packaging/systemd/getty@tty1.service.d/**"
+  - "packaging/systemd/serial-getty@.service.d/**"
+behaviours:
+  - Interactive install UI

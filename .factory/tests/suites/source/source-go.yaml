@@ -1,0 +1,12 @@
+# Source validation (scripts/cloud-agent/validate.sh). No VM, no root.
+# Crate and Go module downloads are assumed cached by setup.sh.
+id: source-go
+kind: unit
+description: >-
+  Regenerates the Go protobuf/gRPC bindings and test certificates, then runs
+  go test for every package under tools/ (storm, netlaunch, virtdeploy,
+  mkcosi, rcp...). Docker-backed proxy tests skip without Docker; the
+  failure-VM scenario test is skipped unless TRIDENT_TEST_FAILURE_VM=1.
+run: scripts/cloud-agent/validate.sh go
+requires: [go, protoc]
+sources: ["tools/**/*_test.go"]

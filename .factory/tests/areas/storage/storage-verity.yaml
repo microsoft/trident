@@ -1,0 +1,11 @@
+id: storage-verity
+description: dm-verity for root and /usr filesystems.
+paths:
+  - crates/trident/src/engine/storage/verity.rs
+  - crates/trident/src/subsystems/storage/verity.rs
+  - crates/osutils/src/veritysetup.rs
+  - crates/osutils/src/verity_roothash.rs
+  - crates/trident_api/src/config/host/storage/verity.rs
+behaviours:
+  - Root verity
+  - usr verity

@@ -1,0 +1,13 @@
+id: ab-update
+description: A/B update staging and finalization, /etc overlay handling, update services.
+paths:
+  - crates/trident/src/engine/ab_update.rs
+  - crates/trident/src/engine/update.rs
+  - crates/trident/src/engine/etc_overlay.rs
+  - crates/trident/src/server/tridentserver/services/update.rs
+  - crates/trident/src/server/tridentserver/servicingmgr.rs
+  - crates/trident_api/src/config/host/storage/abupdate.rs
+  - tools/storm/helpers/ab_update.go
+behaviours:
+  - A/B update stage and finalize
+  - Servicing state machine

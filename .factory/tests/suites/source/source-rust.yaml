@@ -1,0 +1,17 @@
+# Source validation (scripts/cloud-agent/validate.sh). No VM, no root.
+# Crate and Go module downloads are assumed cached by setup.sh.
+id: source-rust
+kind: unit
+description: >-
+  make check (fmt, cargo check and clippy with and without all features,
+  trident-client rustdoc), make validate-api-schema (generated Host
+  Configuration schema equals the checked-in one) and make test (cargo test
+  for the whole workspace plus trident-client with all features).
+run: scripts/cloud-agent/validate.sh rust
+pipeline: ".pipelines/templates/stages/trident_rpms/build-source.yml: CheckTrident, TestTrident"
+requires: [rust, protoc]
+sources: [scripts/cloud-agent/validate.sh, "crates/**"]
+behaviours:
+  - Rust unit tests of every workspace crate
+  - Host Configuration JSON schema is in sync with trident_api
+  - Clippy clean with all feature combinations

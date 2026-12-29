@@ -1,0 +1,12 @@
+# Build, packaging, generated-content and documentation checks.
+id: check-pipelines
+kind: lint
+description: >-
+  Queues dry-run validations of the Azure DevOps pipeline definitions on the
+  current branch with scripts/test-pipeline (az pipelines). Needs Azure
+  DevOps credentials.
+run: make check-pipelines
+pipeline: ".pipelines/templates/stages/validate_makefile/dev-build.yml: Make_Pipelines"
+requires: [azure, network]
+minutes: 30
+sources: [scripts/test-pipeline]

@@ -1,0 +1,7 @@
+id: docbuilder
+description: Generator for Host Configuration reference docs, samples, schema and CLI docs.
+paths:
+  - "crates/docbuilder/**"
+  - "docs/Reference/Host-Configuration/**"
+behaviours:
+  - Generated API reference

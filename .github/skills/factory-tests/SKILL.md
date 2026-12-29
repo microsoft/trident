@@ -19,6 +19,7 @@ before: the full validation in `.factory/repo.md`.
 | Path | What |
 |---|---|
 | `.factory/tests/catalog.yaml` | The repository's catalog (maintained by `factory-analyst`). |
+| `.factory/tests/suites/**/<id>.yaml`, `.factory/tests/areas/**/<id>.yaml` | One suite or area per file, used when the catalog file omits `suites` or `areas`. |
 | `catalog.schema.json` (this skill) | Its JSON Schema. `schema_version` must match. |
 | `select.py` (this skill) | Checks the catalog, probes the environment, and selects suites. Python 3 standard library plus PyYAML. |
 
@@ -36,6 +37,13 @@ tokens to the schema when needed, but never rename or remove one.
 - **rules**: for changes in some areas, the suites that `must` pass and those that `should` run,
   with the reason;
 - **always** and **ignore**: suites every change runs, and paths that need nothing more.
+
+Large catalogs can keep `suites` and `areas` out of `catalog.yaml`. When either key is absent, the
+selector reads it from the directory of the same name beside the catalog: one item per
+`<id>.yaml` file, in any subdirectory (use subdirectories to group related items). The file name
+must equal the item's `id`, and a list may not be defined in both places. Each file is a single
+mapping that follows the schema's `suite` or `area` definition. To find what covers a path, read
+the rules in `catalog.yaml` and only the area and suite files they name.
 
 ## Using the selector
 

@@ -1,0 +1,12 @@
+id: rollback
+description: Automatic and manual rollback, commit of a new boot.
+paths:
+  - crates/trident/src/engine/rollback.rs
+  - "crates/trident/src/engine/manual_rollback/**"
+  - crates/trident/src/server/tridentserver/services/rollback.rs
+  - crates/trident/src/server/tridentserver/services/commit.rs
+  - tools/storm/helpers/manual_rollback.go
+behaviours:
+  - Automatic rollback on failed boot
+  - Manual rollback
+  - Commit after reboot

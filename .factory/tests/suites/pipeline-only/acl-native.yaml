@@ -1,0 +1,19 @@
+# Suites that need inputs only the CI pipelines can provide (pipeline-built
+# images from other pipelines, non-public base images, physical hardware).
+id: acl-native
+kind: e2e
+description: >-
+  Native Azure Container Linux adoption: deploy a pre-created ACL image,
+  then A/B updates, rollback and persistence checks, in standard and MSHV
+  variants. Runs locally on KVM only if the base qcow2, update COSI and
+  matching key are supplied; the pipeline prepares them from images and
+  packages produced elsewhere (60 minutes). Docs:
+  docs/Development/Testing/ACL-Tests.md.
+run: ./bin/storm-trident run acl -a -- --variant standard --expected-first-slot a --deploy-slot-validation NoDatastore --artifacts-dir <dir with base.qcow2, update.cosi, id_rsa> --output-path ./target/acl-results
+pipeline: ".pipelines/templates/stages/testing_acl/vm_testing.yml"
+requires: [go, root, kvm, libvirt, pipeline-only]
+minutes: 90
+sources: ["tools/storm/acl/**", "tests/images/tailor/acl/**"]
+behaviours:
+  - ACL adoption, A/B update and rollback
+  - MSHV boot path

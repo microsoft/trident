@@ -1,0 +1,13 @@
+id: packaging
+description: RPM spec, container images and build helper scripts.
+paths:
+  - "packaging/rpm/**"
+  - "packaging/docker/**"
+  - .dockerignore
+  - scripts/get-packages.py
+  - scripts/get-version.py
+  - scripts/runtime-deps.py
+  - scripts/extract-binary.sh
+  - scripts/patch.py
+behaviours:
+  - RPM and container image contents

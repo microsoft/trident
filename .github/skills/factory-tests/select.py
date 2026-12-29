@@ -70,7 +70,13 @@ def matches(pattern: str, path: str) -> bool:
 # ------------------------------------------------------------------------- catalog
 
 
+SPLIT_KINDS = ("suites", "areas")
+
+
 def load_catalog(path: Path) -> dict:
+    """Load the catalog file, filling a missing 'suites' or 'areas' list from the
+    'suites/' or 'areas/' directory next to it: one item per '.yaml' file, any
+    depth of subdirectories, file name equal to the item's id."""
     try:
         import yaml  # type: ignore
     except ImportError as exc:
@@ -81,8 +87,42 @@ def load_catalog(path: Path) -> dict:
         data = yaml.safe_load(path.read_text())
     except FileNotFoundError as exc:
         raise CatalogError(f"no catalog at {path}") from exc
+    except yaml.YAMLError as exc:
+        raise CatalogError(f"{path}: {exc}") from exc
     if not isinstance(data, dict):
         raise CatalogError("the catalog must be a mapping")
+
+    problems: list[str] = []
+    for kind in SPLIT_KINDS:
+        folder = path.parent / kind
+        files = sorted(folder.rglob("*.y*ml")) if folder.is_dir() else []
+        if kind in data:
+            if files:
+                problems.append(f"'{kind}' is defined in {path.name} and in {kind}/; use one")
+            continue
+        if not files:
+            problems.append(f"no {kind}: define '{kind}' in {path.name} or add {kind}/<id>.yaml files")
+            continue
+        items = []
+        for f in files:
+            rel = f.relative_to(path.parent)
+            if f.suffix != ".yaml":
+                problems.append(f"{rel}: use the '.yaml' extension")
+                continue
+            try:
+                item = yaml.safe_load(f.read_text())
+            except yaml.YAMLError as exc:
+                problems.append(f"{rel}: {exc}")
+                continue
+            if not isinstance(item, dict):
+                problems.append(f"{rel}: must hold a single mapping")
+                continue
+            if item.get("id") != f.stem:
+                problems.append(f"{rel}: file name must equal the id ({item.get('id')!r})")
+            items.append(item)
+        data[kind] = items
+    if problems:
+        raise CatalogError("\n".join(problems))
     return data
 
 
@@ -370,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         cat = load_catalog(cat_path)
     except CatalogError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print("\n".join(f"error: {e}" for e in str(exc).splitlines()), file=sys.stderr)
         return 2
     errors = structural_errors(cat)
     if args.cmd == "check" and not errors:
@@ -483,6 +523,40 @@ def self_test() -> int:
             self.assertEqual(schema["properties"]["schema_version"]["const"], SCHEMA_VERSION)
             for cap in UNPROBEABLE:
                 self.assertIn(cap, schema_capabilities())
+
+        def test_split_layout(self):
+            try:
+                import yaml  # type: ignore
+            except ImportError:
+                self.skipTest("PyYAML not available")
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                top = {k: v for k, v in sample.items() if k not in SPLIT_KINDS}
+                (root / "catalog.yaml").write_text(yaml.safe_dump(top))
+                for kind in SPLIT_KINDS:
+                    for n, item in enumerate(sample[kind]):
+                        f = root / kind / f"group{n % 2}" / f"{item['id']}.yaml"
+                        f.parent.mkdir(parents=True, exist_ok=True)
+                        f.write_text(yaml.safe_dump(item))
+                cat = load_catalog(root / "catalog.yaml")
+                self.assertEqual(structural_errors(cat), [])
+                for kind in SPLIT_KINDS:
+                    key = lambda i: i["id"]
+                    self.assertEqual(sorted(cat[kind], key=key), sorted(sample[kind], key=key))
+
+                (root / "areas" / "group0" / "misnamed.yaml").write_text(
+                    yaml.safe_dump({"id": "other", "description": "d", "paths": ["x"]}))
+                (root / "suites" / "lint.yml").write_text("id: lint")
+                with self.assertRaises(CatalogError) as ctx:
+                    load_catalog(root / "catalog.yaml")
+                msg = str(ctx.exception)
+                self.assertIn("misnamed.yaml: file name must equal the id", msg)
+                self.assertIn("lint.yml: use the '.yaml' extension", msg)
+
+                (root / "catalog.yaml").write_text(yaml.safe_dump(sample))
+                with self.assertRaises(CatalogError) as ctx:
+                    load_catalog(root / "catalog.yaml")
+                self.assertIn("'suites' is defined in catalog.yaml and in suites/", str(ctx.exception))
 
         def test_changed_paths_includes_untracked(self):
             with tempfile.TemporaryDirectory() as d:

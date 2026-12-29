@@ -1,0 +1,6 @@
+id: pipelines
+description: Azure DevOps pipeline definitions and their helper scripts.
+paths:
+  - ".pipelines/**"
+  - scripts/test-pipeline
+  - azurepipelines-coverage.yml

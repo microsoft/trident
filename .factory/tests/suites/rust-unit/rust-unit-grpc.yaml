@@ -1,0 +1,11 @@
+# Targeted Rust unit-test subsets. All of them are also part of source-rust;
+# they exist so a change can be re-tested quickly and so rules can name the
+# crate whose tests are the main evidence.
+id: rust-unit-grpc
+kind: unit
+description: Unit tests of the protobuf crate and the Rust gRPC client library, including preview APIs.
+run: |
+  cargo test --locked -p trident-proto
+  cargo test --locked -p trident-client --all-features
+requires: [rust, protoc]
+sources: ["crates/trident-client/src/**", "crates/trident-proto/**"]

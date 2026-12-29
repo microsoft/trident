@@ -1,0 +1,13 @@
+id: storage-encryption
+description: LUKS encryption, TPM 2.0 sealing and PCR lock policies.
+paths:
+  - crates/trident/src/engine/storage/encryption.rs
+  - crates/trident/src/subsystems/storage/encryption.rs
+  - crates/osutils/src/encryption.rs
+  - crates/osutils/src/pcrlock.rs
+  - crates/sysdefs/src/tpm2.rs
+  - crates/trident_api/src/config/host/storage/encryption.rs
+  - "packaging/static-pcrlock-files/**"
+behaviours:
+  - Volume encryption with TPM-sealed keys
+  - PCR lock policy generation

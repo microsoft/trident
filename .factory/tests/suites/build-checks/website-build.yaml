@@ -1,0 +1,8 @@
+# Build, packaging, generated-content and documentation checks.
+id: website-build
+kind: other
+description: Copies docs/ into the Docusaurus site and builds it (npm ci, npm run build); catches broken links and MDX errors.
+run: make website-build
+pipeline: ".github/workflows/deploy-website.yaml"
+requires: [node, network]
+sources: [website/docusaurus.config.js, website/sidebars.js]
