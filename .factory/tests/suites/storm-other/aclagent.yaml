@@ -15,7 +15,7 @@ run: |
   bin/tailor --manifest tests/images/tailor/tailor.yaml build --force vm -s arch=amd64,distro=azl3,scenario=update,variant=acl-agent --output-dir artifacts
   bin/storm-trident run aclagent --artifacts-dir ./artifacts --output-path ./target/aclagent-output --ssh-private-key-path ./artifacts/id_rsa --postgres-image postgres:16-alpine --image-pattern '^vm_amd64_acl-agent_base_azl3_qcow2\.qcow2$' --cosi-pattern '^vm_amd64_acl-agent_update_azl3_cosi\.cosi$' --verbose
 pipeline: ".pipelines/templates/stages/testing_acl_agent/trident-acl-agent-test.yml"
-requires: [rust, go, docker, root, kvm, libvirt, vm-image, network, azure]
+requires: [rust, protoc, go, docker, root, kvm, libvirt, vm-image, network, azure]
 minutes: 30
 sources: ["tools/storm/aclagent/**"]
 behaviours:

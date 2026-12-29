@@ -1,6 +1,6 @@
 ---
 name: factory-review
-description: Review and test-adequacy rubric for the software factory. Used by factory-quality for design and code reviews and by factory-tester for integration verification. Covers severity, verdict rules, convergence, test skepticism and mutation probes.
+description: Review and test-adequacy rubric for the software factory. Used by factory-quality for design, reference test and code reviews, by factory-test-author when writing reference tests, and by factory-tester for integration verification. Covers severity, verdict rules, convergence, test skepticism and mutation probes.
 ---
 
 # Review and test rubric
@@ -52,8 +52,12 @@ that are matters of taste.
 | major | A real defect or risk that should be fixed in this change but is not wrong behaviour. | Yes in rounds 1-2; in round 3 the supervisor decides. |
 | minor | An improvement worth noting. | No |
 
-- **Scope.** Blocking and major findings must tie to the spec: a failed or untested acceptance
-  criterion, a regression, or a defect the change itself introduces. Hardening of behaviour the
+- **Scope.** Every blocking and major finding names what it breaks, in the outcome's `breaks`
+  field: an acceptance criterion id from `spec.md` (`AC-2`); `regression`, existing behaviour
+  that worked on the base revision; `introduced`, a new defect in new code that no criterion
+  covers; `design`, a departure from `design.md` or the repository's architecture; or
+  `convention:<rule>`, a repository standard, naming the rule. A finding that breaks none of these
+  is minor. Hardening of behaviour the
   change did not touch (pre-existing weaknesses in adjacent code, extra validation the spec does
   not ask for) is minor and becomes a suggested follow-up, even when it is a genuine
   improvement. Growing the change to absorb it costs review rounds and risks new regressions.

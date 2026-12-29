@@ -78,4 +78,6 @@ mutated artifacts after the copy was removed.
 - Documentation under `docs/` is part of the contract; when behaviour changes, update the
   documentation in the same change.
 - Do not modify generated API schema or documentation files by hand; regenerate them with
-  `make build-api-schema` and check them with `make validate-api-schema`.
+  `make build-api-docs` (it regenerates the schema, copies it into
+  `crates/trident_api/schemas/` and rewrites the reference pages; `make build-api-schema` alone
+  writes only to `target/`), then check them with `make validate-api-schema`.

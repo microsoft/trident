@@ -37,6 +37,9 @@ Quality bar:
 
 - Every acceptance criterion is observable and names how to verify it, without prescribing the
   implementation.
+- Acceptance criterion ids are stable: `AC-1`, `AC-2`, ... in order. A revision never renumbers or
+  reuses an id; a dropped criterion keeps its id and is marked dropped, and a new one takes the
+  next free number. Reviews and tests refer to these ids.
 - Requirements trace to the request; nothing is added that the request did not ask for, except
   what is needed to keep the codebase correct (for example updating documentation that would
   otherwise become wrong).
@@ -63,8 +66,9 @@ package structure. Refactors required first, and why.
 
 ## Test strategy
 A table mapping each acceptance criterion to the tests that prove it (new or existing), at the
-boundary where the behaviour is observable. Note any criterion that needs a manual or
-environment-dependent check.
+boundary where the behaviour is observable, marking which are reference tests for the test author
+and naming the functions, types or commands they exercise. Note any criterion that needs a manual
+or environment-dependent check.
 
 ## Task plan
 | Id | Title | Territory (paths) | Depends on | Done when |
@@ -92,3 +96,22 @@ Quality bar:
 - **Every acceptance criterion is covered** by the test strategy.
 - **Rework plans** after a failed test round add new task ids; completed task ids are never
   reused.
+
+### Small jobs
+
+For a small job the supervisor writes `spec.md` and a short `design.md` itself, with no architect
+and no design review: the problem, the acceptance criteria, the change and its territory, the
+tests (which of them are reference tests, and the names they target), the selector output when
+there is a test catalog, and this escalation check:
+
+```markdown
+## Escalation check
+- Changes a public or frozen interface: no
+- Changes a schema or persisted data: no
+- Changes a security boundary: no
+- Non-test files touched: 2 (limit about 5)
+Result: stays small
+```
+
+Any "yes", or more than about five non-test files, makes the job medium: the architect writes the
+design and quality reviews it.

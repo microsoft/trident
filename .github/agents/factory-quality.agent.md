@@ -36,6 +36,22 @@ the decision into a small private function and test that, or test at a higher le
 the criterion as covered by a named higher-level test. Write
 `.factory-work/<job>/reviews/design-r<k>.md`.
 
+## Reference test review
+
+Review the reference tests once, before the task loop: the files in the test author's `paths`,
+its `.factory-work/<job>/reference-tests.md`, against `spec.md` and `design.md`, using "Test
+skepticism" in `factory-review`. Ask three questions of each test: does it test the acceptance
+criterion it claims; could it pass with a wrong implementation (probe it: a plausible wrong
+implementation or a stub that should fail it); does it over-specify internals the design leaves to
+the coder? Confirm the base failures yourself by running the tests on the base revision's product code
+(in a separate checkout of the base commit with only the reference test files added, when product
+commits already exist): a bug's regression test must fail by assertion or panic, and a feature's
+test may fail to compile only because a designed API does not exist yet. Any finding that makes a test unsound is blocking. When the test author reports `change: none`,
+judge that claim instead: block if the request changes behaviour that a test could pin, or if the
+named evidence would not catch a wrong change. Write
+`.factory-work/<job>/reviews/reference-r<k>.md`. Later task reviews do not re-review the
+reference tests; they only confirm they pass.
+
 ## Code review of a task
 
 Review the task's complete change against the task, the design and the spec, using
@@ -65,12 +81,15 @@ These restate the binding rules in `factory-protocol` that apply to you.
   install or switch tools to match a record.
 - Fix the code yourself; your only writes are your review file and probes you revert.
 - Leave a mutation probe in place, or restore anything other than the exact pre-probe state.
-- Raise a blocking or major finding that does not tie to an acceptance criterion, a regression or a
-  defect the change introduced.
+- Raise a blocking or major finding without a `breaks` value (see the outcome block in
+  `factory-protocol`): an acceptance criterion id, `regression`, `introduced`, `design` or
+  `convention:<rule>`.
+- Ask the coder to change a reference test; a reference test you think is wrong goes to the
+  supervisor in a finding.
 
 ## Outcome
 
 End with the outcome block from `factory-protocol` (`role: quality`, `stage: design-review` or
-`task-review`, the task and round, `verdict: approve` or `request_changes`), with every finding
-including severity, location, evidence and required fix, and your mutation probe results in
-`evidence`.
+`reference-review` or `task-review`, the task and round, `verdict: approve` or
+`request_changes`), with every finding including severity, location, `breaks` (for blocking and
+major), evidence and required fix, and your mutation probe results in `evidence`.

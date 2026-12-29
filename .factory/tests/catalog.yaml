@@ -246,6 +246,79 @@ rules:
       Storm scenario and utility changes need at least one real scenario run;
       the Go unit tests in source-go cover only parsers and helpers.
 
+  # One rule per Host Configuration: Storm binds each scenario to one configuration, so a
+  # configuration change must run that configuration's own scenario.
+  - areas: [storm-config-base]
+    must: [storm-e2e-base]
+    should: [storm-e2e-container]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-combined]
+    must: [storm-e2e-combined]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-encrypted-partition]
+    must: [storm-e2e-encrypted-partition]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-encrypted-raid]
+    must: [storm-e2e-encryption]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-encrypted-swap]
+    must: [storm-e2e-encrypted-swap]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-health-checks-install]
+    must: [storm-e2e-health-checks]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-memory-constraint-combined]
+    must: [storm-e2e-memory-constraint-combined]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-raid-mirrored]
+    must: [storm-e2e-raid-mirrored]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-raid-resync-small]
+    must: [storm-e2e-raid]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-raid-small]
+    must: [storm-e2e-raid-small]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-rerun]
+    must: [storm-e2e-rerun]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-root-verity]
+    must: [storm-e2e-root-verity]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-simple]
+    must: [storm-e2e-simple]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-split]
+    must: [storm-e2e-split]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-usr-verity]
+    must: [storm-e2e-usr-verity]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-usr-verity-raid]
+    must: [storm-e2e-usr-verity-raid]
+    reason: Only its own scenario deploys this configuration.
+
+  - areas: [storm-config-extensions, storm-config-misc]
+    should: [storm-e2e-extensions]
+    reason: >-
+      These scenarios need pipeline-supplied registry inputs and are disabled
+      in every ring, so they cannot be a local requirement.
+
   - areas: [storm-direct-streaming]
     must: [direct-streaming]
     reason: >-

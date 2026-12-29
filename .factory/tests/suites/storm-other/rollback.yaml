@@ -19,7 +19,7 @@ run: |
   cp target/rollback-images/vm_amd64_usr-verity_update_azl3_cosi.cosi "$art/trident-vm-usr-verity-testimage.cosi"
   ./bin/storm-trident run rollback -w --verbose --artifacts-dir "$art" --output-path ./target/rollback-output --platform qemu --ssh-private-key-path ./artifacts/id_rsa --uki
 pipeline: ".pipelines/templates/stages/testing_rollback/vm-testing.yml"
-requires: [rust, go, docker, root, kvm, libvirt, vm-image, network, azure]
+requires: [rust, protoc, go, docker, root, kvm, libvirt, vm-image, network, azure]
 minutes: 30
 sources: ["tools/storm/rollback/**"]
 behaviours:

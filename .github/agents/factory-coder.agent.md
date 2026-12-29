@@ -25,6 +25,11 @@ everything it depends on), and any earlier review of your task
   stop and report `blocked` with the reason; do not expand the territory yourself.
 - Follow the design. If the design is wrong or impossible, report `blocked` with evidence instead
   of silently doing something else.
+- Never edit the reference tests (the files `status.md` lists under the reference commit) and
+  never work around them. You may change a registration file it lists, but keep the test
+  declarations the reference commit added. They must pass unchanged. If one is wrong or impossible to satisfy,
+  stop and report `blocked` with the evidence; the supervisor decides whether the test author
+  revises it.
 - Write or update the tests the design's test strategy assigns to your task. Tests must fail if
   the behaviour breaks. Assert externally visible values the request specifies (file names,
   paths, keys, messages) as literals, not through the production constants, so a wrong constant
@@ -81,6 +86,7 @@ These restate the binding rules in `factory-protocol` that apply to you.
   install or switch tools to match a record.
 - Commit, push or switch branches.
 - Change files outside your task's territory.
+- Edit, rename, skip or delete a reference test.
 
 ## Finishing
 

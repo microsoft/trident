@@ -1,23 +1,24 @@
 ---
 name: factory-protocol
-description: The shared operating protocol of the software factory agents (factory-supervisor, factory-architect, factory-coder, factory-quality, factory-tester). Defines stages, state files, handoffs, gates, loop limits, escalation, commits and resumption. Load this before doing any factory work.
+description: The shared operating protocol of the software factory agents (factory-supervisor, factory-architect, factory-test-author, factory-coder, factory-quality, factory-tester, factory-analyst). Defines stages, state files, handoffs, gates, loop limits, escalation, commits and resumption. Load this before doing any factory work.
 ---
 
 # Software factory protocol
 
-The software factory is a team of six agents that takes one job (usually a GitHub issue) from
+The software factory is a team of seven agents that takes one job (usually a GitHub issue) from
 request to a reviewed, tested pull request:
 
 | Agent | Owns |
 |---|---|
 | `factory-supervisor` | The flow, the status, the job's input and output, and the final "ready" decision. Commits and pushes the product changes and opens the pull request. |
 | `factory-architect` | Requirements (functional, non-functional, technical), goals, non-goals, scope, the specification, the design and the task plan. |
+| `factory-test-author` | The job's reference tests, written before any implementation from the spec and design, with proof of how each fails on the base revision. |
 | `factory-coder` | Implementing one planned task at a time inside its territory. |
 | `factory-quality` | Adversarial review of designs and code: correctness, design adherence, repository conventions and the strength of the tests. Grades each task. |
 | `factory-tester` | Whole-change verification after the task loop: no regressions, every acceptance criterion proven by a test or observation. |
 | `factory-analyst` | Improving the factory. Runs last, studies how the job went, and improves the repository's `.factory/` configuration and, when the job shows a sound improvement, the factory agents and skills. |
 
-All six follow this protocol. Format details live in three companion skills:
+All seven follow this protocol. Format details live in three companion skills:
 `factory-spec-design` (specification and design documents), `factory-review` (review and test
 rubric) and `factory-tests` (the optional test-impact catalog and its selector). Everything specific to this repository lives in its factory configuration, `.factory/`.
 
@@ -30,7 +31,7 @@ The agents and skills are generic. Each repository that uses the factory has a c
 |---|---|
 | `.factory/README.md` | What the directory is, its layout and its publication policy. |
 | `.factory/repo.md` | Build, test and validation commands, where conventions are documented, repository rules. |
-| `.factory/roles/<role>.md` | Optional extra instructions for one role (`supervisor`, `architect`, `coder`, `quality`, `tester`, `analyst`). |
+| `.factory/roles/<role>.md` | Optional extra instructions for one role (`supervisor`, `architect`, `test-author`, `coder`, `quality`, `tester`, `analyst`). |
 | `.factory/tests/catalog.yaml` | Optional test-impact catalog: suites, the areas they cover and which suites a change needs (see `factory-tests`). |
 | `.factory/knowledge/*.md` | Durable knowledge: architecture notes, validation tricks, known flaky tests, pitfalls, environment limits. |
 
@@ -81,6 +82,10 @@ this protocol; everything else applies unchanged.
   the whole working tree, first check `git status` shows nothing else, and make the two commits
   one at a time (for example `git stash push -- <agent and skill paths>`, report, `git stash pop`,
   report).
+  The test author never commits either: it leaves the reference tests in the working tree and
+  lists them in `paths` (and `registrations`), and after the reference review approves them the
+  supervisor commits exactly those paths, before any product change, and records that commit as the reference
+  commit.
 - **Checkpoint in a Copilot cloud agent session.** Use the issue comment, as in every other
   runtime: a cloud session's progress reports do not reliably reach the pull request description
   while the session runs. After writing the comment, read it back once to confirm the marker; if
@@ -109,8 +114,8 @@ this protocol; everything else applies unchanged.
   never end the session waiting on it.
 - **Verification by factory agents.** Some runtimes tell the main agent not to re-run builds,
   linters or tests on work a custom agent has completed. That rule is about the supervisor
-  repeating work itself. It does not apply to `factory-quality` and `factory-tester`, whose role
-  is independent verification of the coder's work: never pass it on to them, and never reduce
+  repeating work itself. It does not apply to `factory-test-author`, `factory-quality` and `factory-tester`, whose roles
+  are writing and running tests and independent verification of the coder's work: never pass it on to them, and never reduce
   their review or integration test to a read-only one because of it.
 - **Agent and skill changes in cloud sessions.** In a Copilot cloud agent session the analyst
   changes only `.factory/`. It returns any proposed change to `.github/agents/` or
@@ -137,6 +142,13 @@ file, this protocol and the runtime's own rules.
 
 The job id is `issue-<number>` for an issue, or a short kebab-case slug otherwise.
 
+Every job needs an issue, because the durable checkpoint lives on it. When a job starts from a
+plain request (a Copilot CLI or VS Code session with no issue), the supervisor opens a tracking
+issue at intake, with the request as its body, and uses it for the checkpoint and the pull
+request link; the job id stays the slug, and `request.md` records the issue. If it cannot open
+one (no permission, or the request must not be published), it asks for an issue before starting
+the job, as in "Asking for help", rather than running without a checkpoint.
+
 **Job state is never committed.** The factory's working files for a job live in
 `.factory-work/<job>/`, which the repository's `.gitignore` ignores. At intake the supervisor
 confirms that `git check-ignore .factory-work/` succeeds; if it does not (for example in a
@@ -149,10 +161,12 @@ Working files in `.factory-work/<job>/`:
 | File | Written by | Content |
 |---|---|---|
 | `request.md` | supervisor | The verbatim request (issue title, body, relevant comments, link), the requester (the person who started this factory job: the user a cloud session runs on behalf of, or whoever gave the instruction; the issue author only if nobody else is known), and any human guidance received later, dated. |
-| `status.md` | supervisor | Current stage, task table (id, title, state, review round), next action, open questions, and a dated decision log. The single source of truth for resuming. |
-| `spec.md` | architect | Specification with stable acceptance criteria ids (`AC-1`...). |
-| `design.md` | architect | Design and task plan (see `factory-spec-design`). |
+| `status.md` | supervisor | Current stage, task table (id, title, state, review round), the reference commit and reference test paths (with every earlier reference commit and why it was replaced), the `factory-check` rule version, next action, open questions, and a dated decision log. The single source of truth for resuming. |
+| `spec.md` | architect (supervisor for a small job) | Specification with stable acceptance criteria ids (`AC-1`, `AC-2`, ...). An id is never renumbered or reused; a dropped criterion keeps its id, marked dropped. |
+| `design.md` | architect (supervisor for a small job) | Design and task plan (see `factory-spec-design`). |
 | `reviews/design-r<k>.md` | quality | Design review round k. |
+| `reference-tests.md` | test-author | The reference tests: each test, the criterion it covers, and the command and output showing how it fails on the base revision. |
+| `reviews/reference-r<k>.md` | quality | Review of the reference tests, round k. |
 | `reviews/task-<id>-r<k>.md` | quality | Code review of task id, round k. |
 | `tasks/task-<id>.md` | coder | Completion report for the task (changed files, commands run with results, notes). |
 | `baseline.md` | tester | The environment and the full validation on the base revision: each check's result and duration. |
@@ -178,12 +192,14 @@ current stage; the task table; the next action; open questions; the decision log
 collapsed `<details>` sections, the current `spec.md` and `design.md`. Reviews, task reports and
 test reports are summarised in the decision log, not copied. When the baseline is done, the
 decision log records its essentials: the base commit, each check's command and result, every
-failing test id with its reason, and each environment gap with its evidence. Keep it under 60,000 characters.
+failing test id with its reason, and each environment gap with its evidence. It also records the
+reference commit and the reference test paths. Keep it under 60,000 characters.
 
 ## Stages
 
 ```
-intake -> baseline -> spec -> design -> design review -> task loop -> integration test -> acceptance -> deliver -> retrospective
+intake -> baseline -> spec -> design -> design review -> reference tests -> reference review
+       -> task loop -> integration test -> acceptance -> deliver -> retrospective -> ready for review
 ```
 
 1. **Intake (supervisor).** Read the request and repository guidance. The job must start from a
@@ -195,7 +211,8 @@ intake -> baseline -> spec -> design -> design review -> task loop -> integratio
    confirm `.factory-work/` is ignored, write `request.md` and `status.md`, and create the checkpoint.
    Size the job: *small* (one task, an
    obvious change), *medium* (2-6 tasks) or *large* (more than 6 tasks or more than one
-   subsystem). A large job is split into sequential milestones, each a medium job; record the
+   subsystem). A small job has no architect: the supervisor writes the spec and a short design
+   itself (steps 3 and 4). A large job is split into sequential milestones, each a medium job; record the
    split in `status.md`.
 2. **Baseline (tester).** Before any change, prepare the environment the way `.factory/repo.md`
    says, then run the full validation once on the base revision and record each check's result
@@ -218,21 +235,59 @@ intake -> baseline -> spec -> design -> design review -> task loop -> integratio
    supervisor's summary names every `must` suite that did not run.
    If the repository has a test catalog, the tester also records the environment's capabilities
    (see `factory-tests`). The baseline can run while the spec and design are written.
-3. **Spec (architect).** Write `spec.md`. For a small job the spec and design may be one short
-   document, but acceptance criteria are still required.
-4. **Design (architect).** Study the existing code, then write `design.md` with the task plan.
+3. **Spec (architect; the supervisor for a small job).** Write `spec.md`, with acceptance
+   criteria ids `AC-1`, `AC-2`, ... that are never renumbered. For a small job the supervisor
+   writes it, and it may be short, but acceptance criteria are still required.
+4. **Design (architect; the supervisor for a small job).** Study the existing code, then write
+   `design.md` with the task plan. For a small job the supervisor writes a short `design.md`
+   itself: the task, its territory, the tests, the selector output when there is a test catalog,
+   and an escalation check. The job becomes medium (the architect writes the design and quality
+   reviews it) if the design changes a public or frozen interface, a schema, persisted data or a
+   security boundary, or touches more than about five non-test files; record the check and its
+   result in `design.md`.
    If the repository has a test catalog, the test strategy includes the selector's verification
    plan for the paths the plan touches; the supervisor records any must-run suite this
    environment cannot run in `status.md` and the checkpoint straight away.
-5. **Design review (quality).** Approve, or block with specific findings. Blocking is only for
-   contradictions with the spec, missing interfaces or acceptance criteria, or structural risk.
-6. **Task loop.** For each task in dependency order: coder implements, quality reviews, and the
+5. **Design review (quality; medium and larger jobs).** Approve, or block with specific findings.
+   Blocking is only for contradictions with the spec, missing interfaces or acceptance criteria,
+   or structural risk. A small job has no design review.
+6. **Reference tests (test-author).** Before any implementation, the test author writes the
+   job's reference tests against the names and types the design fixes: for a bug fix a
+   regression test that fails on the base revision by assertion or panic, for a feature tests of
+   the acceptance criteria (failing to compile because a named, designed API does not exist yet is
+   accepted). Tests go in new files where the language allows; `paths` lists exact files. A file
+   that only gains a test declaration (for example a Rust `#[cfg(test)] mod <name>;`) is listed
+   under `registrations` with the exact lines added: the coder may change the rest of it but must
+   keep those lines. Its
+   outcome lists `paths`, `registrations` and `base_failures`; a test that passes on the base is
+   rejected. A job with no behaviour to pin (documentation only, or a refactor that must preserve
+   behaviour) reports `change: none` instead, with no tests, the reason no test can fail on the
+   base, and the evidence that verifies the change instead (existing tests, documentation checks,
+   a before-and-after comparison). The reference review judges that claim like any other; when it
+   is approved there is no reference commit, the reference check is skipped, and acceptance relies
+   on the named evidence.
+7. **Reference review (quality).** Quality reviews the reference tests once, before the task
+   loop: do they test the stated criteria, could they pass with a wrong implementation, do they
+   over-specify internals the design leaves open? A blocking finding goes back to the test
+   author. When they are approved, the supervisor commits exactly the reference test files and
+   the registration lines in their own commit, pushes, and records that commit as the *reference commit* and the paths in
+   `status.md` and the checkpoint. Coder rounds do not re-review them.
+8. **Task loop.** For each task in dependency order: coder implements, quality reviews, and the
    pair loops until approved. When the review approves, the supervisor commits the task's
    product changes and pushes. Independent tasks may run in parallel only if the runtime supports parallel
    subagents and their territories do not overlap.
-7. **Integration test (tester).** Run the full validation in the baseline's environment, with a
+   The coder never edits a reference test. Before each task review and again just before each
+   task commit, the supervisor runs `factory-check reference --worktree`, and after the commit,
+   before pushing, it runs it against `HEAD` (see "Mechanical checks"); any difference sends the
+   task back to the coder. If the coder reports a reference test as wrong or impossible, the
+   supervisor sends it to the test author with the reason; the revised tests go through the
+   reference review again and a new commit replaces the reference commit, while the old one stays
+   in `status.md` with the reason. This is the only way reference tests change. If a rebase or
+   merge from the base branch changes a reference file, send it to the test author rather than
+   accepting it.
+9. **Integration test (tester).** Run the full validation in the baseline's environment, with a
    timeout of at least twice the baseline's duration, verify every acceptance criterion, and look
-   for regressions. Compare check by check with `baseline.md`. With a test catalog, also run the
+   for regressions. Every reference test passes. Compare check by check with `baseline.md`. With a test catalog, also run the
    suites the selector picks for the change (see `factory-tests`). A failure becomes rework tasks
    (back to the task loop) or, for a design flaw, a design revision. Only a failed acceptance
    criterion, a regression against the baseline, or a defect the change itself introduces is a
@@ -247,16 +302,18 @@ intake -> baseline -> spec -> design -> design review -> task loop -> integratio
    paths, the selector output and the reason in `status.md`; the integration evidence still
    names the exact delivered commit. Without a test catalog, or with any doubt, re-run full
    validation.
-8. **Acceptance (supervisor).** Check that each acceptance criterion has evidence, write
+10. **Acceptance (supervisor).** Check that each acceptance criterion has evidence, write
    `acceptance.md`, and make the ready decision (see "Ready" below).
-9. **Deliver (supervisor).** Open or update the pull request with a description built from the
+11. **Deliver (supervisor).** Open or update the pull request with a description built from the
    spec, design summary and acceptance evidence, following the repository's pull request rules
    and the validation format below. Deliver only a ready change. A change that is not ready is
-   never delivered: ask for help instead.
+   never delivered: ask for help instead. Open the pull request as a draft (or keep the session's
+   draft) and mark it ready for review only when "Ready for review" below holds, judged after the
+   retrospective's commits, since they change the pull request's head.
    Confirm that no factory file is in the branch (`git diff --name-only <base>...HEAD`). Update
    the checkpoint to say the job is delivered.
    Before publishing the description, check it against "Pull request description" below.
-10. **Retrospective (analyst).** After the pull request exists, or when the job stops to ask for
+12. **Retrospective (analyst).** After the pull request exists, or when the job stops to ask for
    help (often the most instructive case), the supervisor invokes
    `factory-analyst` with the job id and the paths of everything the job produced. The analyst
    improves `.factory/` (and, where warranted, the factory agents and skills), then commits and pushes its changes to the job's work branch so that they
@@ -264,6 +321,15 @@ intake -> baseline -> spec -> design -> design review -> task loop -> integratio
    "Factory configuration updates" section to the pull request description listing them. The
    retrospective never changes product code and never blocks delivery: if it fails, the job is
    still delivered and the supervisor records why.
+13. **Ready for review (supervisor).** First the supervisor re-verifies the head the
+   retrospective produced. The retrospective changes no product code, but it may change what
+   verification means (the test catalog, a suite's command, a preparation script). If its commits
+   touch anything a build, a test, a suite or a factory gate reads, the supervisor runs the
+   selector again on the whole change and runs, on the new head, every `must` suite that is newly
+   selected or whose command or preparation changed. If one fails, revert the retrospective commit
+   that caused it rather than changing the product, and record why. Then it waits for the pull
+   request's checks and review threads and marks it ready for review only as "Ready for review"
+   below describes. The delivered evidence names the final head.
 
 ## Ready
 
@@ -272,6 +338,9 @@ The change is ready only when all of these hold:
 - every acceptance criterion is verified, or is `unverified (environment)` with what a human must
   run, and the supervisor judges that acceptable;
 - the full validation completed (no timeout, no step left unreached);
+- every reference test passes, and no reference test differs from the reference commit (for an
+  approved `change: none`, the evidence it names passes instead);
+- no tracked file contains a merge conflict marker (`factory-check ready`);
 - every check that passed in the baseline passes on the change;
 - any check that failed in the baseline fails the same way on the change, not in a new way;
 - with a test catalog, every `must` suite selected for the change ran, and passed or failed
@@ -292,6 +361,28 @@ command or pipeline), and mention the requester in a comment on the pull request
 those suites or decide. A human marks it ready. The supervisor's acceptance outcome lists the
 suites in `environment_gaps`, so a runtime can tell this case from "ready" without reading the
 pull request.
+
+### Ready for review
+
+A ready change is delivered as a draft pull request. It is marked ready for review only when, in
+addition, the pull request itself is clean (`factory-check ready --pr <n>`):
+
+- the required checks of the branch protection pass; if none are configured, every check that is
+  not skipped passes. A pending, failing, cancelled or timed-out check means not ready;
+- every review thread is answered. A thread from an AI or bot reviewer is fixed (through the task
+  loop) or declined with a reason, then resolved. A human reviewer's thread is fixed or answered
+  with a reply, and left for that person to resolve: Ready needs the reply, not their
+  resolution.
+
+Some checks do not run on drafts (a workflow may skip draft pull requests and start on "ready for
+review"). `factory-check` warns about checks skipped on a draft, required ones included: on a draft such a skip is provisional, not a pass. After marking the pull request
+ready, wait for those checks and run `factory-check ready --pr <n>` again; if anything fails,
+return the pull request to draft (`gh pr ready --undo`), fix it through the task loop, and repeat.
+
+If the session cannot finish this (checks still running near the session limit, or no way to read
+the checks), leave the pull request a draft and record in the checkpoint and the final report
+exactly what is still pending; that is not Ready. A draft delivered for an environment gap (see
+"Ready") is never marked ready by the factory: the requester decides.
 
 Anything else is not ready. Do more work if a materially different attempt is still available;
 otherwise ask for help. **Never open a pull request, and never mark one ready for review, for a
@@ -354,6 +445,7 @@ state first and readable at a glance.
 | Loop | Limit | When the limit is reached |
 |---|---|---|
 | Design review rounds | 2 | The supervisor decides: accept the design with recorded caveats, narrow the scope, or escalate. |
+| Reference review rounds | 2 | The supervisor decides: accept the tests with recorded caveats, drop a test that cannot be made sound (the criterion then needs other evidence), or escalate. |
 | Code review rounds per task | 3 | The supervisor decides: accept with recorded minor findings, split the task, revise the design, or escalate. |
 | Integration test rounds | 2 | The supervisor decides: rework, reduce scope with a recorded reason, or escalate. |
 
@@ -439,7 +531,8 @@ large for one session and needs splitting, and the request should propose the sp
 
 ## Commits, pushes and branches
 
-- The supervisor commits and pushes product changes. The analyst commits and pushes only its own
+- The supervisor commits and pushes product changes, including the approved reference tests in
+  their own commit. The analyst commits and pushes only its own
   factory changes (`.factory/`, factory agents and skills), during the retrospective. All other agents leave their changes in the
   working tree.
 - Use one work branch per job (see "Runtime differences"). Never rewrite published history.
@@ -480,8 +573,8 @@ thing in its reply:
 
 ```yaml
 outcome:
-  role: quality            # supervisor | architect | coder | quality | tester | analyst
-  stage: task-review       # baseline | spec | design | design-review | task | task-review | integration-test | acceptance | retrospective
+  role: quality            # supervisor | architect | test-author | coder | quality | tester | analyst
+  stage: task-review       # baseline | spec | design | design-review | reference-tests | reference-review | task | task-review | integration-test | acceptance | retrospective
   task: 3                  # when applicable
   round: 1                 # when applicable
   verdict: approve         # done | approve | request_changes | pass | fail | blocked
@@ -489,12 +582,17 @@ outcome:
   findings:                # reviewers and testers; empty list otherwise
     - severity: blocking   # blocking | major | minor
       where: path/to/file.rs:120
+      breaks: AC-2         # blocking and major only: AC-<n> | regression | introduced | design | convention:<rule>
       issue: What is wrong and the evidence.
       fix: What must change.
   forwarded: []            # findings that belong to another task: {task, issue}
   files: []                # paths this agent changed (coder, analyst); empty otherwise
   unmapped: []             # tester: changed paths the test catalog does not cover
   environment_gaps: []     # tester, supervisor: must-run suites not run here: {suite, missing: [capabilities]}
+  paths: []                # test-author: every reference test file (exact files, never directories)
+  registrations: []        # test-author: {file, lines} for each existing file where it only added test declarations
+  base_failures: {}        # test-author: {command, change: bug|feature, tests: [{id, how: assertion|panic|missing-api, detail}]}, or {change: none, reason, evidence}
+  reference_commit: ""     # supervisor, when it records or replaces the reference commit
   friction: []             # what cost time or went wrong for reasons the factory could fix:
                            # missing repository knowledge, wrong commands, flaky checks, unclear
                            # instructions. One line each, no secrets or local paths.
@@ -502,4 +600,42 @@ outcome:
     - "cargo test -p some-crate parse:: -> 14 passed"
 ```
 
-The supervisor acts on the outcome block, not on prose.
+The supervisor acts on the outcome block, not on prose. Fields not listed here are allowed; a
+reader ignores fields it does not know, and `factory-check` only warns about them.
+
+`breaks` says what a blocking or major finding breaks: an acceptance criterion id from `spec.md`,
+`regression` (existing behaviour that worked on the base revision), `introduced` (a new defect in
+new code that no criterion covers), `design` (a departure from `design.md` or the repository's
+architecture) or `convention:<rule>` (a repository standard, naming the rule). A finding that
+breaks none of these is minor. An `approve` or `pass` verdict never carries a blocking or major
+finding; such an outcome must be `request_changes` or `fail`.
+
+## Mechanical checks
+
+`factory-check.py` in this skill's directory enforces the rules that decide outcomes. Its rules
+are versioned; this protocol uses `--rules 1`, recorded in `status.md` so that an older job can be
+re-validated the same way. Run it from the repository root (`<skill>` is this skill's directory):
+
+```sh
+python3 <skill>/factory-check.py --rules 1 outcome <output file> [--spec .factory-work/<job>/spec.md] --repo .
+python3 <skill>/factory-check.py --rules 1 reference --reference <commit> --paths <files> [--registration <file> <line> ...] [--worktree]
+python3 <skill>/factory-check.py --rules 1 ready [--pr <number>]
+```
+
+- **After every agent's turn**, the supervisor checks the outcome block in its output file. A
+  violation (exit 1) sends the outcome back to the same agent to correct before the supervisor
+  acts on it; it does not count as a review round. Pass `--spec` once `spec.md` exists; without
+  it, an acceptance criterion id in `breaks` is only a warning.
+- **Before each task review and just before each task commit** (`--worktree`), **and after each
+  commit before pushing** (without `--worktree`, against `HEAD`), the supervisor runs the
+  reference check. It compares trees, not ancestry, so a rebase alone does not fail it, and it
+  fails for any path that is not a file in the reference commit. For registration files it checks
+  only that each recorded declaration line is in the reference commit and still there. The
+  recorded lines, not a diff, are the record: `status.md` keeps them, and a replacement reference
+  commit carries them forward unless the test author changes them. Where commits take the whole
+  working tree, `git status` must show only the task's paths before committing.
+- **Before marking anything ready**, the supervisor runs `ready`, and `ready --pr` once the pull
+  request exists (see "Ready for review").
+
+Each error names the file and the outcome field or path. If the script cannot run (exit 2, for
+example no Python), apply the same rules by hand and say so in `status.md`.
