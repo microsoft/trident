@@ -60,8 +60,10 @@ const (
 	// Faster polling until boot diagnostics are on, matching the previous
 	// enable retry, so the serial log still covers the first boot.
 	bootDiagnosticsPollInterval = 1 * time.Second
-	// How long an attempt waits for Azure to allocate or reject its VM.
-	allocationTimeout = 15 * time.Minute
+	// How long an attempt waits for Azure to allocate or reject its VM. Kept
+	// short enough that trying every size in the scale pipeline's list, plus
+	// a daily run's update loop, fits in the job timeout.
+	allocationTimeout = 10 * time.Minute
 )
 
 // VmSizes returns the configured VM sizes in order of preference.
@@ -361,12 +363,14 @@ func (cfg AzureConfig) waitForAllocation(vmName string, size string) error {
 	deadline := time.Now().Add(allocationTimeout)
 	bootDiagnosticsEnabled := false
 	for {
-		instanceView, err := cfg.CallAzCli(
+		instanceView, stderr, err := cfg.callAzCliSplit(
 			[]string{"vm", "get-instance-view", "-g", resourceGroup, "-n", vmName,
 				"--query", "{state: provisioningState, codes: instanceView.statuses[].code}", "-o", "json"},
-			false,
 		)
 		if err != nil {
+			if !isResourceNotFound(stderr) {
+				return fmt.Errorf("failed to read Azure VM '%s' while waiting for allocation (%w):\n%s", vmName, err, stderr)
+			}
 			// The VM resource does not exist yet.
 			instanceView = ""
 		}
@@ -971,4 +975,21 @@ func (cfg AzureConfig) CallAzCli(azArgs []string, combined bool) (string, error)
 	}
 	err := cmd.Run()
 	return b.String(), err
+}
+
+// callAzCliSplit runs az and returns stdout and stderr separately, so JSON
+// output stays parseable while errors can still be inspected.
+func (cfg AzureConfig) callAzCliSplit(azArgs []string) (string, string, error) {
+	cmd := exec.Command("az", azArgs...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return stdout.String(), stderr.String(), err
+}
+
+// isResourceNotFound reports whether an az error means the requested resource
+// does not exist yet, as opposed to an auth, throttling or service failure.
+func isResourceNotFound(azStderr string) bool {
+	return strings.Contains(azStderr, "ResourceNotFound")
 }

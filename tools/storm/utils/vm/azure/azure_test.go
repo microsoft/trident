@@ -43,6 +43,22 @@ func TestIsVmSizeUnavailable(t *testing.T) {
 	}
 }
 
+func TestIsResourceNotFound(t *testing.T) {
+	cases := map[string]bool{
+		"ERROR: (ResourceNotFound) The Resource 'Microsoft.Compute/virtualMachines/vm' under resource group 'rg' was not found.":          true,
+		"ERROR: (AuthorizationFailed) The client does not have authorization to perform action 'Microsoft.Compute/virtualMachines/read'.": false,
+		"ERROR: (TooManyRequests) The request is being throttled.":                                                                        false,
+		"ERROR: (ResourceGroupNotFound) Resource group 'rg' could not be found.":                                                          false,
+		"ERROR: Please run 'az login' to setup account.":                                                                                  false,
+		"": false,
+	}
+	for stderr, want := range cases {
+		if got := isResourceNotFound(stderr); got != want {
+			t.Errorf("isResourceNotFound(%q) = %v, want %v", stderr, got, want)
+		}
+	}
+}
+
 func TestClassifyAllocation(t *testing.T) {
 	cases := []struct {
 		name             string
