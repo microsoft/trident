@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory-tests/catalog.schema.json",
+  "title": "Software factory test catalog",
+  "description": "A repository's test suites, the code areas they cover and the rules that select suites for a change. Read by the factory-tests selector; maintained by factory-analyst.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "suites", "areas", "rules"],
+  "properties": {
+    "schema_version": {
+      "description": "Version of this schema. Readers reject versions they do not know.",
+      "const": 1
+    },
+    "always": {
+      "description": "Suites that every change runs, regardless of what it touches (for example the standard source validation).",
+      "type": "array",
+      "items": { "$ref": "#/$defs/id" },
+      "uniqueItems": true
+    },
+    "suites": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/suite" }
+    },
+    "areas": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/area" }
+    },
+    "rules": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/rule" }
+    },
+    "ignore": {
+      "description": "Path globs that need no suite beyond 'always' (for example images, licence files). Changes here are never reported as unmapped.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "capability": {
+      "description": "Something a suite needs from the environment. Closed list: extend it here, not in a catalog.",
+      "enum": [
+        "rust",
+        "go",
+        "python",
+        "node",
+        "protoc",
+        "docker",
+        "network",
+        "root",
+        "kvm",
+        "libvirt",
+        "vm-image",
+        "azure",
+        "hardware",
+        "pipeline-only"
+      ]
+    },
+    "suite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "description", "requires"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": {
+          "enum": ["lint", "unit", "integration", "functional", "e2e", "other"]
+        },
+        "description": {
+          "description": "What the suite exercises, in one or two sentences.",
+          "type": "string",
+          "minLength": 1
+        },
+        "run": {
+          "description": "Command to run the suite from the repository root, when it can run outside a pipeline.",
+          "type": "string",
+          "minLength": 1
+        },
+        "pipeline": {
+          "description": "Where the suite runs otherwise: a pipeline file in the repository and, if useful, the stage or job.",
+          "type": "string",
+          "minLength": 1
+        },
+        "sources": {
+          "description": "Path globs of the suite's own test code. Used to check that the suite still exists.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "requires": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/capability" },
+          "uniqueItems": true
+        },
+        "minutes": {
+          "description": "Typical wall-clock duration, for planning.",
+          "type": "number",
+          "minimum": 0
+        },
+        "behaviours": {
+          "description": "Behaviours the suite verifies, one short phrase each.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      },
+      "anyOf": [{ "required": ["run"] }, { "required": ["pipeline"] }]
+    },
+    "area": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "description", "paths"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "description": { "type": "string", "minLength": 1 },
+        "paths": {
+          "description": "Path globs relative to the repository root. '*' matches within one path segment, '**' across segments.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "behaviours": {
+          "description": "Product behaviours implemented in this area, one short phrase each.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["areas", "reason"],
+      "properties": {
+        "areas": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/id" }
+        },
+        "must": {
+          "description": "Suites that must pass for a change in these areas to be ready.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/id" },
+          "uniqueItems": true
+        },
+        "should": {
+          "description": "Suites worth running when the environment allows; their absence does not block readiness.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/id" },
+          "uniqueItems": true
+        },
+        "reason": {
+          "description": "Why a change in these areas needs these suites.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "anyOf": [{ "required": ["must"] }, { "required": ["should"] }]
+    }
+  }
+}

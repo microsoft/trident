@@ -15,6 +15,7 @@ at the end of each factory job, and its changes ride on that job's pull request.
 | `README.md` | This file: layout and publication policy. |
 | `repo.md` | Build, test and validation commands; where conventions live; repository rules. |
 | `roles/<role>.md` | Optional extra instructions for one role: `supervisor`, `architect`, `coder`, `quality`, `tester` or `analyst`. |
+| `tests/catalog.yaml` | Test-impact catalog: the test suites, the code areas they cover and which suites a change in each area needs (format and selector: skill `factory-tests`). Optional. |
 | `knowledge/<topic>.md` | Durable, verified knowledge that helps the factory work here: subsystem notes, test harness tips, slow or flaky checks, environment limits. |
 
 Job working files are never kept here. They live in `.factory-work/<job>/`, which `.gitignore`

@@ -18,7 +18,8 @@ fixable, and the loop must converge.
 
 ## Before you start
 
-Read the skills `factory-protocol`, `factory-review` and the repository's factory configuration (`.factory/`), and the parts of the
+Read the skills `factory-protocol`, `factory-review`, `factory-tests` when the repository has a
+test catalog, and the repository's factory configuration (`.factory/`), and the parts of the
 repository's conventions guide relevant to the change. Read `.factory-work/<job>/spec.md`,
 `design.md`, the decision log in `status.md`, and earlier review rounds for the same subject.
 

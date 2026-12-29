@@ -17,9 +17,9 @@ request to a reviewed, tested pull request:
 | `factory-tester` | Whole-change verification after the task loop: no regressions, every acceptance criterion proven by a test or observation. |
 | `factory-analyst` | Improving the factory. Runs last, studies how the job went, and improves the repository's `.factory/` configuration and, when the job shows a sound improvement, the factory agents and skills. |
 
-All six follow this protocol. Format details live in two companion skills:
-`factory-spec-design` (specification and design documents) and `factory-review` (review and test
-rubric). Everything specific to this repository lives in its factory configuration, `.factory/`.
+All six follow this protocol. Format details live in three companion skills:
+`factory-spec-design` (specification and design documents), `factory-review` (review and test
+rubric) and `factory-tests` (the optional test-impact catalog and its selector). Everything specific to this repository lives in its factory configuration, `.factory/`.
 
 ## Repository factory configuration (`.factory/`)
 
@@ -31,6 +31,7 @@ The agents and skills are generic. Each repository that uses the factory has a c
 | `.factory/README.md` | What the directory is, its layout and its publication policy. |
 | `.factory/repo.md` | Build, test and validation commands, where conventions are documented, repository rules. |
 | `.factory/roles/<role>.md` | Optional extra instructions for one role (`supervisor`, `architect`, `coder`, `quality`, `tester`, `analyst`). |
+| `.factory/tests/catalog.yaml` | Optional test-impact catalog: suites, the areas they cover and which suites a change needs (see `factory-tests`). |
 | `.factory/knowledge/*.md` | Durable knowledge: architecture notes, validation tricks, known flaky tests, pitfalls, environment limits. |
 
 Every agent, before working, reads `.factory/README.md`, `.factory/repo.md`, its own
@@ -121,7 +122,7 @@ Working files in `.factory-work/<job>/`:
 
 | File | Written by | Content |
 |---|---|---|
-| `request.md` | supervisor | The verbatim request (issue title, body, relevant comments, link) and any human guidance received later, dated. |
+| `request.md` | supervisor | The verbatim request (issue title, body, relevant comments, link), the requester (the person who started this factory job: the user a cloud session runs on behalf of, or whoever gave the instruction; the issue author only if nobody else is known), and any human guidance received later, dated. |
 | `status.md` | supervisor | Current stage, task table (id, title, state, review round), next action, open questions, and a dated decision log. The single source of truth for resuming. |
 | `spec.md` | architect | Specification with stable acceptance criteria ids (`AC-1`...). |
 | `design.md` | architect | Design and task plan (see `factory-spec-design`). |
@@ -171,10 +172,14 @@ intake -> baseline -> spec -> design -> design review -> task loop -> integratio
    If the environment cannot be prepared, or the validation cannot complete on the base revision,
    record exactly what is missing and which checks that prevents. The supervisor then asks for
    help (see "Asking for help") unless every check that cannot run is irrelevant to the change.
-   The baseline can run while the spec and design are written.
+   If the repository has a test catalog, the tester also records the environment's capabilities
+   (see `factory-tests`). The baseline can run while the spec and design are written.
 3. **Spec (architect).** Write `spec.md`. For a small job the spec and design may be one short
    document, but acceptance criteria are still required.
 4. **Design (architect).** Study the existing code, then write `design.md` with the task plan.
+   If the repository has a test catalog, the test strategy includes the selector's verification
+   plan for the paths the plan touches; the supervisor records any must-run suite this
+   environment cannot run in `status.md` and the checkpoint straight away.
 5. **Design review (quality).** Approve, or block with specific findings. Blocking is only for
    contradictions with the spec, missing interfaces or acceptance criteria, or structural risk.
 6. **Task loop.** For each task in dependency order: coder implements, quality reviews, and the
@@ -183,7 +188,8 @@ intake -> baseline -> spec -> design -> design review -> task loop -> integratio
    subagents and their territories do not overlap.
 7. **Integration test (tester).** Run the full validation in the baseline's environment, with a
    timeout of at least twice the baseline's duration, verify every acceptance criterion, and look
-   for regressions. Compare check by check with `baseline.md`. A failure becomes rework tasks
+   for regressions. Compare check by check with `baseline.md`. With a test catalog, also run the
+   suites the selector picks for the change (see `factory-tests`). A failure becomes rework tasks
    (back to the task loop) or, for a design flaw, a design revision.
 8. **Acceptance (supervisor).** Check that each acceptance criterion has evidence, write
    `acceptance.md`, and make the ready decision (see "Ready" below).
@@ -211,7 +217,17 @@ The change is ready only when all of these hold:
   run, and the supervisor judges that acceptable;
 - the full validation completed (no timeout, no step left unreached);
 - every check that passed in the baseline passes on the change;
-- any check that failed in the baseline fails the same way on the change, not in a new way.
+- any check that failed in the baseline fails the same way on the change, not in a new way;
+- with a test catalog, every `must` suite selected for the change ran and passed.
+
+One exception gets a pull request although it is not ready: everything above holds except that
+some `must` suites could not run because the environment lacks a capability they need (an
+*environment gap*). Then open the pull request as a draft (or keep the session's draft), put the
+gap at the top of its description (each suite not run, what it needs, where it runs, and the exact
+command or pipeline), and mention the requester in a comment on the pull request asking them to run
+those suites or decide. A human marks it ready. The supervisor's acceptance outcome lists the
+suites in `environment_gaps`, so a runtime can tell this case from "ready" without reading the
+pull request.
 
 Anything else is not ready. Do more work if a materially different attempt is still available;
 otherwise ask for help. **Never open a pull request, and never mark one ready for review, for a
@@ -257,6 +273,8 @@ Report the final state, not the history:
 - one row per check, with its result on the base revision (from `baseline.md`) and on the change,
   for example `Passed / Passed`, `Failed (pre-existing) / Failed (same)`,
   `Not run (environment: no Docker) / Not run`;
+- with a test catalog, one row per selected suite with its level (`must` or `should`) and result,
+  and for any suite not run, what it needs and where it runs instead;
 - one short line per environment limitation and per pre-existing failure, with a link to an
   existing issue when there is one;
 - the targeted tests that prove each acceptance criterion;
@@ -369,6 +387,8 @@ outcome:
       fix: What must change.
   forwarded: []            # findings that belong to another task: {task, issue}
   files: []                # paths this agent changed (coder, analyst); empty otherwise
+  unmapped: []             # tester: changed paths the test catalog does not cover
+  environment_gaps: []     # tester, supervisor: must-run suites not run here: {suite, missing: [capabilities]}
   friction: []             # what cost time or went wrong for reasons the factory could fix:
                            # missing repository knowledge, wrong commands, flaky checks, unclear
                            # instructions. One line each, no secrets or local paths.
