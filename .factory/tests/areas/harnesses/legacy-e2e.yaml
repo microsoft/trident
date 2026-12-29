@@ -1,0 +1,4 @@
+description: Legacy pytest e2e tests and bare-metal validation scripts.
+paths:
+  - "tests/e2e_tests/**"
+  - scripts/validate-baremetal.sh

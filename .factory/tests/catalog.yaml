@@ -1,0 +1,344 @@
+# Test-impact catalog for Trident.
+#
+# The factory's tester reads this catalog to choose which test suites a change
+# needs beyond the standard source validation. The selector matches the paths
+# a change touches against each area's `paths`, applies `rules` (area -> must /
+# should suites) and splits the result by each suite's `requires`.
+# Schema: .github/skills/factory-tests/catalog.schema.json
+#
+# Layout: this file holds the rules, `always` and `ignore`. Each suite is in
+# suites/<group>/<id>.yaml and each area in areas/<group>/<id>.yaml; the file
+# name is the id and groups are only for browsing. Run `select.py check` after
+# any change.
+#
+# Conventions used by the suite files:
+# - `run` is executed from the repository root. Multi-line values are shell
+#   scripts: run them line by line and stop at the first failure.
+# - `requires` lists what the suite really needs, not where it runs today.
+#   Suites needing kvm/libvirt/vm-image/root expect the host prepared with
+#   `scripts/cloud-agent/setup.sh --profile e2e` (libvirt, qemu-kvm, OVMF,
+#   swtpm, docker-buildx, python3-libvirt).
+# - storm-trident runs without sudo: the e2e setup profile adds the user to the
+#   libvirt group and opens the libvirtd socket, so virt-install works unprivileged.
+#   Some pipelines and docs still prefix it with sudo; do not copy that here.
+#   Image builds with Tailor (`build trident-installer`, `trident-testimage`, ...)
+#   still need sudo, which is why suites that build images keep `root`.
+# - `vm-image` means "needs a test image built from tests/images"; the `run`
+#   script includes the Tailor build steps. Builds that start from the public
+#   `baremetal` base download it from MCR (network). Builds that start from the
+#   `qemu_guest` base need it downloaded from an authenticated Azure DevOps feed
+#   first (see docs/Development/Testing/Servicing-Tests.md, step 4), so those
+#   suites also require `azure`.
+# - `minutes` is a planning upper bound taken from the pipeline timeout of the
+#   job or step that runs the suite. Where the suite also builds images, the
+#   description says how long the pipeline allows for those builds.
+# - Storm e2e scenario names are `<configuration>_vm-<runtime>`; list them with
+#   `bin/storm-trident list scenarios -t e2e`. Configurations live in
+#   tools/storm/e2e/configurations/trident_configurations/ and their test
+#   rings in tools/storm/e2e/configurations/configurations.yaml.
+
+schema_version: 1
+
+always:
+  - source-format
+  - source-rust
+  - source-go
+
+rules:
+  # ---- Storage --------------------------------------------------------------
+  - areas: [storage-partitioning, storage-filesystems]
+    must: [rust-unit-trident, functional-tests, storm-e2e-base]
+    should: [rust-unit-os, storm-e2e-raid, storm-e2e-split]
+    reason: >-
+      Partitioning and filesystem code runs against real block devices; the
+      functional tests exercise it on a VM disk and the base scenario proves a
+      full install and A/B update still boot.
+
+  - areas: [storage-raid]
+    must: [rust-unit-trident, functional-tests, storm-e2e-raid]
+    should: [storm-e2e-combined, storm-e2e-encryption]
+    reason: >-
+      RAID creation, resync and rebuild are only exercised end to end by the
+      raid-* configurations; combined and encrypted-raid layer other features on
+      top of RAID.
+
+  - areas: [storage-encryption]
+    must: [rust-unit-trident, functional-tests, storm-e2e-encryption]
+    should: [storm-e2e-combined, rust-unit-os]
+    reason: >-
+      LUKS and TPM sealing need a VM with a (software) TPM; the encrypted-*
+      configurations are the main evidence, and combined adds encryption under
+      UKI with PCR locking.
+
+  - areas: [storage-verity]
+    must: [rust-unit-trident, functional-tests, storm-e2e-root-verity, storm-e2e-usr-verity]
+    should: [storm-e2e-combined, rollback]
+    reason: >-
+      Verity changes can break booting of verity images; root-verity (GRUB) and
+      usr-verity (UKI) are the scenarios that install and update them.
+
+  # ---- Servicing flows ------------------------------------------------------
+  - areas: [clean-install]
+    must: [rust-unit-trident, storm-e2e-base]
+    should: [functional-tests, storm-e2e-split, storm-e2e-container, storm-e2e-combined]
+    reason: >-
+      Clean install is the first step of every e2e scenario; base is the
+      canonical install path, split and container cover the other installer
+      shapes.
+
+  - areas: [ab-update]
+    must: [rust-unit-trident, storm-e2e-base, servicing]
+    should: [storm-e2e-usr-verity, storm-e2e-combined, storm-e2e-container, rollback]
+    reason: >-
+      A/B updates are verified by the base scenario's update test cases and by
+      the servicing loop, which repeats stage/finalize over gRPC.
+
+  - areas: [rollback]
+    must: [rust-unit-trident, rollback]
+    should: [servicing, storm-e2e-health-checks, acl-native]
+    reason: >-
+      The rollback scenario is the only suite that drives manual and automatic
+      rollback chains; health-check failures and ACL also trigger rollback.
+
+  - areas: [runtime-update-extensions]
+    must: [rust-unit-trident, rollback]
+    should: [storm-e2e-extensions]
+    reason: >-
+      The rollback scenario performs runtime updates of sysext/confext images
+      and netplan; the extensions e2e configuration needs a container registry.
+
+  # ---- Boot -----------------------------------------------------------------
+  - areas: [boot]
+    must: [rust-unit-trident, storm-e2e-base, storm-e2e-usr-verity]
+    should: [functional-tests, storm-e2e-root-verity, rollback, acl-native]
+    reason: >-
+      Boot changes can make the installed or updated OS unbootable; base covers
+      GRUB, usr-verity covers UKI and Secure Boot, ACL native covers MSHV.
+
+  # ---- OS configuration -----------------------------------------------------
+  - areas: [osconfig]
+    must: [rust-unit-trident, rust-unit-os]
+    should: [functional-tests, storm-e2e-base, make-build]
+    reason: >-
+      User, service and SELinux configuration is applied in every install;
+      unit tests cover the editing logic and the base scenario checks SELinux
+      on a booted system. The SELinux policy ships in the RPM.
+
+  - areas: [network]
+    must: [rust-unit-trident]
+    should: [storm-e2e-base, rollback]
+    reason: >-
+      Netplan configuration must leave the VM reachable for every later e2e
+      step; the rollback scenario also changes netplan at runtime.
+
+  - areas: [management-datastore]
+    must: [rust-unit-trident, functional-tests]
+    should: [storm-e2e-base, servicing]
+    reason: >-
+      The datastore persists Host Status across reboots and versions; the
+      functional tests cover it on a live system and servicing re-reads it on
+      every update.
+
+  - areas: [hooks-health]
+    must: [rust-unit-trident, storm-e2e-health-checks]
+    should: [rollback]
+    reason: >-
+      The health-checks-install configuration is the scenario that runs hook
+      and health-check scripts and expects their failures to be reported.
+
+  # ---- Image handling -------------------------------------------------------
+  - areas: [image-streaming]
+    must: [rust-unit-trident, direct-streaming, storm-e2e-base]
+    should: [functional-tests, storm-e2e-extensions, direct-streaming-external]
+    reason: >-
+      COSI reading and HTTP streaming are on the critical path of every
+      install; direct streaming exercises the stream-image flow.
+
+  - areas: [cosi-format]
+    must: [cosi-schema]
+    should: [rust-unit-trident, direct-streaming]
+    reason: >-
+      The published COSI schemas must accept the samples; Trident's COSI
+      reader consumes the same metadata.
+
+  # ---- Daemon, API and clients ----------------------------------------------
+  - areas: [daemon-cli]
+    must: [rust-unit-trident, storm-e2e-base]
+    should: [servicing, rollback, storm-e2e-container, make-build]
+    reason: >-
+      The daemon and CLI are the entry point for every servicing operation;
+      servicing and rollback drive Trident over gRPC.
+
+  - areas: [grpc-api]
+    must: [rust-unit-grpc, rust-unit-trident]
+    should: [servicing, rollback, aclagent, rust-unit-acl-agent]
+    reason: >-
+      Protocol changes affect the server, the Rust client and the Go bindings
+      used by storm (source-go regenerates them); scenarios that call Trident
+      over gRPC catch wire-level breakage.
+
+  - areas: [host-config-api]
+    must: [rust-unit-api, api-docs-sync]
+    should: [rust-unit-trident, make-build, storm-e2e-base, functional-tests]
+    reason: >-
+      The data model drives the published schema and reference docs and must
+      still accept every checked-in configuration (make validate-configs).
+
+  - areas: [logging-telemetry]
+    must: [rust-unit-trident]
+    should: [storm-e2e-base]
+    reason: >-
+      Storm scenarios consume logstream and tracestream output and fail if they
+      cannot read it.
+
+  - areas: [init-offline]
+    must: [rust-unit-trident]
+    should: [acl-native, functional-tests]
+    reason: >-
+      Offline init is used for ACL adoption, which only the ACL native scenario
+      exercises end to end.
+
+  - areas: [osutils-core]
+    must: [rust-unit-os]
+    should: [functional-tests, rust-unit-trident]
+    reason: >-
+      osutils wrappers are unit tested with fixtures and functionally tested
+      against real system tools in the functional-test VM.
+
+  - areas: [trident-crate-build]
+    must: [make-build]
+    should: [license-check, functional-tests]
+    reason: >-
+      Dependency and build changes affect RPM and container builds and the
+      licence set.
+
+  # ---- Other crates ---------------------------------------------------------
+  - areas: [acl-agent]
+    must: [rust-unit-acl-agent, aclagent]
+    should: [make-build]
+    reason: >-
+      The aclagent scenario is the single supported end-to-end validation of
+      the agent; it is packaged into the RPMs.
+
+  - areas: [installer]
+    must: [rust-unit-installer]
+    should: [make-build]
+    reason: >-
+      The installer UI has unit tests only; its units and binary ship in the
+      RPMs.
+
+  - areas: [docbuilder]
+    must: [api-docs-sync]
+    should: [website-build]
+    reason: >-
+      Generated reference docs must match docbuilder output and still render in
+      the website.
+
+  # ---- Test harnesses and tooling -------------------------------------------
+  - areas: [functional-test-harness]
+    must: [functional-tests]
+    reason: Harness changes can only be proven by running the functional tests.
+
+  - areas: [storm-e2e-harness]
+    must: [storm-e2e-base]
+    should: [storm-e2e-raid, storm-e2e-usr-verity, storm-e2e-container, direct-streaming]
+    reason: >-
+      Storm scenario and utility changes need at least one real scenario run;
+      the Go unit tests in source-go cover only parsers and helpers.
+
+  - areas: [storm-direct-streaming]
+    must: [direct-streaming]
+    reason: >-
+      The streaming installer path (RCP, stream-image install) runs only in the
+      direct-streaming scenario; storm-e2e-base uses ordinary netlaunch.
+
+  - areas: [storm-servicing-harness]
+    must: [servicing, rollback]
+    reason: Scenario code changes need the scenario itself to run.
+
+  - areas: [storm-acl-native]
+    must: [acl-native]
+    reason: >-
+      Scenario code and recipe changes need the native ACL scenario itself to
+      run; it needs pipeline-prepared inputs, so locally it is an environment
+      gap.
+
+  - areas: [storm-aclagent]
+    must: [aclagent]
+    reason: Scenario code changes need the scenario itself to run.
+
+  - areas: [vm-tooling]
+    must: [storm-e2e-base]
+    should: [functional-tests, direct-streaming, servicing]
+    reason: >-
+      netlaunch, netlisten and virtdeploy boot and serve every VM scenario;
+      functional tests use virtdeploy.
+
+  - areas: [tailor]
+    must: [source-tailor]
+    should: [tailor-e2e, tailor-manifest-validate]
+    reason: >-
+      Tailor has its own workspace and checks; its e2e job performs real image
+      builds, and the test-image manifest must still validate.
+
+  - areas: [test-images]
+    must: [tailor-manifest-validate]
+    should: [storm-e2e-base, storm-e2e-usr-verity, functional-tests, servicing, direct-streaming]
+    reason: >-
+      Recipe changes alter the images every VM suite boots; validate the
+      manifest and run the scenarios that consume the changed recipe.
+
+  - areas: [legacy-e2e]
+    should: [baremetal-e2e]
+    reason: Only the bare-metal pipeline runs the legacy pytest e2e suite.
+
+  # ---- Packaging, CI and repository infrastructure --------------------------
+  - areas: [packaging]
+    must: [make-build]
+    should: [storm-e2e-base, storm-e2e-container]
+    reason: >-
+      RPM and container changes are proven by building them; scenarios install
+      from those packages.
+
+  - areas: [build-system]
+    must: [make-build]
+    should: [source-tailor, functional-tests]
+    reason: >-
+      Makefile and setup script changes affect every build and test entry
+      point.
+
+  - areas: [pipelines]
+    should: [check-pipelines]
+    reason: Pipeline definitions can only be validated by the Azure DevOps dry run.
+
+  - areas: [licensing]
+    must: [license-check]
+    reason: NOTICE and deny.toml are checked against the dependency graph.
+
+  - areas: [docs-website]
+    should: [website-build]
+    reason: Documentation must still build into the website without broken links.
+
+ignore:
+  - LICENSE
+  - README.md
+  - CONTRIBUTING.md
+  - CODE_OF_CONDUCT.md
+  - SECURITY.md
+  - SUPPORT.md
+  - .gitignore
+  - .gitattributes
+  - "report.*.json"
+  - .github/CODEOWNERS
+  - .github/copilot-instructions.md
+  - .github/dependabot.yml
+  - .github/pull_request_template.md
+  - ".github/DISCUSSION_TEMPLATE/**"
+  - ".github/agents/**"
+  - ".github/skills/**"
+  - ".github/workflows/codeql.yml"
+  - ".github/workflows/copilot-code-review.yml"
+  - ".vscode/**"
+  - .config/CredScanSuppressions.json
+  - ".config/merlinbot/**"
+  - ".factory/**"

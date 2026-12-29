@@ -52,7 +52,10 @@ Write `.factory-work/<job>/design.md` in the format of `factory-spec-design`.
   "done when". Tests go with the code they test. Parallel tasks must not share territory.
 - **Map every acceptance criterion to tests** in the test strategy, one row per case the
   criterion names (each mode, slot, platform or input variant), so review checks the whole matrix
-  at design time instead of acceptance discovering missing cases after integration.
+  at design time instead of acceptance discovering missing cases after integration. If the
+  repository has a test catalog (`.factory/tests/catalog.yaml`), run the `factory-tests` selector
+  with the paths your plan touches (`select --paths ...`) and include its result as the
+  verification plan, naming any `must` suite this environment cannot run.
 
 You may run read-only commands (search, build, run existing tests) to understand the code. Do not
 change product code; your only writes are your files under `.factory-work/<job>/`.

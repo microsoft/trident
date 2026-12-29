@@ -1,0 +1,4 @@
+description: Storm native ACL scenario and the ACL test-image recipe.
+paths:
+  - "tools/storm/acl/**"
+  - "tests/images/tailor/acl/**"

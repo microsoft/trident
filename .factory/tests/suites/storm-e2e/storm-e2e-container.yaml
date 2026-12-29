@@ -1,0 +1,23 @@
+# Storm e2e scenarios on a local libvirt VM (netlaunch installs from an
+# installer ISO, A/B updates are served by netlisten). Each suite runs one
+# representative scenario; the description lists sibling configurations.
+# Every scenario needs setup.sh --profile e2e, Trident RPMs, Tailor, the
+# baremetal base from MCR and the images named in its run script. The
+# pipeline allows 20-30 minutes per image build and 50 minutes per scenario.
+# Docs: docs/Development/Testing/E2E-Tests.md.
+kind: e2e
+description: >-
+  Configuration `base` on the container runtime: Trident runs from the
+  runtime container image inside the installer OS and the target OS. All
+  other enabled configurations also run as *_vm-container scenarios, with
+  container variants of the images (runtime=container in the Tailor
+  selectors).
+run: |
+  images=$(.factory/tests/prepare-storm-e2e.sh container --regular-images)
+  bin/storm-trident run base_vm-container -- --iso artifacts/trident-installer_amd64_base_container_azl3_iso.iso --test-image-dir "$images"
+pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+requires: [rust, go, docker, root, kvm, libvirt, vm-image, network]
+minutes: 50
+sources: [packaging/docker/Dockerfile.runtime, tests/images/tailor/trident-installer/image.yaml]
+behaviours:
+  - Containerised Trident runtime

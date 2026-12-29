@@ -1,0 +1,12 @@
+# Build, packaging, generated-content and documentation checks.
+kind: lint
+description: >-
+  Checks each published COSI metadata JSON schema against the metaschema,
+  then requires every tests/cosi sample under valid/ to pass and every
+  sample under invalid/ to be rejected (check-jsonschema, installed with
+  pip in the workflow).
+run: |
+  for v in 1.2 1.3; do s=docs/Reference/Composable-OS-Image/cosi-metadata-v$v.schema.json; check-jsonschema --check-metaschema $s && check-jsonschema --schemafile $s tests/cosi/metadata_samples/v$v/valid/*.json || exit 1; for f in tests/cosi/metadata_samples/v$v/invalid/*.json; do if check-jsonschema --schemafile $s $f >/dev/null 2>&1; then echo "accepted invalid sample $f"; exit 1; fi; done; done
+pipeline: ".github/workflows/cosi-schema-validation.yaml"
+requires: [python, network]
+sources: ["tests/cosi/metadata_samples/**"]

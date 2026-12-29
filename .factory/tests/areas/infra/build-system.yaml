@@ -1,0 +1,5 @@
+description: Makefile and cloud-agent setup/validation scripts.
+paths:
+  - Makefile
+  - "scripts/cloud-agent/**"
+  - .github/workflows/copilot-setup-steps.yml

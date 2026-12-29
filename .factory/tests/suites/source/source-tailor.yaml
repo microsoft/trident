@@ -1,0 +1,13 @@
+# Source validation (scripts/cloud-agent/validate.sh). No VM, no root.
+# Crate and Go module downloads are assumed cached by setup.sh.
+kind: unit
+description: >-
+  The separate tools/tailor Rust workspace (pinned toolchain): fmt, clippy
+  and cargo test, plus the Python unit tests of the Tailor e2e verification
+  helpers.
+run: |
+  scripts/cloud-agent/validate.sh tailor
+  cd tools/tailor && python3 -m unittest discover -b -s e2e -p 'test_*.py'
+pipeline: ".github/workflows/tailor.yml: check"
+requires: [rust, python]
+sources: ["tools/tailor/crates/**", tools/tailor/e2e/test_verify.py]

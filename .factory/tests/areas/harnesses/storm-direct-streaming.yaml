@@ -1,0 +1,13 @@
+description: >-
+  Direct-streaming helper, the RCP agent and the netlaunch RCP and
+  stream-image paths it bootstraps, and the streaming installer and test image
+  recipes; exercised only by the direct-streaming scenario (the base scenario
+  leaves RCP unset).
+paths:
+  - "tools/storm/helpers/direct_streaming.go"
+  - "tools/cmd/rcp-agent/**"
+  - "tools/pkg/rcp/**"
+  - "tools/pkg/netlaunch/rcpagent.go"
+  - "tools/pkg/netlaunch/stream_image.go"
+  - "tests/images/tailor/trident-streaming-installer/**"
+  - "tests/images/tailor/azurelinux-direct-streaming-testimage/**"

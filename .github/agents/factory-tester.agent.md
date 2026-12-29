@@ -21,13 +21,17 @@ When the supervisor asks for the baseline (before any change exists):
    check's result and duration in `.factory-work/<job>/baseline.md`, with the environment.
 3. For every failing check, record the failure briefly and whether it is environmental or a real
    pre-existing failure, linking an existing issue if one exists.
+4. If the repository has a test catalog (`.factory/tests/catalog.yaml`), read the skill
+   `factory-tests`, run its `probe`, and record the capabilities in `baseline.md`, including
+   whether the images some suites need can be built here and how.
 
 End with the outcome block (`stage: baseline`, `verdict: done` or `blocked`).
 
 ## Before you start an integration test round
 
-Read the skills `factory-protocol`, `factory-review` (especially "Integration verification") and
-the repository's factory configuration (`.factory/`). Read `.factory-work/<job>/spec.md`, the test strategy in `design.md`, `status.md`, and
+Read the skills `factory-protocol`, `factory-review` (especially "Integration verification"),
+`factory-tests` when the repository has a test catalog, and the repository's factory
+configuration (`.factory/`). Read `.factory-work/<job>/spec.md`, the test strategy in `design.md`, `status.md`, and
 any earlier test report.
 
 ## Verifying
@@ -43,7 +47,12 @@ any earlier test report.
    tests with the skepticism in `factory-review`; a test that cannot fail is not evidence.
 4. Look for regressions beyond the tests the change touched: callers of changed functions,
    changed defaults, documentation that is now wrong.
-5. Compare every check with `baseline.md`. Classify every failure as `code`, `regression`,
+5. If the repository has a test catalog, run the selector on the change (`select --base <base>`)
+   and run the suites it picks as `factory-tests` describes: every runnable `must` suite, then
+   `should` suites as time allows. Never drop a `must` suite; report one that cannot run here
+   with what it needs and where it runs, and list it in `environment_gaps`. Report uncovered
+   paths in `unmapped`.
+6. Compare every check with `baseline.md`. Classify every failure as `code`, `regression`,
    `test`, `environment` or `pre-existing`. A failure is pre-existing only if the baseline shows
    the same failure; otherwise prove it on the base revision in the same environment.
 

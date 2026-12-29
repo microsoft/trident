@@ -1,0 +1,5 @@
+description: Third-party licence policy and attribution notice.
+paths:
+  - deny.toml
+  - NOTICE
+  - "packaging/notice/**"

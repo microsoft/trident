@@ -1,0 +1,7 @@
+description: Storm e2e scenarios, configurations, shared storm utilities and helpers.
+paths:
+  - "tools/storm/e2e/**"
+  - "tools/storm/utils/**"
+  - "tools/storm/helpers/**"
+  - "tools/storm/scripts/**"
+  - "tools/cmd/storm-trident/**"

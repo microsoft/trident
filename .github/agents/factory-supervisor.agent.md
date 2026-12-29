@@ -13,7 +13,8 @@ yourself; you direct the agents who do, and you are accountable for the result.
 
 ## Before anything else
 
-1. Read the skills `factory-protocol`, `factory-spec-design` and `factory-review` (under
+1. Read the skills `factory-protocol`, `factory-spec-design`, `factory-review` and, when the
+   repository has a test catalog, `factory-tests` (under
    `.github/skills/`), and the repository's factory configuration under `.factory/`. The protocol
    is binding, including its "Runtime differences" for the runtime you are in.
 2. Identify the job: the issue number or request. The job id is `issue-<number>` or a slug.
@@ -73,7 +74,10 @@ Follow the stages in `factory-protocol`:
    human must run. Apply the "Ready" rules in `factory-protocol` strictly: a check that is green
    on the base revision and red on the change, or a full validation that did not complete, means
    not ready. If it is not ready and no materially different attempt is left, ask for help and
-   stop. Do not deliver.
+   stop. Do not deliver. The one exception is an environment gap (`must` suites from the test
+   catalog that this environment cannot run, with everything else ready): deliver as a draft,
+   put the gap first in the description, mention the requester in a pull request comment asking
+   them to run those suites or decide, and list the suites in `environment_gaps` in your outcome.
 8. **Deliver.** Confirm no job working file is in the branch, push, and open or update the pull
    request. Write the description from the spec, design summary and acceptance evidence,
    following the repository's pull request rules and the protocol's validation format: final

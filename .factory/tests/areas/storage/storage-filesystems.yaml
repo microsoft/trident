@@ -1,0 +1,27 @@
+description: Filesystem creation, mounting, fstab, swap and writing OS image contents to block devices.
+paths:
+  - crates/trident/src/engine/storage/filesystem.rs
+  - crates/trident/src/engine/storage/swap.rs
+  - crates/trident/src/engine/storage/image.rs
+  - crates/trident/src/subsystems/storage/mod.rs
+  - crates/trident/src/subsystems/storage/fstab.rs
+  - crates/trident/src/subsystems/storage/osimage.rs
+  - crates/osutils/src/mkfs.rs
+  - crates/osutils/src/filesystems.rs
+  - crates/osutils/src/mount.rs
+  - crates/osutils/src/mountpoint.rs
+  - crates/osutils/src/findmnt.rs
+  - crates/osutils/src/e2fsck.rs
+  - crates/osutils/src/resize2fs.rs
+  - crates/osutils/src/tune2fs.rs
+  - crates/osutils/src/fatlabel.rs
+  - crates/osutils/src/swap.rs
+  - crates/osutils/src/overlay.rs
+  - crates/sysdefs/src/filesystems.rs
+  - crates/trident_api/src/config/host/storage/filesystem.rs
+  - crates/trident_api/src/config/host/storage/filesystem_types.rs
+  - crates/trident_api/src/config/host/storage/swap.rs
+behaviours:
+  - Filesystem creation and resize
+  - fstab generation
+  - Swap

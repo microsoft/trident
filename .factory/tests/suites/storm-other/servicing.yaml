@@ -1,0 +1,29 @@
+# Other storm scenarios on a local libvirt VM. Needs setup.sh --profile e2e.
+kind: e2e
+description: >-
+  Servicing loop on a qemu VM built from the qemu_guest base: deploy, then
+  repeated A/B updates through `trident grpc-client update` (stage and
+  finalize) served by netlisten, optionally followed by rollback. Image
+  variant grub-verity or usr-verity. Docs:
+  docs/Development/Testing/Servicing-Tests.md.
+run: |
+  # -B: the Makefile does not list every source file these targets are built from.
+  make -B build bin/trident-rpms.tar.gz bin/storm-trident bin/netlisten bin/tailor
+  make artifacts/id_rsa artifacts/id_rsa.pub
+  .factory/tests/prepare-recipe-inputs.sh azl3 amd64
+  # Servicing requires exactly one test image under its artifacts directory (searched
+  # recursively), so it gets its own.
+  art="$PWD/target/factory-e2e/servicing/artifacts"; rm -rf "$art"; mkdir -p "$art/update-a" "$art/update-b"
+  bin/tailor --manifest tests/images/tailor/tailor.yaml build --force vm -s arch=amd64,distro=azl3,scenario=base,variant=grub-verity --output-dir "$art"
+  mv "$art/vm_amd64_grub-verity_base_azl3_qcow2.qcow2" "$art/trident-vm-grub-verity-testimage.qcow2"
+  bin/tailor --manifest tests/images/tailor/tailor.yaml build --force vm -s arch=amd64,distro=azl3,scenario=update,variant=grub-verity --output-dir "$art" --clones 2
+  mv "$art/vm_amd64_grub-verity_update_azl3_cosi_clone0.cosi" "$art/update-a/trident-vm-grub-verity-testimage.cosi"
+  mv "$art/vm_amd64_grub-verity_update_azl3_cosi_clone1.cosi" "$art/update-b/trident-vm-grub-verity-testimage.cosi"
+  bin/storm-trident run servicing -- --artifacts-dir "$art" --output-path ./target/servicing-output --platform qemu --ssh-private-key-path ./artifacts/id_rsa --verbose
+pipeline: ".pipelines/templates/stages/testing_servicing/vm-testing.yml"
+requires: [rust, go, docker, root, kvm, libvirt, vm-image, network, azure]
+minutes: 30
+sources: ["tools/storm/servicing/**", tests/images/tailor/trident-vm-testimage/image.yaml]
+behaviours:
+  - Repeated A/B updates over gRPC
+  - Update staging and finalization

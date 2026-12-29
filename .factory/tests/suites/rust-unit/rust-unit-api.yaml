@@ -1,0 +1,10 @@
+# Targeted Rust unit-test subsets. All of them are also part of source-rust;
+# they exist so a change can be re-tested quickly and so rules can name the
+# crate whose tests are the main evidence. trident_api needs --all-features:
+# without it, its tests do not compile. trident_api depends on trident-proto, whose build
+# script compiles protobuf definitions, so every crate built on it needs protoc.
+kind: unit
+description: Unit tests of trident_api (Host Configuration model, storage graph rules, validation) and sysdefs.
+run: cargo test --locked -p trident_api -p sysdefs --all-features
+requires: [rust, protoc]
+sources: ["crates/trident_api/src/**", "crates/sysdefs/src/**"]

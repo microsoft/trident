@@ -1,0 +1,10 @@
+description: User scripts (pre/post servicing hooks) and health checks.
+paths:
+  - crates/trident/src/subsystems/hooks.rs
+  - "crates/trident/src/health/**"
+  - crates/osutils/src/scripts.rs
+  - crates/trident_api/src/config/host/scripts.rs
+  - crates/trident_api/src/config/host/health.rs
+behaviours:
+  - Script hooks
+  - Health checks and rollback on failure

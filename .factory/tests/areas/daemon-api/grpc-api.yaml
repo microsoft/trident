@@ -1,0 +1,9 @@
+description: Protobuf API definitions, generated Rust bindings and the public Rust client library.
+paths:
+  - "proto/**"
+  - "crates/trident-proto/**"
+  - "crates/trident-client/**"
+  - "tools/pkg/tridentgrpc/**"
+behaviours:
+  - gRPC API compatibility
+  - Rust and Go client bindings
