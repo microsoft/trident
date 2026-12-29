@@ -82,7 +82,10 @@ this protocol; everything else applies unchanged.
   report).
 - **Checkpoint in a Copilot cloud agent session.** The pull request description is the
   checkpoint. Write it with the first progress report at intake and include it in every progress
-  report after that, because each report replaces the description. Until delivery the description
+  report after that, because each report replaces the description. If the runtime also wants a
+  progress checklist in the description, put the checklist first and the checkpoint after it.
+  After each report, read the pull request description back and confirm the checkpoint marker is
+  there; if it is not, report again. Until delivery the description
   is the checkpoint itself. At delivery it becomes the final pull request description followed by
   the checkpoint in a collapsed `<details>` section, whose first line is still the checkpoint
   marker.
@@ -92,6 +95,12 @@ this protocol; everything else applies unchanged.
 - **Draft pull requests.** If the runtime opens a draft pull request at the start and the change
   becomes ready, mark it ready for review if the runtime allows it; otherwise say in the final
   report that it is ready for a human to mark ready. A change that is not ready stays a draft.
+
+- **Unattended sessions.** Some runtimes pause and wait for a person when a tool needs approval
+  (for example reading a file outside the workspace), which stalls a job nobody is watching.
+  Keep everything inside the workspace: send long command output to
+  `.factory-work/<job>/logs/<name>.log` (`<command> > <log> 2>&1`) and search or tail that file,
+  rather than relying on output the runtime saves elsewhere.
 
 Do not invent further restrictions. In particular, the supervisor never tells a subagent not to
 read the factory's agent or skill files, and never narrows a subagent's role beyond its agent
@@ -303,8 +312,10 @@ task, it records it as a forwarded finding naming that task; that is progress, n
 - Inside the task loop run only the tests affected by the change (a single test file, module or
   package). The full validation suite runs once per integration test round, not inside every
   coder or reviewer turn.
-- Give long commands explicit timeouts. Do not leave background processes running when you
+- Give long commands explicit timeouts, based on the measured duration in `.factory/repo.md` or
+  the baseline, never a guess below it. Do not leave background processes running when you
   finish.
+- Send the output of long commands to a log under `.factory-work/<job>/logs/` and read it there.
 - Keep subagent prompts self-contained and short: point at files instead of pasting them.
 
 ## Commits, pushes and branches
