@@ -40,9 +40,9 @@ tokens to the schema when needed, but never rename or remove one.
 
 Large catalogs can keep `suites` and `areas` out of `catalog.yaml`. When either key is absent, the
 selector reads it from the directory of the same name beside the catalog: one item per
-`<id>.yaml` file, in any subdirectory (use subdirectories to group related items). The file name
-must equal the item's `id`, and a list may not be defined in both places. Each file is a single
-mapping that follows the schema's `suite` or `area` definition. To find what covers a path, read
+`<id>.yaml` file, in any subdirectory (subdirectories are only for grouping and carry no
+meaning). The file name is the id, so the file has no `id` key; otherwise it is a single mapping
+that follows the schema's `suite` or `area` definition. A list may not be defined in both places. To find what covers a path, read
 the rules in `catalog.yaml` and only the area and suite files they name.
 
 ## Using the selector

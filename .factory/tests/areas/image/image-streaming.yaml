@@ -1,4 +1,3 @@
-id: image-streaming
 description: COSI parsing and validation, HTTP/OCI image access, image streaming and the stream-image flow.
 paths:
   - "crates/trident/src/osimage/**"

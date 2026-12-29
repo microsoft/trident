@@ -1,4 +1,3 @@
-id: vm-tooling
 description: Go and Python tools used to boot and drive test VMs (netlaunch, netlisten, virtdeploy, isopatch, mkcosi, rcp, phonehome).
 paths:
   - "tools/cmd/**"

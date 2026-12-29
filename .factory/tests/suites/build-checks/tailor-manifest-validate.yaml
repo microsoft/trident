@@ -1,5 +1,4 @@
 # Build, packaging, generated-content and documentation checks.
-id: tailor-manifest-validate
 kind: lint
 description: Builds Tailor and strictly validates the test-image manifest and recipes under tests/images/tailor.
 run: |

@@ -1,4 +1,3 @@
-id: grpc-api
 description: Protobuf API definitions, generated Rust bindings and the public Rust client library.
 paths:
   - "proto/**"

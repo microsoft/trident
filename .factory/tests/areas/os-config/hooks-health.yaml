@@ -1,4 +1,3 @@
-id: hooks-health
 description: User scripts (pre/post servicing hooks) and health checks.
 paths:
   - crates/trident/src/subsystems/hooks.rs

@@ -1,4 +1,3 @@
-id: docs-website
 description: Documentation sources and the Docusaurus website.
 paths:
   - "docs/**"

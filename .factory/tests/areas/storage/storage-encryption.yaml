@@ -1,4 +1,3 @@
-id: storage-encryption
 description: LUKS encryption, TPM 2.0 sealing and PCR lock policies.
 paths:
   - crates/trident/src/engine/storage/encryption.rs

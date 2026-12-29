@@ -1,4 +1,3 @@
-id: pipelines
 description: Azure DevOps pipeline definitions and their helper scripts.
 paths:
   - ".pipelines/**"

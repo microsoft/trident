@@ -1,4 +1,3 @@
-id: network
 description: Network configuration of the target OS via netplan.
 paths:
   - crates/trident/src/subsystems/network.rs

@@ -1,4 +1,3 @@
-id: clean-install
 description: Clean-install orchestration, engine context, new-root setup and provisioning network.
 paths:
   - crates/trident/src/engine/clean_install.rs

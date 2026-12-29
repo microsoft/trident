@@ -1,4 +1,3 @@
-id: cosi-format
 description: Published COSI metadata schemas, samples and COSI helper scripts.
 paths:
   - "docs/Reference/Composable-OS-Image/**"

@@ -1,4 +1,3 @@
-id: ab-update
 description: A/B update staging and finalization, /etc overlay handling, update services.
 paths:
   - crates/trident/src/engine/ab_update.rs

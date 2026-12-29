@@ -1,4 +1,3 @@
-id: functional-test-harness
 description: Functional-test pytest harness and the Rust pytest/pytest_gen helper crates.
 paths:
   - "tests/functional_tests/**"

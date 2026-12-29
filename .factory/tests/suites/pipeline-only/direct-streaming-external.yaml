@@ -1,6 +1,5 @@
 # Suites that need inputs only the CI pipelines can provide (pipeline-built
 # images from other pipelines, non-public base images, physical hardware).
-id: direct-streaming-external
 kind: e2e
 description: >-
   Direct streaming of converted non-Azure-Linux images (Ubuntu variants of

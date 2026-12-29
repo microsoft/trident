@@ -1,4 +1,3 @@
-id: logging-telemetry
 description: Logging, log/trace streaming, metrics and diagnostics bundles.
 paths:
   - "crates/trident/src/logging/**"

@@ -1,6 +1,5 @@
 # Source validation (scripts/cloud-agent/validate.sh). No VM, no root.
 # Crate and Go module downloads are assumed cached by setup.sh.
-id: source-format
 kind: lint
 description: Formatting of Rust (cargo fmt), Python (black) and Go (gofmt -s on tools/).
 run: scripts/cloud-agent/validate.sh format

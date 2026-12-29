@@ -8,7 +8,8 @@
 #
 # Layout: this file holds the rules, `always` and `ignore`. Each suite is in
 # suites/<group>/<id>.yaml and each area in areas/<group>/<id>.yaml; the file
-# name must equal the id. Run `select.py check` after any change.
+# name is the id and groups are only for browsing. Run `select.py check` after
+# any change.
 #
 # Conventions used by the suite files:
 # - `run` is executed from the repository root. Multi-line values are shell

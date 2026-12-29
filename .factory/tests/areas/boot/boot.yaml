@@ -1,4 +1,3 @@
-id: boot
 description: Bootloader and boot path setup (GRUB, ESP, UKI, MSHV, boot entries, initrd, kexec).
 paths:
   - "crates/trident/src/engine/boot/**"

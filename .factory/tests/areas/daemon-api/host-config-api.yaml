@@ -1,4 +1,3 @@
-id: host-config-api
 description: Host Configuration data model, storage graph rules, primitives and the published JSON schema.
 paths:
   - "crates/trident_api/**"

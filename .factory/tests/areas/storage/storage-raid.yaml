@@ -1,4 +1,3 @@
-id: storage-raid
 description: Software RAID (mdadm) creation, resync and rebuild.
 paths:
   - crates/trident/src/engine/storage/raid.rs

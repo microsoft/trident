@@ -1,4 +1,3 @@
-id: management-datastore
 description: Trident's persistent datastore, Host Status, management subsystem and agent configuration.
 paths:
   - crates/trident/src/subsystems/management.rs

@@ -1,4 +1,3 @@
-id: storage-partitioning
 description: Disk selection, partition table creation, adoption of existing partitions and safety checks.
 paths:
   - "crates/trident/src/engine/storage/partitioning/**"

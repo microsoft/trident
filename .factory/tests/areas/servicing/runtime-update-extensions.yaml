@@ -1,4 +1,3 @@
-id: runtime-update-extensions
 description: Runtime (no-reboot) updates and systemd system/configuration extensions.
 paths:
   - crates/trident/src/engine/runtime_update.rs

@@ -1,6 +1,5 @@
 # Suites that need inputs only the CI pipelines can provide (pipeline-built
 # images from other pipelines, non-public base images, physical hardware).
-id: acl-native
 kind: e2e
 description: >-
   Native Azure Container Linux adoption: deploy a pre-created ACL image,

@@ -5,7 +5,6 @@
 # baremetal base from MCR and the images named in its run script. The
 # pipeline allows 20-30 minutes per image build and 50 minutes per scenario.
 # Docs: docs/Development/Testing/E2E-Tests.md.
-id: storm-e2e-extensions
 kind: e2e
 description: >-
   Configurations `extensions` and `misc`: system/configuration extensions

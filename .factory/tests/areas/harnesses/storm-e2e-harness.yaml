@@ -1,4 +1,3 @@
-id: storm-e2e-harness
 description: Storm e2e scenarios, configurations, shared storm utilities and helpers.
 paths:
   - "tools/storm/e2e/**"

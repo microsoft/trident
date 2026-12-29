@@ -1,4 +1,3 @@
-id: osutils-core
 description: Other osutils wrappers around system tools (exec, chroot, systemd, udev, files, dependencies, IPMI).
 paths:
   - "crates/osutils/**"

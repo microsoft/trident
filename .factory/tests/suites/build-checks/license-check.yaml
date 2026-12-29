@@ -1,5 +1,4 @@
 # Build, packaging, generated-content and documentation checks.
-id: license-check
 kind: lint
 description: >-
   cargo deny licence check over the workspace and regeneration of NOTICE

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "factory-tests/catalog.schema.json",
   "title": "Software factory test catalog",
-  "description": "A repository's test suites, the code areas they cover and the rules that select suites for a change. Read by the factory-tests selector; maintained by factory-analyst. 'suites' and 'areas' may be omitted from the catalog file; each is then read from a directory of that name beside it, one item per <id>.yaml file (subdirectories allowed, for grouping), each file validating against #/$defs/suite or #/$defs/area. A list may not be defined in both places.",
+  "description": "A repository's test suites, the code areas they cover and the rules that select suites for a change. Read by the factory-tests selector; maintained by factory-analyst. 'suites' and 'areas' may be omitted from the catalog file; each is then read from a directory of that name beside it, one item per <id>.yaml file (subdirectories allowed, for grouping). The file name is the id: a file holds the #/$defs/suite or #/$defs/area mapping without its 'id' key. A list may not be defined in both places.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "rules"],

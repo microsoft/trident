@@ -75,8 +75,8 @@ SPLIT_KINDS = ("suites", "areas")
 
 def load_catalog(path: Path) -> dict:
     """Load the catalog file, filling a missing 'suites' or 'areas' list from the
-    'suites/' or 'areas/' directory next to it: one item per '.yaml' file, any
-    depth of subdirectories, file name equal to the item's id."""
+    'suites/' or 'areas/' directory next to it: one item per '<id>.yaml' file, at
+    any depth of subdirectories. The id comes from the file name only."""
     try:
         import yaml  # type: ignore
     except ImportError as exc:
@@ -117,9 +117,10 @@ def load_catalog(path: Path) -> dict:
             if not isinstance(item, dict):
                 problems.append(f"{rel}: must hold a single mapping")
                 continue
-            if item.get("id") != f.stem:
-                problems.append(f"{rel}: file name must equal the id ({item.get('id')!r})")
-            items.append(item)
+            if "id" in item:
+                problems.append(f"{rel}: remove 'id'; the file name is the id")
+                continue
+            items.append({"id": f.stem, **item})
         data[kind] = items
     if problems:
         raise CatalogError("\n".join(problems))
@@ -537,21 +538,29 @@ def self_test() -> int:
                     for n, item in enumerate(sample[kind]):
                         f = root / kind / f"group{n % 2}" / f"{item['id']}.yaml"
                         f.parent.mkdir(parents=True, exist_ok=True)
-                        f.write_text(yaml.safe_dump(item))
+                        body = {k: v for k, v in item.items() if k != "id"}
+                        f.write_text(yaml.safe_dump(body))
                 cat = load_catalog(root / "catalog.yaml")
                 self.assertEqual(structural_errors(cat), [])
                 for kind in SPLIT_KINDS:
                     key = lambda i: i["id"]
                     self.assertEqual(sorted(cat[kind], key=key), sorted(sample[kind], key=key))
 
-                (root / "areas" / "group0" / "misnamed.yaml").write_text(
-                    yaml.safe_dump({"id": "other", "description": "d", "paths": ["x"]}))
+                (root / "areas" / "group0" / "extra.yaml").write_text(
+                    yaml.safe_dump({"id": "extra", "description": "d", "paths": ["x"]}))
+                (root / "areas" / "group0" / "Bad_Name.yaml").write_text(
+                    yaml.safe_dump({"description": "d", "paths": ["x"]}))
                 (root / "suites" / "lint.yml").write_text("id: lint")
                 with self.assertRaises(CatalogError) as ctx:
                     load_catalog(root / "catalog.yaml")
                 msg = str(ctx.exception)
-                self.assertIn("misnamed.yaml: file name must equal the id", msg)
+                self.assertIn("extra.yaml: remove 'id'; the file name is the id", msg)
                 self.assertIn("lint.yml: use the '.yaml' extension", msg)
+
+                (root / "areas" / "group0" / "extra.yaml").unlink()
+                (root / "suites" / "lint.yml").unlink()
+                errs = "\n".join(structural_errors(load_catalog(root / "catalog.yaml")))
+                self.assertIn("area 'Bad_Name': id must match", errs)
 
                 (root / "catalog.yaml").write_text(yaml.safe_dump(sample))
                 with self.assertRaises(CatalogError) as ctx:

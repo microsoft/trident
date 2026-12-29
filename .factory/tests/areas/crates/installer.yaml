@@ -1,4 +1,3 @@
-id: installer
 description: Interactive installer UI (trident-installer) and its systemd units.
 paths:
   - "crates/installer/**"

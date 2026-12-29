@@ -1,4 +1,3 @@
-id: storage-filesystems
 description: Filesystem creation, mounting, fstab, swap and writing OS image contents to block devices.
 paths:
   - crates/trident/src/engine/storage/filesystem.rs

@@ -1,5 +1,4 @@
 # Build, packaging, generated-content and documentation checks.
-id: api-docs-sync
 kind: lint
 description: >-
   Regenerates the Host Configuration reference docs, samples, schema, CLI

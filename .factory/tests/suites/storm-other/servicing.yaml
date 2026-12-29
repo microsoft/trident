@@ -1,5 +1,4 @@
 # Other storm scenarios on a local libvirt VM. Needs setup.sh --profile e2e.
-id: servicing
 kind: e2e
 description: >-
   Servicing loop on a qemu VM built from the qemu_guest base: deploy, then

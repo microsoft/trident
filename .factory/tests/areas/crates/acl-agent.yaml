@@ -1,4 +1,3 @@
-id: acl-agent
 description: trident-acl-agent, the update agent that polls an update server and drives Trident.
 paths:
   - "crates/trident-acl-agent/**"

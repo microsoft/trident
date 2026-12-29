@@ -1,5 +1,4 @@
 # Build, packaging, generated-content and documentation checks.
-id: cosi-schema
 kind: lint
 description: >-
   Checks each published COSI metadata JSON schema against the metaschema,

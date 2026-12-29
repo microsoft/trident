@@ -1,4 +1,3 @@
-id: daemon-cli
 description: Trident binary entry point, CLI, gRPC server, activity tracking and the local gRPC client.
 paths:
   - crates/trident/src/main.rs

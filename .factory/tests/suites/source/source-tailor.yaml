@@ -1,6 +1,5 @@
 # Source validation (scripts/cloud-agent/validate.sh). No VM, no root.
 # Crate and Go module downloads are assumed cached by setup.sh.
-id: source-tailor
 kind: unit
 description: >-
   The separate tools/tailor Rust workspace (pinned toolchain): fmt, clippy

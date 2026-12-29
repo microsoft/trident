@@ -1,4 +1,3 @@
-id: osconfig
 description: OS configuration of the target (users, services, modules, hostname, SELinux, additional files).
 paths:
   - "crates/trident/src/subsystems/osconfig/**"

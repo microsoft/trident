@@ -1,4 +1,3 @@
-id: packaging
 description: RPM spec, container images and build helper scripts.
 paths:
   - "packaging/rpm/**"

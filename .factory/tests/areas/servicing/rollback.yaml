@@ -1,4 +1,3 @@
-id: rollback
 description: Automatic and manual rollback, commit of a new boot.
 paths:
   - crates/trident/src/engine/rollback.rs

@@ -1,7 +1,6 @@
 # Functional tests: pytest against a libvirt VM booted from a test image,
 # running Rust tests built with the `functional-test` feature.
 # Needs setup.sh --profile e2e.
-id: functional-tests
 kind: functional
 description: >-
   Builds artifacts/trident-functest.qcow2 with Tailor (trident-functest

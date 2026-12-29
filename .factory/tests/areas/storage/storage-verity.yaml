@@ -1,4 +1,3 @@
-id: storage-verity
 description: dm-verity for root and /usr filesystems.
 paths:
   - crates/trident/src/engine/storage/verity.rs

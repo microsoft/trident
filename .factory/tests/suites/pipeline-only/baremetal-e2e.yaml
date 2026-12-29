@@ -1,6 +1,5 @@
 # Suites that need inputs only the CI pipelines can provide (pipeline-built
 # images from other pipelines, non-public base images, physical hardware).
-id: baremetal-e2e
 kind: e2e
 description: >-
   Legacy pytest e2e suite (tests/e2e_tests) on physical machines through

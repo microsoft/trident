@@ -1,5 +1,4 @@
 # Build, packaging, generated-content and documentation checks.
-id: make-build
 kind: integration
 description: >-
   Validates every checked-in Host Configuration YAML with `trident

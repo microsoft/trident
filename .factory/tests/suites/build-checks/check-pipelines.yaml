@@ -1,5 +1,4 @@
 # Build, packaging, generated-content and documentation checks.
-id: check-pipelines
 kind: lint
 description: >-
   Queues dry-run validations of the Azure DevOps pipeline definitions on the

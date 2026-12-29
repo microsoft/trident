@@ -1,5 +1,4 @@
 # Build, packaging, generated-content and documentation checks.
-id: tailor-e2e
 kind: e2e
 description: >-
   Tailor end-to-end: pure verbs (list, matrix, validate, explain, render)
