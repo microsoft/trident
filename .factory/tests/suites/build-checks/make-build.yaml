@@ -1,0 +1,21 @@
+# Build, packaging, generated-content and documentation checks.
+kind: integration
+description: >-
+  Validates every checked-in Host Configuration YAML with `trident
+  validate`, builds the Trident RPMs and the runtime container image, and
+  syntax-checks every shell script.
+run: |
+  # -B: the Makefile does not list every source file the release binaries are built from. Build
+  # first, so validate-configs checks the current implementation.
+  make -B bin/trident-rpms.tar.gz
+  make validate-configs
+  make docker-build
+  make check-sh
+pipeline: ".pipelines/templates/stages/validate_makefile/dev-build.yml: Make"
+requires: [rust, protoc, docker, network]
+minutes: 30
+sources: [Makefile, packaging/rpm/trident.spec, packaging/docker/Dockerfile.runtime]
+behaviours:
+  - RPM packaging and spec %check
+  - Runtime container image build
+  - Sample Host Configurations stay valid

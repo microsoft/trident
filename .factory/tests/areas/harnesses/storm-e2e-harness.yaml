@@ -1,0 +1,15 @@
+description: >-
+  Storm e2e scenarios, shared configuration files, storm utilities and helpers.
+  Each scenario's own Host Configuration under trident_configurations/ is a
+  separate storm-config-* area, so a change to one configuration requires that
+  configuration's scenario.
+paths:
+  - "tools/storm/e2e/*"
+  - "tools/storm/e2e/scenario/**"
+  - "tools/storm/e2e/testrings/**"
+  - "tools/storm/e2e/validate/**"
+  - "tools/storm/e2e/configurations/*"
+  - "tools/storm/utils/**"
+  - "tools/storm/helpers/**"
+  - "tools/storm/scripts/**"
+  - "tools/cmd/storm-trident/**"

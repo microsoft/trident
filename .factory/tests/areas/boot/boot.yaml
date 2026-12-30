@@ -1,0 +1,25 @@
+description: Bootloader and boot path setup (GRUB, ESP, UKI, MSHV, boot entries, initrd, kexec).
+paths:
+  - "crates/trident/src/engine/boot/**"
+  - crates/trident/src/engine/bootentries.rs
+  - crates/trident/src/engine/kexec.rs
+  - crates/trident/src/engine/mshv.rs
+  - crates/trident/src/subsystems/esp.rs
+  - "crates/trident/src/subsystems/esp/**"
+  - "crates/trident/src/subsystems/grub/**"
+  - crates/trident/src/subsystems/initrd.rs
+  - crates/trident/src/osimage/bootloader.rs
+  - crates/osutils/src/bootloaders.rs
+  - crates/osutils/src/efibootmgr.rs
+  - crates/osutils/src/efivar.rs
+  - crates/osutils/src/grub.rs
+  - crates/osutils/src/grub_mkconfig.rs
+  - crates/osutils/src/mkinitrd.rs
+  - crates/osutils/src/uki.rs
+  - crates/osutils/src/cmdline.rs
+  - crates/osmodifier/src/grub_cfg.rs
+  - crates/osmodifier/src/default_grub.rs
+behaviours:
+  - GRUB and UKI boot
+  - UEFI boot entries and fallback
+  - MSHV boot

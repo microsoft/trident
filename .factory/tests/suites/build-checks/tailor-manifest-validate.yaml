@@ -1,0 +1,8 @@
+# Build, packaging, generated-content and documentation checks.
+kind: lint
+description: Builds Tailor and strictly validates the test-image manifest and recipes under tests/images/tailor.
+run: |
+  make bin/tailor
+  bin/tailor --manifest tests/images/tailor/tailor.yaml validate --strict
+requires: [rust]
+sources: [tests/images/tailor/tailor.yaml]

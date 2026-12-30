@@ -1,0 +1,11 @@
+# Suites that need inputs only the CI pipelines can provide (pipeline-built
+# images from other pipelines, non-public base images, physical hardware).
+kind: e2e
+description: >-
+  Direct streaming of converted non-Azure-Linux images (Ubuntu variants of
+  external-streaming-conversion) and the GB200 variant, plus arm64. Their
+  base images are not publicly downloadable.
+pipeline: ".pipelines/templates/direct-streaming-test.yml"
+requires: [go, docker, root, kvm, libvirt, vm-image, pipeline-only]
+minutes: 60
+sources: ["tests/images/tailor/external-streaming-conversion/**"]

@@ -1,0 +1,20 @@
+# Storm e2e scenarios on a local libvirt VM (netlaunch installs from an
+# installer ISO, A/B updates are served by netlisten). Storm binds each
+# scenario to one Host Configuration, so each suite runs one configuration.
+# Every scenario needs setup.sh --profile e2e, Trident RPMs, Tailor, the
+# baremetal base from MCR and the images named in its run script. The
+# pipeline allows 20-30 minutes per image build and 50 minutes per scenario.
+# Docs: docs/Development/Testing/E2E-Tests.md.
+kind: e2e
+description: >-
+  Configuration `split` (host runtime only): install from the split
+  installer ISO, where the install is driven in separate steps. Uses
+  regular.cosi as in storm-e2e-base.
+run: |
+  images=$(.factory/tests/prepare-storm-e2e.sh host --regular-images)
+  bin/tailor --manifest tests/images/tailor/tailor.yaml build --force trident-installer -s arch=amd64,distro=azl3,runtime=host,scenario=split --output-dir artifacts
+  bin/storm-trident run split_vm-host -- --iso artifacts/trident-installer_amd64_split_host_azl3_iso.iso --test-image-dir "$images"
+pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+requires: [rust, protoc, go, docker, root, kvm, libvirt, vm-image, network]
+minutes: 50
+sources: [tools/storm/e2e/configurations/trident_configurations/split/trident-config.yaml]

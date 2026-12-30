@@ -1,0 +1,27 @@
+# Functional tests: pytest against a libvirt VM booted from a test image,
+# running Rust tests built with the `functional-test` feature.
+# Needs setup.sh --profile e2e.
+kind: functional
+description: >-
+  Builds artifacts/trident-functest.qcow2 with Tailor (trident-functest
+  recipe, baremetal base), deploys it with virtdeploy and runs the
+  functional-test Rust tests of trident, osutils and osmodifier inside the
+  VM through pytest (tests/functional_tests). Exercises real block devices:
+  partitioning, RAID, encryption, verity, filesystems, mounts, bootloader
+  tools. The pipeline allows 20 minutes for the image build. Narrow with
+  FILTER="<pytest selector>".
+run: |
+  make bin/tailor
+  bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
+  # conftest.py defaults to ~/.ssh/id_rsa.pub, which a fresh host lacks; use the repository's key
+  # pair (the private key is the same path without .pub).
+  make artifacts/id_rsa artifacts/id_rsa.pub
+  make functional-test FUNCTIONAL_TEST_EXTRA_PARAMS="--ssh-key $PWD/artifacts/id_rsa.pub"
+pipeline: ".pipelines/templates/stages/testing_functional/functional-testing.yml: FunctionalTests"
+requires: [rust, protoc, python, go, docker, root, kvm, libvirt, vm-image, network]
+minutes: 50
+sources: ["tests/functional_tests/**", "crates/pytest/**", "crates/pytest_gen/**", tests/images/tailor/trident-functest/image.yaml]
+behaviours:
+  - Storage operations on real block devices
+  - osutils wrappers against real system tools
+  - Engine and datastore behaviour on a live system

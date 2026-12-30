@@ -1,0 +1,12 @@
+description: COSI parsing and validation, HTTP/OCI image access, image streaming and the stream-image flow.
+paths:
+  - "crates/trident/src/osimage/**"
+  - "crates/trident/src/io_utils/**"
+  - crates/trident/src/stream.rs
+  - crates/trident/src/server/tridentserver/services/streaming.rs
+  - crates/trident/bin/cosi_reader.rs
+  - crates/trident_api/src/config/host/image.rs
+behaviours:
+  - COSI metadata parsing and validation
+  - HTTP range reads and OCI image pulls
+  - Direct streaming to disk

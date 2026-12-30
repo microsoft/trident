@@ -1,0 +1,11 @@
+description: Logging, log/trace streaming, metrics and diagnostics bundles.
+paths:
+  - "crates/trident/src/logging/**"
+  - crates/trident/src/telemetry.rs
+  - crates/trident/src/monitor_metrics.rs
+  - crates/trident/src/diagnostics.rs
+  - "crates/osutils/src/logging/**"
+  - scripts/log-explorer
+behaviours:
+  - Logstream and tracestream
+  - Diagnostics collection

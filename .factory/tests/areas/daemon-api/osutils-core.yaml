@@ -1,0 +1,6 @@
+description: Other osutils wrappers around system tools (exec, chroot, systemd, udev, files, dependencies, IPMI).
+paths:
+  - "crates/osutils/**"
+behaviours:
+  - Command execution and dependency checks
+  - chroot and systemd helpers

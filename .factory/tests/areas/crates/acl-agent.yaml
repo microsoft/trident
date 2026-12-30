@@ -1,0 +1,7 @@
+description: trident-acl-agent, the update agent that polls an update server and drives Trident.
+paths:
+  - "crates/trident-acl-agent/**"
+  - packaging/systemd/trident-acl-agent.service
+behaviours:
+  - Update-server protocol client
+  - Annotation-driven update orchestration

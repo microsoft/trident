@@ -1,0 +1,7 @@
+description: Offline initialisation of the datastore from an existing install, including ACL adoption.
+paths:
+  - "crates/trident/src/init/**"
+  - crates/sysdefs/src/acl.rs
+behaviours:
+  - Offline init from installation history
+  - ACL adoption

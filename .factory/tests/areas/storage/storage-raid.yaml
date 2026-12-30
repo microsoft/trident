@@ -1,0 +1,12 @@
+description: Software RAID (mdadm) creation, resync and rebuild.
+paths:
+  - crates/trident/src/engine/storage/raid.rs
+  - crates/trident/src/engine/storage/rebuild.rs
+  - crates/trident/src/subsystems/storage/raid.rs
+  - crates/trident/src/server/tridentserver/services/rebuild_raid.rs
+  - crates/osutils/src/mdadm.rs
+  - crates/trident_api/src/config/host/storage/raid.rs
+  - tools/storm/helpers/rebuild_raid.go
+behaviours:
+  - RAID creation and resync
+  - RAID rebuild after disk replacement

@@ -1,0 +1,8 @@
+description: Network configuration of the target OS via netplan.
+paths:
+  - crates/trident/src/subsystems/network.rs
+  - crates/osutils/src/netplan.rs
+  - crates/trident_api/src/config/host/os/network.rs
+  - packaging/systemd/trident-network.service
+behaviours:
+  - Netplan network configuration

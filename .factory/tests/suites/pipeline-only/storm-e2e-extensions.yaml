@@ -1,0 +1,18 @@
+# Suites that need inputs only the CI pipelines can provide (pipeline-built
+# images from other pipelines, non-public base images, physical hardware).
+# This storm e2e scenario also needs a system extension image built and
+# pushed to an Azure Container Registry, whose coordinates the pipeline
+# supplies; there is no local preparation for them.
+kind: e2e
+description: >-
+  Storm e2e configurations `extensions` and `misc`: system/configuration
+  extensions and OCI-hosted images pulled from an Azure Container Registry
+  (`bin/storm-trident run extensions_vm-host` with the pipeline's
+  `--sysext-acr/--sysext-repo/--sysext-tag/--sysext-file`). Disabled in every
+  ring until test guests can authenticate to the registry.
+pipeline: ".pipelines/templates/stages/testing_e2e/test_execution_template.yml: Testing"
+requires: [rust, protoc, go, docker, root, kvm, libvirt, vm-image, network, azure, pipeline-only]
+minutes: 50
+sources:
+  - tools/storm/e2e/configurations/trident_configurations/extensions/trident-config.yaml
+  - tools/storm/e2e/configurations/trident_configurations/misc/trident-config.yaml

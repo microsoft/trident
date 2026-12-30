@@ -1,0 +1,8 @@
+# Targeted Rust unit-test subsets. All of them are also part of source-rust;
+# they exist so a change can be re-tested quickly and so rules can name the
+# crate whose tests are the main evidence.
+kind: unit
+description: Unit tests of the trident crate (engine, subsystems, server, CLI, COSI reader, I/O utilities).
+run: cargo test --locked -p trident
+requires: [rust, protoc]
+sources: ["crates/trident/src/**"]
