@@ -367,59 +367,73 @@ func (cfg AzureConfig) waitForAllocation(vmName string, size string) error {
 			[]string{"vm", "get-instance-view", "-g", resourceGroup, "-n", vmName,
 				"--query", "{state: provisioningState, codes: instanceView.statuses[].code}", "-o", "json"},
 		)
+		transient := false
 		if err != nil {
-			if !isResourceNotFound(stderr) {
+			switch classifyVmReadError(stderr) {
+			case vmReadNotCreated:
+				instanceView = ""
+			case vmReadTransient:
+				// Keep polling; the deadline below still bounds the wait.
+				logrus.Warnf("Transient error reading Azure VM '%s', retrying:\n%s", vmName, stderr)
+				transient = true
+			default:
 				return fmt.Errorf("failed to read Azure VM '%s' while waiting for allocation (%w):\n%s", vmName, err, stderr)
 			}
-			// The VM resource does not exist yet.
-			instanceView = ""
 		}
-		// Enable boot diagnostics as soon as the VM exists, so the serial log
-		// covers the first boot. DeployAzureVM retries this after allocation.
-		if instanceView != "" && !bootDiagnosticsEnabled {
-			_, err := cfg.CallAzCli(
-				[]string{"vm", "boot-diagnostics", "enable", "--name", vmName, "--resource-group", resourceGroup},
-				true,
-			)
-			bootDiagnosticsEnabled = err == nil
-		}
-		// The instance view decides most polls on its own. Failed deployments
-		// are only needed when the VM is missing or has failed, to find the
-		// cause.
-		state, detail := classifyAllocation(instanceView, "[]")
-		if instanceView == "" || state == allocationFailed {
-			deploymentErrors, err := cfg.CallAzCli(
-				[]string{"deployment", "group", "list", "-g", resourceGroup,
-					"--query", "[?properties.provisioningState=='Failed'].properties.error", "-o", "json"},
-				false,
-			)
-			if err != nil {
-				deploymentErrors = ""
+		if !transient {
+			// Enable boot diagnostics as soon as the VM exists, so the serial log
+			// covers the first boot. DeployAzureVM retries this after allocation.
+			if instanceView != "" && !bootDiagnosticsEnabled {
+				_, err := cfg.CallAzCli(
+					[]string{"vm", "boot-diagnostics", "enable", "--name", vmName, "--resource-group", resourceGroup},
+					true,
+				)
+				bootDiagnosticsEnabled = err == nil
 			}
-			state, detail = classifyAllocation(instanceView, deploymentErrors)
-		}
+			// The instance view decides most polls on its own. Failed deployments
+			// are only needed when the VM is missing or has failed, to find the
+			// cause.
+			state, detail := classifyAllocation(instanceView, "[]")
+			if instanceView == "" || state == allocationFailed {
+				deploymentErrors, err := cfg.CallAzCli(
+					[]string{"deployment", "group", "list", "-g", resourceGroup,
+						"--query", "[?properties.provisioningState=='Failed'].properties.error", "-o", "json"},
+					false,
+				)
+				if err != nil {
+					deploymentErrors = ""
+				}
+				state, detail = classifyAllocation(instanceView, deploymentErrors)
+			}
 
-		switch state {
-		case allocationSucceeded:
-			logrus.Infof("Azure VM '%s' allocated with size %s", vmName, size)
-			return nil
-		case allocationFailed:
-			if isVmSizeUnavailable(detail) {
-				return &vmSizeUnavailableError{size: size, detail: detail, resourcesCreated: true}
+			switch state {
+			case allocationSucceeded:
+				logrus.Infof("Azure VM '%s' allocated with size %s", vmName, size)
+				return nil
+			case allocationFailed:
+				if isVmSizeUnavailable(detail) {
+					return &vmSizeUnavailableError{size: size, detail: detail, resourcesCreated: true}
+				}
+				return fmt.Errorf("Azure VM '%s' failed to deploy with size %s:\n%s", vmName, size, detail)
 			}
-			return fmt.Errorf("Azure VM '%s' failed to deploy with size %s:\n%s", vmName, size, detail)
 		}
 
 		if time.Now().After(deadline) {
 			return fmt.Errorf("timed out after %s waiting for Azure VM '%s' to be allocated with size %s", allocationTimeout, vmName, size)
 		}
 		logrus.Tracef("Waiting for Azure VM '%s' to be allocated: %s", vmName, instanceView)
-		if bootDiagnosticsEnabled {
-			time.Sleep(allocationPollInterval)
-		} else {
-			time.Sleep(bootDiagnosticsPollInterval)
-		}
+		time.Sleep(nextAllocationPoll(transient, bootDiagnosticsEnabled))
 	}
+}
+
+// nextAllocationPoll picks the delay before the next allocation poll. Polls
+// are fast until boot diagnostics are on, except after a transient error,
+// where fast polling across many workers would add to throttling.
+func nextAllocationPoll(transient bool, bootDiagnosticsEnabled bool) time.Duration {
+	if transient || bootDiagnosticsEnabled {
+		return allocationPollInterval
+	}
+	return bootDiagnosticsPollInterval
 }
 
 func (cfg AzureConfig) CleanupAzureVM() error {
@@ -988,8 +1002,95 @@ func (cfg AzureConfig) callAzCliSplit(azArgs []string) (string, string, error) {
 	return stdout.String(), stderr.String(), err
 }
 
-// isResourceNotFound reports whether an az error means the requested resource
-// does not exist yet, as opposed to an auth, throttling or service failure.
-func isResourceNotFound(azStderr string) bool {
-	return strings.Contains(azStderr, "(ResourceNotFound)")
+type vmReadErrorKind int
+
+const (
+	// The VM resource does not exist yet; keep polling.
+	vmReadNotCreated vmReadErrorKind = iota
+	// Throttling, a server-side 5xx or a dropped connection; keep polling.
+	vmReadTransient
+	// Authentication, a missing parent or resource group, or anything
+	// unrecognized; stop polling.
+	vmReadFatal
+)
+
+// Error text from az when the VM resource does not exist yet. While a VM is
+// being created, get-instance-view can answer with either code.
+var vmNotCreatedMarkers = []string{"(ResourceNotFound)", "(NotFound)"}
+
+// Error text from az that will not clear by waiting. Checked before the
+// transient markers so an auth failure that mentions a retry still stops.
+var vmReadFatalMarkers = []string{
+	"(AuthorizationFailed)",
+	"(InvalidAuthenticationToken", // Also matches the Tenant and Audience variants.
+	"(ExpiredAuthenticationToken)",
+	"Please run 'az login' to setup account.",
+	"(ParentResourceNotFound)",
+	"(ResourceGroupNotFound)",
+}
+
+// Entra ID sign-in error codes, e.g. "AADSTS700024: Client assertion is not
+// within its valid time range." These are fatal unless every code present is
+// documented as transient.
+var aadstsCode = regexp.MustCompile(`AADSTS(\d+)`)
+
+// AADSTS90033 is documented as "A transient error has occurred."
+var transientAadstsCodes = []string{"90033"}
+
+// onlyTransientAadsts reports whether azStderr has AADSTS codes and all of
+// them are transient.
+func onlyTransientAadsts(azStderr string) bool {
+	matches := aadstsCode.FindAllStringSubmatch(azStderr, -1)
+	return len(matches) > 0 && !slices.ContainsFunc(matches, func(m []string) bool {
+		return !slices.Contains(transientAadstsCodes, m[1])
+	})
+}
+
+// Error text from az, azure-core and urllib3 for failures that usually clear
+// on retry.
+var vmReadTransientMarkers = []string{
+	// Compute throttling: OperationNotAllowed with a TooManyRequests detail.
+	"(TooManyRequests)",
+	"too many requests have been received for this subscription",
+	"(RetryableError", // Also matches RetryableErrorDueToAnotherOperation.
+	// Server errors, with an ARM error body or as a bare HTTP status.
+	"(InternalServerError)",
+	"(ServiceUnavailable)",
+	"(GatewayTimeout)",
+	"(BadGateway)",
+	"Operation returned an invalid status 'Internal Server Error'",
+	"Operation returned an invalid status 'Service Unavailable'",
+	"Operation returned an invalid status 'Gateway Timeout'",
+	"Operation returned an invalid status 'Bad Gateway'",
+	// Transport errors.
+	"Connection aborted.",
+	"Connection reset by peer",
+	"Read timed out.",
+	"Max retries exceeded with url",
+	"Failed to establish a new connection",
+}
+
+// classifyVmReadError decides whether a failed `az vm get-instance-view`
+// during allocation polling should keep polling or stop.
+func classifyVmReadError(azStderr string) vmReadErrorKind {
+	contains := func(markers []string) bool {
+		return slices.ContainsFunc(markers, func(marker string) bool {
+			return strings.Contains(azStderr, marker)
+		})
+	}
+	switch {
+	case contains(vmReadFatalMarkers):
+		return vmReadFatal
+	case aadstsCode.MatchString(azStderr):
+		if onlyTransientAadsts(azStderr) {
+			return vmReadTransient
+		}
+		return vmReadFatal
+	case contains(vmNotCreatedMarkers):
+		return vmReadNotCreated
+	case contains(vmReadTransientMarkers):
+		return vmReadTransient
+	default:
+		return vmReadFatal
+	}
 }
