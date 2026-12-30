@@ -700,8 +700,7 @@ impl Trident {
             let image = Self::get_cosi_image(&mut host_config)?;
             let image_hash = Some(image.metadata_sha384());
 
-            // Ensure that the cosi and host os_release align
-            let host_os_release = OsRelease::read().unwrap_or_default();
+            let host_os_release = OsRelease::read_host()?;
             OsRelease::ensure_matching_distro(&host_os_release, image.os_release())
                 .structured(InvalidInputError::MismatchedOsRelease)
                 .message("Cannot run A/B Update due to OS release mismatch")?;

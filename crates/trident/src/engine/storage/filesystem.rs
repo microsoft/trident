@@ -525,6 +525,8 @@ mod functional_test {
         )
         .unwrap();
 
+        repart::refresh_device_metadata(TEST_DISK_DEVICE_PATH).unwrap();
+
         // Confirm that /dev/sdb has been reformatted to ext4
         let block_device = lsblk::get(Path::new(TEST_DISK_DEVICE_PATH)).unwrap();
 

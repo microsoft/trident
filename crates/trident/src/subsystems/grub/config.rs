@@ -9,7 +9,7 @@ use osutils::{
     blkid,
     grub::GrubConfig,
     grub_mkconfig::GrubMkConfigScript,
-    osrelease::{AzureLinuxRelease, Distro},
+    osrelease::{AzureLinuxRelease, Distro, OsRelease},
 };
 use trident_api::{
     config::Selinux,
@@ -25,14 +25,22 @@ use crate::engine::{boot::get_update_esp_dir_name, storage::verity, EngineContex
 
 /// Updates the boot filesystem UUID on the search command inside the GRUB
 /// config.
-fn update_grub_config_esp(grub_config_path: &Path, boot_fs_uuid: &Uuid) -> Result<(), Error> {
+fn update_grub_config_esp(
+    grub_config_path: &Path,
+    boot_fs_uuid: &Uuid,
+    image_distro: &Distro,
+) -> Result<(), Error> {
     debug!(
         "Updating ESP GRUB config at path '{}' with UUID '{}'",
         grub_config_path.display(),
         boot_fs_uuid
     );
     let mut grub_config = GrubConfig::read(grub_config_path)?;
-    grub_config.update_search(boot_fs_uuid)?;
+    if image_distro.is_azl4() {
+        grub_config.update_search_with_fallback(boot_fs_uuid)?;
+    } else {
+        grub_config.update_search(boot_fs_uuid)?;
+    }
     grub_config.write()
 }
 
@@ -64,9 +72,14 @@ pub(super) fn update_configs(ctx: &EngineContext) -> Result<(), Error> {
     let boot_grub_config_path = Path::new(ROOT_MOUNT_POINT_PATH).join(GRUB2_CONFIG_RELATIVE_PATH);
 
     // Update GRUB config on the boot device (volume holding /boot)
-    match ctx.host_os_release.get_distro() {
-        Distro::AzureLinux(AzureLinuxRelease::AzL3) => {
-            update_grub_config_azl3(ctx, &root_device_path, &boot_grub_config_path)?;
+    // Prefer image metadata while preserving the legacy AZL3 compatibility case.
+    let image_distro = grub_config_distro(
+        ctx.image.as_ref().map(|image| image.os_release()),
+        &ctx.host_os_release,
+    );
+    match image_distro {
+        Distro::AzureLinux(AzureLinuxRelease::AzL3 | AzureLinuxRelease::AzL4) => {
+            update_grub_config(ctx, &root_device_path, &boot_grub_config_path)?;
         }
 
         d => bail!("Unsupported distro for GRUB config update: {d:?}"),
@@ -80,22 +93,37 @@ pub(super) fn update_configs(ctx: &EngineContext) -> Result<(), Error> {
         .join(get_update_esp_dir_name(ctx).context("Failed to get update install ID")?)
         .join(GRUB2_CONFIG_FILENAME);
 
-    update_grub_config_esp(&bootentry_config_path, &boot_uuid).context(format!(
+    update_grub_config_esp(&bootentry_config_path, &boot_uuid, &image_distro).context(format!(
         "Failed to update GRUB config at path '{}'",
         bootentry_config_path.display()
     ))
 }
 
-/// Updates the GRUB config for Azure Linux 3.0 using OS modifier.
-fn update_grub_config_azl3(
+/// Preserves versionless AZL3 image compatibility without masking explicit versions.
+fn grub_config_distro(image: Option<&OsRelease>, host: &OsRelease) -> Distro {
+    let Some(image) = image else {
+        return host.get_distro();
+    };
+    if image.version_id.is_none()
+        && host.get_distro().is_azl3()
+        && image.id == host.id
+        && image.variant_id == host.variant_id
+    {
+        return Distro::AzureLinux(AzureLinuxRelease::AzL3);
+    }
+    image.get_distro()
+}
+
+/// Updates the GRUB config for Azure Linux (3.0 and 4.0) using OS modifier.
+fn update_grub_config(
     ctx: &EngineContext,
     root_device_path: &Path,
     boot_grub_config_path: &Path,
 ) -> Result<(), Error> {
-    // For azl 3.0, we need to disable cloud-init's network configuration when Trident is
-    // configuring the network. This is done by setting the 'network-config' kernel parameter
-    // to 'disabled'.
-    if ctx.spec.os.netplan.is_some() {
+    let is_azl4 = ctx.image_distro().is_azl4();
+    // AZL3 sources /etc/default/grub.d/*.cfg, while AZL4's native defaults do not.
+    // Keep AZL3's drop-in; AZL4 applies the flag through BootConfig below.
+    if ctx.spec.os.netplan.is_some() && !is_azl4 {
         info!("Disabling default cloud-init network config");
         let mut disable_default_cloud_init_network = GrubMkConfigScript::new("prefer-netplan");
         disable_default_cloud_init_network.add_kv_param("network-config", "disabled");
@@ -104,7 +132,7 @@ fn update_grub_config_azl3(
             .context("Failed to disable default cloud-init network config")?;
     }
 
-    debug!("Updating GRUB config for Azure Linux 3.0 with OS modifier");
+    debug!("Updating GRUB config with OS modifier");
 
     // OS modifier will read values of verity, selinux, root device, and overlay from original GRUB config
     // stamp them into /etc/default/grub and regenerate the GRUB config using grub-mkconfig.
@@ -218,6 +246,7 @@ fn update_grub_config_azl3(
         overlays,
         verity,
         root_device: Some(root_device_str.to_string()),
+        disable_cloud_init_networking: is_azl4 && ctx.spec.os.netplan.is_some(),
     };
 
     osmodifier::modify_boot(&osmod_ctx, &config)
@@ -226,6 +255,86 @@ fn update_grub_config_azl3(
     debug!("Finished updating GRUB config for Azure Linux 3.0 with OS modifier");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_esp_search_fallback_only_for_azl4_image() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("grub.cfg");
+        let old_uuid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        let new_uuid = Uuid::parse_str("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb").unwrap();
+        for contents in [
+            format!("search --set=root --future-flag --fs-uuid {old_uuid}\n"),
+            format!("search --fs-uuid --set=root {old_uuid}\n"),
+        ] {
+            for release in [AzureLinuxRelease::AzL3, AzureLinuxRelease::AzL4] {
+                fs::write(&path, &contents).unwrap();
+                let result = update_grub_config_esp(&path, &new_uuid, &Distro::AzureLinux(release));
+
+                if release == AzureLinuxRelease::AzL4 {
+                    result.unwrap();
+                    assert_eq!(
+                        fs::read_to_string(&path).unwrap(),
+                        contents.replace(old_uuid, &new_uuid.to_string())
+                    );
+                } else {
+                    let error = result.unwrap_err();
+                    assert!(error.to_string().contains("Unable to find search command"));
+                    assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_grub_config_distro_preserves_versionless_azl3() {
+        let host = OsRelease {
+            id: Some("azurelinux".to_string()),
+            version_id: Some("3.0".to_string()),
+            ..Default::default()
+        };
+        let image = OsRelease {
+            version_id: None,
+            ..host.clone()
+        };
+        let expected = Distro::AzureLinux(AzureLinuxRelease::AzL3);
+        assert_eq!(grub_config_distro(Some(&image), &host), expected);
+        assert_eq!(grub_config_distro(None, &host), expected);
+    }
+
+    #[test]
+    fn test_grub_config_distro_does_not_mask_image_metadata() {
+        let azl4 = Distro::AzureLinux(AzureLinuxRelease::AzL4);
+        let unknown_azl = Distro::AzureLinux(AzureLinuxRelease::Other);
+        for (version, id, variant, host_version, expected) in [
+            (Some("4.0"), "azurelinux", None, "3.0", azl4),
+            (Some("5.0"), "azurelinux", None, "3.0", unknown_azl),
+            (None, "ubuntu", None, "3.0", Distro::Ubuntu),
+            (None, "azurelinux", Some("different"), "3.0", unknown_azl),
+            (None, "azurelinux", None, "4.0", unknown_azl),
+        ] {
+            let host = OsRelease {
+                id: Some("azurelinux".to_string()),
+                version_id: Some(host_version.to_string()),
+                ..Default::default()
+            };
+            let image = OsRelease {
+                id: Some(id.to_string()),
+                version_id: version.map(str::to_string),
+                variant_id: variant.map(str::to_string),
+                ..Default::default()
+            };
+            assert_eq!(
+                grub_config_distro(Some(&image), &host),
+                expected,
+                "image={image:?}, host={host:?}"
+            );
+        }
+    }
 }
 
 #[cfg(feature = "functional-test")]
@@ -363,11 +472,17 @@ pub(crate) mod functional_test {
                         kernel_name: formatcp!("{TEST_DISK_DEVICE_PATH}1").into(),
                         path: Some(formatcp!("{TEST_DISK_DEVICE_PATH}1").into()),
                         part_uuid: Some(part1.uuid.into()),
-                        ptuuid: None,
+                        ptuuid: if osutils::osrelease::is_azl4().unwrap() {
+                            block_device.ptuuid.clone()
+                        } else {
+                            None
+                        },
                         partn: Some(1),
                         size: part1.size,
                         parent_kernel_name: Some(PathBuf::from(TEST_DISK_DEVICE_PATH)),
-                        partition_table_type: None,
+                        partition_table_type: osutils::osrelease::is_azl4()
+                            .unwrap()
+                            .then_some(PartitionTableType::Gpt),
                         readonly: false,
                         blkdev_type: BlockDeviceType::Partition,
                         ..Default::default()
@@ -377,11 +492,17 @@ pub(crate) mod functional_test {
                         kernel_name: formatcp!("{TEST_DISK_DEVICE_PATH}2").into(),
                         path: Some(formatcp!("{TEST_DISK_DEVICE_PATH}2").into()),
                         part_uuid: Some(part2.uuid.into()),
-                        ptuuid: None,
+                        ptuuid: if osutils::osrelease::is_azl4().unwrap() {
+                            block_device.ptuuid.clone()
+                        } else {
+                            None
+                        },
                         partn: Some(2),
                         size: part2.size,
                         parent_kernel_name: Some(PathBuf::from(TEST_DISK_DEVICE_PATH)),
-                        partition_table_type: None,
+                        partition_table_type: osutils::osrelease::is_azl4()
+                            .unwrap()
+                            .then_some(PartitionTableType::Gpt),
                         readonly: false,
                         blkdev_type: BlockDeviceType::Partition,
                         ..Default::default()
@@ -391,11 +512,17 @@ pub(crate) mod functional_test {
                         kernel_name: formatcp!("{TEST_DISK_DEVICE_PATH}3").into(),
                         path: Some(formatcp!("{TEST_DISK_DEVICE_PATH}3").into()),
                         part_uuid: Some(part3.uuid.into()),
-                        ptuuid: None,
+                        ptuuid: if osutils::osrelease::is_azl4().unwrap() {
+                            block_device.ptuuid.clone()
+                        } else {
+                            None
+                        },
                         partn: Some(3),
                         size: part3.size,
                         parent_kernel_name: Some(PathBuf::from(TEST_DISK_DEVICE_PATH)),
-                        partition_table_type: None,
+                        partition_table_type: osutils::osrelease::is_azl4()
+                            .unwrap()
+                            .then_some(PartitionTableType::Gpt),
                         readonly: false,
                         blkdev_type: BlockDeviceType::Partition,
                         ..Default::default()
@@ -405,11 +532,17 @@ pub(crate) mod functional_test {
                         kernel_name: formatcp!("{TEST_DISK_DEVICE_PATH}4").into(),
                         path: Some(formatcp!("{TEST_DISK_DEVICE_PATH}4").into()),
                         part_uuid: Some(part4.uuid.into()),
-                        ptuuid: None,
+                        ptuuid: if osutils::osrelease::is_azl4().unwrap() {
+                            block_device.ptuuid.clone()
+                        } else {
+                            None
+                        },
                         partn: Some(4),
                         size: part4.size,
                         parent_kernel_name: Some(PathBuf::from(TEST_DISK_DEVICE_PATH)),
-                        partition_table_type: None,
+                        partition_table_type: osutils::osrelease::is_azl4()
+                            .unwrap()
+                            .then_some(PartitionTableType::Gpt),
                         readonly: false,
                         blkdev_type: BlockDeviceType::Partition,
                         ..Default::default()
@@ -445,11 +578,17 @@ pub(crate) mod functional_test {
                         kernel_name: formatcp!("{TEST_DISK_DEVICE_PATH}1").into(),
                         path: Some(formatcp!("{TEST_DISK_DEVICE_PATH}1").into()),
                         part_uuid: Some(part1.uuid.into()),
-                        ptuuid: None,
+                        ptuuid: if osutils::osrelease::is_azl4().unwrap() {
+                            block_device.ptuuid.clone()
+                        } else {
+                            None
+                        },
                         partn: Some(1),
                         size: part1.size,
                         parent_kernel_name: Some(PathBuf::from(TEST_DISK_DEVICE_PATH)),
-                        partition_table_type: None,
+                        partition_table_type: osutils::osrelease::is_azl4()
+                            .unwrap()
+                            .then_some(PartitionTableType::Gpt),
                         readonly: false,
                         blkdev_type: BlockDeviceType::Partition,
                         ..Default::default()
@@ -459,11 +598,17 @@ pub(crate) mod functional_test {
                         kernel_name: formatcp!("{TEST_DISK_DEVICE_PATH}2").into(),
                         path: Some(formatcp!("{TEST_DISK_DEVICE_PATH}2").into()),
                         part_uuid: Some(part2.uuid.into()),
-                        ptuuid: None,
+                        ptuuid: if osutils::osrelease::is_azl4().unwrap() {
+                            block_device.ptuuid.clone()
+                        } else {
+                            None
+                        },
                         partn: Some(2),
                         size: part2.size,
                         parent_kernel_name: Some(PathBuf::from(TEST_DISK_DEVICE_PATH)),
-                        partition_table_type: None,
+                        partition_table_type: osutils::osrelease::is_azl4()
+                            .unwrap()
+                            .then_some(PartitionTableType::Gpt),
                         readonly: false,
                         blkdev_type: BlockDeviceType::Partition,
                         ..Default::default()
@@ -473,11 +618,17 @@ pub(crate) mod functional_test {
                         kernel_name: formatcp!("{TEST_DISK_DEVICE_PATH}3").into(),
                         path: Some(formatcp!("{TEST_DISK_DEVICE_PATH}3").into()),
                         part_uuid: Some(part3.uuid.into()),
-                        ptuuid: None,
+                        ptuuid: if osutils::osrelease::is_azl4().unwrap() {
+                            block_device.ptuuid.clone()
+                        } else {
+                            None
+                        },
                         partn: Some(3),
                         size: part3.size,
                         parent_kernel_name: Some(PathBuf::from(TEST_DISK_DEVICE_PATH)),
-                        partition_table_type: None,
+                        partition_table_type: osutils::osrelease::is_azl4()
+                            .unwrap()
+                            .then_some(PartitionTableType::Gpt),
                         readonly: false,
                         blkdev_type: BlockDeviceType::Partition,
                         ..Default::default()

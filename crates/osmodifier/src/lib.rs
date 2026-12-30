@@ -154,17 +154,32 @@ pub fn update_default_grub(ctx: &OsModifierContext) -> Result<(), Error> {
     Ok(())
 }
 
-/// Apply boot-specific modifications: SELinux, overlays, verity, root device.
+/// Apply boot-specific modifications: SELinux, overlays, verity, root device,
+/// and cloud-init networking.
 ///
 /// This replaces the Go `osmodifier --config-file` codepath for
 /// [`BootConfig`]. Updates /etc/default/grub and regenerates via
 /// grub2-mkconfig.
 pub fn modify_boot(ctx: &OsModifierContext, config: &BootConfig) -> Result<(), Error> {
+    modify_boot_with(ctx, config, grub_cfg::run_grub_mkconfig)
+}
+
+fn modify_boot_with(
+    ctx: &OsModifierContext,
+    config: &BootConfig,
+    regenerate: impl FnOnce(&OsModifierContext) -> Result<(), Error>,
+) -> Result<(), Error> {
     config.validate().context("Invalid boot config")?;
     info!("Applying boot configuration modifications");
 
     let mut default_grub = default_grub::DefaultGrub::read(ctx)?;
     let mut changed = false;
+
+    if config.disable_cloud_init_networking {
+        default_grub
+            .update_cmdline_args(&["network-config"], &["network-config=disabled".to_owned()])?;
+        changed = true;
+    }
 
     if let Some(ref selinux_cfg) = config.selinux {
         if let Some(ref mode) = selinux_cfg.mode {
@@ -225,8 +240,7 @@ pub fn modify_boot(ctx: &OsModifierContext, config: &BootConfig) -> Result<(), E
 
     if changed {
         default_grub.write()?;
-        grub_cfg::run_grub_mkconfig(ctx)
-            .context("Failed to regenerate GRUB config after boot modifications")?;
+        regenerate(ctx).context("Failed to regenerate GRUB config after boot modifications")?;
     }
 
     Ok(())
@@ -244,6 +258,10 @@ fn format_corruption_option(opt: &CorruptionOption) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::fs;
+
+    use tempfile::tempdir;
 
     #[test]
     fn path_default_root_returns_absolute_path_unchanged() {
@@ -297,6 +315,73 @@ mod tests {
         };
         // A bare "/" should resolve to the root itself
         assert_eq!(ctx.path("/"), PathBuf::from("/tmp/testroot"));
+    }
+
+    #[test]
+    fn modify_boot_sets_cloud_init_network_flag_idempotently() {
+        let tmp = tempdir().unwrap();
+        let ctx = OsModifierContext {
+            root: tmp.path().to_path_buf(),
+        };
+        let path = ctx.path("/etc/default/grub");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "GRUB_CMDLINE_LINUX=\"quiet network-config=old roothash=keep network-config=other\"\n\
+             GRUB_CMDLINE_LINUX_DEFAULT=\"console=ttyS0\"\n",
+        )
+        .unwrap();
+        let config = BootConfig {
+            selinux: None,
+            overlays: vec![],
+            verity: None,
+            root_device: None,
+            disable_cloud_init_networking: true,
+        };
+
+        let mut regenerations = 0;
+        for _ in 0..2 {
+            modify_boot_with(&ctx, &config, |ctx| {
+                regenerations += 1;
+                let grub = default_grub::DefaultGrub::read(ctx)?;
+                assert_eq!(
+                    grub.get_variable(constants::GRUB_VAR_CMDLINE_LINUX),
+                    Some("quiet roothash=keep network-config=disabled".to_string())
+                );
+                assert_eq!(
+                    grub.get_variable(constants::GRUB_VAR_CMDLINE_LINUX_DEFAULT),
+                    Some("console=ttyS0".to_string())
+                );
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert_eq!(regenerations, 2);
+    }
+
+    #[test]
+    fn modify_boot_leaves_cloud_init_networking_unchanged_when_not_requested() {
+        let tmp = tempdir().unwrap();
+        let ctx = OsModifierContext {
+            root: tmp.path().to_path_buf(),
+        };
+        let path = ctx.path("/etc/default/grub");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let initial = "# Preserve this configuration\n\
+                       GRUB_CMDLINE_LINUX=\"quiet network-config=custom\"\n";
+        fs::write(&path, initial).unwrap();
+        let config = BootConfig {
+            selinux: None,
+            overlays: vec![],
+            verity: None,
+            root_device: None,
+            disable_cloud_init_networking: false,
+        };
+        modify_boot_with(&ctx, &config, |_| {
+            panic!("Unchanged boot configuration must not regenerate GRUB")
+        })
+        .unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), initial);
     }
 }
 

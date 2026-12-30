@@ -147,7 +147,7 @@ pub enum CorruptionOption {
     Restart,
 }
 
-/// Boot-specific configuration (overlays, verity, SELinux, root device).
+/// Boot-specific configuration (overlays, verity, SELinux, root device, cloud-init networking).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BootConfig {
@@ -159,6 +159,8 @@ pub struct BootConfig {
     pub verity: Option<Verity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_device: Option<String>,
+    #[serde(default)]
+    pub disable_cloud_init_networking: bool,
 }
 
 impl BootConfig {
@@ -410,6 +412,7 @@ mod tests {
             overlays: vec![],
             verity: None,
             root_device: None,
+            disable_cloud_init_networking: false,
         };
         config.validate().unwrap();
     }
@@ -424,6 +427,7 @@ mod tests {
             ],
             verity: None,
             root_device: None,
+            disable_cloud_init_networking: false,
         };
         config.validate().unwrap();
     }
@@ -438,6 +442,7 @@ mod tests {
             ],
             verity: None,
             root_device: None,
+            disable_cloud_init_networking: false,
         };
         let err = config.validate().unwrap_err().to_string();
         assert!(err.contains("duplicate upperDir"), "got: {err}");
@@ -455,6 +460,7 @@ mod tests {
             ],
             verity: None,
             root_device: None,
+            disable_cloud_init_networking: false,
         };
         let err = config.validate().unwrap_err().to_string();
         assert!(err.contains("duplicate workDir"), "got: {err}");
@@ -473,6 +479,7 @@ mod tests {
             ],
             verity: None,
             root_device: None,
+            disable_cloud_init_networking: false,
         };
         config.validate().unwrap();
     }

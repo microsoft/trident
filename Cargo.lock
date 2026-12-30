@@ -2411,6 +2411,7 @@ dependencies = [
  "uuid",
  "walkdir",
  "which",
+ "winnow",
  "xattr",
 ]
 
