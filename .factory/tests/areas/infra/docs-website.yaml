@@ -1,0 +1,5 @@
+description: Documentation sources and the Docusaurus website.
+paths:
+  - "docs/**"
+  - "website/**"
+  - .github/workflows/deploy-website.yaml

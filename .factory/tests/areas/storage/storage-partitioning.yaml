@@ -1,0 +1,19 @@
+description: Disk selection, partition table creation, adoption of existing partitions and safety checks.
+paths:
+  - "crates/trident/src/engine/storage/partitioning/**"
+  - crates/trident/src/engine/storage/mod.rs
+  - crates/trident/src/engine/storage/common.rs
+  - crates/trident/src/engine/storage/aliases.rs
+  - "crates/trident/src/disk_selector/**"
+  - crates/osutils/src/repart.rs
+  - crates/osutils/src/sfdisk.rs
+  - crates/osutils/src/wipefs.rs
+  - crates/osutils/src/lsblk.rs
+  - crates/osutils/src/blkid.rs
+  - crates/osutils/src/block_devices.rs
+  - crates/sysdefs/src/partition_types.rs
+  - crates/trident_api/src/config/host/storage/disks.rs
+  - crates/trident_api/src/config/host/storage/partitions.rs
+behaviours:
+  - Partition creation and adoption
+  - Disk selection by capacity and inventory

@@ -1,0 +1,22 @@
+# Other storm scenarios on a local libvirt VM. Needs setup.sh --profile e2e.
+kind: e2e
+description: >-
+  trident-acl-agent end to end on a qemu VM (qemu_guest base, acl-agent
+  image variant): the agent talks to a local update server backed by a
+  Postgres container and drives Trident through an update. Rebuild both
+  images after any agent change. Docs:
+  docs/Development/Testing/TridentAclAgent-Tests.md.
+run: |
+  # -B: the Makefile does not list every source file these targets are built from.
+  make -B target/release/trident target/release/trident-acl-agent bin/trident-rpms.tar.gz bin/storm-trident bin/tailor
+  make artifacts/id_rsa artifacts/id_rsa.pub
+  .factory/tests/prepare-recipe-inputs.sh azl3 amd64
+  bin/tailor --manifest tests/images/tailor/tailor.yaml build --force vm -s arch=amd64,distro=azl3,scenario=base,variant=acl-agent --output-dir artifacts
+  bin/tailor --manifest tests/images/tailor/tailor.yaml build --force vm -s arch=amd64,distro=azl3,scenario=update,variant=acl-agent --output-dir artifacts
+  bin/storm-trident run aclagent --artifacts-dir ./artifacts --output-path ./target/aclagent-output --ssh-private-key-path ./artifacts/id_rsa --postgres-image postgres:16-alpine --image-pattern '^vm_amd64_acl-agent_base_azl3_qcow2\.qcow2$' --cosi-pattern '^vm_amd64_acl-agent_update_azl3_cosi\.cosi$' --verbose
+pipeline: ".pipelines/templates/stages/testing_acl_agent/trident-acl-agent-test.yml"
+requires: [rust, protoc, go, docker, root, kvm, libvirt, vm-image, network, azure]
+minutes: 30
+sources: ["tools/storm/aclagent/**"]
+behaviours:
+  - Agent-driven update through the update-server protocol

@@ -1,0 +1,14 @@
+# Build, packaging, generated-content and documentation checks.
+kind: lint
+description: >-
+  cargo deny licence check over the workspace and regeneration of NOTICE
+  with cargo-about (make validate-notice). cargo-deny 0.16.2 and cargo-about
+  0.9.2 (feature cli) must be available; the pipeline installs them with
+  cargo install.
+run: |
+  cargo deny --all-features --workspace check licenses
+  make validate-notice
+pipeline: ".pipelines/templates/stages/validate_makefile/dev-build.yml: Check_Licenses"
+requires: [rust, network]
+minutes: 30
+sources: [deny.toml, packaging/notice/render_notice.py, packaging/notice/about.toml]
