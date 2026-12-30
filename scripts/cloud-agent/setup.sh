@@ -97,20 +97,21 @@ if [[ "$profile" == "e2e" ]]; then
         python3-jinja2
         # testing_vm/netlaunch-prep.yml:28
         python3-netifaces
-        # trident_images/trident-testimg-template.yml:160 (nss-tools provides certutil)
+        # trident_images/build-image.yml "Install native dependencies" (nss-tools provides certutil)
         libnss3-tools
-        # trident_images/trident-testimg-template.yml:160
+        # trident_images/build-image.yml "Install native dependencies"
         pesign
-        # trident_images/trident-testimg-template.yml:160 (veritysetup)
+        # trident_images/build-image.yml "Install native dependencies" (veritysetup)
         cryptsetup-bin
-        # trident_images/trident-testimg-template.yml:160
+        # trident_images/build-image.yml "Install native dependencies"
         squashfs-tools
-        # trident_images/trident-testimg-template.yml:160
+        # trident_images/build-image.yml "Install native dependencies"
         lsof
-        # trident_images/trident-testimg-template.yml:173
+        # Not in a pipeline template; building arm64 Tailor cells on an amd64
+        # host runs Image Customizer under user-mode emulation.
         qemu-user-static
         binfmt-support
-        # trident_images/trident-testimg-template.yml:165
+        # trident_images/build-image.yml "Install native dependencies"
         swtpm
         # Not in a pipeline template; tools/virtdeploy/commands/create.py:352
         # requires swtpm-tools for the emulated TPM.
