@@ -39,11 +39,12 @@ final_verification_until: 0.85  # re-verifying committed, reviewed work may stil
 
 `validate.sh` runs source-only validation that does not need virtual machine images. VM and
 end-to-end suites are in the test catalog (`.factory/tests/`); whether they can run is decided by
-measurement, not assumed: use the `factory-tests` probe and its image-preparation rule. A runner
-prepared with `setup.sh --profile e2e` can usually build the images and run them. Only when the
-probe or an image build shows that a capability is missing (no KVM, no network, no hardware),
-record the acceptance criteria that depend on those suites as `unverified (environment)` with
-the evidence and what a human must run.
+measurement, not assumed: use the `factory-tests` probe and its image-preparation rule. The
+cloud-agent runner is prepared with `setup.sh --profile e2e` (see
+`.github/workflows/copilot-setup-steps.yml`), so it can usually build the images and run them.
+Only when the probe or an image build shows that a capability is missing (no KVM, no network,
+no hardware), record the acceptance criteria that depend on those suites as
+`unverified (environment)` with the evidence and what a human must run.
 On a standard hosted runner with a cold build cache, `validate.sh all` takes about 11 minutes;
 give it a timeout of at least 25 minutes and the integration run at least twice the baseline.
 The `all` group runs format, Rust, Go, then Tailor and stops on the first failure (`set -e`).

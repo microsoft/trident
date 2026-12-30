@@ -36,5 +36,9 @@ jobs:
           go-version: "1.25.x"
           cache: false
 
+      # The e2e profile adds libvirt, qemu-kvm, OVMF and swtpm so the agent can
+      # build test images and run VM suites. It opens the libvirtd socket to
+      # all local users, so the runner pool above must stay dedicated and
+      # single-tenant.
       - name: Set up Trident dependencies
-        run: scripts/cloud-agent/setup.sh
+        run: scripts/cloud-agent/setup.sh --profile e2e
