@@ -975,6 +975,10 @@ pub(crate) fn temporary_datastore_path() -> Result<PathBuf, TridentError> {
     container::get_host_relative_path(TEMPORARY_DATASTORE_PATH.into())
 }
 
+#[cfg(feature = "functional-test")]
+#[cfg_attr(not(test), allow(unused_imports, dead_code))]
+mod update_os_release_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
