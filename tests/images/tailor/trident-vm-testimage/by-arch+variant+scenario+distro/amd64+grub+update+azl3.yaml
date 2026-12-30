@@ -14,6 +14,14 @@ config:
       - destination: /etc/systemd/system/trident.service.d/override.conf
         source: ../common/files/use-grpc-client-commit.conf
     hostname: trident-vm-testimg
+    kernelCommandLine:
+      extraCommandLine:
+        - console=tty1
+        - console=ttyS0
+        - rd.debug
+        - loglevel=6
+        - log_buf_len=1M
+        - systemd.journald.forward_to_console=1
     packages:
       install:
         - dnf

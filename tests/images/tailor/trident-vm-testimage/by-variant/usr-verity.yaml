@@ -8,7 +8,8 @@ config:
     hostname: trident-vm-usr-verity-testimg
     kernelCommandLine:
       extraCommandLine:
-        - rd.hostonly=0
+        - console=tty1
+        - console=ttyS0
     packages:
       install:
         - device-mapper
@@ -24,10 +25,6 @@ config:
         - veritysetup
         - vim
         - netplan
-        - dnf
-        - iptables
-      remove:
-        - grub2-efi-binary
     selinux:
       mode: disabled
     services:
@@ -45,19 +42,6 @@ config:
           - files/id_rsa.pub
   previewFeatures:
     - uki
-  scripts:
-    postCustomization:
-      - content:
-          $include: ../common/scripts/offline-initialize.yaml
-        interpreter: /bin/bash
-      - arguments:
-          - uki
-        content:
-          $include: ../common/scripts/vm-prepare-verity-update-config.yaml
-        interpreter: /bin/bash
-      - content:
-          $include: ../common/scripts/network-duid-link-layer.yaml
-        interpreter: /bin/bash
   storage:
     disks:
       - partitionTableType: gpt

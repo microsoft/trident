@@ -1,0 +1,12 @@
+config:
+  storage:
+    disks:
+      - maxSize: 4G
+        partitionTableType: gpt
+        partitions:
+          - end: 9M
+            id: esp
+            start: 1M
+            type: esp
+          - id: rootfs
+            start: 9M

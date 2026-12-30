@@ -1,0 +1,90 @@
+base:
+  $set:
+    ref: azl4_minimal_os_arm64
+outputs:
+  $replace:
+    - format: cosi
+rpmSources:
+  - ../../../../bin/RPMS/azl4/arm64
+config:
+  os:
+    additionalFiles:
+      - destination: /usr/local/bin/hostname
+        permissions: '755'
+        source: ../common/files/hostname-shim.sh
+      - destination: /etc/sudoers.d/wheel
+        source: ../common/files/sudoers-wheel
+      - destination: /etc/systemd/network/99-dhcp-eth0.network
+        source: ../common/files/99-dhcp-eth0.network
+      - destination: /etc/systemd/system/regen-sshd-keys.service
+        source: ../common/files/regen-sshd-keys.service
+    hostname: trident-vm-testimg
+    kernelCommandLine:
+      extraCommandLine:
+        - console=ttyAMA0
+        - net.ifnames=0
+        - rd.debug
+        - loglevel=6
+        - log_buf_len=1M
+        - systemd.journald.forward_to_console=1
+    packages:
+      install:
+        - attr
+        - cryptsetup
+        - curl
+        - dnf5
+        - efibootmgr
+        - grub2-efi-aa64
+        - grub2-efi-aa64-modules
+        - grub2-tools
+        - iproute
+        - iptables-nft
+        - jq
+        - lsof
+        - netplan
+        - netplan-default-backend-networkd
+        - openssh-clients
+        - openssh-server
+        - policycoreutils
+        - selinux-policy
+        - shim-aa64
+        - sudo
+        - systemd-networkd
+        - systemd-resolved
+        - vim
+        - systemd
+        - systemd-container
+        - trident-service
+    services:
+      enable:
+        - sshd
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-configure.service
+        - trident
+        - tridentd.socket
+        - regen-sshd-keys.service
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/azl4-move-host-keys.yaml
+        interpreter: /bin/bash
+      - arguments:
+          - ahci ata_piix sata_sil
+        content:
+          $include: ../common/scripts/azl4-rebuild-initrd.yaml
+        interpreter: /bin/bash
+  storage:
+    disks:
+      - maxSize: 5G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            size: 16M
+            type: esp
+          - id: root
+            size: 4G
+    filesystems:
+      - deviceId: root
+        mountPoint: /
+        type: ext4

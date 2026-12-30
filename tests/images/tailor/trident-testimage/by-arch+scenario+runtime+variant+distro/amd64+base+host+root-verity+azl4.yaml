@@ -1,0 +1,84 @@
+base:
+  $set:
+    ref: azl4_minimal_os
+rpmSources:
+  - ../../../../bin/RPMS/azl4/amd64
+config:
+  os:
+    additionalFiles:
+      - destination: /etc/systemd/system/trident.service.d/override.conf
+        source: ../common/files/use-grpc-client-commit.conf
+      - destination: /usr/lib/systemd/network/99-live-ethernet-dhcp.network
+        source: ../common/files/10-live-ethernet-dhcp.network
+    hostname: trident-verity-testimg
+    kernelCommandLine:
+      extraCommandLine:
+        - rd.auto=1
+    packages:
+      install:
+        - iptables-nft
+        - systemd-udev
+        - trident-service
+        - selinux-policy
+        - grub2-efi-x64
+        - grub2-efi-x64-modules
+        - grub2-tools
+        - grub2-tools-efi
+        - shim
+        - dracut
+        - attr
+        - sudo
+        - openssh-clients
+        - hostname
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-default-backend-networkd
+      remove: []
+    selinux:
+      mode: permissive
+    services:
+      enable:
+        - trident
+        - tridentd.socket
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-configure.service
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/verity-debug-trident-service.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/verity-create-web-directory.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/azl4-trident-etc-overlay.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/azl4-rebuild-initrd.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/azl4-separate-boot-bls.yaml
+        interpreter: /bin/bash
+  storage:
+    disks:
+      - maxSize: 5G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            size: 32M
+            type: esp
+          - id: boot
+            size: 1G
+          - id: root
+            label: root
+            size: 2G
+          - id: verityhash
+            label: root-hash
+            size: 128M
+          - id: sysexts
+            size: 1G
+          - id: confexts
+            size: 200M
+          - id: var
+            size: grow

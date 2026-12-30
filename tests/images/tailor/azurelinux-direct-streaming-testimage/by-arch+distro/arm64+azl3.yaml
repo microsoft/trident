@@ -3,3 +3,10 @@ rpmSources:
 base:
   $set:
     ref: core_arm64
+config:
+  os:
+    kernelCommandLine:
+      extraCommandLine:
+        - console=ttyS0
+        - rd.info
+        - log_buf_len=1M

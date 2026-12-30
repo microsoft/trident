@@ -1,0 +1,43 @@
+config:
+  os:
+    additionalFiles:
+      - destination: /usr/lib/systemd/network/99-live-ethernet-dhcp.network
+        source: ../common/files/10-live-ethernet-dhcp.network
+    kernelCommandLine:
+      extraCommandLine:
+        - rd.auto=1
+    packages:
+      install:
+        - iptables-nft
+        - lvm2
+        - mdadm
+        - netplan
+        - openssh-server
+        - systemd-udev
+        - tpm2-tools
+        - veritysetup
+        - vim
+        - systemd-ukify
+        - systemd-boot
+      remove: []
+    selinux:
+      mode: enforcing
+    services:
+      enable:
+        - systemd-networkd
+        - systemd-resolved
+        - netplan-configure.service
+  output:
+    artifacts:
+      items:
+        - bootloader
+  previewFeatures:
+    - preview-distro-version
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/azl4-systemd-boot-shim-chain.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/azl4-rebuild-initrd.yaml
+        interpreter: /bin/bash

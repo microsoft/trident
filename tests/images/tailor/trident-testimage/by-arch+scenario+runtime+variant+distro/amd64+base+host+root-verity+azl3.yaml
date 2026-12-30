@@ -11,10 +11,14 @@ config:
     hostname: trident-verity-testimg
     packages:
       install:
+        - iptables
+        - systemd-udev
         - trident-service
         - grub2-efi-binary-noprefix
         - dracut-overlayfs
         - policycoreutils
+    selinux:
+      mode: disabled
     services:
       enable:
         - trident
@@ -29,3 +33,25 @@ config:
         interpreter: /bin/bash
       - content:
           $include: ../common/scripts/customize-image-c3269a28da.yaml
+  storage:
+    disks:
+      - maxSize: 5G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            size: 8M
+            type: esp
+          - id: boot
+            size: 1G
+          - id: root
+            label: root
+            size: 2G
+          - id: verityhash
+            label: root-hash
+            size: 128M
+          - id: sysexts
+            size: 1G
+          - id: confexts
+            size: 200M
+          - id: var
+            size: grow

@@ -1,0 +1,14 @@
+config:
+  previewFeatures:
+    - preview-distro-version
+  storage:
+    disks:
+      - maxSize: 4G
+        partitionTableType: gpt
+        partitions:
+          - end: 33M
+            id: esp
+            start: 1M
+            type: esp
+          - id: rootfs
+            start: 33M

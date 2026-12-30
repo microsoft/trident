@@ -5,12 +5,17 @@ matrix:
     - arm64
   distro:
     - azl3
+    - azl4
 selectors:
   include:
     - arch: amd64
       distro: azl3
+    - arch: amd64
+      distro: azl4
     - arch: arm64
       distro: azl3
+    - arch: arm64
+      distro: azl4
 base:
   ref: baremetal
 outputs:
@@ -33,9 +38,6 @@ config:
     kernelCommandLine:
       extraCommandLine:
         - console=tty0
-        - console=ttyS0
-        - rd.luks=0
-        - selinux=1
   os:
     additionalFiles:
       - destination: /usr/lib/systemd/system/getty@.service
@@ -57,27 +59,6 @@ config:
         - binutils
         - curl
         - device-mapper
-        - dnf
-        - dosfstools
-        - efibootmgr
-        - iproute
-        - iptables
-        - lsof
-        - mdadm
-        - netplan
-        - ntfs-3g
-        - ntfsprogs
-        - openssh-server
-        - squashfs-tools
-        - tar
-        - tpm2-tools
-        - veritysetup
-        - vim
-        - selinux-policy-devel
-        - setools-console
-        - trident
-        - trident-selinux
-        - trident-install-service
       update:
         - systemd
     selinux:
@@ -98,15 +79,6 @@ config:
         interpreter: /bin/sh
   storage:
     bootType: efi
-    disks:
-      - maxSize: 4G
-        partitionTableType: gpt
-        partitions:
-          - id: esp
-            size: 8M
-            type: esp
-          - id: rootfs
-            size: grow
     filesystems:
       - deviceId: esp
         mountPoint:
