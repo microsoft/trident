@@ -43,20 +43,41 @@ func TestIsVmSizeUnavailable(t *testing.T) {
 	}
 }
 
-func TestIsResourceNotFound(t *testing.T) {
-	cases := map[string]bool{
-		"ERROR: (ResourceNotFound) The Resource 'Microsoft.Compute/virtualMachines/vm' under resource group 'rg' was not found.":                                                                  true,
-		"ERROR: (NotFound) The entity was not found in this Azure location.":                                                                                                                      true,
-		"ERROR: (AuthorizationFailed) The client does not have authorization to perform action 'Microsoft.Compute/virtualMachines/read'.":                                                         false,
-		"ERROR: (TooManyRequests) The request is being throttled.":                                                                                                                                false,
-		"ERROR: (ResourceGroupNotFound) Resource group 'rg' could not be found.":                                                                                                                  false,
-		"ERROR: (ParentResourceNotFound) Failed to perform 'read' on resource(s) of type 'virtualMachines', because the parent resource '/subscriptions/s/resourceGroups/rg' could not be found.": false,
-		"ERROR: Please run 'az login' to setup account.":                                                                                                                                          false,
-		"": false,
+func TestClassifyVmReadError(t *testing.T) {
+	cases := []struct {
+		stderr string
+		want   vmReadErrorKind
+	}{
+		// VM not created yet. The (NotFound) text is verbatim from a failed scale run.
+		{"ERROR: (NotFound) The entity was not found in this Azure location.", vmReadNotCreated},
+		{"ERROR: (ResourceNotFound) The Resource 'Microsoft.Compute/virtualMachines/vm' under resource group 'rg' was not found.", vmReadNotCreated},
+		// Transient.
+		{"ERROR: (OperationNotAllowed) The server rejected the request because too many requests have been received for this subscription.\nCode: OperationNotAllowed\nException Details:\t(TooManyRequests) {\"operationGroup\":\"GetVM30Min\"}", vmReadTransient},
+		{"ERROR: (RetryableErrorDueToAnotherOperation) Operation is not allowed because another operation is in progress.", vmReadTransient},
+		{"ERROR: (InternalServerError) An unexpected error occured while processing the request.", vmReadTransient},
+		{"ERROR: (ServiceUnavailable) The service is temporarily unavailable.", vmReadTransient},
+		{"ERROR: (GatewayTimeout) The gateway did not receive a response within the specified time period.", vmReadTransient},
+		{"ERROR: (BadGateway) The server received an invalid response.", vmReadTransient},
+		{"ERROR: Operation returned an invalid status 'Service Unavailable'", vmReadTransient},
+		{"ERROR: Operation returned an invalid status 'Bad Gateway'", vmReadTransient},
+		{"ERROR: ('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer'))", vmReadTransient},
+		{"ERROR: HTTPSConnectionPool(host='management.azure.com', port=443): Read timed out. (read timeout=300)", vmReadTransient},
+		{"ERROR: HTTPSConnectionPool(host='management.azure.com', port=443): Max retries exceeded with url: /subscriptions/s", vmReadTransient},
+		{"ERROR: HTTPSConnection(host='management.azure.com', port=443): Failed to establish a new connection: [Errno 1] Operation not permitted", vmReadTransient},
+		// Fatal.
+		{"ERROR: (AuthorizationFailed) The client does not have authorization to perform action 'Microsoft.Compute/virtualMachines/read'.", vmReadFatal},
+		{"ERROR: (InvalidAuthenticationTokenTenant) The access token is from the wrong issuer.", vmReadFatal},
+		{"ERROR: (ExpiredAuthenticationToken) The access token expiry UTC time is earlier than current UTC time.", vmReadFatal},
+		{"ERROR: Please run 'az login' to setup account.", vmReadFatal},
+		{"ERROR: AADSTS700024: Client assertion is not within its valid time range.", vmReadFatal},
+		{"ERROR: (ParentResourceNotFound) Failed to perform 'read' on resource(s) of type 'virtualMachines', because the parent resource '/subscriptions/s/resourceGroups/rg' could not be found.", vmReadFatal},
+		{"ERROR: (ResourceGroupNotFound) Resource group 'rg' could not be found.", vmReadFatal},
+		{"ERROR: (InvalidParameter) The value of parameter vmName is invalid.", vmReadFatal},
+		{"", vmReadFatal},
 	}
-	for stderr, want := range cases {
-		if got := isResourceNotFound(stderr); got != want {
-			t.Errorf("isResourceNotFound(%q) = %v, want %v", stderr, got, want)
+	for _, tc := range cases {
+		if got := classifyVmReadError(tc.stderr); got != tc.want {
+			t.Errorf("classifyVmReadError(%q) = %v, want %v", tc.stderr, got, tc.want)
 		}
 	}
 }
