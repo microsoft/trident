@@ -46,6 +46,7 @@ func TestIsVmSizeUnavailable(t *testing.T) {
 func TestIsResourceNotFound(t *testing.T) {
 	cases := map[string]bool{
 		"ERROR: (ResourceNotFound) The Resource 'Microsoft.Compute/virtualMachines/vm' under resource group 'rg' was not found.":                                                                  true,
+		"ERROR: (NotFound) The entity was not found in this Azure location.":                                                                                                                      true,
 		"ERROR: (AuthorizationFailed) The client does not have authorization to perform action 'Microsoft.Compute/virtualMachines/read'.":                                                         false,
 		"ERROR: (TooManyRequests) The request is being throttled.":                                                                                                                                false,
 		"ERROR: (ResourceGroupNotFound) Resource group 'rg' could not be found.":                                                                                                                  false,
