@@ -42,6 +42,25 @@ impl Workspace {
     pub fn image(&self, name: &str) -> Option<&DiscoveredImage> {
         self.images.iter().find(|img| img.definition.name == name)
     }
+
+    /// Enable optional features for this invocation (`--feature`). Each name must be an
+    /// `optionalFeatures` entry of at least one image; images that don't declare it are unchanged.
+    pub fn enable_features(&mut self, names: &[String]) -> Result<(), ConfigError> {
+        if let Some(unknown) = names.iter().find(|name| {
+            !self
+                .images
+                .iter()
+                .any(|img| img.definition.optional_features.contains(name))
+        }) {
+            return Err(ConfigError::UnknownOptionalFeature {
+                feature: unknown.clone(),
+            });
+        }
+        for image in &mut self.images {
+            image.definition.enable_optional_features(names);
+        }
+        Ok(())
+    }
 }
 
 /// Find the nearest `tailor.yaml` at or above `start`.
@@ -145,6 +164,7 @@ fn discover_members(root: &Path, tool: &ToolConfig) -> Result<Vec<DiscoveredImag
     }
     if let Some(catalogue) = catalogue {
         for definition in &catalogue.inline {
+            definition.validate_features()?;
             images.push(DiscoveredImage {
                 definition: definition.clone(),
                 dir: root.to_path_buf(),
@@ -189,7 +209,10 @@ mod tests {
     use super::*;
 
     use indoc::indoc;
+    use serde_yaml_ng::Value;
     use tempfile::TempDir;
+
+    use crate::render::render_image;
 
     /// Write `body` to `<root>/<rel>`, creating parent directories as needed.
     fn write(root: &Path, rel: &str, body: &str) {
@@ -315,5 +338,122 @@ mod tests {
         assert!(workspace.tool.is_none());
         assert_eq!(workspace.images.len(), 1);
         assert_eq!(workspace.images[0].definition.name, "solo");
+    }
+
+    /// `alpha` declares optional feature `extra`, whose fragment prepends a package; `beta` doesn't.
+    fn optional_feature_workspace(tmp: &TempDir) {
+        write(tmp.path(), "tailor.yaml", TOOL);
+        write(
+            tmp.path(),
+            "alpha/image.yaml",
+            indoc! {"
+                name: alpha
+                optionalFeatures: [extra]
+                base:
+                  path: ./b.img
+                config:
+                  os:
+                    packages:
+                      install: [core]
+            "},
+        );
+        write(
+            tmp.path(),
+            "alpha/by-feature/extra.yaml",
+            "config:\n  os:\n    packages:\n      install:\n        $prepend: [extra-pkg]\n",
+        );
+        write(tmp.path(), "beta/image.yaml", &image("beta"));
+    }
+
+    fn rendered(workspace: &Workspace, name: &str) -> Value {
+        let image = workspace.image(name).unwrap();
+        render_image(&image.definition, &image.dir).unwrap()[0]
+            .ic_config
+            .clone()
+    }
+
+    #[test]
+    fn optional_feature_fragment_applies_only_when_enabled() {
+        let tmp = TempDir::new().unwrap();
+        optional_feature_workspace(&tmp);
+
+        let mut workspace = discover(tmp.path()).unwrap();
+        let alpha_off = rendered(&workspace, "alpha");
+        let beta_off = rendered(&workspace, "beta");
+        assert_eq!(
+            alpha_off["os"]["packages"]["install"],
+            serde_yaml_ng::from_str::<Value>("[core]").unwrap()
+        );
+
+        workspace.enable_features(&["extra".to_owned()]).unwrap();
+        assert_eq!(
+            rendered(&workspace, "alpha")["os"]["packages"]["install"],
+            serde_yaml_ng::from_str::<Value>("[extra-pkg, core]").unwrap()
+        );
+        assert_eq!(rendered(&workspace, "beta"), beta_off);
+    }
+
+    #[test]
+    fn enabled_optional_features_keep_declaration_order() {
+        let tmp = TempDir::new().unwrap();
+        write(tmp.path(), "tailor.yaml", TOOL);
+        write(
+            tmp.path(),
+            "alpha/image.yaml",
+            "name: alpha\noptionalFeatures: [a, b]\nbase:\n  path: ./b.img\nconfig: {}\n",
+        );
+        write(
+            tmp.path(),
+            "alpha/by-feature/a.yaml",
+            "config:\n  os:\n    packages:\n      install: [a]\n",
+        );
+        write(
+            tmp.path(),
+            "alpha/by-feature/b.yaml",
+            "config:\n  os:\n    packages:\n      install: [b]\n",
+        );
+
+        let install = |flags: [&str; 2]| {
+            let mut workspace = discover(tmp.path()).unwrap();
+            let flags: Vec<String> = flags.iter().map(|f| (*f).to_owned()).collect();
+            workspace.enable_features(&flags).unwrap();
+            rendered(&workspace, "alpha")["os"]["packages"]["install"].clone()
+        };
+        let expected = serde_yaml_ng::from_str::<Value>("[a, b]").unwrap();
+        assert_eq!(install(["a", "b"]), expected);
+        assert_eq!(install(["b", "a"]), expected);
+    }
+
+    #[test]
+    fn enabling_an_undeclared_optional_feature_is_rejected() {
+        let tmp = TempDir::new().unwrap();
+        optional_feature_workspace(&tmp);
+
+        let mut workspace = discover(tmp.path()).unwrap();
+        let error = workspace
+            .enable_features(&["missing".to_owned()])
+            .unwrap_err();
+        assert!(
+            matches!(&error, ConfigError::UnknownOptionalFeature { feature } if feature == "missing"),
+            "got {error:?}"
+        );
+    }
+
+    #[test]
+    fn a_feature_cannot_be_both_always_on_and_optional() {
+        let tmp = TempDir::new().unwrap();
+        write(tmp.path(), "tailor.yaml", TOOL);
+        write(
+            tmp.path(),
+            "alpha/image.yaml",
+            "name: alpha\nfeatures: [extra]\noptionalFeatures: [extra]\nbase:\n  path: ./b.img\nconfig: {}\n",
+        );
+
+        let error = discover(tmp.path()).unwrap_err();
+        assert!(
+            matches!(&error, ConfigError::FeatureDeclaredTwice { image, feature }
+                if image == "alpha" && feature == "extra"),
+            "got {error:?}"
+        );
     }
 }

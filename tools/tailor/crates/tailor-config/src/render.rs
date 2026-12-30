@@ -89,7 +89,8 @@ pub fn render_image(
     image_dir: impl AsRef<Path>,
 ) -> Result<Vec<RenderedCell>, ConfigError> {
     let image_dir = image_dir.as_ref();
-    let fragments = fragment::discover(image_dir, image.matrix.as_ref(), &image.features)?;
+    let fragments =
+        fragment::discover(image_dir, image.matrix.as_ref(), &image.declared_features())?;
     let cells = match &image.matrix {
         Some(axes) => matrix::expand(axes, image.selectors.as_ref())?,
         None if image.selectors.is_some() => {
@@ -124,7 +125,11 @@ pub fn merge_plan(
     image_dir: impl AsRef<Path>,
     axes: &BTreeMap<String, String>,
 ) -> Result<Vec<MergeStep>, ConfigError> {
-    let fragments = fragment::discover(image_dir.as_ref(), image.matrix.as_ref(), &image.features)?;
+    let fragments = fragment::discover(
+        image_dir.as_ref(),
+        image.matrix.as_ref(),
+        &image.declared_features(),
+    )?;
     Ok(fragments
         .iter()
         .filter(|f| f.applies(axes, &image.features))

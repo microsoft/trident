@@ -234,7 +234,9 @@ fn load_workspace(cli: &Cli) -> Result<Workspace, AppError> {
     };
     // Resolve to an absolute root so every derived path (image dirs, base, cache, outputs) is absolute
     // — relative paths break Docker bind mounts and the `/host` translation.
-    Ok(discover(tailor_config::absolutize(start, &cwd))?)
+    let mut workspace = discover(tailor_config::absolutize(start, &cwd))?;
+    workspace.enable_features(&cli.features)?;
+    Ok(workspace)
 }
 
 // ───────────────────────────── pure verbs (no Docker / network) ─────────────────────────────
@@ -319,6 +321,12 @@ fn show(workspace: &Workspace, name: &str, field: Option<&str>) -> Result<(), Ap
     }
     if !definition.features.is_empty() {
         println!("features: {}", definition.features.join(", "));
+    }
+    if !definition.optional_features.is_empty() {
+        println!(
+            "optional features: {}",
+            definition.optional_features.join(", ")
+        );
     }
     Ok(())
 }
@@ -1475,6 +1483,7 @@ fn convert_cell(input: &Path, dir: &Path, arch: Arch, format: OutputFormat, slug
         outputs: None,
         base: None,
         features: Vec::new(),
+        optional_features: Vec::new(),
         params: IndexMap::new(),
         rpm_sources: Vec::new(),
         operation: Some(Operation::Convert),

@@ -13,6 +13,7 @@ An image definition lives in an `image.yaml`. The top level belongs to tailor. T
 | `outputs` | list of `{format, skip?, cosiCompressionLevel?, compression?}` | no | Defaults from workspace or built-in `cosi`. One artifact per cell × output; `skip: true` makes that output opt-in. |
 | `base` | one of `path`, `oci`, `azureLinux`, `ref`, `image` | conditional | Exactly one base resolves per cell. `ref: <name>` references a `baseImages:` slot; `image: <name>` bases on another workspace image's output (see [Inter-image dependencies](#inter-image-dependencies)). |
 | `features` | string list | no | Enables matching `by-feature/<name>.yaml` fragments. Does not multiply cells. |
+| `optionalFeatures` | string list | no | Like `features`, but each stays off unless the invocation passes `--feature <name>`; while off, the image renders as if its `by-feature/<name>.yaml` fragments were absent. A name may not appear in both lists. |
 | `params` | scalar map | no | Values interpolated into `config:` strings with `${name}`. Params may reference other params. |
 | `rpmSources` | path list | no | Each path is a directory of RPMs or a `.repo` file; passed as IC `--rpm-source`. |
 | `operation` | `customize` or `convert` | no | Default: `customize`. |
@@ -223,7 +224,7 @@ Per-cell deltas live in `by-*/` files. Their **path** supplies a condition; an o
 | `by-arch/amd64.yaml` | `arch == amd64` | single axis, single value |
 | `by-mode/dev+test.yaml` | `mode ∈ {dev, test}` | single axis, **disjunction** |
 | `by-boot+verity/uki+root.yaml` | `boot == uki` **and** `verity == root` | multi-axis **conjunction** |
-| `by-feature/<name>.yaml` | the feature is enabled | feature flag |
+| `by-feature/<name>.yaml` | the feature is enabled (listed in `features`, or in `optionalFeatures` and passed with `--feature`) | feature flag |
 
 `+` joins axes in the directory and values in the file. A directory naming **one** axis lets the file list
 several values (a disjunction, in the axis's declared value order); a directory naming **several** axes

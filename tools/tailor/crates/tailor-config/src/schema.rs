@@ -570,6 +570,11 @@ pub struct ImageDefinition {
     pub base: Option<BaseSource>,
     #[serde(default)]
     pub features: Vec<String>,
+    /// Features that stay off unless an invocation enables them with `--feature <name>`. Like
+    /// `features`, each enables matching `by-feature/<name>.yaml` fragments without multiplying
+    /// cells; while off, the image renders exactly as if the fragments were absent.
+    #[serde(default)]
+    pub optional_features: Vec<String>,
     #[serde(default)]
     pub params: IndexMap<String, ParamValue>,
     #[serde(default)]
@@ -603,6 +608,49 @@ pub struct ImageDefinition {
     pub extra_params: Vec<ExtraParam>,
     #[serde(default)]
     pub config: Option<Value>,
+}
+
+impl ImageDefinition {
+    /// Every feature a `by-feature/` fragment may name: `features` (including enabled optional
+    /// features, in `optionalFeatures` order), then the optional features still off. Applied feature
+    /// fragments therefore keep a deterministic precedence however `--feature` flags are ordered.
+    pub fn declared_features(&self) -> Vec<String> {
+        let mut declared = self.features.clone();
+        declared.extend(
+            self.optional_features
+                .iter()
+                .filter(|name| !self.features.contains(name))
+                .cloned(),
+        );
+        declared
+    }
+
+    /// Reject a feature listed in both `features` and `optionalFeatures`: it would be on regardless
+    /// of `--feature`, which is almost certainly a mistake.
+    pub fn validate_features(&self) -> Result<(), ConfigError> {
+        match self
+            .optional_features
+            .iter()
+            .find(|name| self.features.contains(name))
+        {
+            Some(feature) => Err(ConfigError::FeatureDeclaredTwice {
+                image: self.name.clone(),
+                feature: feature.clone(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// Enable the named optional features this image declares; names it doesn't declare are
+    /// ignored, so one `--feature` can target several images. Enabled names follow
+    /// `optionalFeatures` order, not flag order, so fragment precedence is deterministic.
+    pub fn enable_optional_features(&mut self, names: &[String]) {
+        for name in &self.optional_features {
+            if names.contains(name) && !self.features.contains(name) {
+                self.features.push(name.clone());
+            }
+        }
+    }
 }
 
 /// One extra Image Customizer command-line flag. `value` is optional and joined to `param` with a

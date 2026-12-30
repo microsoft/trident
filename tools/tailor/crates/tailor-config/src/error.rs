@@ -149,6 +149,14 @@ pub enum ConfigError {
         file: String,
     },
 
+    #[error(
+        "image `{image}` declares feature `{feature}` in both `features` and `optionalFeatures`"
+    )]
+    FeatureDeclaredTwice { image: String, feature: String },
+
+    #[error("`--feature {feature}` does not name an optional feature of any workspace image")]
+    UnknownOptionalFeature { feature: String },
+
     #[error("invalid fragment path `{file}`: {reason}")]
     InvalidFragmentPath { file: String, reason: String },
 
