@@ -422,12 +422,18 @@ func (cfg AzureConfig) waitForAllocation(vmName string, size string) error {
 			return fmt.Errorf("timed out after %s waiting for Azure VM '%s' to be allocated with size %s", allocationTimeout, vmName, size)
 		}
 		logrus.Tracef("Waiting for Azure VM '%s' to be allocated: %s", vmName, instanceView)
-		if bootDiagnosticsEnabled {
-			time.Sleep(allocationPollInterval)
-		} else {
-			time.Sleep(bootDiagnosticsPollInterval)
-		}
+		time.Sleep(nextAllocationPoll(transient, bootDiagnosticsEnabled))
 	}
+}
+
+// nextAllocationPoll picks the delay before the next allocation poll. Polls
+// are fast until boot diagnostics are on, except after a transient error,
+// where fast polling across many workers would add to throttling.
+func nextAllocationPoll(transient bool, bootDiagnosticsEnabled bool) time.Duration {
+	if transient || bootDiagnosticsEnabled {
+		return allocationPollInterval
+	}
+	return bootDiagnosticsPollInterval
 }
 
 func (cfg AzureConfig) CleanupAzureVM() error {
@@ -1019,9 +1025,25 @@ var vmReadFatalMarkers = []string{
 	"(InvalidAuthenticationToken", // Also matches the Tenant and Audience variants.
 	"(ExpiredAuthenticationToken)",
 	"Please run 'az login' to setup account.",
-	"AADSTS",
 	"(ParentResourceNotFound)",
 	"(ResourceGroupNotFound)",
+}
+
+// Entra ID sign-in error codes, e.g. "AADSTS700024: Client assertion is not
+// within its valid time range." These are fatal unless every code present is
+// documented as transient.
+var aadstsCode = regexp.MustCompile(`AADSTS(\d+)`)
+
+// AADSTS90033 is documented as "A transient error has occurred."
+var transientAadstsCodes = []string{"90033"}
+
+// onlyTransientAadsts reports whether azStderr has AADSTS codes and all of
+// them are transient.
+func onlyTransientAadsts(azStderr string) bool {
+	matches := aadstsCode.FindAllStringSubmatch(azStderr, -1)
+	return len(matches) > 0 && !slices.ContainsFunc(matches, func(m []string) bool {
+		return !slices.Contains(transientAadstsCodes, m[1])
+	})
 }
 
 // Error text from az, azure-core and urllib3 for failures that usually clear
@@ -1058,6 +1080,11 @@ func classifyVmReadError(azStderr string) vmReadErrorKind {
 	}
 	switch {
 	case contains(vmReadFatalMarkers):
+		return vmReadFatal
+	case aadstsCode.MatchString(azStderr):
+		if onlyTransientAadsts(azStderr) {
+			return vmReadTransient
+		}
 		return vmReadFatal
 	case contains(vmNotCreatedMarkers):
 		return vmReadNotCreated

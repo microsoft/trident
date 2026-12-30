@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestVmSizes(t *testing.T) {
@@ -64,7 +65,10 @@ func TestClassifyVmReadError(t *testing.T) {
 		{"ERROR: HTTPSConnectionPool(host='management.azure.com', port=443): Read timed out. (read timeout=300)", vmReadTransient},
 		{"ERROR: HTTPSConnectionPool(host='management.azure.com', port=443): Max retries exceeded with url: /subscriptions/s", vmReadTransient},
 		{"ERROR: HTTPSConnection(host='management.azure.com', port=443): Failed to establish a new connection: [Errno 1] Operation not permitted", vmReadTransient},
+		{"ERROR: AADSTS90033: A transient error has occurred. Please try again.", vmReadTransient},
 		// Fatal.
+		{"ERROR: (AuthorizationFailed) The client does not have authorization.\nAADSTS90033: A transient error has occurred. Please try again.", vmReadFatal},
+		{"ERROR: AADSTS90033: A transient error has occurred. Please try again.\nAADSTS700024: Client assertion is not within its valid time range.", vmReadFatal},
 		{"ERROR: (AuthorizationFailed) The client does not have authorization to perform action 'Microsoft.Compute/virtualMachines/read'.", vmReadFatal},
 		{"ERROR: (InvalidAuthenticationTokenTenant) The access token is from the wrong issuer.", vmReadFatal},
 		{"ERROR: (ExpiredAuthenticationToken) The access token expiry UTC time is earlier than current UTC time.", vmReadFatal},
@@ -78,6 +82,23 @@ func TestClassifyVmReadError(t *testing.T) {
 	for _, tc := range cases {
 		if got := classifyVmReadError(tc.stderr); got != tc.want {
 			t.Errorf("classifyVmReadError(%q) = %v, want %v", tc.stderr, got, tc.want)
+		}
+	}
+}
+
+func TestNextAllocationPoll(t *testing.T) {
+	cases := []struct {
+		transient, bootDiagnosticsEnabled bool
+		want                              time.Duration
+	}{
+		{transient: false, bootDiagnosticsEnabled: false, want: bootDiagnosticsPollInterval},
+		{transient: false, bootDiagnosticsEnabled: true, want: allocationPollInterval},
+		{transient: true, bootDiagnosticsEnabled: false, want: allocationPollInterval},
+		{transient: true, bootDiagnosticsEnabled: true, want: allocationPollInterval},
+	}
+	for _, tc := range cases {
+		if got := nextAllocationPoll(tc.transient, tc.bootDiagnosticsEnabled); got != tc.want {
+			t.Errorf("nextAllocationPoll(%v, %v) = %v, want %v", tc.transient, tc.bootDiagnosticsEnabled, got, tc.want)
 		}
 	}
 }
