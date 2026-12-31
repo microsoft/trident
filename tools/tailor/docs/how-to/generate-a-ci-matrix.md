@@ -33,8 +33,9 @@ This wraps the same job orders in an `include` array, with `job` and `TAILOR_WOR
 fields in each row. Publish the compact JSON through `$GITHUB_OUTPUT` and consume it with
 `fromJSON(needs.plan.outputs.matrix)`; no ADO command parsing or payload translation is needed.
 
-Add `--max-jobs N` to either job-output format to emit at most N jobs without splitting groups
-of interdependent images.
+Independent coordinates of one image can form separate jobs; formats at the same coordinate
+stay together, as do required dependencies. Add `--max-jobs N` to either job-output format to
+pack those groups into at most N jobs without splitting a group.
 This differs from ADO `maxParallel` or GitHub `max-parallel`; cells remain serial within a job.
 JSON/slugs inventories are unchanged. Existing per-cell ADO templates must migrate.
 See [Build work orders](build-work-orders.md) for both workflow examples.

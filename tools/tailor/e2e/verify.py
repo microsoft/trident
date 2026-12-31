@@ -6,14 +6,10 @@ import subprocess
 
 
 EXPECTED_ARTIFACTS = {
-    frozenset({"appliance"}): {
-        "appliance_net_amd64_cosi.cosi",
-        "appliance_min_amd64_raw.raw.zst",
-    },
-    frozenset({"base-os", "derived"}): {
-        "base-os_amd64_raw.raw",
-        "derived_amd64_cosi.cosi",
-    },
+    "appliance_net_amd64_cosi": "appliance_net_amd64_cosi.cosi",
+    "appliance_min_amd64_raw": "appliance_min_amd64_raw.raw.zst",
+    "base-os_amd64_raw": "base-os_amd64_raw.raw",
+    "derived_amd64_cosi": "derived_amd64_cosi.cosi",
 }
 DEFAULT_CELLS = {"appliance_net_amd64_cosi", "appliance_min_amd64_raw"}
 SKIPPED_OUTPUTS = {
@@ -25,10 +21,16 @@ SCRATCH_LOCK_SUBDIR = ".tailor-lock"
 
 
 def verify_artifacts(plan, workspace: Path, *, owner: int):
-    images = frozenset(cell["image"] for cell in plan["cells"])
-    expected = EXPECTED_ARTIFACTS.get(images)
-    if expected is None:
-        raise RuntimeError(f"unexpected job images: {sorted(images)}")
+    cells = {cell["slug"] for cell in plan["cells"]}
+    if (
+        not cells
+        or len(cells) != len(plan["cells"])
+        or not cells <= EXPECTED_ARTIFACTS.keys()
+    ):
+        raise RuntimeError(f"unexpected job cells: {sorted(cells)}")
+    if ("base-os_amd64_raw" in cells) != ("derived_amd64_cosi" in cells):
+        raise RuntimeError("producer and consumer must stay together")
+    expected = {EXPECTED_ARTIFACTS[slug] for slug in cells}
     outputs = {workspace / step["output"] for step in plan["steps"]}
     if {path.name for path in outputs} != expected or len(outputs) != len(expected):
         raise RuntimeError(f"unexpected planned artifacts: {outputs}")
@@ -38,15 +40,15 @@ def verify_artifacts(plan, workspace: Path, *, owner: int):
             raise RuntimeError(f"artifact missing content or runner ownership: {path}")
         print(f"ok: {path.name} ({info.st_size} bytes)")
     by_name = {path.name: path for path in outputs}
-    if images == {"appliance"}:
-        compressed = by_name["appliance_min_amd64_raw.raw.zst"]
+    compressed = by_name.get("appliance_min_amd64_raw.raw.zst")
+    if compressed is not None:
         if compressed.with_suffix("").exists():
             raise RuntimeError("uncompressed original was not removed")
         with compressed.open("rb") as stream:
             if stream.read(len(ZSTD_MAGIC)) != ZSTD_MAGIC:
                 raise RuntimeError("compressed artifact is not a zstd stream")
         subprocess.run(["zstd", "-t", str(compressed)], check=True)
-    else:
+    if "derived_amd64_cosi" in cells:
         producer = by_name["base-os_amd64_raw.raw"]
         consumer = by_name["derived_amd64_cosi.cosi"]
         if consumer.stat().st_mtime_ns < producer.stat().st_mtime_ns:

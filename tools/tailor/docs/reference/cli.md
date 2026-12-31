@@ -105,7 +105,7 @@ JSON entries contain `image`, `slug`, `axes`, and `format`, plus `baseImage` whe
 | `--format ado` | Dependency-safe jobs carrying scalar JSON `TAILOR_WORK_ORDER` values; grouped automatically. |
 | `--format github` | GitHub Actions `{"include":[{"job":"…","TAILOR_WORK_ORDER":"…"}]}` matrix using the same grouped work orders. |
 | `--ado VAR_NAME` | Emit the ADO matrix wrapped in a `##vso[task.setvariable]` logging command that sets `VAR_NAME` (e.g. `BUILD_MATRIX`). Implies `--format ado` and conflicts with `--format`. An empty selection exits non-zero. |
-| `--max-jobs N` | Positive job-count cap: combines independent groups of interdependent images, never splitting a group; largest-first by scheduled-cell count. Requires `--ado` or `--format ado\|github`. See [Job grouping](work-order.md#job-grouping). |
+| `--max-jobs N` | Positive job-count cap: combines independent coordinate/dependency groups, never splitting a group; largest-first by scheduled-cell count. Formats at the same coordinate stay together. Requires `--ado` or `--format ado\|github`. See [Job grouping](work-order.md#job-grouping). |
 
 JSON/slugs remain cell inventories. Migrate old per-cell ADO consumers to
 [work orders](../how-to/build-work-orders.md).
