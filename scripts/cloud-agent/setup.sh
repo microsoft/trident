@@ -27,6 +27,91 @@ on dedicated, single-tenant runners.
 EOF
 }
 
+move_docker_data() (
+    local docker_root images containers volumes config_new config_backup
+    local switched=false stopped=false
+    docker_root="$(docker info --format '{{.DockerRootDir}}')"
+    [[ "$docker_root" == "$DOCKER_DATA_PATH" ]] && return
+    if [[ -n "$(docker ps -q)" ]]; then
+        echo "Refusing to move Docker data while containers are running" >&2
+        return 1
+    fi
+    if sudo test -e "$DOCKER_DATA_PATH"; then
+        echo "Refusing to overwrite existing Docker data at $DOCKER_DATA_PATH" >&2
+        return 1
+    fi
+
+    images="$(docker image ls -aq --no-trunc | sort -u)"
+    containers="$(docker container ls -aq --no-trunc | sort -u)"
+    volumes="$(docker volume ls -q | sort -u)"
+    sudo mkdir -p "$(dirname "$DOCKER_CONFIG")" "$(dirname "$DOCKER_DATA_PATH")"
+    config_new="$(sudo mktemp /etc/docker/.daemon.json.XXXXXX)"
+    config_backup="$(sudo mktemp /etc/docker/.daemon.json.XXXXXX)"
+    if sudo test -e "$DOCKER_CONFIG"; then
+        sudo cp -a "$DOCKER_CONFIG" "$config_backup"
+    else
+        sudo rm "$config_backup"
+    fi
+    cleanup_docker_move() {
+        local status=$?
+        if [[ $status -ne 0 && "$stopped" == true ]]; then
+            sudo systemctl stop docker.socket docker.service || true
+            if sudo test -e "$config_backup"; then
+                sudo cp -a "$config_backup" "$DOCKER_CONFIG"
+            else
+                sudo rm -f "$DOCKER_CONFIG"
+            fi
+            if sudo systemctl start docker.socket docker.service &&
+                [[ "$(docker info --format '{{.DockerRootDir}}')" == "$docker_root" ]]; then
+                sudo rm -rf "$DOCKER_DATA_PATH" "$DOCKER_DATA_PATH.migrating"
+            fi
+        fi
+        sudo rm -f "$config_new" "$config_backup"
+        return "$status"
+    }
+    trap cleanup_docker_move EXIT
+
+    sudo python3 - "$DOCKER_CONFIG" "$config_new" "$DOCKER_DATA_PATH" <<'PY'
+import json
+import os
+import stat
+import sys
+
+path, output, data_root = sys.argv[1:]
+if os.path.exists(path):
+    with open(path, encoding="utf-8") as config_file:
+        config = json.load(config_file)
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+else:
+    config = {}
+    mode = 0o644
+config["data-root"] = data_root
+with open(output, "w", encoding="utf-8") as config_file:
+    json.dump(config, config_file, indent=2)
+    config_file.write("\n")
+os.chmod(output, mode)
+PY
+    sudo dockerd --validate --config-file "$config_new"
+    sudo rm -rf "$DOCKER_DATA_PATH.migrating"
+    sudo systemctl stop docker.socket docker.service
+    stopped=true
+    sudo install -d "$DOCKER_DATA_PATH.migrating"
+    sudo cp -a "$docker_root/." "$DOCKER_DATA_PATH.migrating/"
+    sudo mv "$DOCKER_DATA_PATH.migrating" "$DOCKER_DATA_PATH"
+    sudo mv "$config_new" "$DOCKER_CONFIG"
+    sudo systemctl start docker.socket docker.service
+    test "$(docker info --format '{{.DockerRootDir}}')" = "$DOCKER_DATA_PATH"
+    test "$(docker image ls -aq --no-trunc | sort -u)" = "$images"
+    test "$(docker container ls -aq --no-trunc | sort -u)" = "$containers"
+    test "$(docker volume ls -q | sort -u)" = "$volumes"
+    switched=true
+    stopped=false
+    if [[ "$switched" == true && "$docker_root" == /var/lib/docker ]] &&
+        ! mountpoint --quiet "$docker_root" && [[ ! -L "$docker_root" ]]; then
+        sudo rm -rf "$docker_root"
+    fi
+)
+
 profile="default"
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -83,53 +168,7 @@ python3 -m pip install --user --disable-pip-version-check "black==24.1.0"
 
 if [[ "$profile" == "e2e" ]]; then
     if mountpoint --quiet "$DATA_DISK_MOUNT" && [[ -d /run/systemd/system ]]; then
-        docker_root="$(docker info --format '{{.DockerRootDir}}')"
-        if [[ "$docker_root" != "$DOCKER_DATA_PATH" ]]; then
-            if [[ -n "$(docker ps -q)" ]]; then
-                echo "Refusing to move Docker data while containers are running" >&2
-                exit 1
-            fi
-            if sudo test -e "$DOCKER_DATA_PATH"; then
-                echo "Refusing to overwrite existing Docker data at $DOCKER_DATA_PATH" >&2
-                exit 1
-            fi
-            sudo systemctl stop docker.socket docker.service
-            sudo install -d "$DOCKER_DATA_PATH"
-            sudo cp -a "$docker_root/." "$DOCKER_DATA_PATH/"
-        fi
-
-        sudo mkdir -p "$(dirname "$DOCKER_CONFIG")"
-        sudo python3 - "$DOCKER_CONFIG" "$DOCKER_DATA_PATH" <<'PY'
-import json
-import os
-import sys
-import tempfile
-
-path, data_root = sys.argv[1:]
-if os.path.exists(path):
-    with open(path, encoding="utf-8") as config_file:
-        config = json.load(config_file)
-else:
-    config = {}
-config["data-root"] = data_root
-fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path))
-try:
-    with os.fdopen(fd, "w", encoding="utf-8") as config_file:
-        json.dump(config, config_file, indent=2)
-        config_file.write("\n")
-    os.chmod(temporary, 0o644)
-    os.replace(temporary, path)
-finally:
-    if os.path.exists(temporary):
-        os.unlink(temporary)
-PY
-        if [[ "$docker_root" != "$DOCKER_DATA_PATH" ]]; then
-            sudo systemctl start docker.socket docker.service
-            test "$(docker info --format '{{.DockerRootDir}}')" = "$DOCKER_DATA_PATH"
-            if [[ "$docker_root" == /var/lib/docker ]] && ! mountpoint --quiet "$docker_root"; then
-                sudo rm -rf "$docker_root"
-            fi
-        fi
+        move_docker_data
     fi
 
     # Ubuntu equivalents of the packages the ADO pipelines install. Each entry
