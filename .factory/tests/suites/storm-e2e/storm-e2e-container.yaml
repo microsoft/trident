@@ -11,7 +11,7 @@ description: >-
   runtime container image inside the installer OS and the target OS. All
   other enabled configurations also run as *_vm-container scenarios, with
   container variants of the images (runtime=container in the Tailor
-  selectors).
+  selectors). The container runtime switches SELinux to permissive mode.
 run: |
   images=$(.factory/tests/prepare-storm-e2e.sh container --regular-images)
   bin/storm-trident run base_vm-container -- --iso artifacts/trident-installer_amd64_base_container_azl3_iso.iso --test-image-dir "$images"
