@@ -29,7 +29,7 @@ EOF
 
 move_docker_data() (
     local docker_root images containers volumes config_new config_backup
-    local switched=false stopped=false
+    local stopped=false
     docker_root="$(docker info --format '{{.DockerRootDir}}')"
     [[ "$docker_root" == "$DOCKER_DATA_PATH" ]] && return
     if [[ -n "$(docker ps -q)" ]]; then
@@ -93,8 +93,8 @@ os.chmod(output, mode)
 PY
     sudo dockerd --validate --config-file "$config_new"
     sudo rm -rf "$DOCKER_DATA_PATH.migrating"
-    sudo systemctl stop docker.socket docker.service
     stopped=true
+    sudo systemctl stop docker.socket docker.service
     sudo install -d "$DOCKER_DATA_PATH.migrating"
     sudo cp -a "$docker_root/." "$DOCKER_DATA_PATH.migrating/"
     sudo mv "$DOCKER_DATA_PATH.migrating" "$DOCKER_DATA_PATH"
@@ -104,9 +104,8 @@ PY
     test "$(docker image ls -aq --no-trunc | sort -u)" = "$images"
     test "$(docker container ls -aq --no-trunc | sort -u)" = "$containers"
     test "$(docker volume ls -q | sort -u)" = "$volumes"
-    switched=true
     stopped=false
-    if [[ "$switched" == true && "$docker_root" == /var/lib/docker ]] &&
+    if [[ "$docker_root" == /var/lib/docker ]] &&
         ! mountpoint --quiet "$docker_root" && [[ ! -L "$docker_root" ]]; then
         sudo rm -rf "$docker_root"
     fi
