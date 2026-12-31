@@ -2,6 +2,8 @@ module tridenttools
 
 go 1.25.0
 
+replace github.com/microsoft/trident/proto/go => ../proto/go
+
 // Remove this temporary fork once digitalocean/go-libvirt#241 is fixed upstream.
 replace github.com/digitalocean/go-libvirt => github.com/frhuelsz/go-libvirt v0.0.0-20261126004752-9a29f57bce2b
 
@@ -14,6 +16,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/knqyf263/go-rpmdb v0.1.1
 	github.com/microsoft/storm v0.4.0-alpha3
+	github.com/microsoft/trident/proto/go v0.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/pkg/errors v0.9.1
 	github.com/pkg/sftp v1.13.9

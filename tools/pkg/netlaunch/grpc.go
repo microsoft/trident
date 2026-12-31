@@ -4,9 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"tridenttools/pkg/tridentgrpc/tridentpbv1"
 
 	"github.com/fatih/color"
+	"github.com/microsoft/trident/proto/go/tridentpbv1"
 	"github.com/sirupsen/logrus"
 	log "github.com/sirupsen/logrus"
 	"google.golang.org/grpc"

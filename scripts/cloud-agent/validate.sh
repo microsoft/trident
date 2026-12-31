@@ -39,10 +39,10 @@ validate_rust() {
 }
 
 validate_go() {
+    run make validate-go-proto
     (
         cd tools
         run go generate pkg/rcp/tlscerts/certs.go
-        run go generate pkg/tridentgrpc/grpc.go
         run go test -mod=readonly ./...
     )
 }
