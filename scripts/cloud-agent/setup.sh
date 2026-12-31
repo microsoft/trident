@@ -10,6 +10,8 @@ readonly DATA_DISK_MOUNT="/mnt/storage"
 readonly CARGO_TARGET_PATH="$DATA_DISK_MOUNT/trident-cloud-agent/cargo-target"
 readonly TAILOR_CARGO_TARGET_PATH="$DATA_DISK_MOUNT/trident-cloud-agent/tailor-target"
 readonly LIBVIRT_DATA_PATH="$DATA_DISK_MOUNT/trident-cloud-agent/libvirt"
+readonly DOCKER_DATA_PATH="$DATA_DISK_MOUNT/trident-cloud-agent/docker"
+readonly DOCKER_CONFIG="/etc/docker/daemon.json"
 readonly VIRT_FIRMWARE_VERSION="26.2"
 readonly LIBVIRTD_SOCKET_OVERRIDE="/etc/systemd/system/libvirtd.socket.d/mode.conf"
 
@@ -80,6 +82,56 @@ sudo apt-get install -y --no-install-recommends \
 python3 -m pip install --user --disable-pip-version-check "black==24.1.0"
 
 if [[ "$profile" == "e2e" ]]; then
+    if mountpoint --quiet "$DATA_DISK_MOUNT" && [[ -d /run/systemd/system ]]; then
+        docker_root="$(docker info --format '{{.DockerRootDir}}')"
+        if [[ "$docker_root" != "$DOCKER_DATA_PATH" ]]; then
+            if [[ -n "$(docker ps -q)" ]]; then
+                echo "Refusing to move Docker data while containers are running" >&2
+                exit 1
+            fi
+            if sudo test -e "$DOCKER_DATA_PATH"; then
+                echo "Refusing to overwrite existing Docker data at $DOCKER_DATA_PATH" >&2
+                exit 1
+            fi
+            sudo systemctl stop docker.socket docker.service
+            sudo install -d "$DOCKER_DATA_PATH"
+            sudo cp -a "$docker_root/." "$DOCKER_DATA_PATH/"
+        fi
+
+        sudo mkdir -p "$(dirname "$DOCKER_CONFIG")"
+        sudo python3 - "$DOCKER_CONFIG" "$DOCKER_DATA_PATH" <<'PY'
+import json
+import os
+import sys
+import tempfile
+
+path, data_root = sys.argv[1:]
+if os.path.exists(path):
+    with open(path, encoding="utf-8") as config_file:
+        config = json.load(config_file)
+else:
+    config = {}
+config["data-root"] = data_root
+fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path))
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as config_file:
+        json.dump(config, config_file, indent=2)
+        config_file.write("\n")
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+PY
+        if [[ "$docker_root" != "$DOCKER_DATA_PATH" ]]; then
+            sudo systemctl start docker.socket docker.service
+            test "$(docker info --format '{{.DockerRootDir}}')" = "$DOCKER_DATA_PATH"
+            if [[ "$docker_root" == /var/lib/docker ]] && ! mountpoint --quiet "$docker_root"; then
+                sudo rm -rf "$docker_root"
+            fi
+        fi
+    fi
+
     # Ubuntu equivalents of the packages the ADO pipelines install. Each entry
     # cites the pipeline template line under .pipelines/templates/stages/.
     e2e_packages=(
