@@ -78,9 +78,9 @@ A request annotation looks like:
 
 - `nodeUpdateId` identifies one node's update sequence and is held constant
   across `stage` → `finalize` → `commit`.
-- `operationId` identifies this specific step; the agent uses it to decide
-  whether to start new work, resume in-flight work, or re-emit a cached
-  terminal status as a no-op on a duplicate PATCH.
+- `operationId` is a UUID that identifies this specific step. The agent uses
+  it to decide whether to start new work, resume in-flight work, or re-emit
+  a cached terminal status as a no-op on a duplicate PATCH.
 - `targetVersion` is the image release version to update to. Required for
   `stage`/`finalize`; omitted for `rollback`, whose target (the previous
   partition) is implicit.
@@ -98,6 +98,29 @@ A request annotation looks like:
   vector where a compromised/spoofed Nebraska response could otherwise
   direct `tridentd` to fetch or open an arbitrary local file or unencrypted
   network resource.
+
+If `<prefix>/update-request` fails to decode as an update request (for
+example, because it has an unknown field), the agent reports `InvalidRequest`
+on `<prefix>/update-status` only if the raw annotation is a valid JSON
+object with a nonempty string `operationId` and an `operation` of `stage`,
+`finalize`, or `rollback`. The agent copies those two fields into the status.
+It copies `nodeUpdateId` if it can parse it as a UUID; if it is missing or
+invalid, the status uses the nil UUID (`00000000-0000-0000-0000-000000000000`).
+The `message` explains the decoding error. This fallback is only for reporting
+the rejection: it does not relax request validation or trigger any Trident
+or Nebraska calls.
+
+If decoding fails and the raw annotation does not meet those conditions
+(for example, it is invalid JSON or it names `commit`), the agent logs a
+warning naming the annotation and the reason, writes no status for that
+request, and can still handle the next valid request.
+Requests that decode successfully still go through normal validation;
+validation failures continue to receive `InvalidRequest`.
+
+A rejected request left on the node does not repeatedly publish
+`InvalidRequest` or overwrite a cached terminal status for the same
+`operationId`. After a terminal rejection, submit the corrected request
+with a new `operationId`.
 
 `operation` maps to Trident invocations as follows:
 
@@ -221,7 +244,7 @@ A status annotation (`<prefix>/update-status` or
 | `OperationFailed` | Yes | The operation failed for a reason other than a boot/rollback outcome (e.g. the Omaha server has no update for the requested version, or the underlying `tridentd` call returned an error). See `message` for detail. |
 | `TargetBootFailed` | Yes | The post-reboot `commit` found the node had rolled back to its previous partition instead of booting the target — Trident's own health checks rejected the new boot. The node is back on `fromVersion`; the orchestrator should treat this as a failed update, not retry the same `nodeUpdateId` blindly. |
 | `AgentInternalError` | Yes | A failure in the agent itself rather than in Trident or the requested operation (e.g. it triggered a reboot but the reboot call failed, or it lost track of an in-flight commit). Distinct from `OperationFailed` so an orchestrator can decide to treat these differently (e.g. retry vs. escalate). |
-| `InvalidRequest` | Yes | The request annotation itself was rejected before any action was taken — malformed JSON, a schema/version mismatch, a missing required field (`server`/`appId`/`track`/`targetVersion`), a `finalize` whose `targetVersion` doesn't match what was staged, or a second `finalize`/`rollback` submitted while one is already pending its post-reboot `commit`. No Trident operation runs. |
+| `InvalidRequest` | Yes | The request failed to decode but could be attributed to a step as described above, or it decoded and was rejected (for example, an unsupported schema version, a missing required field, a `finalize` whose `targetVersion` doesn't match what was staged, or a second `finalize`/`rollback` while one is already pending its post-reboot `commit`). No Trident operation runs. Use a new `operationId` for a corrected request. |
 
 See the request/status schema types in
 `crates/trident-acl-agent/src/annotations/protocol.rs` for the validation

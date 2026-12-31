@@ -16,6 +16,8 @@ use futures::StreamExt;
 use k8s_openapi::api::core::v1::Node;
 use log::{debug, error, info, warn};
 use semver::Version;
+use serde::Deserialize;
+use serde_json::Value;
 use tokio::{pin, select, task, time};
 use tokio_util::sync::CancellationToken;
 use url::Url;
@@ -28,7 +30,7 @@ use trident_proto::v1::{RebootStatus, ServicingKind};
 use crate::{
     annotations::{
         k8s::{K8sClientError, NodeClient},
-        state::{PendingCommit, StateStore},
+        state::{PendingCommit, PersistentState, StateStore},
         AnnotationKeys, Operation, RequestedOperation, StatusCode, UpdateRequest, UpdateStatus,
         SCHEMA_VERSION,
     },
@@ -572,27 +574,8 @@ impl Orchestrator {
         );
         let persisted = self.state.load()?;
 
-        if let Some(invalid) = snapshot.invalid_request.clone() {
-            // Dedupe the same way the completed-status cache above does:
-            // only publish once per operationId, so a persistently invalid
-            // annotation doesn't re-PATCH on every reconcile.
-            if !persisted.completed.contains_key(&invalid.operation_id) {
-                let now = Utc::now();
-                let status = UpdateStatus {
-                    schema_version: SCHEMA_VERSION.to_string(),
-                    node_update_id: invalid.node_update_id,
-                    operation_id: invalid.operation_id,
-                    operation: invalid.operation,
-                    code: StatusCode::InvalidRequest,
-                    message: invalid.reason,
-                    trident_error: None,
-                    from_version: None,
-                    to_version: None,
-                    trident_version: Some(crate::AGENT_VERSION.to_string()),
-                    started_utc: now,
-                    last_updated_utc: now,
-                    finished_utc: Some(now),
-                };
+        if let Some(invalid) = snapshot.invalid_request {
+            if let Some(status) = invalid.status_to_publish(&persisted) {
                 self.record_and_publish(status).await?;
             }
             return Ok(LoopControl::Continue);
@@ -1775,17 +1758,69 @@ fn parse_nebraska_version(version: &Option<String>, context: &str) -> Option<Ver
     }
 }
 
-/// A request annotation that parsed as JSON but failed schema/semantic
-/// validation (e.g. wrong schemaVersion, missing targetVersion for
-/// stage/finalize, or a targetVersion present on a rollback request). Kept
-/// distinct from "no request at all" so reconcile_node can surface an
-/// InvalidRequest status instead of silently ignoring the annotation.
+/// A request that failed decoding or validation but can still be attributed
+/// to an operation. Unlike a runnable request, it is only used to report
+/// InvalidRequest.
 #[derive(Debug, Clone)]
 struct InvalidRequest {
     node_update_id: Uuid,
     operation_id: String,
     operation: Operation,
     reason: String,
+}
+
+impl InvalidRequest {
+    fn recover(raw: &str, typed_error: serde_json::Error) -> Result<Self, Error> {
+        let value: Value = serde_json::from_str(raw).context("invalid JSON")?;
+        let object = value.as_object().context("expected a JSON object")?;
+        let operation_id = object
+            .get("operationId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .context("operationId must be a nonempty string")?;
+        let operation = object
+            .get("operation")
+            .filter(|value| value.is_string())
+            .and_then(|value| RequestedOperation::deserialize(value).ok())
+            .context("operation must be stage, finalize, or rollback")?;
+        let node_update_id = object
+            .get("nodeUpdateId")
+            .and_then(Value::as_str)
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .unwrap_or_else(Uuid::nil);
+
+        Ok(Self {
+            node_update_id,
+            operation_id: operation_id.to_string(),
+            operation: operation.into(),
+            reason: typed_error.to_string(),
+        })
+    }
+
+    fn status_to_publish(self, persisted: &PersistentState) -> Option<UpdateStatus> {
+        // Only publish once per operationId, and never overwrite a completion
+        // when a malformed request reuses its ID.
+        if persisted.completed.contains_key(&self.operation_id) {
+            return None;
+        }
+
+        let now = Utc::now();
+        Some(UpdateStatus {
+            schema_version: SCHEMA_VERSION.to_string(),
+            node_update_id: self.node_update_id,
+            operation_id: self.operation_id,
+            operation: self.operation,
+            code: StatusCode::InvalidRequest,
+            message: self.reason,
+            trident_error: None,
+            from_version: None,
+            to_version: None,
+            trident_version: Some(crate::AGENT_VERSION.to_string()),
+            started_utc: now,
+            last_updated_utc: now,
+            finished_utc: Some(now),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1800,10 +1835,10 @@ impl Snapshot {
     fn from_node(node: &Node, keys: &AnnotationKeys) -> Self {
         let annotations = node.metadata.annotations.as_ref();
         let raw_request = annotations.and_then(|a| a.get(&keys.request));
-        let (request, invalid_request) =
-            match raw_request.map(|v| serde_json::from_str::<UpdateRequest>(v)) {
-                None => (None, None),
-                Some(Ok(candidate)) => match candidate.clone().validate() {
+        let (request, invalid_request) = match raw_request {
+            None => (None, None),
+            Some(raw) => match serde_json::from_str::<UpdateRequest>(raw) {
+                Ok(candidate) => match candidate.clone().validate() {
                     Ok(valid) => (Some(valid), None),
                     Err(reason) => (
                         None,
@@ -1815,18 +1850,15 @@ impl Snapshot {
                         }),
                     ),
                 },
-                Some(Err(err)) => {
-                    // Cannot attribute a status to an operationId we couldn't
-                    // even parse out of the annotation - log loudly instead so
-                    // this doesn't fail silently, but there's no request to
-                    // surface an InvalidRequest status against.
-                    warn!(
-                        "ignoring malformed {} annotation (JSON parse failed): {err}",
-                        keys.request
-                    );
-                    (None, None)
-                }
-            };
+                Err(err) => match InvalidRequest::recover(raw, err) {
+                    Ok(invalid) => (None, Some(invalid)),
+                    Err(reason) => {
+                        warn!("ignoring malformed {} annotation: {reason:#}", keys.request);
+                        (None, None)
+                    }
+                },
+            },
+        };
         let operation_status = annotations
             .and_then(|a| a.get(&keys.status))
             .and_then(|v| serde_json::from_str::<UpdateStatus>(v).ok());
@@ -2330,16 +2362,15 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use chrono::Utc;
+    use serde_json::json;
     use uuid::Uuid;
 
-    const MOCK_RPC_TIMEOUT: Duration = Duration::from_secs(5);
-    use crate::{
-        annotations::{RequestedOperation, SCHEMA_VERSION},
-        core::{
-            config::{CookieLifetime, NodeNameSource},
-            trident::mock::{connect_mock_client, MockTridentdConfig, Outcome},
-        },
+    use crate::core::{
+        config::{CookieLifetime, NodeNameSource},
+        trident::mock::{connect_mock_client, MockTridentdConfig, Outcome},
     };
+
+    const MOCK_RPC_TIMEOUT: Duration = Duration::from_secs(5);
 
     async fn cookie_orchestrator(
         dir: &std::path::Path,
@@ -2672,6 +2703,198 @@ mod tests {
             app_id: None,
             track: None,
         }
+    }
+
+    fn node_with_request(keys: &AnnotationKeys, raw: String) -> Node {
+        let mut node = Node::default();
+        node.metadata.annotations = Some(BTreeMap::from([(keys.request.clone(), raw)]));
+        node
+    }
+
+    #[test]
+    fn invalid_request_unknown_field_preserves_attribution_and_terminal_fields() {
+        let keys = AnnotationKeys::default();
+        for operation in [
+            RequestedOperation::Stage,
+            RequestedOperation::Finalize,
+            RequestedOperation::Rollback,
+        ] {
+            let mut request = request(operation);
+            // Attribution only requires a nonempty string; preserve it verbatim.
+            request.operation_id = " external step ID ".to_string();
+            let mut raw = serde_json::to_value(&request).unwrap();
+            raw["unexpectedField"] = json!(true);
+            let node = node_with_request(&keys, raw.to_string());
+            let snapshot = Snapshot::from_node(&node, &keys);
+            assert!(
+                snapshot.request.is_none(),
+                "{operation:?} would be runnable"
+            );
+            let status = snapshot
+                .invalid_request
+                .unwrap()
+                .status_to_publish(&PersistentState::default())
+                .unwrap()
+                .refreshed_for_write();
+
+            assert_eq!(status.code, StatusCode::InvalidRequest);
+            assert_eq!(status.schema_version, "1.0");
+            assert_eq!(status.operation_id, request.operation_id);
+            assert_eq!(status.operation, Operation::from(operation));
+            assert_eq!(status.node_update_id, request.node_update_id);
+            assert!(status.message.contains("unknown field `unexpectedField`"));
+            assert_eq!(status.finished_utc, Some(status.started_utc));
+            let wire_status = serde_json::to_value(status).unwrap();
+            for field in ["tridentError", "fromVersion", "toVersion"] {
+                assert!(wire_status.get(field).is_none(), "{field} must be omitted");
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_request_uses_nil_for_unusable_node_update_id() {
+        let keys = AnnotationKeys::default();
+        let request = request(RequestedOperation::Finalize);
+        for node_update_id in [Some(json!("not-a-uuid")), Some(json!(42)), None] {
+            let mut raw = serde_json::to_value(&request).unwrap();
+            match node_update_id {
+                Some(id) => raw["nodeUpdateId"] = id,
+                None => {
+                    raw.as_object_mut().unwrap().remove("nodeUpdateId");
+                }
+            }
+            let raw = raw.to_string();
+            let typed_error = serde_json::from_str::<UpdateRequest>(&raw)
+                .unwrap_err()
+                .to_string();
+            let node = node_with_request(&keys, raw);
+            let snapshot = Snapshot::from_node(&node, &keys);
+            assert!(snapshot.request.is_none());
+            let status = snapshot
+                .invalid_request
+                .unwrap()
+                .status_to_publish(&PersistentState::default())
+                .unwrap();
+            assert_eq!(status.code, StatusCode::InvalidRequest);
+            assert_eq!(status.operation_id, request.operation_id);
+            assert_eq!(status.operation, Operation::Finalize);
+            assert_eq!(status.node_update_id, Uuid::nil());
+            assert_eq!(status.message, typed_error);
+        }
+    }
+
+    #[test]
+    fn invalid_request_does_not_accept_duplicate_request_fields() {
+        let keys = AnnotationKeys::default();
+        let valid = UpdateRequest {
+            operation_id: Uuid::new_v4().to_string(),
+            target_version: None,
+            ..request(RequestedOperation::Rollback)
+        }
+        .validate()
+        .unwrap();
+        let valid_raw = serde_json::to_string(&valid).unwrap();
+        let raw = format!(r#"{{"operation":"rollback",{}"#, &valid_raw[1..]);
+        let node = node_with_request(&keys, raw);
+        let snapshot = Snapshot::from_node(&node, &keys);
+        assert!(snapshot.request.is_none());
+        let invalid = snapshot.invalid_request.unwrap();
+        assert_eq!(invalid.operation_id, valid.operation_id);
+        assert!(invalid.reason.contains("duplicate field `operation`"));
+    }
+
+    #[test]
+    fn invalid_request_ignores_unattributable_input_and_accepts_next_request() {
+        let keys = AnnotationKeys::default();
+        let valid = UpdateRequest {
+            operation_id: Uuid::new_v4().to_string(),
+            target_version: None,
+            ..request(RequestedOperation::Rollback)
+        };
+        let valid_raw = serde_json::to_string(&valid).unwrap();
+        let malformed = [
+            r#"{"operationId":"step","operation":"stage","unfinished":"#,
+            r#"[{"operationId":"step","operation":"stage"}]"#,
+            r#"{"operation":"stage"}"#,
+            r#"{"operationId":"","operation":"stage"}"#,
+            r#"{"operationId":42,"operation":"stage"}"#,
+            r#"{"operationId":"step"}"#,
+            r#"{"operationId":"step","operation":"unknown"}"#,
+            r#"{"operationId":"step","operation":"commit"}"#,
+            r#"{"operationId":"step","operation":42}"#,
+            r#"{"operationId":"step","operation":{"stage":null}}"#,
+        ];
+        for raw in malformed {
+            let mut node = node_with_request(&keys, raw.to_string());
+            let snapshot = Snapshot::from_node(&node, &keys);
+            assert!(snapshot.request.is_none(), "{raw}");
+            assert!(snapshot.invalid_request.is_none(), "{raw}");
+
+            node.metadata
+                .annotations
+                .as_mut()
+                .unwrap()
+                .insert(keys.request.clone(), valid_raw.clone());
+            let snapshot = Snapshot::from_node(&node, &keys);
+            assert_eq!(snapshot.request.as_ref(), Some(&valid));
+            assert!(snapshot.invalid_request.is_none());
+        }
+    }
+
+    #[test]
+    fn invalid_request_is_published_once_and_does_not_replace_a_completion() {
+        let keys = AnnotationKeys::default();
+        let dir = tempfile::tempdir().unwrap();
+        let state = StateStore::new(dir.path().join("state.json"));
+        let mut request = request(RequestedOperation::Stage);
+        request.operation_id = Uuid::new_v4().to_string();
+        let node_for = |request: &UpdateRequest| {
+            let mut raw = serde_json::to_value(request).unwrap();
+            raw["unexpectedField"] = json!(true);
+            node_with_request(&keys, raw.to_string())
+        };
+        let status_to_publish = |node| {
+            Snapshot::from_node(node, &keys)
+                .invalid_request
+                .unwrap()
+                .status_to_publish(&state.load().unwrap())
+        };
+
+        let node = node_for(&request);
+        let mut decisions = Vec::new();
+        for _ in 0..3 {
+            if let Some(status) = status_to_publish(&node) {
+                let status = status.refreshed_for_write();
+                state.remember_completed(status.clone()).unwrap();
+                decisions.push(status);
+            }
+        }
+        assert_eq!(decisions.len(), 1);
+        let published = decisions.pop().unwrap();
+        assert_eq!(published.code, StatusCode::InvalidRequest);
+        let completed = state.load().unwrap().completed[&request.operation_id]
+            .operation
+            .clone()
+            .unwrap();
+        assert!(published.same_content(&completed));
+
+        request.operation_id = Uuid::new_v4().to_string();
+        let now = Utc::now();
+        let success = UpdateStatus::new(
+            &request,
+            Operation::Stage,
+            request.operation_id.clone(),
+            StatusCode::Success,
+            "already completed",
+            None,
+            request.target_version.clone(),
+            now,
+            Some(now),
+        );
+        state.remember_completed(success).unwrap();
+        let before = state.load().unwrap();
+        assert!(status_to_publish(&node_for(&request)).is_none());
+        assert_eq!(state.load().unwrap(), before);
     }
 
     fn pending(operation: Operation) -> PendingCommit {
