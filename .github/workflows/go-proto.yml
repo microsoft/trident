@@ -10,6 +10,7 @@ on:
       - "proto/**"
       - "tools/go.mod"
       - "tools/pkg/tridentgrpc/**"
+      - "Makefile"
       - ".github/workflows/go-proto.yml"
 
 permissions:
@@ -25,7 +26,7 @@ jobs:
           go-version-file: proto/go/go.mod
           cache-dependency-path: proto/go/go.sum
       - name: Check generated bindings
-        run: python3 proto/go/generate.py --check
+        run: make validate-go-proto
       - name: Test wire module
         working-directory: proto/go
         run: go test -mod=readonly ./...

@@ -553,6 +553,14 @@ validate-configs: target/release/trident
 go.sum: go.mod
 	go mod tidy
 
+.PHONY: generate-go-proto
+generate-go-proto:
+	python3 proto/go/generate.py
+
+.PHONY: validate-go-proto
+validate-go-proto:
+	python3 proto/go/generate.py --check
+
 .PHONY: go-tools
 go-tools: bin/netlaunch bin/netlisten bin/miniproxy bin/virtdeploy bin/isopatch bin/mkcosi bin/storm-trident bin/rcp-agent
 

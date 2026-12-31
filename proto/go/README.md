@@ -18,8 +18,8 @@ No release tag is created by generation.
 From the repository root, with Go and Python 3.9+:
 
 ```text
-python3 proto/go/generate.py
-python3 proto/go/generate.py --check
+make generate-go-proto
+make validate-go-proto
 cd proto/go && go test ./...
 ```
 
