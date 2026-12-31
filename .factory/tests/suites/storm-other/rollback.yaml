@@ -1,7 +1,7 @@
 # Other storm scenarios on a local libvirt VM. Needs setup.sh --profile e2e.
 kind: e2e
 description: >-
-  Rollback chain on a qemu VM (qemu_guest base, usr-verity UKI image):
+  Rollback chain on a qemu VM (minimal-os base, usr-verity UKI image):
   A/B updates, runtime updates of sysext extensions and netplan, manual and
   automatic rollback. Docs: docs/Development/Testing/Rollback-Tests.md.
 run: |
@@ -19,7 +19,7 @@ run: |
   cp target/rollback-images/vm_amd64_usr-verity_update_azl3_cosi.cosi "$art/trident-vm-usr-verity-testimage.cosi"
   ./bin/storm-trident run rollback -w --verbose --artifacts-dir "$art" --output-path ./target/rollback-output --platform qemu --ssh-private-key-path ./artifacts/id_rsa --uki
 pipeline: ".pipelines/templates/stages/testing_rollback/vm-testing.yml"
-requires: [rust, protoc, go, docker, root, kvm, libvirt, vm-image, network, azure]
+requires: [rust, protoc, go, docker, root, kvm, libvirt, vm-image, network]
 minutes: 30
 sources: ["tools/storm/rollback/**"]
 behaviours:

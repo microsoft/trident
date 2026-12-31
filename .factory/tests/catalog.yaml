@@ -24,11 +24,9 @@
 #   Image builds with Tailor (`build trident-installer`, `trident-testimage`, ...)
 #   still need sudo, which is why suites that build images keep `root`.
 # - `vm-image` means "needs a test image built from tests/images"; the `run`
-#   script includes the Tailor build steps. Builds that start from the public
-#   `baremetal` base download it from MCR (network). Builds that start from the
-#   `qemu_guest` base need it downloaded from an authenticated Azure DevOps feed
-#   first (see docs/Development/Testing/Servicing-Tests.md, step 4), so those
-#   suites also require `azure`.
+#   script includes the Tailor build steps. Azure Linux builds download the
+#   public minimal-os base from MCR (network). The ACL-agent suite still needs
+#   an authenticated pipeline artifact for its ACL template image.
 # - `minutes` is a planning upper bound taken from the pipeline timeout of the
 #   job or step that runs the suite. Where the suite also builds images, the
 #   description says how long the pipeline allows for those builds.

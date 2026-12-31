@@ -11,7 +11,7 @@ run: |
   .factory/tests/prepare-recipe-inputs.sh azl3 amd64 --rcp
   # Per-suite output directory, so other suites' images cannot be picked up.
   out="$PWD/target/factory-e2e/direct-streaming"; rm -rf "$out"; mkdir -p "$out"
-  bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
+  bin/tailor --manifest tests/images/tailor/tailor.yaml bases download minimal_os_amd64
   bin/tailor --manifest tests/images/tailor/tailor.yaml build --force trident-streaming-installer -s arch=amd64,distro=azl3 --output-dir "$out"
   bin/tailor --manifest tests/images/tailor/tailor.yaml build --force azurelinux-direct-streaming-testimage -s arch=amd64,distro=azl3 --output-dir "$out"
   ./tools/virt-deploy create --mem 12 --disks 32,32

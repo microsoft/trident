@@ -41,7 +41,10 @@ final_verification_until: 0.85  # re-verifying committed, reviewed work may stil
 end-to-end suites are in the test catalog (`.factory/tests/`); whether they can run is decided by
 measurement, not assumed: use the `factory-tests` probe and its image-preparation rule. The
 cloud-agent runner is prepared with `setup.sh --profile e2e` (see
-`.github/workflows/copilot-setup-steps.yml`), so it can usually build the images and run them.
+`.github/workflows/copilot-setup-steps.yml`). E2E requires a mounted `/mnt/storage` data disk,
+network access, Docker, `/dev/kvm`, and passwordless sudo. The profile installs libvirt and adds
+the runner user to its `libvirt` and `kvm` groups; use `sg kvm -c '…'` for commands in the current
+session. It places Cargo, Docker and libvirt data on the data disk. Keep Storm itself unprivileged.
 Only when the probe or an image build shows that a capability is missing (no KVM, no network,
 no hardware), record the acceptance criteria that depend on those suites as
 `unverified (environment)` with the evidence and what a human must run.
