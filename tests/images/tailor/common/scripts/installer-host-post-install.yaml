@@ -32,4 +32,6 @@
   ln -s -T /trident_cdrom/rcp-agent.yaml /etc/rcp-agent/config.yaml
 
   # Retry after the policy package transaction has completed.
-  semodule -n -s targeted -X 200 -i /usr/share/selinux/packages/targeted/trident.pp.bz2
+  semodule -n -s targeted -X 200 -i /usr/share/selinux/packages/targeted/trident.pp.bz2 &&
+      modules=$(semodule -l) &&
+      printf '%s\n' "$modules" | grep -qx trident

@@ -37,3 +37,5 @@
   M4PARAM="${shellDollar}{M4PARAM:+$M4PARAM }-D trident_azl_major=$1" \
       make -B -f /usr/share/selinux/devel/Makefile trident.pp
   semodule -i trident.pp
+  modules=$(semodule -l)
+  printf '%s\n' "$modules" | grep -qx trident
