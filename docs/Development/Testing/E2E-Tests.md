@@ -105,6 +105,12 @@ preview feature (`previewFeatures: uki`). Requires `ukify` on the build host.
 See [Dependencies](../Building/Dependencies.md) for full build dependency details including
 protobuf compiler requirements.
 
+For a GitHub Copilot cloud runner, `scripts/cloud-agent/setup.sh --profile e2e` installs and
+configures the VM dependencies; the Copilot setup workflow runs it automatically. The profile
+requires a mounted `/mnt/storage` data disk and opens the libvirt socket to local users, so use it
+only on a dedicated, single-tenant runner. In the current session, run Storm with
+`sg kvm -c 'bin/storm-trident run …'`; Storm itself does not need `sudo`.
+
 Unless otherwise noted, commands are run from the repository root. Pytest
 commands are run from `tests/e2e_tests`.
 
