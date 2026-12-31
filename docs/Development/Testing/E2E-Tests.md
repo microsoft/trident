@@ -170,9 +170,9 @@ make artifacts/id_rsa
 ### 7. Download Base Image
 
 ```bash
-# Downloads the official AZL3 baremetal base using the Tailor catalogue
+# Downloads the pinned Azure Linux 3.0 minimal-os base using the Tailor catalogue
 make bin/tailor
-bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
+bin/tailor --manifest tests/images/tailor/tailor.yaml bases download minimal_os_amd64
 ```
 
 ### 8. Build COSI Images
