@@ -538,3 +538,7 @@ fn set_startup_command(ctx: &OsModifierContext, username: &str, cmd: &str) -> Re
 
     atomic_write_file(&passwd_path, &result)
 }
+
+#[cfg(test)]
+#[path = "users_tests.rs"]
+mod users_tests;
