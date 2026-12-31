@@ -8,6 +8,7 @@ readonly PROTOC_GEN_GO_VERSION="v1.36.11"
 readonly PROTOC_GEN_GO_GRPC_VERSION="v1.6.2"
 readonly DATA_DISK_MOUNT="/mnt/storage"
 readonly CARGO_TARGET_PATH="$DATA_DISK_MOUNT/trident-cloud-agent/cargo-target"
+readonly TAILOR_CARGO_TARGET_PATH="$DATA_DISK_MOUNT/trident-cloud-agent/tailor-target"
 readonly LIBVIRT_DATA_PATH="$DATA_DISK_MOUNT/trident-cloud-agent/libvirt"
 readonly VIRT_FIRMWARE_VERSION="26.2"
 readonly LIBVIRTD_SOCKET_OVERRIDE="/etc/systemd/system/libvirtd.socket.d/mode.conf"
@@ -219,6 +220,18 @@ if [[ -e target && ! -L target ]]; then
 fi
 ln -sfn "$CARGO_TARGET_PATH" target
 test "$(readlink -f target)" = "$CARGO_TARGET_PATH"
+
+sudo install -d -o "$(id -u)" -g "$(id -g)" "$TAILOR_CARGO_TARGET_PATH"
+if [[ -e tools/tailor/target && ! -L tools/tailor/target ]]; then
+    if [[ ! -d tools/tailor/target ]]; then
+        echo "Refusing to replace non-directory tools/tailor/target" >&2
+        exit 1
+    fi
+    cp -a tools/tailor/target/. "$TAILOR_CARGO_TARGET_PATH/"
+    rm -rf tools/tailor/target
+fi
+ln -sfn "$TAILOR_CARGO_TARGET_PATH" tools/tailor/target
+test "$(readlink -f tools/tailor/target)" = "$TAILOR_CARGO_TARGET_PATH"
 
 cargo fetch --locked
 

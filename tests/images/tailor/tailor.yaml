@@ -4,7 +4,7 @@ toolchains:
   entries:
     - name: imagecustomizer
       container: mcr.microsoft.com/azurelinux/imagecustomizer
-      tag: 1.7.0-4-azl3.0.20261207
+      tag: latest
       pull: missing
     - name: acl-imagecustomizer
       container: acl-imagecustomizer
@@ -25,7 +25,7 @@ baseImages:
     arch: amd64
     source:
       oci:
-        uri: mcr.microsoft.com/azurelinux/3.0/image/baremetal:3.0.20261207
+        uri: mcr.microsoft.com/azurelinux/3.0/image/baremetal:latest
   - name: core_arm64
     path: ../../../artifacts/core_arm64.vhdx
     arch: arm64

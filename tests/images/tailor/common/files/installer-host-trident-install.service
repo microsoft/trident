@@ -3,10 +3,7 @@ Description=Trident Install Service
 After=network.target network-online.target systemd-udev-settle.service
 
 [Service]
-ExecStartPre=/usr/sbin/semodule -DB
-ExecStartPre=/usr/bin/systemd-run --unit=esp-label-capture --collect /usr/bin/bash -c "while [ ! -d /mnt/newroot/var/tmp ]; do sleep 0.01; done; while ! /usr/bin/find /mnt/newroot/var/tmp -maxdepth 1 -type f -name '.tmp*' -print -quit | /usr/bin/grep -q .; do sleep 0.01; done; { /usr/bin/ls -Zd /mnt/newroot/var/tmp; /usr/bin/find /mnt/newroot/var/tmp -maxdepth 1 -type f -name '.tmp*' -exec /usr/bin/ls -Z {} +; } > /run/esp-labels"
 ExecStart=trident install --verbosity DEBUG
-ExecStopPost=/usr/bin/bash -c "cat /run/esp-labels; grep 'type=AVC' /var/log/audit/audit.log || true"
 Type=oneshot
 
 [Install]
