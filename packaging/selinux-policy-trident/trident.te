@@ -92,7 +92,6 @@ require {
         type http_port_t;
         type init_t;
         type init_exec_t;
-        type initrc_tmp_t;
         type INIT_RUNTIME_T;
         type init_var_lib_t;
         type initctl_t;
@@ -1227,8 +1226,6 @@ allow lvm_t tpm_device_t:chr_file write; # Allows LVM to write to the TPM device
 allow lvm_t tmp_t:file { getattr ioctl open read };
 
 #============= mount_t =============
-# The installer runs in initrc_t; mount reads and writes ESP staging files.
-allow mount_t initrc_tmp_t:file { getattr open read write };
 allow mount_t trident_var_lib_t:dir mounton;
 
 #============= systemd_pcrphase_t ==============
