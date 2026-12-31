@@ -1,15 +1,12 @@
 package tridentgrpc
 
-// Generate the Go structs for the Trident protobuf located at ../../../proto/trident
-//go:generate ./generate.py
-
 import (
 	"context"
 	"fmt"
 	"net"
-	"tridenttools/pkg/tridentgrpc/tridentpbv1"
-	"tridenttools/pkg/tridentgrpc/tridentpbv1preview"
 
+	"github.com/microsoft/trident/proto/go/tridentpbv1"
+	"github.com/microsoft/trident/proto/go/tridentpbv1preview"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )

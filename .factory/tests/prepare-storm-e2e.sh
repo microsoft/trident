@@ -38,7 +38,7 @@ mkdir -p "$image_dir"
 # The container installer downloads the Trident container image from the served directory.
 [[ $runtime == container ]] && cp artifacts/test-image/trident-container.tar.gz "$image_dir/"
 
-bin/tailor --manifest "$manifest" bases download baremetal >&2
+bin/tailor --manifest "$manifest" bases download minimal_os_amd64 >&2
 bin/tailor --manifest "$manifest" build --force trident-installer \
     -s "arch=amd64,distro=azl3,runtime=$runtime,scenario=base" --output-dir artifacts >&2
 

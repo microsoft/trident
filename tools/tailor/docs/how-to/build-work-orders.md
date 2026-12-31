@@ -46,7 +46,8 @@ tailor matrix --format ado
 tailor matrix --ado BUILD_MATRIX --max-jobs 4
 ```
 
-Job output keeps each group of interdependent images in the same job automatically.
+Job output can split an image across independent coordinates, keeping each coordinate's output
+formats and required dependencies together automatically.
 `--max-jobs` combines independent groups into at most N jobs, largest-first by scheduled-cell
 count. Groups are never split, shared producers stay together, and cells run serially within
 each job. See [Job grouping](../reference/work-order.md#job-grouping).

@@ -105,6 +105,13 @@ preview feature (`previewFeatures: uki`). Requires `ukify` on the build host.
 See [Dependencies](../Building/Dependencies.md) for full build dependency details including
 protobuf compiler requirements.
 
+For a GitHub Copilot cloud runner, `scripts/cloud-agent/setup.sh --profile e2e` installs and
+configures the VM dependencies; the Copilot setup workflow runs it automatically. The profile
+requires a mounted `/mnt/storage` data disk and opens the libvirt socket to local users, so use it
+only on a dedicated, single-tenant runner. Docker and libvirt data are placed on that disk.
+In the current session, prefix Storm commands with
+`sg kvm -c` to use the KVM group; Storm itself does not need `sudo`.
+
 Unless otherwise noted, commands are run from the repository root. Pytest
 commands are run from `tests/e2e_tests`.
 
@@ -170,9 +177,9 @@ make artifacts/id_rsa
 ### 7. Download Base Image
 
 ```bash
-# Downloads the official AZL3 baremetal base using the Tailor catalogue
+# Downloads the pinned Azure Linux 3.0 minimal-os base using the Tailor catalogue
 make bin/tailor
-bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
+bin/tailor --manifest tests/images/tailor/tailor.yaml bases download minimal_os_amd64
 ```
 
 ### 8. Build COSI Images

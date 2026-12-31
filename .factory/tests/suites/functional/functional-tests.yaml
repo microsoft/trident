@@ -4,7 +4,7 @@
 kind: functional
 description: >-
   Builds artifacts/trident-functest.qcow2 with Tailor (trident-functest
-  recipe, baremetal base), deploys it with virtdeploy and runs the
+  recipe, minimal-os base), deploys it with virtdeploy and runs the
   functional-test Rust tests of trident, osutils and osmodifier inside the
   VM through pytest (tests/functional_tests). Exercises real block devices:
   partitioning, RAID, encryption, verity, filesystems, mounts, bootloader
@@ -12,7 +12,7 @@ description: >-
   FILTER="<pytest selector>".
 run: |
   make bin/tailor
-  bin/tailor --manifest tests/images/tailor/tailor.yaml bases download baremetal
+  bin/tailor --manifest tests/images/tailor/tailor.yaml bases download minimal_os_amd64
   # conftest.py defaults to ~/.ssh/id_rsa.pub, which a fresh host lacks; use the repository's key
   # pair (the private key is the same path without .pub).
   make artifacts/id_rsa artifacts/id_rsa.pub
