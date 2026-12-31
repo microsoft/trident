@@ -701,7 +701,12 @@ impl Trident {
             let image_hash = Some(image.metadata_sha384());
 
             // Ensure that the cosi and host os_release align
-            let host_os_release = OsRelease::read().unwrap_or_default();
+            let host_root = if container::is_running_in_container()? {
+                Some(container::get_host_root_path()?)
+            } else {
+                None
+            };
+            let host_os_release = read_os_release(host_root.as_deref());
             OsRelease::ensure_matching_distro(&host_os_release, image.os_release())
                 .structured(InvalidInputError::MismatchedOsRelease)
                 .message("Cannot run A/B Update due to OS release mismatch")?;
@@ -975,6 +980,21 @@ pub(crate) fn temporary_datastore_path() -> Result<PathBuf, TridentError> {
     container::get_host_relative_path(TEMPORARY_DATASTORE_PATH.into())
 }
 
+/// Reads the process OS release or the OS release beneath a container's host root.
+///
+/// File read failures preserve the update path's existing empty-release fallback.
+fn read_os_release(host_root: Option<&Path>) -> OsRelease {
+    let result = match host_root {
+        Some(root) => OsRelease::read_root(root),
+        None => OsRelease::read(),
+    };
+    result.unwrap_or_default()
+}
+
+#[cfg(feature = "functional-test")]
+#[cfg_attr(not(test), allow(unused_imports, dead_code))]
+mod update_os_release_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -985,6 +1005,42 @@ mod tests {
         config::{Disk, DiskSelector, HostConfigurationStaticValidationError, Operation, Storage},
         error::{ErrorKind, HealthChecksError},
     };
+
+    #[test]
+    fn update_os_release_uses_host_root_and_defaults_on_read_error() {
+        let host_root = TempDir::new().unwrap();
+        let container_root = TempDir::new().unwrap();
+        fs::create_dir_all(host_root.path().join("etc")).unwrap();
+        fs::create_dir_all(container_root.path().join("etc")).unwrap();
+        fs::write(
+            host_root.path().join("etc/os-release"),
+            "ID=azurelinux\nVARIANT_ID=baremetal\n",
+        )
+        .unwrap();
+        fs::write(
+            container_root.path().join("etc/os-release"),
+            "ID=azurelinux\nVARIANT_ID=container\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            read_os_release(Some(host_root.path()))
+                .variant_id
+                .as_deref(),
+            Some("baremetal")
+        );
+        assert_eq!(
+            read_os_release(Some(&container_root.path().join("missing")))
+                .variant_id
+                .as_deref(),
+            None
+        );
+    }
+
+    #[test]
+    fn update_os_release_without_host_root_reads_process_release() {
+        assert_eq!(read_os_release(None), OsRelease::read().unwrap_or_default());
+    }
 
     #[test]
     fn recovery_keeps_original_error_persisted_during_operation() {
