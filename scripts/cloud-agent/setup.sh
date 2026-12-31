@@ -8,6 +8,7 @@ readonly PROTOC_GEN_GO_VERSION="v1.36.11"
 readonly PROTOC_GEN_GO_GRPC_VERSION="v1.6.2"
 readonly DATA_DISK_MOUNT="/mnt/storage"
 readonly CARGO_TARGET_PATH="$DATA_DISK_MOUNT/trident-cloud-agent/cargo-target"
+readonly LIBVIRT_DATA_PATH="$DATA_DISK_MOUNT/trident-cloud-agent/libvirt"
 readonly VIRT_FIRMWARE_VERSION="26.2"
 readonly LIBVIRTD_SOCKET_OVERRIDE="/etc/systemd/system/libvirtd.socket.d/mode.conf"
 
@@ -146,6 +147,7 @@ if [[ "$profile" == "e2e" ]]; then
     # SocketMode=0666 lets any local user reach libvirtd, which is
     # root-equivalent; only use this profile on dedicated, single-tenant runners.
     sudo usermod -a -G libvirt "$(id -un)"
+    sudo usermod -a -G kvm "$(id -un)"
     mkdir -p "$HOME/.config/libvirt"
     echo 'uri_default = "qemu:///system"' >"$HOME/.config/libvirt/libvirt.conf"
     sudo mkdir -p "$(dirname "$LIBVIRTD_SOCKET_OVERRIDE")"
@@ -153,7 +155,16 @@ if [[ "$profile" == "e2e" ]]; then
     # Containers used for dry runs have no systemd; skip the restart there.
     if [[ -d /run/systemd/system ]]; then
         sudo systemctl daemon-reload
-        sudo systemctl stop libvirtd.service
+        sudo systemctl stop libvirtd.service libvirtd.socket
+        if mountpoint --quiet "$DATA_DISK_MOUNT" &&
+            ! mountpoint --quiet /var/lib/libvirt; then
+            sudo install -d "$LIBVIRT_DATA_PATH"
+            if [[ ! -e "$LIBVIRT_DATA_PATH/.trident-cloud-agent-initialized" ]]; then
+                sudo cp -a /var/lib/libvirt/. "$LIBVIRT_DATA_PATH/"
+                sudo touch "$LIBVIRT_DATA_PATH/.trident-cloud-agent-initialized"
+            fi
+            sudo mount --bind "$LIBVIRT_DATA_PATH" /var/lib/libvirt
+        fi
         sudo systemctl restart libvirtd.socket
         sudo systemctl start libvirtd.service
     else
