@@ -74,6 +74,8 @@ stages:
           parameters:
             labelPrefix: "" # No prefix for this image
             architecture: ${{ parameters.architecture }}
+            micBuildType: ${{ parameters.micBuildType }}
+            micVersion: ${{ parameters.micVersion }}
             label: "trident-direct-streaming-installer-${{ parameters.architecture }}"
             imageFile: "artifacts/trident-direct-streaming-installer-${{ parameters.architecture }}.iso"
             tailorImage: trident-streaming-installer

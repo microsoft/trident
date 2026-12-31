@@ -1,5 +1,2 @@
 rpmSources:
   - ../../../../artifacts/rpm-overrides/azl3/arm64
-base:
-  $set:
-    ref: core_arm64
