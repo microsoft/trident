@@ -3,10 +3,22 @@
 
 //! User management — create/update users, passwords, SSH keys, groups.
 
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{
+    fs,
+    io::{Read, Write},
+    os::fd::{AsFd, OwnedFd},
+    path::Path,
+};
 
 use anyhow::{bail, Context, Error};
 use log::{debug, info};
+use nix::{
+    errno::Errno,
+    fcntl::{self, renameat, AtFlags, OFlag},
+    libc,
+    sys::stat::{self, fstat, fstatat, mkdirat, Mode as StatMode},
+    unistd::{self, Gid, Uid, User},
+};
 use osutils::dependencies::Dependency;
 
 use crate::{
@@ -399,71 +411,452 @@ fn write_ssh_keys(
     keys: &[String],
     include_existing: bool,
 ) -> Result<(), Error> {
-    // Determine home directory
     let home = get_home_dir(ctx, username)?;
-    let ssh_dir = home.join(".ssh");
-    let auth_keys_path = ssh_dir.join("authorized_keys");
+    let root_fd = open_context_root(ctx)?;
+    let pinned_home = open_pinned_home(&root_fd, ctx, &home)?;
+    revalidate_pinned_home(&root_fd, &pinned_home)?;
+
+    let (ssh_dir, ssh_identity) = open_or_create_ssh_dir(&pinned_home.fd)?;
+    revalidate_pinned_directories(&root_fd, &pinned_home, &ssh_dir, &ssh_identity)?;
+    let authorized = open_authorized_keys(&ssh_dir, include_existing)?;
+    let mut all_keys = authorized.existing_keys.clone();
+    all_keys.extend(keys.iter().cloned());
+    let content = all_keys.join("\n") + "\n";
+
+    let (temp_name, temp_file) = create_private_temp(&ssh_dir)?;
+    let mut temp = TemporaryFile::new(&ssh_dir, temp_name, temp_file);
+
+    set_ownership(username, temp.file.as_fd())
+        .context("Failed to set ownership on temporary authorized_keys file")?;
+    stat::fchmod(
+        temp.file.as_fd(),
+        StatMode::from_bits_truncate(AUTHORIZED_KEYS_MODE),
+    )
+    .context("Failed to set temporary authorized_keys permissions")?;
+
+    temp.file_mut()
+        .write_all(content.as_bytes())
+        .context("Failed to write temporary authorized_keys file")?;
+    temp.file_mut()
+        .sync_all()
+        .context("Failed to sync temporary authorized_keys file")?;
+
+    stat::fchmod(&ssh_dir, StatMode::from_bits_truncate(SSH_DIR_MODE))
+        .context("Failed to set .ssh directory permissions")?;
+    set_ownership(username, &ssh_dir).context("Failed to set ownership on .ssh directory")?;
+
+    #[cfg(test)]
+    run_authorized_keys_test_hook();
+
+    revalidate_pinned_directories(&root_fd, &pinned_home, &ssh_dir, &ssh_identity)?;
+    revalidate_authorized_keys(&ssh_dir, &authorized)?;
+    revalidate_temp_file(&ssh_dir, &temp)?;
+    renameat(&ssh_dir, temp.name.as_str(), &ssh_dir, "authorized_keys")
+        .context("Failed to atomically replace authorized_keys")?;
+    temp.keep();
 
     debug!(
-        "Writing {} SSH key(s) for '{username}' to '{}'",
-        keys.len(),
-        auth_keys_path.display()
+        "Wrote {} SSH key(s) for '{username}' through pinned .ssh directory",
+        keys.len()
     );
+    Ok(())
+}
 
-    // Create .ssh directory
-    fs::create_dir_all(&ssh_dir)
-        .with_context(|| format!("Failed to create '{}'", ssh_dir.display()))?;
+#[derive(Clone, Copy)]
+struct FileIdentity {
+    dev: u64,
+    ino: u64,
+    nlink: u64,
+}
 
-    // Set directory permissions to 0700
-    fs::set_permissions(&ssh_dir, fs::Permissions::from_mode(SSH_DIR_MODE))
-        .with_context(|| format!("Failed to set permissions on '{}'", ssh_dir.display()))?;
+struct AuthorizedKeys {
+    initial: Option<FileIdentity>,
+    existing_keys: Vec<String>,
+    pinned: Option<OwnedFd>,
+}
 
-    // For existing users, preserve existing authorized_keys (matching Go's
-    // ProvisionUserSSHCerts which passes userExists as includeExistingKeys).
-    let mut all_keys: Vec<String> = Vec::new();
-    if include_existing {
-        match fs::read_to_string(&auth_keys_path) {
-            Ok(existing) => {
-                for line in existing.lines() {
-                    if !line.is_empty() {
-                        all_keys.push(line.to_string());
-                    }
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // No existing keys — that's fine
-            }
-            Err(e) => {
-                return Err(e)
-                    .with_context(|| format!("Failed to read '{}'", auth_keys_path.display()));
+struct PinnedDirectory {
+    fd: OwnedFd,
+    components: Vec<(std::ffi::OsString, FileIdentity)>,
+}
+
+struct TemporaryFile<'a> {
+    ssh_dir: &'a OwnedFd,
+    name: String,
+    file: fs::File,
+    active: bool,
+}
+
+impl<'a> TemporaryFile<'a> {
+    fn new(ssh_dir: &'a OwnedFd, name: String, file: fs::File) -> Self {
+        Self {
+            ssh_dir,
+            name,
+            file,
+            active: true,
+        }
+    }
+
+    fn file_mut(&mut self) -> &mut fs::File {
+        &mut self.file
+    }
+
+    fn keep(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for TemporaryFile<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = unistd::unlinkat(
+                self.ssh_dir,
+                self.name.as_str(),
+                unistd::UnlinkatFlags::NoRemoveDir,
+            );
+        }
+    }
+}
+
+/// Pin the context root and open the user's home component-by-component
+/// without following symlinks.
+fn open_context_root(ctx: &OsModifierContext) -> Result<OwnedFd, Error> {
+    fcntl::open(
+        &ctx.root,
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        StatMode::empty(),
+    )
+    .with_context(|| format!("Failed to open context root '{}'", ctx.root.display()))
+}
+
+fn open_pinned_home(
+    root_fd: &OwnedFd,
+    ctx: &OsModifierContext,
+    home: &Path,
+) -> Result<PinnedDirectory, Error> {
+    let relative = if ctx.root == Path::new("/") {
+        home.strip_prefix("/")
+            .context("Home directory must be an absolute path")?
+    } else {
+        home.strip_prefix(&ctx.root)
+            .context("Home directory resolves outside the context root")?
+    };
+
+    let mut components = Vec::new();
+    for component in relative.components() {
+        match component {
+            std::path::Component::Normal(name) => components.push(name),
+            std::path::Component::RootDir
+            | std::path::Component::ParentDir
+            | std::path::Component::CurDir
+            | std::path::Component::Prefix(_) => {
+                bail!("Home directory contains an invalid path component")
             }
         }
     }
 
-    all_keys.extend(keys.iter().cloned());
+    let mut pinned = unistd::dup(root_fd).context("Failed to duplicate pinned context root")?;
+    let mut identities = Vec::new();
 
-    // Write authorized_keys
-    let content = all_keys.join("\n") + "\n";
-    fs::write(&auth_keys_path, &content)
-        .with_context(|| format!("Failed to write '{}'", auth_keys_path.display()))?;
-
-    // Set file permissions to 0600
-    fs::set_permissions(
-        &auth_keys_path,
-        fs::Permissions::from_mode(AUTHORIZED_KEYS_MODE),
-    )
-    .with_context(|| {
-        format!(
-            "Failed to set permissions on '{}'",
-            auth_keys_path.display()
+    for component in components {
+        pinned = fcntl::openat(
+            &pinned,
+            component,
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            StatMode::empty(),
         )
-    })?;
+        .with_context(|| {
+            format!(
+                "Failed to open pinned home component '{}'",
+                component.to_string_lossy()
+            )
+        })?;
+        let opened = fstat(&pinned).context("Failed to validate pinned home component")?;
+        identities.push((
+            component.to_os_string(),
+            FileIdentity {
+                dev: opened.st_dev,
+                ino: opened.st_ino,
+                nlink: opened.st_nlink,
+            },
+        ));
+    }
 
-    // Set ownership to the user
-    set_ownership(ctx, username, &ssh_dir)?;
-    set_ownership(ctx, username, &auth_keys_path)?;
+    Ok(PinnedDirectory {
+        fd: pinned,
+        components: identities,
+    })
+}
 
+fn open_or_create_ssh_dir(home_fd: &OwnedFd) -> Result<(OwnedFd, FileIdentity), Error> {
+    let mut initial_identity = None;
+    match fstatat(home_fd, ".ssh", AtFlags::AT_SYMLINK_NOFOLLOW) {
+        Ok(initial) => {
+            let file_type = initial.st_mode & libc::S_IFMT;
+            if file_type != libc::S_IFDIR {
+                bail!("'.ssh' exists but is not a real directory");
+            }
+            initial_identity = Some((initial.st_dev, initial.st_ino, initial.st_nlink));
+        }
+        Err(nix::errno::Errno::ENOENT) => {
+            match mkdirat(home_fd, ".ssh", StatMode::from_bits_truncate(SSH_DIR_MODE)) {
+                Ok(()) => {}
+                Err(nix::errno::Errno::EEXIST) => {}
+                Err(error) => return Err(error).context("Failed to create .ssh directory"),
+            }
+        }
+        Err(error) => return Err(error).context("Failed to inspect .ssh directory"),
+    }
+
+    let ssh_fd = fcntl::openat(
+        home_fd,
+        ".ssh",
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        StatMode::empty(),
+    )
+    .context("Failed to open pinned .ssh directory")?;
+    let opened = fstat(&ssh_fd).context("Failed to validate opened .ssh directory")?;
+    if opened.st_mode & libc::S_IFMT != libc::S_IFDIR {
+        bail!("'.ssh' is not a real directory");
+    }
+    if let Some((dev, ino, nlink)) = initial_identity {
+        if opened.st_dev != dev || opened.st_ino != ino || opened.st_nlink != nlink {
+            bail!("'.ssh' changed while it was being validated");
+        }
+    }
+    Ok((
+        ssh_fd,
+        FileIdentity {
+            dev: opened.st_dev,
+            ino: opened.st_ino,
+            nlink: opened.st_nlink,
+        },
+    ))
+}
+
+fn revalidate_pinned_home(root_fd: &OwnedFd, pinned: &PinnedDirectory) -> Result<(), Error> {
+    let mut parent =
+        unistd::dup(root_fd).context("Failed to duplicate context root for validation")?;
+    for (name, identity) in &pinned.components {
+        let stat = fstatat(&parent, name.as_os_str(), AtFlags::AT_SYMLINK_NOFOLLOW).with_context(
+            || {
+                format!(
+                    "Failed to revalidate pinned home component '{}'",
+                    name.to_string_lossy()
+                )
+            },
+        )?;
+        if stat.st_mode & libc::S_IFMT != libc::S_IFDIR
+            || stat.st_dev != identity.dev
+            || stat.st_ino != identity.ino
+        {
+            bail!("A pinned home component changed or was replaced");
+        }
+        parent = fcntl::openat(
+            &parent,
+            name.as_os_str(),
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            StatMode::empty(),
+        )
+        .with_context(|| {
+            format!(
+                "Failed to reopen pinned home component '{}'",
+                name.to_string_lossy()
+            )
+        })?;
+    }
+    let opened = fstat(&pinned.fd).context("Failed to validate pinned home descriptor")?;
+    if let Some((_, identity)) = pinned.components.last() {
+        if opened.st_dev != identity.dev || opened.st_ino != identity.ino {
+            bail!("The pinned home directory changed or was replaced");
+        }
+    }
     Ok(())
+}
+
+fn revalidate_pinned_directories(
+    root_fd: &OwnedFd,
+    pinned_home: &PinnedDirectory,
+    ssh_dir: &OwnedFd,
+    ssh_identity: &FileIdentity,
+) -> Result<(), Error> {
+    revalidate_pinned_home(root_fd, pinned_home)?;
+
+    let stat = fstatat(&pinned_home.fd, ".ssh", AtFlags::AT_SYMLINK_NOFOLLOW)
+        .context("Failed to revalidate .ssh entry")?;
+    let opened = fstat(ssh_dir).context("Failed to validate pinned .ssh descriptor")?;
+    if stat.st_mode & libc::S_IFMT != libc::S_IFDIR
+        || opened.st_mode & libc::S_IFMT != libc::S_IFDIR
+        || stat.st_dev != ssh_identity.dev
+        || stat.st_ino != ssh_identity.ino
+        || opened.st_dev != ssh_identity.dev
+        || opened.st_ino != ssh_identity.ino
+    {
+        bail!("The .ssh directory changed or was replaced");
+    }
+    Ok(())
+}
+
+fn open_authorized_keys(
+    ssh_dir: &OwnedFd,
+    include_existing: bool,
+) -> Result<AuthorizedKeys, Error> {
+    let initial_stat = match fstatat(ssh_dir, "authorized_keys", AtFlags::AT_SYMLINK_NOFOLLOW) {
+        Ok(stat) => Some(stat),
+        Err(Errno::ENOENT) => None,
+        Err(error) => return Err(error).context("Failed to inspect authorized_keys"),
+    };
+
+    let mut pinned = None;
+    let mut existing_keys = Vec::new();
+    let initial = match initial_stat {
+        None => None,
+        Some(stat) => {
+            let file_type = stat.st_mode & libc::S_IFMT;
+            if file_type != libc::S_IFREG {
+                bail!("authorized_keys is not a regular file");
+            }
+            if stat.st_nlink != 1 {
+                bail!("authorized_keys must not have multiple links");
+            }
+            let identity = FileIdentity {
+                dev: stat.st_dev,
+                ino: stat.st_ino,
+                nlink: stat.st_nlink,
+            };
+
+            let open_flags = if include_existing {
+                OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK
+            } else {
+                OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC
+            };
+            let fd = fcntl::openat(ssh_dir, "authorized_keys", open_flags, StatMode::empty())
+                .context("Failed to open pinned authorized_keys")?;
+            let opened = fstat(&fd).context("Failed to validate opened authorized_keys")?;
+            if opened.st_mode & libc::S_IFMT != libc::S_IFREG
+                || opened.st_nlink != 1
+                || opened.st_dev != identity.dev
+                || opened.st_ino != identity.ino
+                || opened.st_nlink != identity.nlink
+            {
+                bail!("authorized_keys changed while it was being validated");
+            }
+
+            if include_existing {
+                let read_fd = unistd::dup(&fd)
+                    .context("Failed to duplicate pinned authorized_keys descriptor")?;
+                let mut file = fs::File::from(read_fd);
+                let mut existing = String::new();
+                file.read_to_string(&mut existing)
+                    .context("Failed to read pinned authorized_keys")?;
+                existing_keys = existing
+                    .lines()
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_string)
+                    .collect();
+            }
+            pinned = Some(fd);
+            Some(identity)
+        }
+    };
+
+    Ok(AuthorizedKeys {
+        initial,
+        existing_keys,
+        pinned,
+    })
+}
+
+fn revalidate_authorized_keys(ssh_dir: &OwnedFd, authorized: &AuthorizedKeys) -> Result<(), Error> {
+    if let (Some(initial), Some(pinned)) = (authorized.initial.as_ref(), authorized.pinned.as_ref())
+    {
+        let opened =
+            fstat(pinned).context("Failed to validate pinned authorized_keys descriptor")?;
+        if opened.st_mode & libc::S_IFMT != libc::S_IFREG
+            || opened.st_nlink != 1
+            || opened.st_dev != initial.dev
+            || opened.st_ino != initial.ino
+            || opened.st_nlink != initial.nlink
+        {
+            bail!("pinned authorized_keys descriptor no longer identifies the original entry");
+        }
+    }
+
+    match fstatat(ssh_dir, "authorized_keys", AtFlags::AT_SYMLINK_NOFOLLOW) {
+        Ok(stat) => {
+            let identity = match authorized.initial.as_ref() {
+                Some(initial) => initial,
+                None => bail!("authorized_keys appeared while the update was in progress"),
+            };
+            if stat.st_mode & libc::S_IFMT != libc::S_IFREG
+                || stat.st_nlink != 1
+                || stat.st_dev != identity.dev
+                || stat.st_ino != identity.ino
+                || stat.st_nlink != identity.nlink
+            {
+                bail!("authorized_keys changed before it could be replaced");
+            }
+        }
+        Err(Errno::ENOENT) => {
+            if authorized.initial.is_some() {
+                bail!("authorized_keys disappeared before it could be replaced");
+            }
+        }
+        Err(error) => return Err(error).context("Failed to revalidate authorized_keys"),
+    }
+    Ok(())
+}
+
+fn revalidate_temp_file(ssh_dir: &OwnedFd, temp: &TemporaryFile<'_>) -> Result<(), Error> {
+    let stat = fstatat(ssh_dir, temp.name.as_str(), AtFlags::AT_SYMLINK_NOFOLLOW)
+        .context("Failed to revalidate temporary authorized_keys entry")?;
+    let opened =
+        fstat(temp.file.as_fd()).context("Failed to validate temporary file descriptor")?;
+    if stat.st_mode & libc::S_IFMT != libc::S_IFREG
+        || opened.st_mode & libc::S_IFMT != libc::S_IFREG
+        || stat.st_dev != opened.st_dev
+        || stat.st_ino != opened.st_ino
+        || stat.st_nlink != 1
+        || opened.st_nlink != 1
+    {
+        bail!("Temporary authorized_keys file no longer identifies the created entry");
+    }
+    Ok(())
+}
+
+fn create_private_temp(ssh_dir: &OwnedFd) -> Result<(String, fs::File), Error> {
+    for sequence in 0_u32..10_000 {
+        let name = format!(".authorized_keys.tmp.{}.{}", std::process::id(), sequence);
+        match fcntl::openat(
+            ssh_dir,
+            name.as_str(),
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            StatMode::from_bits_truncate(AUTHORIZED_KEYS_MODE),
+        ) {
+            Ok(fd) => return Ok((name, fs::File::from(fd))),
+            Err(Errno::EEXIST) => continue,
+            Err(error) => {
+                return Err(error)
+                    .context("Failed to create private temporary authorized_keys file")
+            }
+        }
+    }
+    bail!("Failed to allocate a private temporary authorized_keys file")
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static AUTHORIZED_KEYS_TEST_HOOK: std::cell::RefCell<Option<fn()>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+fn run_authorized_keys_test_hook() {
+    AUTHORIZED_KEYS_TEST_HOOK.with(|slot| {
+        if let Some(hook) = slot.borrow_mut().take() {
+            hook();
+        }
+    });
 }
 
 fn get_home_dir(ctx: &OsModifierContext, username: &str) -> Result<std::path::PathBuf, Error> {
@@ -481,17 +874,16 @@ fn get_home_dir(ctx: &OsModifierContext, username: &str) -> Result<std::path::Pa
     bail!("Could not find home directory for user '{username}' in /etc/passwd")
 }
 
-fn set_ownership(_ctx: &OsModifierContext, username: &str, path: &Path) -> Result<(), Error> {
-    let path_str = path.to_str().context("Failed to convert path to string")?;
-
-    // Use "username:" (trailing colon, no group) so chown sets the group to
-    // the user's login group rather than assuming a same-named group exists.
-    Dependency::Chown
-        .cmd()
-        .args([&format!("{username}:"), path_str])
-        .run_and_check()
-        .with_context(|| format!("Failed to chown '{}'", path.display()))?;
-
+fn set_ownership<Fd: AsFd>(username: &str, fd: Fd) -> Result<(), Error> {
+    let user = User::from_name(username)
+        .with_context(|| format!("Failed to resolve user '{username}'"))?
+        .with_context(|| format!("Could not find NSS account for user '{username}'"))?;
+    unistd::fchown(
+        fd,
+        Some(Uid::from_raw(user.uid.as_raw())),
+        Some(Gid::from_raw(user.gid.as_raw())),
+    )
+    .with_context(|| format!("Failed to set descriptor ownership for user '{username}'"))?;
     Ok(())
 }
 
@@ -539,6 +931,240 @@ fn set_startup_command(ctx: &OsModifierContext, username: &str, cmd: &str) -> Re
     atomic_write_file(&passwd_path, &result)
 }
 
+#[allow(clippy::if_same_then_else)]
 #[cfg(test)]
 #[path = "users_tests.rs"]
 mod users_tests;
+
+#[cfg(test)]
+mod implementation_tests {
+    use super::*;
+
+    use std::{
+        fs,
+        os::unix::fs::{MetadataExt, PermissionsExt},
+        path::{Path, PathBuf},
+    };
+
+    fn install_hook(hook: fn()) {
+        AUTHORIZED_KEYS_TEST_HOOK.with(|slot| *slot.borrow_mut() = Some(hook));
+    }
+
+    fn swap_authorized_keys_hook() {
+        let replacement = std::env::var_os("OSMODIFIER_SWAP_REPLACEMENT")
+            .expect("swap replacement fixture should be configured");
+        let authorized = std::env::var_os("OSMODIFIER_SWAP_AUTHORIZED")
+            .expect("authorized_keys fixture should be configured");
+        fs::rename(replacement, authorized).expect("test entry replacement should succeed");
+    }
+
+    fn swap_ssh_directory_hook() {
+        let ssh =
+            std::env::var_os("OSMODIFIER_SWAP_SSH").expect("ssh fixture should be configured");
+        let replacement = std::env::var_os("OSMODIFIER_SWAP_SSH_REPLACEMENT")
+            .expect("replacement ssh fixture should be configured");
+        let ssh = PathBuf::from(ssh);
+        let replacement = PathBuf::from(replacement);
+        let displaced = ssh.with_file_name(".ssh-displaced");
+        fs::rename(&ssh, &displaced).expect("test .ssh displacement should succeed");
+        fs::rename(replacement, &ssh).expect("test .ssh replacement should succeed");
+    }
+
+    #[test]
+    fn test_write_ssh_keys_rejects_in_operation_entry_swap() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        let account = User::from_uid(nix::unistd::getuid())
+            .expect("current account lookup should succeed")
+            .expect("current uid should have an NSS account");
+        let username = account.name.clone();
+        fs::create_dir_all(root.join("etc")).unwrap();
+        fs::write(
+            root.join("etc/passwd"),
+            format!(
+                "{username}:x:{}:{}:Test:/home/test:/bin/sh\n",
+                account.uid.as_raw(),
+                account.gid.as_raw()
+            ),
+        )
+        .unwrap();
+        let home = root.join("home/test");
+        let ssh = home.join(".ssh");
+        fs::create_dir_all(&ssh).unwrap();
+        fs::write(ssh.join("authorized_keys"), "old-key\n").unwrap();
+        fs::write(ssh.join("neighbor"), "unchanged").unwrap();
+        let replacement = ssh.join("replacement");
+        fs::write(&replacement, "replacement-key\n").unwrap();
+        let before_neighbor = fs::read(ssh.join("neighbor")).unwrap();
+
+        std::env::set_var("OSMODIFIER_SWAP_REPLACEMENT", &replacement);
+        std::env::set_var("OSMODIFIER_SWAP_AUTHORIZED", ssh.join("authorized_keys"));
+        std::env::set_var("OSMODIFIER_WRITE_SSH_HOOK", "swap");
+        std::env::set_var("OSMODIFIER_WRITE_SSH_HOOK_USER", &username);
+        install_hook(swap_authorized_keys_hook);
+
+        let ctx = OsModifierContext { root };
+        let result = write_ssh_keys(&ctx, &username, &["new-key".to_string()], false);
+
+        std::env::remove_var("OSMODIFIER_SWAP_REPLACEMENT");
+        std::env::remove_var("OSMODIFIER_SWAP_AUTHORIZED");
+        std::env::remove_var("OSMODIFIER_WRITE_SSH_HOOK");
+        std::env::remove_var("OSMODIFIER_WRITE_SSH_HOOK_USER");
+        assert!(
+            result.is_err(),
+            "entry replacement must invalidate the update"
+        );
+        assert_eq!(
+            fs::read_to_string(ssh.join("authorized_keys")).unwrap(),
+            "replacement-key\n"
+        );
+        assert_eq!(fs::read(ssh.join("neighbor")).unwrap(), before_neighbor);
+        assert_no_partial_temp(&ssh);
+    }
+
+    #[test]
+    fn test_write_ssh_keys_rejects_in_operation_directory_swap() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        let account = User::from_uid(nix::unistd::getuid())
+            .expect("current account lookup should succeed")
+            .expect("current uid should have an NSS account");
+        let username = account.name.clone();
+        fs::create_dir_all(root.join("etc")).unwrap();
+        fs::write(
+            root.join("etc/passwd"),
+            format!(
+                "{username}:x:{}:{}:Test:/home/test:/bin/sh\n",
+                account.uid.as_raw(),
+                account.gid.as_raw()
+            ),
+        )
+        .unwrap();
+        let home = root.join("home/test");
+        let ssh = home.join(".ssh");
+        fs::create_dir_all(&ssh).unwrap();
+        fs::write(ssh.join("authorized_keys"), "old-key\n").unwrap();
+        fs::write(ssh.join("neighbor"), "unchanged").unwrap();
+        let replacement = home.join("replacement-ssh");
+        fs::create_dir_all(&replacement).unwrap();
+        fs::write(replacement.join("authorized_keys"), "replacement-dir-key\n").unwrap();
+        fs::write(replacement.join("neighbor"), "replacement-neighbor").unwrap();
+
+        std::env::set_var("OSMODIFIER_SWAP_SSH", &ssh);
+        std::env::set_var("OSMODIFIER_SWAP_SSH_REPLACEMENT", &replacement);
+        std::env::set_var("OSMODIFIER_WRITE_SSH_HOOK_USER", &username);
+        install_hook(swap_ssh_directory_hook);
+
+        let ctx = OsModifierContext { root };
+        let result = write_ssh_keys(&ctx, &username, &["new-key".to_string()], false);
+
+        std::env::remove_var("OSMODIFIER_SWAP_SSH");
+        std::env::remove_var("OSMODIFIER_SWAP_SSH_REPLACEMENT");
+        std::env::remove_var("OSMODIFIER_WRITE_SSH_HOOK_USER");
+        assert!(
+            result.is_err(),
+            ".ssh replacement must invalidate the update: {result:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(ssh.join("authorized_keys")).unwrap(),
+            "replacement-dir-key\n"
+        );
+        assert_eq!(
+            fs::read_to_string(ssh.join("neighbor")).unwrap(),
+            "replacement-neighbor"
+        );
+        assert_no_partial_temp(&ssh);
+    }
+
+    #[test]
+    fn test_replace_mode_accepts_write_only_regular_key_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        let account = User::from_uid(nix::unistd::getuid())
+            .expect("current account lookup should succeed")
+            .expect("current uid should have an NSS account");
+        let username = account.name.clone();
+        fs::create_dir_all(root.join("etc")).unwrap();
+        fs::write(
+            root.join("etc/passwd"),
+            format!(
+                "{username}:x:{}:{}:Test:/home/test:/bin/sh\n",
+                account.uid.as_raw(),
+                account.gid.as_raw()
+            ),
+        )
+        .unwrap();
+        let home = root.join("home/test");
+        let ssh = home.join(".ssh");
+        fs::create_dir_all(&ssh).unwrap();
+        let authorized = ssh.join("authorized_keys");
+        fs::write(&authorized, "unreadable-key\n").unwrap();
+        fs::set_permissions(&authorized, fs::Permissions::from_mode(0o200)).unwrap();
+
+        let ctx = OsModifierContext { root };
+        write_ssh_keys(&ctx, &username, &["new-key".to_string()], false).unwrap();
+
+        assert_eq!(fs::read_to_string(authorized).unwrap(), "new-key\n");
+    }
+
+    fn assert_no_partial_temp(ssh: &Path) {
+        let names: Vec<_> = fs::read_dir(ssh)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(
+            names
+                .iter()
+                .all(|name| !name.to_string_lossy().starts_with(".authorized_keys.tmp")),
+            "temporary authorized_keys file should be removed"
+        );
+    }
+
+    #[test]
+    fn test_write_ssh_keys_cleans_partial_temp_on_failure() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        let username = "account-not-present-in-nss-atomic-test";
+        fs::create_dir_all(root.join("etc")).unwrap();
+        fs::write(
+            root.join("etc/passwd"),
+            format!("{username}:x:10002:10002:Test:/home/missing-nss:/bin/sh\n"),
+        )
+        .unwrap();
+        let home = root.join("home/missing-nss");
+        let ssh = home.join(".ssh");
+        fs::create_dir_all(&ssh).unwrap();
+        fs::write(ssh.join("authorized_keys"), "keep-existing\n").unwrap();
+        fs::write(ssh.join("neighbor"), "neighbor-unchanged").unwrap();
+        fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+        let before = fs::metadata(ssh.join("authorized_keys")).unwrap();
+        let before_neighbor = fs::read(ssh.join("neighbor")).unwrap();
+
+        let ctx = OsModifierContext { root };
+        let result = write_ssh_keys(&ctx, username, &["new-key".to_string()], true);
+
+        assert!(result.is_err(), "missing NSS account should fail");
+        assert_eq!(
+            fs::read_to_string(ssh.join("authorized_keys")).unwrap(),
+            "keep-existing\n"
+        );
+        let after = fs::metadata(ssh.join("authorized_keys")).unwrap();
+        assert_eq!(after.ino(), before.ino());
+        assert_eq!(after.mode(), before.mode());
+        assert_eq!(after.uid(), before.uid());
+        assert_eq!(after.gid(), before.gid());
+        assert_eq!(fs::read(ssh.join("neighbor")).unwrap(), before_neighbor);
+        assert_eq!(
+            fs::read_dir(&ssh)
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".authorized_keys.tmp"))
+                .count(),
+            0,
+            "partial temporary file should be removed"
+        );
+    }
+}
