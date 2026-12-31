@@ -62,6 +62,7 @@ impl KernelFilesystemType {
 pub enum RealFilesystemType {
     Btrfs,
     Cramfs,
+    Erofs,
     Exfat,
     Ext2,
     Ext3,
@@ -87,6 +88,7 @@ impl RealFilesystemType {
             RealFilesystemType::Ext2 | RealFilesystemType::Ext3 | RealFilesystemType::Ext4 => true,
             RealFilesystemType::Btrfs
             | RealFilesystemType::Cramfs
+            | RealFilesystemType::Erofs
             | RealFilesystemType::Exfat
             | RealFilesystemType::Fuseblk
             | RealFilesystemType::Iso9660

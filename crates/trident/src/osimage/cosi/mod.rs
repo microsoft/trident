@@ -711,6 +711,7 @@ mod tests {
     };
 
     use metadata::{Image, VerityMetadata};
+    use serde_json::{json, Value};
     use sha2::{Digest, Sha384};
     use tar::{Builder, Header};
     use tempfile::NamedTempFile;
@@ -718,7 +719,8 @@ mod tests {
 
     use osutils::osrelease::OsRelease;
     use sysdefs::{
-        arch::SystemArchitecture, osuuid::OsUuid, partition_types::DiscoverablePartitionType,
+        arch::SystemArchitecture, filesystems::RealFilesystemType, osuuid::OsUuid,
+        partition_types::DiscoverablePartitionType,
     };
     use trident_api::primitives::hash::Sha384Hash;
 
@@ -1077,6 +1079,66 @@ mod tests {
         .unwrap();
 
         assert_eq!(url, cosi.source, "Incorrect source URL in COSI instance")
+    }
+
+    #[test]
+    fn test_create_cosi_with_erofs_usr() {
+        let image_path = "images/usr.erofs.zst";
+        let data = b"mock filesystem image";
+        let hash = format!("{:x}", Sha384::digest(data));
+        let root_hash = "a".repeat(64);
+
+        for with_verity in [false, true] {
+            let mut metadata: Value = serde_json::from_str(&generate_sample_metadata_v1_0(
+                [(image_path, data.len() as u64, hash.as_str())].into_iter(),
+            ))
+            .unwrap();
+            metadata["images"][0]["mountPoint"] = "/usr".into();
+            metadata["images"][0]["fsType"] = "erofs".into();
+            if with_verity {
+                metadata["images"][0]["verity"] = json!({
+                    "image": {
+                        "path": "images/usr.hash.zst",
+                        "compressedSize": data.len(),
+                        "uncompressedSize": 4096,
+                        "sha384": hash,
+                    },
+                    "roothash": root_hash,
+                });
+            }
+            let metadata = serde_json::to_vec(&metadata).unwrap();
+            let archive = generate_test_tarball(
+                [
+                    (COSI_METADATA_PATH, metadata.as_slice()),
+                    (image_path, data.as_slice()),
+                    ("images/usr.hash.zst", data.as_slice()),
+                ]
+                .into_iter(),
+            );
+            let mut file = NamedTempFile::new().unwrap();
+            file.write_all(&archive).unwrap();
+            let cosi = Cosi::new(
+                &OsImage {
+                    url: Url::from_file_path(file.path()).unwrap(),
+                    sha384: ImageSha384::Ignored,
+                },
+                Duration::from_secs(5),
+            )
+            .unwrap();
+
+            let filesystem = cosi.filesystems().next().unwrap();
+            let fs_type = RealFilesystemType::from(filesystem.fs_type);
+            assert_eq!(filesystem.mount_point, Path::new("/usr"));
+            assert_eq!(fs_type, RealFilesystemType::Erofs);
+            assert!(!fs_type.is_ext());
+            assert_eq!(
+                filesystem
+                    .verity
+                    .as_ref()
+                    .map(|verity| verity.roothash.as_str()),
+                with_verity.then_some(root_hash.as_str())
+            );
+        }
     }
 
     /// Tests [`Cosi::new`] with a COSI file that has a VHD footer appended.

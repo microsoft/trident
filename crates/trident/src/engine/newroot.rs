@@ -379,6 +379,7 @@ fn should_be_bind_mounted(fs_type: Option<RealFilesystemType>) -> bool {
         RealFilesystemType::Ntfs | RealFilesystemType::Fuseblk => true,
         RealFilesystemType::Btrfs
         | RealFilesystemType::Cramfs
+        | RealFilesystemType::Erofs
         | RealFilesystemType::Exfat
         | RealFilesystemType::Ext2
         | RealFilesystemType::Ext3
