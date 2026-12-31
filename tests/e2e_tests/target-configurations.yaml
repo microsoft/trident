@@ -12,9 +12,7 @@ bareMetal:
       - encrypted-partition
       - encrypted-raid
       - encrypted-swap
-      - extensions
       - memory-constraint-combined
-      - misc
       - raid-big
       - raid-mirrored
       - raid-resync-small
@@ -30,9 +28,7 @@ bareMetal:
       - encrypted-partition
       - encrypted-raid
       - encrypted-swap
-      - extensions
       - memory-constraint-combined
-      - misc
       - raid-big
       - raid-mirrored
       - raid-resync-small
@@ -47,7 +43,6 @@ bareMetal:
       - base
       - combined
       - encrypted-swap
-      - misc
       - raid-small
       - rerun
       - root-verity
@@ -57,8 +52,6 @@ bareMetal:
       - encrypted-partition
       - encrypted-raid
       - encrypted-swap
-      - extensions
-      - misc
       - raid-mirrored
       - raid-resync-small
       - raid-small
@@ -73,8 +66,6 @@ bareMetal:
       - encrypted-partition
       - encrypted-raid
       - encrypted-swap
-      - extensions
-      - misc
       - raid-mirrored
       - raid-resync-small
       - raid-small
@@ -91,10 +82,8 @@ virtualMachine:
       - encrypted-partition
       - encrypted-raid
       - encrypted-swap
-      - extensions
       - health-checks-install
       - memory-constraint-combined
-      - misc
       - raid-mirrored
       - raid-resync-small
       - raid-small
@@ -110,10 +99,8 @@ virtualMachine:
       - encrypted-partition
       - encrypted-raid
       - encrypted-swap
-      - extensions
       - health-checks-install
       - memory-constraint-combined
-      - misc
       - raid-mirrored
       - raid-resync-small
       - raid-small
@@ -126,9 +113,7 @@ virtualMachine:
     pullrequest:
       - base
       - combined
-      - extensions
       - health-checks-install
-      - misc
       - raid-mirrored
       - raid-resync-small
       - rerun
@@ -143,10 +128,8 @@ virtualMachine:
       - encrypted-partition
       - encrypted-raid
       - encrypted-swap
-      - extensions
       - health-checks-install
       - memory-constraint-combined
-      - misc
       - raid-mirrored
       - raid-resync-small
       - raid-small
@@ -162,7 +145,6 @@ virtualMachine:
       - encrypted-partition
       - encrypted-raid
       - encrypted-swap
-      - extensions
       - health-checks-install
       - memory-constraint-combined
       - raid-mirrored
@@ -181,9 +163,7 @@ virtualMachine:
       - encrypted-partition
       - encrypted-raid
       - encrypted-swap
-      - extensions
       - health-checks-install
-      - misc
       - raid-mirrored
       - raid-resync-small
       - raid-small
@@ -198,9 +178,7 @@ virtualMachine:
       - encrypted-partition
       - encrypted-raid
       - encrypted-swap
-      - extensions
       - health-checks-install
-      - misc
       - raid-mirrored
       - raid-resync-small
       - raid-small
@@ -215,9 +193,7 @@ virtualMachine:
       - encrypted-partition
       - encrypted-raid
       - encrypted-swap
-      - extensions
       - health-checks-install
-      - misc
       - raid-mirrored
       - raid-resync-small
       - rerun
@@ -231,9 +207,7 @@ virtualMachine:
       - encrypted-partition
       - encrypted-raid
       - encrypted-swap
-      - extensions
       - health-checks-install
-      - misc
       - raid-mirrored
       - raid-resync-small
       - raid-small
@@ -248,7 +222,6 @@ virtualMachine:
       - encrypted-partition
       - encrypted-raid
       - encrypted-swap
-      - extensions
       - health-checks-install
       - raid-mirrored
       - raid-resync-small

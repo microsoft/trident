@@ -397,14 +397,12 @@ mod tests {
             id: Some(Uuid::new_v4()),
             os_arch: SystemArchitecture::Amd64,
             os_release: OsRelease::default(),
-            os_packages: None,
             images: vec![
                 sample_esp_image("images/esp.img.zst", "/boot/efi"),
                 sample_image("images/root.img.zst", "/"),
             ],
-            bootloader: None,
             disk: Some(disk_info),
-            compression: None,
+            ..Default::default()
         };
 
         let cosi = create_test_cosi(metadata, Some(raw_gpt));
@@ -521,14 +519,12 @@ mod tests {
             id: Some(Uuid::new_v4()),
             os_arch: SystemArchitecture::Amd64,
             os_release: OsRelease::default(),
-            os_packages: None,
             images: vec![
                 sample_esp_image("images/esp.img.zst", "/boot/efi"),
                 // No image for swap partition
             ],
-            bootloader: None,
             disk: Some(disk_info),
-            compression: None,
+            ..Default::default()
         };
 
         let cosi = create_test_cosi(metadata, Some(raw_gpt));
@@ -596,15 +592,13 @@ mod tests {
             id: Some(Uuid::new_v4()),
             os_arch: SystemArchitecture::Amd64,
             os_release: OsRelease::default(),
-            os_packages: None,
             images: vec![
                 sample_image("images/root.img.zst", "/"),
                 // This filesystem doesn't match any partition
                 sample_image("images/extra.img.zst", "/extra"),
             ],
-            bootloader: None,
             disk: Some(disk_info),
-            compression: None,
+            ..Default::default()
         };
 
         let cosi = create_test_cosi(metadata, Some(raw_gpt));
@@ -648,11 +642,9 @@ mod tests {
             id: Some(Uuid::new_v4()),
             os_arch: SystemArchitecture::Amd64,
             os_release: OsRelease::default(),
-            os_packages: None,
             images: vec![sample_image("images/root.img.zst", "/")],
-            bootloader: None,
             disk: Some(disk_info),
-            compression: None,
+            ..Default::default()
         };
 
         let cosi = create_test_cosi(metadata, None);
@@ -747,15 +739,13 @@ mod tests {
             id: Some(Uuid::new_v4()),
             os_arch: SystemArchitecture::Amd64,
             os_release: OsRelease::default(),
-            os_packages: None,
             images: vec![
                 sample_esp_image("images/esp.img.zst", "/boot/efi"),
                 root_image,
                 usr_image,
             ],
-            bootloader: None,
             disk: Some(disk_info),
-            compression: None,
+            ..Default::default()
         };
 
         let cosi = create_test_cosi(metadata, Some(raw_gpt));
@@ -883,11 +873,9 @@ mod tests {
             id: Some(Uuid::new_v4()),
             os_arch: SystemArchitecture::Amd64,
             os_release: OsRelease::default(),
-            os_packages: None,
             images: vec![var_image],
-            bootloader: None,
             disk: Some(disk_info),
-            compression: None,
+            ..Default::default()
         };
 
         let cosi = create_test_cosi(metadata, Some(raw_gpt));
@@ -953,15 +941,13 @@ mod tests {
             id: Some(Uuid::new_v4()),
             os_arch: SystemArchitecture::Amd64,
             os_release: OsRelease::default(),
-            os_packages: None,
             images: vec![
                 sample_esp_image("images/esp1.img.zst", "/boot/efi"),
                 sample_esp_image("images/esp2.img.zst", "/efi"),
                 sample_image("images/root.img.zst", "/"),
             ],
-            bootloader: None,
             disk: Some(disk_info),
-            compression: None,
+            ..Default::default()
         };
 
         let cosi = create_test_cosi(metadata, Some(raw_gpt));

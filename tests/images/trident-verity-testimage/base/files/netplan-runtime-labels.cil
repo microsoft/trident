@@ -1,3 +1,0 @@
-; Netplan's generator symlink resolves to a bin_t executable, which PID 1
-; runs as initrc_t. Generated files inherit the directory's label.
-(typetransition initrc_t init_runtime_t dir "network" systemd_networkd_runtime_t)

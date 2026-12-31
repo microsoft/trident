@@ -1,0 +1,8 @@
+# Source validation (scripts/cloud-agent/validate.sh). No VM, no root.
+# Crate and Go module downloads are assumed cached by setup.sh.
+kind: lint
+description: Formatting of Rust (cargo fmt), Python (black) and Go (gofmt -s on tools/).
+run: scripts/cloud-agent/validate.sh format
+pipeline: ".pipelines/templates/stages/trident_rpms/build-source.yml: CheckTrident"
+requires: [rust, python, go]
+sources: [scripts/cloud-agent/validate.sh]

@@ -1,0 +1,30 @@
+rpmSources:
+  - ../../../../artifacts/rpm-overrides/azl3/amd64
+config:
+  os:
+    additionalFiles:
+      - destination: /usr/lib/systemd/system/trident-container.service
+        source: ../common/files/verity-root-container.service
+      - source: ../common/files/netplan-runtime-labels.cil
+        destination: /usr/share/selinux/packages/netplan-runtime-labels.cil
+    hostname: trident-container-verity-testimg
+    packages:
+      install:
+        - dnf
+        - docker-cli
+        - moby-engine
+        - squashfs-tools
+        - tar
+        - grub2-efi-binary-noprefix
+        - dracut-overlayfs
+        - policycoreutils
+    services:
+      enable:
+        - trident-container
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/verity-create-web-directory.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/customize-image-c3269a28da.yaml

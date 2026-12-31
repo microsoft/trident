@@ -1,0 +1,21 @@
+config:
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/audit-directory.yaml
+        interpreter: /bin/sh
+  storage:
+    disks:
+      - maxSize: 4G
+        partitionTableType: gpt
+        partitions:
+          - id: esp
+            size: 8M
+            type: esp
+          - id: rootfs
+            size: grow
+    filesystems:
+      - deviceId: rootfs
+        mountPoint:
+          path: /
+        type: ext4

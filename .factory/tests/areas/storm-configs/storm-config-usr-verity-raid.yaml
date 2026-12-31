@@ -1,0 +1,3 @@
+description: Storm e2e Host Configuration `usr-verity-raid`.
+paths:
+  - "tools/storm/e2e/configurations/trident_configurations/usr-verity-raid/**"

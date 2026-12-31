@@ -38,9 +38,14 @@ parameters:
     default: false
 
   - name: numberOfWorkers
-    displayName: Number of worker to run tests on (max of 256)
+    displayName: Number of workers (1-64 runs exactly that many; above 64 rounds up to a multiple of 64, max 256)
     type: number
     default: 256
+
+  - name: azureVmSizes
+    displayName: Comma-separated Azure VM sizes in order of preference
+    type: string
+    default: ""
 
   - name: numberOfUpdateIterations
     displayName: Number of times each worker invokes A/B Update
@@ -98,22 +103,30 @@ stages:
     parameters:
       rollbackTesting: false
       updateIterationCount: ${{ parameters.numberOfUpdateIterations }}
-      workers: ${{ parameters.numberOfWorkers }}
       updateCheckTimeoutInMinutes: 200 # Generally need less than a minute per update, so with buffer, this should be updateIterationCount * 2
       verboseLogging: ${{ parameters.verboseLogging }}
       baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
       includeQemu: ${{ parameters.includeQemu }}
       includeAzure: ${{ parameters.includeAzure }}
       includeUKI: ${{ parameters.includeUKI }}
+      azureVmSizes: ${{ parameters.azureVmSizes }}
       dependsOnStage: CreateBaseImageConfig
-      # Split 256 workers into 4 batches of 64 to stay under ADO's per-phase
+      # Split workers into batches of at most 64 to stay under ADO's per-phase
       # YAML expansion limit. Each batch becomes a separate parallel job group.
+      # Template expressions have no arithmetic, so counts above 64 round up
+      # to whole batches.
       workerBatches:
-        - id: 0
-          size: 64
-        - id: 1
-          size: 64
-        - id: 2
-          size: 64
-        - id: 3
-          size: 64
+        - ${{ if le(parameters.numberOfWorkers, 64) }}:
+            - id: 0
+              size: ${{ parameters.numberOfWorkers }}
+        - ${{ else }}:
+            - id: 0
+              size: 64
+            - id: 1
+              size: 64
+            - ${{ if gt(parameters.numberOfWorkers, 128) }}:
+                - id: 2
+                  size: 64
+            - ${{ if gt(parameters.numberOfWorkers, 192) }}:
+                - id: 3
+                  size: 64

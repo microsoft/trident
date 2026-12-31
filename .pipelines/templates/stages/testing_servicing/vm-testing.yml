@@ -19,22 +19,17 @@ parameters:
     type: boolean
     default: true
 
-  - name: workers
-    displayName: "Number of workers to use"
-    type: number
-    default: 1
-
-  - name: workersPerBatch
-    displayName: "Max workers per batch (splits large worker counts into multiple phases)"
-    type: number
-    default: 64
-
   - name: workerBatches
     displayName: "Worker batch definitions for splitting parallel jobs"
     type: object
     default:
       - id: 0
         size: 1
+
+  - name: azureVmSizes
+    displayName: "Comma-separated Azure VM sizes in order of preference (empty uses the Storm default)"
+    type: string
+    default: ""
 
   - name: updateCheckTimeoutInMinutes
     displayName: "Timeout for checking target OS deployment in minutes"
@@ -97,6 +92,7 @@ stages:
           - stage: BuildImagesQemu
             displayName: Build Base and Update Images for QEMU
             dependsOn:
+              - BuildingTools
               - PrepareSSHKeys
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -106,8 +102,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "qemu-base"
-                  makeTarget: "artifacts/trident-vm-grub-verity-testimage.qcow2"
-                  baseimgType: qemu_guest
+                  imageFile: "artifacts/trident-vm-grub-verity-testimage.qcow2"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=grub-verity
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
@@ -116,8 +113,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "qemu-update-a"
-                  makeTarget: "artifacts/trident-vm-grub-verity-testimage.cosi"
-                  baseimgType: qemu_guest
+                  imageFile: "artifacts/trident-vm-grub-verity-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=grub-verity
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
@@ -126,8 +124,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "qemu-update-b"
-                  makeTarget: "artifacts/trident-vm-grub-verity-testimage.cosi"
-                  baseimgType: qemu_guest
+                  imageFile: "artifacts/trident-vm-grub-verity-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=grub-verity
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
@@ -137,6 +136,7 @@ stages:
           - stage: BuildImagesAzure
             displayName: Build Base and Update Images for Azure
             dependsOn:
+              - BuildingTools
               - PrepareSSHKeys
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -146,8 +146,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "azure-base"
-                  makeTarget: "artifacts/trident-vm-grub-verity-azure-testimage.vhd"
-                  baseimgType: core_selinux
+                  imageFile: "artifacts/trident-vm-grub-verity-azure-testimage.vhd"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=azure-grub-verity
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
@@ -155,8 +156,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "azure-update-a"
-                  makeTarget: "artifacts/trident-vm-grub-verity-azure-testimage.cosi"
-                  baseimgType: core_selinux
+                  imageFile: "artifacts/trident-vm-grub-verity-azure-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=azure-grub-verity
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
@@ -164,8 +166,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "azure-update-b"
-                  makeTarget: "artifacts/trident-vm-grub-verity-azure-testimage.cosi"
-                  baseimgType: core_selinux
+                  imageFile: "artifacts/trident-vm-grub-verity-azure-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=azure-grub-verity
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
@@ -174,6 +177,7 @@ stages:
           - stage: BuildImagesUKI
             displayName: Build Base and Update Images for UKI
             dependsOn:
+              - BuildingTools
               - PrepareSSHKeys
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -183,8 +187,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "uki-base"
-                  makeTarget: "artifacts/trident-vm-usr-verity-testimage.qcow2"
-                  baseimgType: qemu_guest
+                  imageFile: "artifacts/trident-vm-usr-verity-testimage.qcow2"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=usr-verity
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
@@ -193,8 +198,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "uki-update-a"
-                  makeTarget: "artifacts/trident-vm-usr-verity-testimage.cosi"
-                  baseimgType: qemu_guest
+                  imageFile: "artifacts/trident-vm-usr-verity-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=usr-verity
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
@@ -203,8 +209,9 @@ stages:
               - template: ../trident_images/build-image.yml
                 parameters:
                   label: "uki-update-b"
-                  makeTarget: "artifacts/trident-vm-usr-verity-testimage.cosi"
-                  baseimgType: qemu_guest
+                  imageFile: "artifacts/trident-vm-usr-verity-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=usr-verity
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
@@ -251,62 +258,62 @@ stages:
                   testSecureBoot: ${{ parameters.testSecureBoot }}
 
       - ${{ if eq(parameters.includeAzure, true) }}:
-          # Publish the base image once for all azure workers to share
-          - ${{ if gt(parameters.workers, 1) }}:
-              - job: PublishAzureImage
-                displayName: Publish Azure Image
-                timeoutInMinutes: 20
-                pool:
-                  type: linux
-                  name: trident-ubuntu-official-1es-pool-eastus2
-                  hostArchitecture: amd64
-                variables:
-                  ob_outputDirectory: /tmp/logs
-                steps:
-                  - template: ../common_tasks/checkout_trident.yml
-                  - task: DownloadPipelineArtifact@2
-                    displayName: "Download go-tools: storm"
-                    inputs:
-                      buildType: current
-                      artifactName: "go-tools"
-                      patterns: |
-                        storm-trident
-                      targetPath: "$(TRIDENT_SOURCE_DIR)/bin"
-                  - bash: |
-                      set -eux
-                      chmod +x $(TRIDENT_SOURCE_DIR)/bin/storm-trident
-                      mkdir -p $(ob_outputDirectory)
-                    displayName: Make storm executable and create output directory
-                  - task: DownloadPipelineArtifact@2
-                    inputs:
-                      buildType: current
-                      artifactName: image-azure-base
-                      targetPath: "$(Build.ArtifactStagingDirectory)/"
-                    displayName: Download Base Image
-                  - task: AzureCLI@2
-                    inputs:
-                      azureSubscription: trident-servicing-test
-                      scriptType: bash
-                      scriptLocation: inlineScript
-                      inlineScript: |
-                        set -eux
+          # Publish the base image once, before any worker starts, so workers
+          # never race to create the same gallery image version.
+          - job: PublishAzureImage
+            displayName: Publish Azure Image
+            timeoutInMinutes: 20
+            pool:
+              type: linux
+              name: trident-ubuntu-official-1es-pool-eastus2
+              hostArchitecture: amd64
+            variables:
+              ob_outputDirectory: /tmp/logs
+            steps:
+              - template: ../common_tasks/checkout_trident.yml
+              - task: DownloadPipelineArtifact@2
+                displayName: "Download go-tools: storm"
+                inputs:
+                  buildType: current
+                  artifactName: "go-tools"
+                  patterns: |
+                    storm-trident
+                  targetPath: "$(TRIDENT_SOURCE_DIR)/bin"
+              - bash: |
+                  set -eux
+                  chmod +x $(TRIDENT_SOURCE_DIR)/bin/storm-trident
+                  mkdir -p $(ob_outputDirectory)
+                displayName: Make storm executable and create output directory
+              - task: DownloadPipelineArtifact@2
+                inputs:
+                  buildType: current
+                  artifactName: image-azure-base
+                  targetPath: "$(Build.ArtifactStagingDirectory)/"
+                displayName: Download Base Image
+              - task: AzureCLI@2
+                inputs:
+                  azureSubscription: trident-servicing-test
+                  scriptType: bash
+                  scriptLocation: inlineScript
+                  inlineScript: |
+                    set -eux
 
-                        cd $(TRIDENT_SOURCE_DIR)
-                        ./bin/storm-trident run servicing -a \
-                          --output-path $(ob_outputDirectory) \
-                          --platform azure \
-                          --artifacts-dir $ARTIFACTS \
-                          --use-private-ip-address \
-                          --build-id $(Build.BuildId) \
-                          --subscription $(SUBSCRIPTION) \
-                          --image-definition $(IMAGE_DEFINITION) \
-                          --storage-account $(STORAGE_ACCOUNT) \
-                          --storage-account-resource-group $(RESOURCE_GROUP) \
-                          --test-case-to-run publish-sig-image
-                    displayName: Publish Base Image
-                    env:
-                      ARTIFACTS: $(Build.ArtifactStagingDirectory)
-                      AZCOPY_AUTO_LOGIN_TYPE: "AZCLI"
+                    cd $(TRIDENT_SOURCE_DIR)
+                    ./bin/storm-trident run servicing -a \
+                      --output-path $(ob_outputDirectory) \
+                      --platform azure \
+                      --artifacts-dir $ARTIFACTS \
+                      --use-private-ip-address \
+                      --build-id $(Build.BuildId) \
+                      --subscription $(SUBSCRIPTION) \
+                      --image-definition $(IMAGE_DEFINITION) \
+                      --storage-account $(STORAGE_ACCOUNT) \
+                      --storage-account-resource-group $(RESOURCE_GROUP) \
+                      --test-case-to-run publish-sig-image
+                displayName: Publish Base Image
+                env:
+                  ARTIFACTS: $(Build.ArtifactStagingDirectory)
+                  AZCOPY_AUTO_LOGIN_TYPE: "AZCLI"
           - ${{ each batch in parameters.workerBatches }}:
               - template: testing-template.yml
                 parameters:
@@ -320,7 +327,8 @@ stages:
                   flavor: azure
                   pool: trident-ubuntu-official-1es-pool-eastus2
                   testSecureBoot: ${{ parameters.testSecureBoot }}
-                  dependsOnPublishAzureImage: ${{ gt(parameters.workers, 1) }}
+                  dependsOnPublishAzureImage: true
+                  azureVmSizes: ${{ parameters.azureVmSizes }}
 
       - ${{ if eq(parameters.includeUKI, true) }}:
           - ${{ each batch in parameters.workerBatches }}:

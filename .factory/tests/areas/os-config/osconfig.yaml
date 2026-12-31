@@ -1,0 +1,12 @@
+description: OS configuration of the target (users, services, modules, hostname, SELinux, additional files).
+paths:
+  - "crates/trident/src/subsystems/osconfig/**"
+  - crates/trident/src/subsystems/selinux.rs
+  - "crates/osmodifier/**"
+  - crates/osutils/src/hostname.rs
+  - crates/osutils/src/machine_id.rs
+  - "crates/trident_api/src/config/host/os/**"
+  - "packaging/selinux-policy-trident/**"
+behaviours:
+  - Users, services, kernel modules, hostname
+  - SELinux mode and Trident policy

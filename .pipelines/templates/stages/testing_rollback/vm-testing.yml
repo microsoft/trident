@@ -68,27 +68,30 @@ stages:
           - stage: BuildImagesQemuGrub
             displayName: Build Base and Update Images for QEMU GRUB
             dependsOn:
+              - BuildingTools
               - PrepareSSHKeys
               - GetTridentBinaries_rpms_amd64
               - ${{ if ne(parameters.dependsOnStage, '') }}:
                   - ${{ parameters.dependsOnStage }}
 
             jobs:
-              - template: ../testing_servicing/build-image.yml
+              - template: ../trident_images/build-image.yml
                 parameters:
                   label: "qemu-grub-base"
-                  makeTarget: "artifacts/trident-vm-grub-testimage.qcow2"
-                  baseimgType: qemu_guest
+                  imageFile: "artifacts/trident-vm-grub-testimage.qcow2"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=grub
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}
                   useStagedSshKeys: true
 
-              - template: ../testing_servicing/build-image.yml
+              - template: ../trident_images/build-image.yml
                 parameters:
                   label: "qemu-grub-update-a"
-                  makeTarget: "artifacts/trident-vm-grub-testimage.cosi"
-                  baseimgType: qemu_guest
+                  imageFile: "artifacts/trident-vm-grub-testimage.cosi"
+                  tailorImage: vm
+                  tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=grub
                   baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
                   micBuildType: ${{ parameters.micBuildType }}
                   micVersion: ${{ parameters.micVersion }}

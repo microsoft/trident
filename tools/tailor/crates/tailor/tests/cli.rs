@@ -20,6 +20,7 @@ use std::{
 use assert_cmd::Command;
 use predicates::prelude::*;
 use serde_json::{Value as JsonValue, json};
+use serde_yaml_ng::Value as YamlValue;
 use tempfile::TempDir;
 
 fn fixtures() -> PathBuf {
@@ -833,6 +834,69 @@ fn job_matrices_split_coordinates_but_not_formats() {
                 coordinates.clone()
             };
             assert_eq!(actual, expected);
+        }
+    }
+}
+
+#[test]
+fn rendered_slug_matches_each_output_with_explicit_inherited_or_default_architecture() {
+    for (matrix, base, expected_count) in [
+        (
+            "matrix: {size: [small, large], arch: [amd64, arm64]}",
+            "base: {path: ./not-read.img}",
+            8,
+        ),
+        ("matrix: {size: [small, large]}", "base: {ref: seed}", 4),
+        ("", "base: {path: ./not-read.img}", 2),
+    ] {
+        let workspace = TempDir::new().unwrap();
+        fs::write(
+            workspace.path().join("tailor.yaml"),
+            "schemaVersion: 1\n\
+             toolchains: {default: ic, entries: [{name: ic, container: registry.example/ic}]}\n\
+             defaults: {outputs: [{format: cosi}, {format: vhd}]}\n\
+             baseImages: [{name: seed, path: ./not-read.img, arch: arm64}]\n",
+        )
+        .unwrap();
+        let image = workspace.path().join("gizmo");
+        fs::create_dir(&image).unwrap();
+        fs::write(
+            image.join("image.yaml"),
+            format!(
+                "name: gizmo\n{matrix}\n{base}\n\
+                 params: {{manifest: '../../artifacts/${{slug}}.spdx.json', alias: '${{manifest}}'}}\n\
+                 config:\n  output:\n    packageManifest:\n      path: '${{alias}}'\n"
+            ),
+        )
+        .unwrap();
+        let output = tailor()
+            .current_dir(workspace.path())
+            .args(["matrix", "--format", "json"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let inventory: JsonValue = serde_json::from_slice(&output).unwrap();
+        let cells = inventory.as_array().unwrap();
+        assert_eq!(cells.len(), expected_count);
+        tailor()
+            .current_dir(workspace.path())
+            .arg("render")
+            .assert()
+            .success();
+        let mut paths = BTreeSet::new();
+        for cell in cells {
+            let slug = cell["slug"].as_str().unwrap();
+            let config: YamlValue = serde_yaml_ng::from_str(
+                &fs::read_to_string(image.join(".rendered").join(format!("{slug}.yaml"))).unwrap(),
+            )
+            .unwrap();
+            let path = config["output"]["packageManifest"]["path"]
+                .as_str()
+                .unwrap();
+            assert_eq!(path, format!("../../artifacts/{slug}.spdx.json"));
+            assert!(paths.insert(path.to_owned()), "duplicate path: {path}");
         }
     }
 }

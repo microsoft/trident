@@ -1,0 +1,137 @@
+config:
+  os:
+    additionalFiles:
+      - destination: /etc/systemd/network/99-dhcp-eth0.network
+        source: ../common/files/99-dhcp-eth0.network
+      - destination: /etc/sudoers.d/wheel
+        source: ../common/files/sudoers-wheel
+    hostname: trident-vm-usr-verity-testimg
+    kernelCommandLine:
+      extraCommandLine:
+        - rd.hostonly=0
+    packages:
+      install:
+        - device-mapper
+        - efibootmgr
+        - iproute
+        - jq
+        - kexec-tools
+        - lvm2
+        - openssh-server
+        - systemd-boot
+        - systemd-udev
+        - trident-service
+        - veritysetup
+        - vim
+        - netplan
+        - dnf
+        - iptables
+      remove:
+        - grub2-efi-binary
+    selinux:
+      mode: disabled
+    services:
+      enable:
+        - kdump
+        - trident
+        - tridentd.socket
+    uki:
+      mode: create
+    users:
+      - name: testuser
+        secondaryGroups:
+          - wheel
+        sshPublicKeyPaths:
+          - files/id_rsa.pub
+  previewFeatures:
+    - uki
+  scripts:
+    postCustomization:
+      - content:
+          $include: ../common/scripts/offline-initialize.yaml
+        interpreter: /bin/bash
+      - arguments:
+          - uki
+        content:
+          $include: ../common/scripts/vm-prepare-verity-update-config.yaml
+        interpreter: /bin/bash
+      - content:
+          $include: ../common/scripts/network-duid-link-layer.yaml
+        interpreter: /bin/bash
+  storage:
+    disks:
+      - partitionTableType: gpt
+        partitions:
+          - id: esp
+            label: esp
+            size: 512M
+            type: esp
+          - id: boot-a
+            size: 256M
+          - id: boot-b
+            size: 256M
+          - id: root-a
+            size: 4G
+          - id: root-b
+            size: 4G
+          - id: usr-a
+            size: 1G
+          - id: usr-b
+            size: 1G
+          - id: usr-hash-a
+            size: 128M
+          - id: usr-hash-b
+            size: 128M
+          - id: trident
+            label: trident
+            size: 512M
+          - id: home
+            label: home
+            size: 1G
+          - id: srv
+            label: srv
+            size: 128M
+    filesystems:
+      - deviceId: esp
+        mountPoint:
+          idType: part-label
+          options: umask=0077
+          path: /boot/efi
+        type: fat32
+      - deviceId: boot-a
+        mountPoint:
+          idType: uuid
+          path: /boot
+        type: ext4
+      - deviceId: usrverity
+        mountPoint:
+          options: defaults,ro
+          path: /usr
+        type: ext4
+      - deviceId: root-a
+        mountPoint:
+          idType: uuid
+          path: /
+        type: ext4
+      - deviceId: trident
+        mountPoint:
+          idType: part-label
+          path: /var/lib/trident
+        type: ext4
+      - deviceId: home
+        mountPoint:
+          idType: part-label
+          path: /home
+        type: ext4
+      - deviceId: srv
+        mountPoint:
+          idType: part-label
+          path: /srv
+        type: ext4
+    verity:
+      - dataDeviceId: usr-a
+        dataDeviceMountIdType: uuid
+        hashDeviceId: usr-hash-a
+        hashDeviceMountIdType: uuid
+        id: usrverity
+        name: usr

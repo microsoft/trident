@@ -7,6 +7,7 @@ use std::{fs, path::Path};
 
 use assert_cmd::Command;
 use predicates::prelude::*;
+use serde_yaml_ng::Value;
 use tempfile::TempDir;
 
 fn tailor() -> Command {
@@ -79,6 +80,49 @@ fn exported_config_matches_the_render_golden_bytes() {
             "export must match the render golden for {name}"
         );
     }
+}
+
+#[test]
+fn export_exact_cell_expands_its_full_slug_in_the_config() {
+    let ws = workspace();
+    let image_path = ws.path().join("gadget/image.yaml");
+    let mut image: Value =
+        serde_yaml_ng::from_str(&fs::read_to_string(&image_path).unwrap()).unwrap();
+    image["outputs"] = serde_yaml_ng::from_str("- format: cosi\n- format: vhd\n").unwrap();
+    image["params"] =
+        serde_yaml_ng::from_str("manifestPath: '../../artifacts/${slug}.spdx.json'\n").unwrap();
+    image["config"]["previewFeatures"]
+        .as_sequence_mut()
+        .unwrap()
+        .push(Value::from("package-manifest"));
+    image["config"]["os"]["packages"]["manifest"] =
+        serde_yaml_ng::from_str("mode: create\n").unwrap();
+    image["config"]["output"] =
+        serde_yaml_ng::from_str("packageManifest:\n  path: '${manifestPath}'\n").unwrap();
+    fs::write(&image_path, serde_yaml_ng::to_string(&image).unwrap()).unwrap();
+
+    let slug = "gadget_full_arm64_vhd";
+    tailor_in(ws.path())
+        .args([
+            "export",
+            "gadget",
+            "--cell",
+            slug,
+            "--output-dir",
+            "rendered",
+        ])
+        .assert()
+        .success();
+
+    let out = ws.path().join("rendered");
+    assert_eq!(yaml_files(&out), [format!("{slug}.yaml")]);
+    let exported: Value =
+        serde_yaml_ng::from_str(&fs::read_to_string(out.join(format!("{slug}.yaml"))).unwrap())
+            .unwrap();
+    assert_eq!(
+        exported["output"]["packageManifest"]["path"].as_str(),
+        Some("../../artifacts/gadget_full_arm64_vhd.spdx.json")
+    );
 }
 
 #[test]

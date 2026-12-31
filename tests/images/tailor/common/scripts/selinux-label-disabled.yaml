@@ -1,0 +1,8 @@
+|
+  # The minimal-os base ships no SELinux labels, and Image Customizer labels
+  # files only when the image enables SELinux. Label images that ship SELinux
+  # disabled so a Host Configuration can enable it: Trident relabels the
+  # installed filesystems, and that relabel fails on unlabeled files.
+  # setfiles does not cross mounts, so name each filesystem root. Run last.
+  . /etc/selinux/config
+  setfiles -m "/etc/selinux/$SELINUXTYPE/contexts/files/file_contexts" / /boot /usr

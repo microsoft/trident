@@ -56,6 +56,7 @@ stages:
   - stage: BuildImagesAclAgent
     displayName: Build Base and Update Images for trident-acl-agent
     dependsOn:
+      - BuildingTools
       - PrepareSSHKeys
       - GetTridentBinaries_rpms_amd64
       - ${{ if ne(parameters.dependsOnStage, '') }}:
@@ -65,8 +66,9 @@ stages:
       - template: ../trident_images/build-image.yml
         parameters:
           label: "acl-agent-base"
-          makeTarget: "artifacts/trident-vm-acl-agent-testimage.qcow2"
-          baseimgType: qemu_guest
+          imageFile: "artifacts/trident-vm-acl-agent-testimage.qcow2"
+          tailorImage: vm
+          tailorSelect: arch=amd64,distro=azl3,scenario=base,variant=acl-agent
           baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}
@@ -75,8 +77,9 @@ stages:
       - template: ../trident_images/build-image.yml
         parameters:
           label: "acl-agent-update"
-          makeTarget: "artifacts/trident-vm-acl-agent-update-testimage.cosi"
-          baseimgType: qemu_guest
+          imageFile: "artifacts/trident-vm-acl-agent-update-testimage.cosi"
+          tailorImage: vm
+          tailorSelect: arch=amd64,distro=azl3,scenario=update,variant=acl-agent
           baseimgAzlVersion: ${{ parameters.baseimgAzlVersion }}
           micBuildType: ${{ parameters.micBuildType }}
           micVersion: ${{ parameters.micVersion }}

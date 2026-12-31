@@ -1,0 +1,8 @@
+description: Host Configuration data model, storage graph rules, primitives and the published JSON schema.
+paths:
+  - "crates/trident_api/**"
+  - "crates/sysdefs/**"
+behaviours:
+  - Host Configuration parsing and validation
+  - Storage graph rules
+  - JSON schema generation

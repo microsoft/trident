@@ -1,0 +1,14 @@
+|
+  set -eu
+  # RPMs use the conventional /boot/efi mount; ACL mounts the ESP at /boot.
+  bundle=/boot/EFI/BOOT
+  install -m 0644 /boot/efi/EFI/BOOT/bootx64.efi "$bundle/bootx64.efi"
+  mv "$bundle/grubx64.efi" "$bundle/second.efi"
+  install -m 0644 /boot/efi/efitreeloader.efi "$bundle/grubx64.efi"
+  install -d "$bundle/Windows/System32"
+  for name in HvLoader.efi lxhvloader.dll; do
+    install -m 0644 "/boot/efi/$name" "$bundle/$name"
+  done
+  for name in hvix64.exe hvax64.exe kdstub.dll; do
+    install -m 0644 "/boot/efi/Windows/System32/$name" "$bundle/Windows/System32/$name"
+  done

@@ -1,0 +1,14 @@
+# Build, packaging, generated-content and documentation checks.
+kind: lint
+description: >-
+  Regenerates the Host Configuration reference docs, samples, schema, CLI
+  docs and storage rules with docbuilder and fails if the checked-in copies
+  differ (the workflow the API schema check asks contributors to follow).
+run: |
+  make build-api-docs
+  git diff --exit-code -- docs crates/trident_api/schemas
+  # A newly generated page that was never committed is untracked, which git diff does not report.
+  untracked=$(git ls-files --others --exclude-standard -- docs crates/trident_api/schemas)
+  if [ -n "$untracked" ]; then echo "Uncommitted generated files:"; echo "$untracked"; exit 1; fi
+requires: [rust, protoc]
+sources: ["crates/docbuilder/**"]

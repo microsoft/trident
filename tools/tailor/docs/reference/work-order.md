@@ -101,4 +101,7 @@ Job keys include the scheduled cell identities; do not treat them as image names
 across selection changes. Isolate each job's checkout and writable paths. Auxiliary output paths
 must be distinct across groups; Tailor does not discover arbitrary files written by IC or scripts.
 
+Prefer [`${slug}`](image-yaml.md#unique-build-identifiers-with-slug) in auxiliary filenames to
+distinguish every output cell.
+
 See [Build work orders](../how-to/build-work-orders.md) and the [CLI reference](cli.md).

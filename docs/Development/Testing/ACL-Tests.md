@@ -9,6 +9,9 @@ manual A/B servicing in disposable Linux/QEMU VMs. This guide covers running
 the tests with images that have already been created, for both regular-kernel
 and MSHV variants.
 
+If building those images yourself, first complete the shared
+[Tailor image setup](Testing.md#tailor-image-setup), using genuine ACL inputs.
+
 ## Image and test contract
 
 For standard (non-MSHV) variant, use an ACL image. The `mshv` variant

@@ -66,6 +66,10 @@ parameters:
     type: string
     default: ""
 
+  - name: raidDisk
+    type: string
+    default: "/dev/sdb"
+
 steps:
   - bash: |
       set -eux
@@ -436,6 +440,7 @@ steps:
       # To allow storm to access VM serial logs, need sudo.
       sudo ${{ parameters.tridentSourceDirectory }}/bin/storm-trident helper rebuild-raid -a \
           --log-dir "$(ob_outputDirectory)" \
+          --disk "${{ parameters.raidDisk }}" \
           "${{ parameters.sshKeyPath }}" \
           "${{ parameters.hostIp }}" \
           "${{ parameters.userName }}" \

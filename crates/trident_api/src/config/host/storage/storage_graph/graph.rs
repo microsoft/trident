@@ -130,6 +130,25 @@ impl StorageGraph {
         )
     }
 
+    /// Returns IDs of concrete devices managed by Trident.
+    ///
+    /// Excludes whole disks, adopted partitions and A/B groupings; the latter's
+    /// members are returned individually. Runtime paths depend on servicing state.
+    pub fn managed_device_ids(&self) -> impl Iterator<Item = &BlockDeviceId> {
+        self.inner.node_weights().filter_map(|node| {
+            let device = node.as_block_device()?;
+            match &device.host_config_ref {
+                HostConfigBlockDevice::Partition(_)
+                | HostConfigBlockDevice::RaidArray(_)
+                | HostConfigBlockDevice::EncryptedVolume(_)
+                | HostConfigBlockDevice::VerityDevice(_) => Some(&device.id),
+                HostConfigBlockDevice::Disk(_)
+                | HostConfigBlockDevice::AdoptedPartition(_)
+                | HostConfigBlockDevice::ABVolume(_) => None,
+            }
+        })
+    }
+
     /// Returns the first verity device found in the graph under the given node
     /// index in a DFS traversal, if any. Because the graph rules make it
     /// impossible to have multiple verity devices under the same node, this

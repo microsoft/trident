@@ -1,0 +1,49 @@
+schemaVersion: 1
+toolchains:
+  default: imagecustomizer
+  entries:
+    - name: imagecustomizer
+      container: mcr.microsoft.com/azurelinux/imagecustomizer
+      tag: latest
+      pull: missing
+    - name: acl-imagecustomizer
+      container: acl-imagecustomizer
+      tag: local
+      pull: never
+previewFeatures:
+  - signing
+signing:
+  profiles:
+    usr-test-ca:
+      backend: local-test-ca
+baseImages:
+  - name: acl_template_image
+    path: ../../../artifacts/acl_template_image.vhdx
+    arch: amd64
+  - name: gb200_2404_arm64
+    path: ../../../artifacts/gb200_2404_arm64.vhdx
+    arch: arm64
+  - name: minimal_os_amd64
+    path: ../../../artifacts/minimal_os_amd64.vhdx
+    arch: amd64
+    source:
+      oci:
+        uri: mcr.microsoft.com/azurelinux/3.0/image/minimal-os:3.0.20261207@sha256:5eaa4ede544fc8dcc1ef76f9855b090f0acab4741851dab48b7157fc06613c1f
+  - name: minimal_os_arm64
+    path: ../../../artifacts/minimal_os_arm64.vhdx
+    arch: arm64
+    source:
+      oci:
+        uri: mcr.microsoft.com/azurelinux/3.0/image/minimal-os:3.0.20261207@sha256:5eaa4ede544fc8dcc1ef76f9855b090f0acab4741851dab48b7157fc06613c1f
+  - name: ubuntu_2204_amd64
+    path: ../../../artifacts/ubuntu_2204_amd64.vhdx
+    arch: amd64
+  - name: ubuntu_2204_arm64
+    path: ../../../artifacts/ubuntu_2204_arm64.vhdx
+    arch: arm64
+  - name: ubuntu_2404_amd64
+    path: ../../../artifacts/ubuntu_2404_amd64.vhdx
+    arch: amd64
+  - name: ubuntu_2404_arm64
+    path: ../../../artifacts/ubuntu_2404_arm64.vhdx
+    arch: arm64
