@@ -39,7 +39,7 @@
       "path-to-regexp": "3.3.0"
     },
     "qs": "6.15.2",
-    "postcss": "8.5.10",
+    "postcss": "8.5.23",
     "ws@^8.0.0": "8.20.1",
     "uuid": "11.1.1",
     "serialize-javascript": "7.0.5",
