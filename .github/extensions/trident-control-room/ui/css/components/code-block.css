@@ -1,0 +1,17 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/code-block.css @ 6c8ed97.
+ */
+
+.c-code-block {
+  display: grid; min-inline-size: 0; padding: var(--space-3); background: var(--code-bg); color: var(--text);
+  border-radius: var(--radius-md); font: var(--text-sm) / var(--lh-sm) var(--font-mono);
+}
+.c-code-block::before { display: none; }
+.c-code-block pre { overflow: auto; padding: 0; margin: 0; white-space: pre; }
+.c-code-block pre::before { display: none; }
+.c-code-block [data-part="actions"] { display: flex; justify-content: end; padding-block-end: var(--space-1); }
+.c-code-block button:hover, .c-code-block[data-preview-state="hover"] button { background: var(--surface-2); }
+.c-code-block button:focus-visible, .c-code-block[data-preview-state="focus-visible"] button { outline: calc(var(--border-width) * 2) solid var(--focus-ring); }
+.c-code-block [data-token] { color: var(--syntax-color, var(--text)); }

@@ -1,0 +1,10 @@
+id: fx-factory-root
+cwd: /synthetic/work/trident
+git_root: /synthetic/work/trident
+repository: microsoft/trident
+host_type: github
+branch: user/synthetic/fx-factory-root
+client_name: github/autopilot
+name: Synthetic session fx-factory-root
+created_at: 2026-12-30T11:00:00.000Z
+updated_at: 2026-12-30T11:55:00.000Z

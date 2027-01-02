@@ -1,0 +1,16 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/page-header.css @ 6c8ed97.
+ */
+
+.c-page-header {
+  justify-self: var(--page-header-justify, auto);
+  display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--space-4);
+}
+.c-page-header [data-part="titles"] { min-inline-size: 0; overflow-wrap: anywhere; }
+.c-page-header h1, .c-page-header h2 { font-size: var(--text-xl); line-height: var(--lh-xl); font-weight: var(--weight-bold); }
+.c-page-header h1:focus { outline: none; }
+.c-page-header [data-part="overline"] { color: var(--text-muted); font-size: var(--text-xs); }
+.c-page-header [data-part="subtitle"] { color: var(--text-muted); }
+.c-page-header [data-part="actions"] { display: flex; flex-wrap: wrap; gap: var(--space-2); }

@@ -1,0 +1,4 @@
+{"type":"session.start","data":{"sessionId":"fx-working","version":1,"producer":"copilot-agent"},"id":"fx-working-e0","timestamp":"2026-12-30T11:00:00.000Z","parentId":null}
+{"type":"user.message","data":{"content":"SENTINEL-PROMPT"},"id":"fx-working-e1","timestamp":"2026-12-30T11:50:00.000Z","parentId":"fx-working-e0"}
+{"type":"assistant.turn_start","data":{"turnId":"0"},"id":"fx-working-e2","timestamp":"2026-12-30T11:50:01.000Z","parentId":"fx-working-e1"}
+{"type":"tool.execution_start","data":{"toolCallId":"call-w1","toolName":"view"},"id":"fx-working-e3","timestamp":"2026-12-30T11:50:02.000Z","parentId":"fx-working-e2"}

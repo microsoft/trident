@@ -1,0 +1,7 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/relative-time.css @ 6c8ed97.
+ */
+
+.c-relative-time { color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }

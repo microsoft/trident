@@ -1,0 +1,7 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/duration.css @ 6c8ed97.
+ */
+
+.c-duration { font-variant-numeric: tabular-nums; white-space: nowrap; }

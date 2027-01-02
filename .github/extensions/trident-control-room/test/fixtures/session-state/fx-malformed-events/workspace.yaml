@@ -1,0 +1,10 @@
+id: fx-malformed-events
+cwd: /synthetic/work/trident
+git_root: /synthetic/work/trident
+repository: microsoft/trident
+host_type: github
+branch: user/synthetic/fx-malformed-events
+client_name: github/autopilot
+name: Synthetic session fx-malformed-events
+created_at: 2026-12-30T11:00:00.000Z
+updated_at: 2026-12-30T11:55:00.000Z

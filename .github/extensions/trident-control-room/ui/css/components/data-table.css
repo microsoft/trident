@@ -1,0 +1,58 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/data-table.css @ 6c8ed97.
+ */
+
+.c-data-table { min-inline-size: 0; }
+.c-data-table [data-part="scroller"] {
+  overflow: auto; max-block-size: calc(var(--row-table) * 12);
+  border: var(--border-width) solid var(--panel-border); border-radius: var(--radius-md);
+}
+.c-data-table table { inline-size: 100%; table-layout: fixed; font-size: var(--text-sm); line-height: var(--lh-sm); }
+.c-data-table thead {
+  position: sticky; inset-block-start: 0; z-index: var(--z-sticky);
+  color: var(--text-muted); background: var(--surface-2); font-size: var(--text-xs); line-height: var(--lh-xs); box-shadow: var(--elev-1);
+}
+.c-data-table thead .c-button {
+  --action-bg: transparent; --action-hover: var(--surface);
+  min-block-size: var(--target-min); padding-inline: 0; color: inherit; font-size: inherit; line-height: inherit;
+}
+.c-data-table td, .c-data-table th {
+  block-size: var(--row-table); padding: var(--space-2) var(--space-3); text-align: start;
+  border-block-end: var(--border-width) solid var(--panel-border);
+}
+.c-data-table th { font-weight: var(--weight-semibold); }
+.c-data-table td[data-numeric="true"], .c-data-table th[data-numeric="true"] { text-align: end; font-variant-numeric: tabular-nums; }
+.c-data-table [data-part="cell"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-data-table tr[data-nested="true"] [data-primary="true"] {
+  padding-inline-start: var(--space-5); border-inline-start: var(--border-width) solid var(--panel-border);
+}
+.c-data-table [data-part="value"] > .c-cluster { flex-wrap: nowrap; }
+.c-data-table [data-part="value"] > .c-cluster > .c-link { min-inline-size: 0; }
+.c-data-table [data-part="compact-details"] { display: none; }
+.c-data-table [data-part="cell"] > [data-part="label"] { display: none; color: var(--text-muted); }
+.c-data-table [data-part="menu"] { text-align: end; }
+.c-data-table tbody tr:hover, .c-data-table[data-preview-state="hover"] tbody tr { background: var(--surface-2); }
+.c-data-table tbody tr[data-selected="true"] { background: var(--accent-tint); }
+.c-data-table th[aria-sort] { color: var(--accent-strong); }
+.c-data-table button:focus-visible, .c-data-table[data-preview-state="focus-visible"] thead button { outline: calc(var(--border-width) * 2) solid var(--focus-ring); }
+@media (max-width: 767px) {
+  .c-data-table table, .c-data-table tbody, .c-data-table tbody tr { display: grid; min-inline-size: 0; }
+  .c-data-table thead { position: static; border-block-end: var(--border-width) solid var(--panel-border); }
+  .c-data-table thead tr { display: flex; flex-wrap: wrap; align-items: center; }
+  .c-data-table thead th { block-size: auto; padding: var(--space-1); border-block-end: 0; }
+  .c-data-table tbody tr { padding: var(--space-2); border-block-end: var(--border-width) solid var(--panel-border); }
+  .c-data-table tr[data-compact-details="true"] { grid-template-columns: minmax(0, 1fr) auto; }
+  .c-data-table [data-part="compact-details"] { display: block; grid-column: 1 / -1; min-inline-size: 0; }
+  .c-data-table tbody :is(td, th) { white-space: normal; overflow-wrap: anywhere; block-size: auto; padding: var(--space-1); border: 0; }
+  .c-data-table [data-part="cell"] { display: none; }
+  .c-data-table [data-part="cell"][data-compact="true"] { display: flex; align-items: baseline; text-align: start; }
+  .c-data-table tr[data-compact-details="true"] [data-primary="true"] { grid-area: 1 / 1; }
+  .c-data-table [data-part="cell"][data-compact-subline="true"] { grid-area: 2 / 1; }
+  .c-data-table [data-compact-subline="true"] > [data-part="label"] { display: none; }
+  .c-data-table [data-part="cell"] > [data-part="value"] { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+  .c-data-table tbody :is(a, button):focus-visible { outline-offset: calc(var(--border-width) * -2); }
+  .c-data-table [data-primary="true"] { font-weight: var(--weight-semibold); }
+  .c-data-table [data-part="cell"] > [data-part="label"] { display: inline; flex: none; margin-inline-end: var(--space-2); }
+}

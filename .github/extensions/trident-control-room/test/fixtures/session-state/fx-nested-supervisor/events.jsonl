@@ -1,0 +1,6 @@
+{"type":"session.start","data":{"sessionId":"fx-nested-supervisor","version":1,"producer":"copilot-agent"},"id":"fx-nested-supervisor-e0","timestamp":"2026-12-30T11:00:00.000Z","parentId":null}
+{"type":"user.message","data":{"content":"SENTINEL-PROMPT"},"id":"fx-nested-supervisor-e1","timestamp":"2026-12-30T11:45:00.000Z","parentId":"fx-nested-supervisor-e0"}
+{"type":"assistant.turn_start","data":{"turnId":"0"},"id":"fx-nested-supervisor-e2","timestamp":"2026-12-30T11:45:01.000Z","parentId":"fx-nested-supervisor-e1"}
+{"type":"tool.execution_start","data":{"toolCallId":"call-gp","toolName":"task"},"id":"fx-nested-supervisor-e3","timestamp":"2026-12-30T11:45:02.000Z","parentId":"fx-nested-supervisor-e2"}
+{"type":"subagent.started","data":{"toolCallId":"call-gp","agentName":"general-purpose","agentDisplayName":"General"},"id":"fx-nested-supervisor-e4","timestamp":"2026-12-30T11:45:03.000Z","parentId":"fx-nested-supervisor-e3"}
+{"type":"subagent.selected","data":{"agentName":"tf-supervisor","agentDisplayName":"Supervisor"},"id":"fx-nested-supervisor-e5","timestamp":"2026-12-30T11:45:04.000Z","parentId":"fx-nested-supervisor-e4","agentId":"call-gp"}

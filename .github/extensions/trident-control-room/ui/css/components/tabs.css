@@ -1,0 +1,15 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/tabs.css @ 6c8ed97.
+ */
+
+.c-tabs { display: flex; flex-wrap: nowrap; overflow-x: auto; padding: var(--border-width); border-block-end: var(--border-width) solid var(--panel-border); }
+.c-tabs [role="tab"] {
+  display: inline-flex; align-items: center; gap: var(--space-2); min-block-size: max(var(--control-md), var(--target-min));
+  padding-inline: var(--space-4); white-space: nowrap; text-decoration: none; color: var(--text-muted);
+}
+.c-tabs [aria-selected="true"] { box-shadow: inset 0 calc(var(--border-width) * -3) var(--accent); font-weight: var(--weight-semibold); color: var(--text); }
+.c-tabs [role="tab"]:hover, .c-tabs[data-preview-state="hover"] [aria-selected="true"] { background: var(--surface-2); }
+.c-tabs [role="tab"]:active, .c-tabs[data-preview-state="pressed"] [aria-selected="true"] { background: var(--accent-tint); }
+.c-tabs [role="tab"]:focus-visible, .c-tabs[data-preview-state="focus-visible"] [aria-selected="true"] { outline: calc(var(--border-width) * 2) solid var(--focus-ring); outline-offset: calc(var(--border-width) * -2); }

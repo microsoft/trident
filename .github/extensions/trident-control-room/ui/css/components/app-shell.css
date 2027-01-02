@@ -1,0 +1,13 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/app-shell.css @ 6c8ed97.
+ */
+
+.c-app-shell { display: grid; grid-template-columns: auto minmax(0, 1fr); min-inline-size: 0; }
+.c-app-shell > [data-part="workspace"] { min-inline-size: 0; }
+.c-app-shell > [data-part="workspace"] > [data-part="content"] { min-inline-size: 0; }
+.c-app-shell[data-inline="true"] { display: block; padding: var(--space-2); border: var(--border-width) solid var(--panel-border); }
+@media (max-width: 767px) {
+  .c-app-shell { grid-template-columns: minmax(0, 1fr); }
+}

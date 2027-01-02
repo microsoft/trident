@@ -1,0 +1,25 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/breadcrumbs.css @ 6c8ed97.
+ */
+
+.c-breadcrumbs { min-inline-size: 0; font-size: var(--text-sm); }
+.c-breadcrumbs > [data-part="trail"] { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.c-breadcrumbs li { display: flex; align-items: center; gap: var(--space-1); min-inline-size: 0; }
+.c-breadcrumbs li > svg { flex: none; }
+.c-breadcrumbs li > a, .c-breadcrumbs li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-breadcrumbs li > a { display: block; align-content: center; }
+.c-breadcrumbs [aria-current="page"] { color: var(--text-muted); }
+.c-breadcrumbs > [data-part="parent"] { display: none; }
+.c-breadcrumbs a:hover, .c-breadcrumbs[data-preview-state="hover"] a { text-decoration: underline; }
+.c-breadcrumbs a:focus-visible, .c-breadcrumbs[data-preview-state="focus-visible"] a { outline: calc(var(--border-width) * 2) solid var(--focus-ring); }
+@media (max-width: 767px) {
+  .c-breadcrumbs > [data-part="parent"] { display: block; }
+  .c-breadcrumbs > [data-part="parent"] a {
+    display: inline-flex; align-items: center; gap: var(--space-1); max-inline-size: 100%; min-block-size: var(--target-min);
+  }
+  .c-breadcrumbs > [data-part="parent"] svg { flex: none; }
+  .c-breadcrumbs > [data-part="parent"] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .c-breadcrumbs > [data-part="trail"] { display: none; }
+}

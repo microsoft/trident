@@ -1,0 +1,4 @@
+{"type":"session.start","data":{"sessionId":"fx-cli-created","version":1,"producer":"copilot-agent"},"id":"fx-cli-created-e0","timestamp":"2026-12-30T11:00:00.000Z","parentId":null}
+{"type":"user.message","data":{"content":"SENTINEL-PROMPT"},"id":"fx-cli-created-e1","timestamp":"2026-12-30T11:50:00.000Z","parentId":"fx-cli-created-e0"}
+{"type":"assistant.turn_start","data":{"turnId":"0"},"id":"fx-cli-created-e2","timestamp":"2026-12-30T11:50:01.000Z","parentId":"fx-cli-created-e1"}
+{"type":"assistant.turn_end","data":{"turnId":"0"},"id":"fx-cli-created-e3","timestamp":"2026-12-30T11:50:02.000Z","parentId":"fx-cli-created-e2"}

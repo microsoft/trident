@@ -1,0 +1,32 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/event-feed.css @ 6c8ed97.
+ */
+
+.c-event-feed { min-inline-size: 0; }
+.c-event-feed [data-part="line"] {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  gap: var(--space-2); min-block-size: var(--row-list); padding-inline: var(--space-2);
+  border-block-end: var(--border-width) solid var(--panel-border); font-size: var(--text-sm);
+}
+.c-event-feed [data-part="kind"] { color: var(--accent-strong); }
+.c-event-feed [data-part="sentence"] { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-event-feed [data-part="actions"] { display: flex; align-items: center; gap: var(--space-1); }
+.c-event-feed summary { cursor: pointer; }
+.c-event-feed summary::-webkit-details-marker { display: none; }
+.c-event-feed [data-part="group"] {
+  display: grid; align-items: center; block-size: var(--row-list); padding-inline: var(--space-2);
+  background: var(--surface-2); color: var(--text); font-size: var(--text-sm); font-weight: var(--weight-semibold);
+}
+.c-event-feed [data-part="event"][aria-current="true"] > [data-part="line"] { background: var(--surface-2); }
+.c-event-feed [data-part="viewport"] {
+  max-block-size: calc(var(--row-list) * 10); overflow: auto; overflow-anchor: none;
+}
+.c-event-feed [data-part="viewport"] [data-part="line"] { block-size: var(--row-list); }
+.c-event-feed [data-part="spacer"] { block-size: var(--event-feed-spacer); }
+.c-event-feed [data-part="details"] {
+  block-size: calc(var(--row-list) * 4); max-inline-size: 100%; min-inline-size: 0;
+  margin: 0; padding: var(--space-2); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: var(--text-sm) / var(--lh-sm) var(--font-mono); background: var(--code-bg); color: var(--text);
+}

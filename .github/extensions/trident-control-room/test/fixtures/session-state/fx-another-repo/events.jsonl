@@ -1,0 +1,2 @@
+{"type":"session.start","data":{"sessionId":"fx-another-repo","version":1,"producer":"copilot-agent"},"id":"fx-another-repo-e0","timestamp":"2026-12-30T11:00:00.000Z","parentId":null}
+{"type":"user.message","data":{"content":"SENTINEL-PROMPT"},"id":"fx-another-repo-e1","timestamp":"2026-12-30T11:50:00.000Z","parentId":"fx-another-repo-e0"}

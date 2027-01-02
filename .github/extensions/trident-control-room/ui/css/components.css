@@ -1,0 +1,47 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components.css @ 6c8ed97.
+ */
+
+@import "./components/app-shell.css";
+@import "./components/banner.css";
+@import "./components/breadcrumbs.css";
+@import "./components/button.css";
+@import "./components/card.css";
+@import "./components/chip.css";
+@import "./components/cluster.css";
+@import "./components/code-block.css";
+@import "./components/count-badge.css";
+@import "./components/disclosure.css";
+@import "./components/drawer.css";
+@import "./components/duration.css";
+@import "./components/empty-state.css";
+@import "./components/error-state.css";
+@import "./components/field.css";
+@import "./components/grid.css";
+@import "./components/icon-button.css";
+@import "./components/icon.css";
+@import "./components/inline-error.css";
+@import "./components/kpi-tile.css";
+@import "./components/link.css";
+@import "./components/live-dot.css";
+@import "./components/markdown.css";
+@import "./components/page-header.css";
+@import "./components/page.css";
+@import "./components/rail.css";
+@import "./components/relative-time.css";
+@import "./components/role-avatar.css";
+@import "./components/segmented-control.css";
+@import "./components/select.css";
+@import "./components/skeleton.css";
+@import "./components/stack.css";
+@import "./components/status-badge.css";
+@import "./components/tabs.css";
+@import "./components/text-input.css";
+@import "./components/top-bar.css";
+@import "./components/transcript-turn.css";
+@import "./components/data-table.css";
+@import "./components/event-feed.css";
+@import "./components/split.css";
+@import "./components/stage-stepper.css";

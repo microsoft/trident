@@ -1,0 +1,20 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/chip.css @ 6c8ed97.
+ */
+
+.c-chip {
+  display: inline-flex; gap: var(--space-1); min-inline-size: 0; max-inline-size: 100%; height: auto;
+  min-block-size: var(--space-5); padding-inline: var(--space-2);
+  border: var(--border-width) solid var(--panel-border); border-radius: var(--radius-full);
+  background: var(--surface); color: var(--text); font-size: var(--text-xs);
+}
+.c-chip [data-part="value"] { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-chip a, .c-chip button { min-block-size: var(--target-min); }
+.c-chip a { display: inline-flex; align-items: center; color: var(--accent-strong); }
+.c-chip[data-variant="copy"] [data-part="value"] { font-family: var(--font-mono); text-align: start; user-select: text; }
+.c-chip[data-variant="copy"] [data-part="value"] > code { display: block; overflow: hidden; text-overflow: ellipsis; }
+.c-chip > input { min-inline-size: 0; max-inline-size: 100%; min-block-size: var(--target-min); font-family: var(--font-mono); }
+.c-chip:hover, .c-chip[data-preview-state="hover"] { background: var(--surface-2); }
+.c-chip:focus-within, .c-chip[data-preview-state="focus-visible"] { outline: calc(var(--border-width) * 2) solid var(--focus-ring); }

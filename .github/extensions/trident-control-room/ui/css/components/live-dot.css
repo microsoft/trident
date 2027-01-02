@@ -1,0 +1,15 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/live-dot.css @ 6c8ed97.
+ */
+
+.c-live-dot { display: inline-flex; align-items: center; }
+.c-live-dot [data-part="dot"] {
+  display: inline-block; inline-size: var(--space-2); block-size: var(--space-2);
+  border-radius: var(--radius-full); background: var(--dot-color);
+}
+.c-live-dot[data-status="running"] [data-part="dot"] { animation: panel-status-pulse calc(var(--dur-slow) * 8) alternate infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .c-live-dot[data-status="running"] [data-part="dot"] { animation: none; }
+}

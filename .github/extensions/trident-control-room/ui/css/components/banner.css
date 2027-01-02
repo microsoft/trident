@@ -1,0 +1,18 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/banner.css @ 6c8ed97.
+ */
+
+.c-banner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 0;
+  padding: var(--space-3); font-size: var(--text-md); line-height: var(--lh-md); background: var(--sev-info-bg); color: var(--sev-info); border-radius: var(--radius-md);
+}
+.c-banner [data-part="message"] { flex: 1; min-inline-size: 0; }
+.c-banner[data-tone="notice"] { background: var(--status-needs-you-bg); color: var(--status-needs-you-fg); }
+.c-banner[data-tone="warning"] { background: var(--sev-warning-bg); color: var(--sev-warning); }
+.c-banner[data-tone="error"] { background: var(--sev-error-bg); color: var(--sev-error); }
+.c-banner[data-tone="critical"] {
+  --focus-ring: var(--sev-critical-fg);
+  background: var(--sev-critical-bg); color: var(--sev-critical-fg);
+}

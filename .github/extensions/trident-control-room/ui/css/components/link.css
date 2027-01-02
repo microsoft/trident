@@ -1,0 +1,33 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/link.css @ 6c8ed97.
+ */
+
+.c-link {
+  display: inline-flex; align-items: center; min-block-size: var(--target-min); min-inline-size: var(--target-min);
+  max-inline-size: 100%; color: var(--accent-strong);
+}
+/* Wrapping is inherited, so the text wraps in prose and ends in an ellipsis in single-line containers. */
+.c-link > :not(svg, [class^="c-"]) { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.c-link svg { flex: none; }
+.c-link > svg, .c-link > span:not(:first-child) { margin-inline-start: var(--space-1); }
+.c-link[data-variant="title"] { text-decoration: none; font-weight: var(--weight-semibold); }
+.c-link:hover, .c-link:focus-visible, .c-link[data-preview-state="hover"] { text-decoration: underline; }
+.c-link[data-variant="button"] {
+  min-block-size: max(var(--control-md), var(--target-min));
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: var(--on-accent);
+  gap: var(--space-1);
+  padding-inline: var(--space-4);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
+  white-space: normal;
+}
+.c-link:active, .c-link[data-preview-state="pressed"] { text-decoration-thickness: calc(var(--border-width) * 2); }
+.c-link:focus-visible, .c-link[data-preview-state="focus-visible"] {
+  outline: calc(var(--border-width) * 2) solid var(--focus-ring);
+  outline-offset: calc(var(--border-width) * 2);
+}
