@@ -1,0 +1,13 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/grid.css @ 6c8ed97.
+ */
+
+.c-grid { display: grid; grid-template-columns: repeat(var(--grid-columns-sm), minmax(0, 1fr)); gap: var(--layout-gap); min-inline-size: 0; }
+@media (min-width: 768px) {
+  .c-grid { grid-template-columns: repeat(var(--grid-columns-md), minmax(0, 1fr)); }
+}
+@media (min-width: 1280px) {
+  .c-grid { grid-template-columns: repeat(var(--grid-columns-lg), minmax(0, 1fr)); }
+}

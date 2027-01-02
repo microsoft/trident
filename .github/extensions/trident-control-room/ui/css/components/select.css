@@ -1,0 +1,11 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/select.css @ 6c8ed97.
+ */
+
+.c-select { inline-size: 100%; min-block-size: var(--control-md); padding-inline-start: var(--space-3); border-color: var(--text-muted); font-size: var(--text-md); }
+.c-select:hover, .c-select[data-preview-state="hover"] { border-color: var(--text-muted); }
+.c-select:focus-visible, .c-select[data-preview-state="focus-visible"] { border-color: var(--accent); outline: calc(var(--border-width) * 2) solid var(--focus-ring); }
+.c-select[aria-invalid="true"] { border-color: var(--status-failed-fg); }
+.c-select:disabled { background: var(--surface-2); }

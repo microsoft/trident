@@ -1,0 +1,53 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/top-bar.css @ 6c8ed97.
+ */
+
+.c-top-bar {
+  position: sticky; inset-block-start: 0; z-index: var(--z-topbar);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2);
+  min-block-size: var(--topbar-h); min-inline-size: 0; padding: var(--space-1) var(--space-4);
+  background: var(--surface); border-block-end: var(--border-width) solid var(--panel-border);
+}
+.c-top-bar[data-preview-state="hover"] > [data-part="actions"], .c-top-bar:hover > [data-part="actions"] { background: var(--surface-2); }
+.c-top-bar[data-preview-state="focus-visible"] > [data-part="actions"], .c-top-bar:focus-within > [data-part="actions"] { outline: var(--border-width) solid var(--focus-ring); }
+.c-top-bar > [data-part="menu"], .c-top-bar [data-part="actions"] > a > svg { display: none; }
+.c-top-bar > [data-part="actions"] { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
+.c-top-bar > [data-part="actions"] > .c-button[data-size="sm"],
+.c-top-bar > [data-part="actions"] > [data-part="account"] > .c-button[data-size="sm"] {
+  font-size: var(--text-sm); padding-inline: var(--space-2);
+}
+.c-top-bar [data-part="actions"] > a { display: inline-flex; align-items: center; min-block-size: var(--target-min); }
+.c-top-bar [data-part="account"] { position: relative; }
+.c-top-bar [data-part="glossary"] > button::before { content: "?"; }
+.c-top-bar [data-part="appearance"], .c-top-bar [data-part="definitions"] {
+  position: absolute; inset-inline-end: 0; background: var(--surface); padding: var(--space-2);
+  box-shadow: var(--elev-2); border-radius: var(--radius-md);
+}
+.c-top-bar [data-part="definitions"] {
+  inset-block-start: 100%; inset-inline-end: var(--space-2); inline-size: max-content;
+  max-inline-size: min(var(--drawer-w), calc(100% - var(--space-4)));
+  max-block-size: var(--dialog-sm); overflow: auto; padding: var(--space-3);
+}
+.c-top-bar [data-part="definitions"] dl > div { margin-block-start: var(--space-2); }
+.c-top-bar [data-part="definitions"] dt { font-weight: var(--weight-semibold); }
+.c-top-bar[data-preview-state] [data-part="glossary"] { min-inline-size: 0; max-inline-size: 100%; }
+.c-top-bar[data-preview-state] [data-part="appearance"],
+.c-top-bar[data-preview-state] [data-part="definitions"] { position: static; inline-size: auto; max-inline-size: 100%; }
+@media (max-width: 767px) {
+  .c-top-bar { flex-wrap: nowrap; gap: var(--space-1); padding: 0 var(--space-1); }
+  .c-top-bar > [data-part="menu"] { display: block; flex: none; }
+  .c-top-bar > [data-part="menu"] svg { display: none; }
+  .c-top-bar > nav { flex: 1 1 0; }
+  .c-top-bar > [data-part="actions"] { flex: none; flex-wrap: nowrap; gap: var(--space-1); }
+  .c-top-bar > [data-part="menu"] > button, .c-top-bar [data-part="actions"] > button,
+  .c-top-bar [data-part="account"] > button, .c-top-bar [data-part="glossary"] > button { padding-inline: var(--space-2); }
+  .c-top-bar [data-part="actions"] > a { justify-content: center; min-inline-size: var(--target-min); padding-inline: 0; }
+  .c-top-bar [data-part="actions"] > button, .c-top-bar [data-part="account"] > button,
+  .c-top-bar [data-part="glossary"] > button { min-inline-size: var(--target-min); }
+  .c-top-bar [data-part="label"], .c-top-bar kbd { display: none; }
+  .c-top-bar [data-part="actions"] > a > svg { display: block; margin: 0; }
+  .c-top-bar[data-preview-state] { flex-wrap: wrap; }
+  .c-top-bar[data-preview-state] > [data-part="actions"] { flex: 0 1 auto; flex-wrap: wrap; min-inline-size: 0; }
+}

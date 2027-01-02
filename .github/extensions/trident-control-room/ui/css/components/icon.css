@@ -1,0 +1,8 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/icon.css @ 6c8ed97.
+ */
+
+.c-icon { display: inline-block; flex: none; vertical-align: middle; }
+.c-icon[data-part="sprite"] { position: absolute; inline-size: 0; block-size: 0; overflow: hidden; }

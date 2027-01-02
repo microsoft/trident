@@ -1,0 +1,15 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/field.css @ 6c8ed97.
+ * Adapted: the Settings page's Allow transcripts switch and About line.
+ */
+
+.c-field input[role="switch"] { margin-block: var(--space-1); }
+.tracker-settings-about { margin: 0; color: var(--text-muted); }
+
+/* Magrathea's Settings page puts the Tabs and their panel in a FormLayout column (form-layout.css:
+   max-inline-size: var(--form-max)) directly under the page header, with no page-level gap; the
+   doubled class outranks the generic `.c-page > * + *` spacing in styles.css. */
+.c-page.tracker-settings-page > * + * { margin-block-start: 0; }
+.tracker-settings-page > .c-stack { max-inline-size: var(--form-max); }

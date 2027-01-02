@@ -1,0 +1,14 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/empty-state.css @ 6c8ed97.
+ */
+
+.c-empty-state { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); min-block-size: var(--row-list); color: var(--text-muted); }
+.c-empty-state[data-variant="first-run"] {
+  flex-direction: column; justify-content: center; text-align: center; margin-inline: auto;
+  max-inline-size: var(--dialog-sm); padding: var(--card-pad); color: var(--text);
+  background: var(--surface); border: var(--border-width) solid var(--panel-border); border-radius: var(--radius-lg);
+}
+.c-empty-state h2 { font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+.c-empty-state [data-part="message"] { overflow-wrap: anywhere; }

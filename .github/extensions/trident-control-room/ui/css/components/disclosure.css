@@ -1,0 +1,17 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/disclosure.css @ 6c8ed97.
+ */
+
+.c-disclosure { display: block; visibility: visible; min-inline-size: 0; }
+.c-disclosure > summary {
+  display: flex; align-items: center; gap: var(--space-1); cursor: pointer; min-block-size: var(--target-min);
+  font-size: var(--text-sm); font-weight: var(--weight-semibold);
+}
+.c-disclosure > summary::-webkit-details-marker { display: none; }
+.c-disclosure[open] > summary > svg { rotate: 90deg; }
+.c-disclosure > [data-part="body"] { margin-block-start: var(--space-3); min-inline-size: 0; }
+.c-disclosure > summary:hover, .c-disclosure[data-preview-state="hover"] > summary { background: var(--surface-2); }
+.c-disclosure > summary:active, .c-disclosure[data-preview-state="pressed"] > summary { background: var(--accent-tint); }
+.c-disclosure > summary:focus-visible, .c-disclosure[data-preview-state="focus-visible"] > summary { outline: calc(var(--border-width) * 2) solid var(--focus-ring); }

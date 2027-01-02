@@ -1,0 +1,28 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/segmented-control.css @ 6c8ed97.
+ */
+
+.c-segmented-control {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+  padding: calc(var(--border-width) * 2);
+  background: var(--surface-2);
+  border-radius: var(--radius-full);
+}
+.c-segmented-control button {
+  min-block-size: max(var(--control-md), var(--target-min));
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-full);
+  font-weight: var(--weight-semibold);
+}
+.c-segmented-control[data-size="sm"] button { min-block-size: max(var(--control-sm), var(--target-min)); font-size: var(--text-sm); }
+.c-segmented-control button[aria-checked="true"] { background: var(--surface); box-shadow: var(--elev-1); }
+.c-segmented-control button:hover, .c-segmented-control[data-preview-state="hover"] button { color: var(--accent-strong); }
+.c-segmented-control button:active, .c-segmented-control[data-preview-state="pressed"] button { background: var(--accent-tint); }
+.c-segmented-control button:focus-visible, .c-segmented-control[data-preview-state="focus-visible"] button[aria-checked="true"] {
+  outline: calc(var(--border-width) * 2) solid var(--focus-ring);
+}
+.c-segmented-control button:disabled { color: var(--text-disabled); cursor: not-allowed; }

@@ -1,0 +1,29 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/transcript-turn.css @ 6c8ed97.
+ */
+
+.c-transcript-turn {
+  display: grid; gap: var(--space-2); min-inline-size: 0; padding: var(--space-4);
+  border-inline-start: calc(var(--border-width) * 3) solid var(--turn-tone); border-radius: var(--radius-md);
+  background: var(--surface); overflow-wrap: anywhere;
+}
+.c-transcript-turn [data-part="header"], .c-transcript-turn [data-part="tool"] { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.c-transcript-turn [data-part="entries"],
+.c-transcript-turn [data-part="viewport"],
+.c-transcript-turn [data-part="entry"] {
+  display: grid; gap: var(--space-2); min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.c-transcript-turn [data-part="viewport"] {
+  max-block-size: calc(var(--row-list) * 9); overflow-y: auto; overflow-anchor: none;
+  scroll-behavior: auto; padding-inline-end: var(--space-1);
+}
+.c-transcript-turn [data-part="entry"] {
+  border-block-start: var(--border-width) solid var(--panel-border); padding-block: var(--space-2);
+}
+.c-transcript-turn [data-part="output-preview"] {
+  color: var(--text-muted); font: var(--text-sm) / var(--lh-sm) var(--font-mono);
+  margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+}

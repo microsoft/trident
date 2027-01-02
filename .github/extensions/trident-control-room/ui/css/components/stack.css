@@ -1,0 +1,7 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/stack.css @ 6c8ed97.
+ */
+
+.c-stack { display: flex; flex-direction: column; gap: var(--stack-gap); min-inline-size: 0; }

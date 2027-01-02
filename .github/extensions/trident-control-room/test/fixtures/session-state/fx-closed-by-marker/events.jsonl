@@ -1,0 +1,5 @@
+{"type":"session.start","data":{"sessionId":"fx-closed-by-marker","version":1,"producer":"copilot-agent"},"id":"fx-closed-by-marker-e0","timestamp":"2026-12-30T11:00:00.000Z","parentId":null}
+{"type":"user.message","data":{"content":"SENTINEL-PROMPT"},"id":"fx-closed-by-marker-e1","timestamp":"2026-12-30T11:50:00.000Z","parentId":"fx-closed-by-marker-e0"}
+{"type":"assistant.turn_start","data":{"turnId":"0"},"id":"fx-closed-by-marker-e2","timestamp":"2026-12-30T11:50:01.000Z","parentId":"fx-closed-by-marker-e1"}
+{"type":"permission.requested","data":{"requestId":"perm-c1"},"id":"fx-closed-by-marker-e3","timestamp":"2026-12-30T11:50:02.000Z","parentId":"fx-closed-by-marker-e2"}
+{"type":"session.shutdown","data":{},"id":"fx-closed-by-marker-e4","timestamp":"2026-12-30T11:56:00.000Z","parentId":"fx-closed-by-marker-e3"}

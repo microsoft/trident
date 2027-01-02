@@ -1,0 +1,7 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/inline-error.css @ 6c8ed97.
+ */
+
+.c-inline-error { display: flex; align-items: baseline; gap: var(--space-1); color: var(--status-failed-fg); font-size: var(--text-sm); }

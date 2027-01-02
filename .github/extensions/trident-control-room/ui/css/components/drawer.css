@@ -1,0 +1,18 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/drawer.css @ 6c8ed97.
+ */
+
+.c-drawer { display: grid; grid-template-columns: minmax(0, 1fr); position: fixed; inset: 0; z-index: var(--z-drawer); justify-items: end; }
+.c-drawer > [data-part="scrim"] { position: absolute; inset: 0; background: var(--overlay); }
+.c-drawer > [data-part="panel"] {
+  position: relative; inline-size: min(var(--drawer-w), 100%); min-inline-size: 0; overflow: auto;
+  background: var(--surface); box-shadow: var(--elev-3); padding: var(--card-pad);
+  overscroll-behavior: contain; overflow-wrap: anywhere;
+}
+.c-drawer [data-part="header"] { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+.c-drawer h2 { font-size: var(--text-lg); font-weight: var(--weight-semibold); }
+.c-drawer [data-part="tabs"], .c-drawer [data-part="body"] { margin-block-start: var(--space-3); }
+.c-drawer[data-inline="true"] { position: static; z-index: auto; justify-items: stretch; }
+.c-drawer[data-inline="true"] > [data-part="panel"] { inline-size: 100%; }

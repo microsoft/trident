@@ -1,0 +1,99 @@
+/* Tracker-only additions to the Magrathea-derived stylesheets; everything else comes from css/. */
+
+.tracker-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1, 0.25rem) var(--space-3, 0.75rem);
+  margin: 0;
+}
+
+.tracker-facts dt {
+  color: var(--panel-muted, inherit);
+}
+
+.tracker-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Keep spacing between page-level siblings, including the details drawer. */
+.c-page > * + * {
+  margin-block-start: var(--space-4, 1rem);
+}
+
+.tracker-agents-page { --page-pad: var(--space-4); }
+
+.tracker-agents-page > .c-stack > .c-page-header [data-part="subtitle"],
+.tracker-agent-list,
+.tracker-agent-identity {
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+}
+
+.tracker-agents-filters .c-field > label,
+.tracker-agent-identity :is([data-part="model"], [data-part="origin"]) {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--lh-xs);
+  font-weight: var(--weight-regular);
+}
+
+/* As Magrathea's facts: bold labels and regular values, both at the body size. */
+.tracker-agent-facts dt {
+  color: var(--text);
+  font-size: var(--text-md);
+  line-height: var(--lh-md);
+  font-weight: var(--weight-semibold);
+}
+
+.tracker-agents-filters .c-field > label,
+.tracker-agent-facts,
+.tracker-agent-facts dd { margin: 0; }
+
+.tracker-agents-filters .c-select,
+.tracker-agent-card :is(.c-button[data-size="sm"], .c-link[data-variant="button"]) {
+  block-size: auto;
+  font-size: var(--text-sm);
+}
+
+.tracker-agent-card :is(.c-button[data-size="sm"], .c-link[data-variant="button"]) {
+  padding-inline: var(--space-3);
+  min-block-size: max(var(--control-sm), var(--target-min));
+}
+
+.tracker-agent-list,
+.tracker-agent-identity {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+}
+
+.tracker-agent-list > h2 {
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+}
+
+.tracker-agent-card { --card-pad: var(--space-4); }
+.tracker-agent-identity { gap: var(--space-1); }
+
+.tracker-agent-facts dd {
+  font-size: var(--text-md);
+  line-height: var(--lh-md);
+  font-weight: var(--weight-regular);
+}
+
+.tracker-agent-facts dd:not(:last-child) { margin-block-end: var(--space-2); }
+.tracker-agent-facts .c-link { vertical-align: top; }
+
+@media (min-width: 768px) {
+  .tracker-agents-filters .c-select { min-block-size: var(--control-sm); }
+}
+
+/* These two grids fit their desktop columns before the shared lg breakpoint. */
+@media (min-width: 1200px) {
+  .tracker-agents-filters,
+  .tracker-agent-card > [data-part="body"] > .c-grid {
+    grid-template-columns: repeat(var(--grid-columns-lg), minmax(0, 1fr));
+  }
+}

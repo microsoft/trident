@@ -1,0 +1,15 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/role-avatar.css @ 6c8ed97.
+ */
+
+.c-role-avatar { display: inline-flex; align-items: center; gap: var(--space-2); }
+.c-role-avatar [data-part="avatar"] {
+  display: inline-grid; place-items: center; flex: none; inline-size: var(--space-5); block-size: var(--space-5);
+  border: var(--border-width) solid var(--avatar-fg); border-radius: var(--radius-full);
+  background: var(--avatar-bg); color: var(--text);
+  font-size: var(--text-xs); font-weight: var(--weight-bold);
+}
+.c-role-avatar[data-size="table"] [data-part="avatar"] { inline-size: var(--lh-sm); block-size: var(--lh-sm); }
+.c-role-avatar[data-size="dot"] [data-part="avatar"] { inline-size: var(--space-2); block-size: var(--space-2); background: var(--avatar-fg); }

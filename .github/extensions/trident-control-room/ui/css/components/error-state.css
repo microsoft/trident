@@ -1,0 +1,7 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/error-state.css @ 6c8ed97.
+ */
+
+.c-error-state { display: grid; justify-items: start; gap: var(--space-2); padding: var(--card-pad); border: var(--border-width) solid var(--status-failed-fg); border-radius: var(--radius-lg); }

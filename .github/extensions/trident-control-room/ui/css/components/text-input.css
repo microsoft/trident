@@ -1,0 +1,11 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/text-input.css @ 6c8ed97.
+ */
+
+.c-text-input { inline-size: 100%; min-block-size: var(--control-md); padding-inline: var(--space-3); border-color: var(--text-muted); font-size: var(--text-md); }
+.c-text-input:hover, .c-text-input[data-preview-state="hover"] { border-color: var(--text-muted); }
+.c-text-input:focus-visible, .c-text-input[data-preview-state="focus-visible"] { border-color: var(--accent); outline: calc(var(--border-width) * 2) solid var(--focus-ring); }
+.c-text-input[aria-invalid="true"] { border-color: var(--status-failed-fg); }
+.c-text-input:disabled, .c-text-input:read-only { background: var(--surface-2); }

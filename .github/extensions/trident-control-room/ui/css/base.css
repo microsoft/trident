@@ -1,0 +1,68 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/base.css @ 6c8ed97.
+ */
+
+:root {
+  background: var(--bg);
+  block-size: 100%;
+  font: var(--weight-regular) var(--text-md)/var(--lh-md) var(--font-sans);
+}
+
+:where(:root, [data-theme]) {
+  color: var(--text);
+}
+
+body {
+  margin: 0;
+  min-block-size: 100%;
+}
+
+:where(h1) {
+  font-size: var(--text-xl);
+  line-height: var(--lh-xl);
+  font-weight: var(--weight-bold);
+}
+
+:where(h2) {
+  font-size: var(--text-lg);
+  line-height: var(--lh-lg);
+  font-weight: var(--weight-semibold);
+}
+
+:where(code, kbd, pre, samp) {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+}
+
+:where(pre) {
+  overflow: auto;
+}
+
+::selection {
+  background: var(--selection);
+  color: var(--text);
+}
+
+:where(:focus-visible) {
+  outline: calc(2 * var(--border-width)) solid var(--focus-ring);
+  outline-offset: calc(2 * var(--border-width));
+}
+
+:where(button, select, textarea, summary, input:not([type="checkbox"], [type="radio"])) {
+  min-inline-size: var(--target-min);
+  min-block-size: var(--target-min);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    animation: none;
+    transition: none;
+    scroll-behavior: auto;
+  }
+}

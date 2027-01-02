@@ -1,0 +1,6 @@
+{"type":"session.start","data":{"sessionId":"fx-open","version":1,"producer":"copilot-agent"},"id":"fx-open-e0","timestamp":"2026-12-30T11:00:00.000Z","parentId":null}
+{"type":"user.message","data":{"content":"SENTINEL-PROMPT"},"id":"fx-open-e1","timestamp":"2026-12-30T11:50:00.000Z","parentId":"fx-open-e0"}
+{"type":"assistant.turn_start","data":{"turnId":"0"},"id":"fx-open-e2","timestamp":"2026-12-30T11:50:01.000Z","parentId":"fx-open-e1"}
+{"type":"tool.execution_start","data":{"toolCallId":"call-o1","toolName":"view"},"id":"fx-open-e3","timestamp":"2026-12-30T11:50:02.000Z","parentId":"fx-open-e2"}
+{"type":"tool.execution_complete","data":{"toolCallId":"call-o1","toolName":"view","success":true},"id":"fx-open-e4","timestamp":"2026-12-30T11:50:03.000Z","parentId":"fx-open-e3"}
+{"type":"assistant.turn_end","data":{"turnId":"0"},"id":"fx-open-e5","timestamp":"2026-12-30T11:50:04.000Z","parentId":"fx-open-e4"}

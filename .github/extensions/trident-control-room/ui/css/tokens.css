@@ -1,0 +1,118 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/tokens.css @ 6c8ed97.
+ */
+
+:root {
+  color-scheme: light;
+  /* surfaces and text */
+  --bg: #F4F6F9; --surface: #FFFFFF; --surface-2: #EEF1F5; --border: #D5DBE3;
+  --text: #1B1F24; --text-muted: #5B6675; --text-disabled: #8A96A6; --text-on-solid: #FFFFFF;
+  /* accent (brand azure) and accent-2 (brand orange) */
+  --accent: #0078D4; --accent-hover: #106EBE; --accent-pressed: #005A9E;
+  --accent-strong: #005A9E; --accent-tint: #DEEEFB; --on-accent: #FFFFFF; --on-danger: #FFFFFF;
+  --accent-2: #E8590C; --accent-2-text: #B4440A; --accent-2-tint: #FDEBDD;
+  --focus-ring: #0078D4; --overlay: rgba(11, 26, 43, 0.48); --selection: #BFDDF7;
+  --tooltip-bg: #1B1F24; --tooltip-fg: #FFFFFF; --code-bg: #F4F6F9;
+  --diff-add-bg: #E6F4EA; --diff-add-fg: #17703A; --diff-del-bg: #FDE4E1; --diff-del-fg: #B3261E;
+  /* status: fg / bg / solid */
+  --status-running-fg: #005A9E;   --status-running-bg: #DEEEFB;   --status-running-solid: #0078D4;
+  --status-needs-you-fg: #B4440A; --status-needs-you-bg: #FDEBDD; --status-needs-you-solid: #E8590C;
+  --status-waiting-fg: #8A5A00;   --status-waiting-bg: #FDF0CF;   --status-waiting-solid: #D98A00;
+  --status-stalled-fg: #8A5A00;   --status-stalled-bg: #FDF0CF;   --status-stalled-solid: #D98A00;
+  --status-delivered-fg: #17703A; --status-delivered-bg: #DFF5E7; --status-delivered-solid: #17A05D;
+  --status-failed-fg: #B3261E;    --status-failed-bg: #FDE4E1;    --status-failed-solid: #B3261E;
+  --status-cancelled-fg: #4B5563; --status-cancelled-bg: #E6E9EF; --status-cancelled-solid: #8A96A6;
+  /* role families: fg / bg */
+  --role-lead-fg: #3B5573;     --role-lead-bg: #E3E9F1;
+  --role-product-fg: #7A4FD0;  --role-product-bg: #EEE7FB;
+  --role-design-fg: #005A9E;   --role-design-bg: #DEEEFB;
+  --role-planning-fg: #2F5FD0; --role-planning-bg: #E3EAFB;
+  --role-build-fg: #13804A;    --role-build-bg: #DFF5E7;
+  --role-review-fg: #8A5A00;   --role-review-bg: #FDF0CF;
+  --role-test-fg: #0B7285;     --role-test-bg: #DDF3F7;
+  /* stage phases alias role families */
+  --phase-understand: var(--role-product-fg); --phase-design: var(--role-design-fg);
+  --phase-build: var(--role-build-fg); --phase-verify: var(--role-test-fg);
+  --phase-deliver: var(--role-lead-fg);
+  /* severity */
+  --sev-info: var(--status-running-fg); --sev-info-bg: var(--status-running-bg);
+  --sev-warning: var(--status-waiting-fg); --sev-warning-bg: var(--status-waiting-bg);
+  --sev-error: var(--status-failed-fg); --sev-error-bg: var(--status-failed-bg);
+  --sev-critical-bg: #B3261E; --sev-critical-fg: #FFFFFF;
+  /* charts */
+  --chart-1: #0078D4; --chart-2: #17A05D; --chart-3: #D98A00;
+  --chart-4: #7A4FD0; --chart-5: #0F8FA8; --chart-6: #E8590C;
+
+  /* spacing */
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 24px; --space-6: 32px; --space-7: 48px;
+  --page-pad: var(--space-6); --section-gap: var(--space-6);
+  --card-pad: var(--space-5); --grid-gap: var(--space-5); --border-width: 1px;
+  /* type */
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Cascadia Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --font-brand: "Nunito", var(--font-sans);
+  --weight-regular: 400; --weight-semibold: 600; --weight-bold: 700; --weight-brand: 800;
+  --text-xs: 12px;  --lh-xs: 16px;  --text-sm: 13px; --lh-sm: 20px;
+  --text-md: 15px;  --lh-md: 24px;  --text-lg: 18px; --lh-lg: 26px;
+  --text-xl: 24px;  --lh-xl: 32px;  --text-2xl: 28px; --lh-2xl: 36px;
+  --measure: 72ch;
+  /* radius */
+  --radius-sm: 4px; --radius-md: 8px; --radius-lg: 12px; --radius-full: 999px;
+  /* elevation */
+  --elev-0: none;
+  --elev-1: 0 1px 2px rgba(11, 26, 43, 0.06), 0 1px 3px rgba(11, 26, 43, 0.10);
+  --elev-2: 0 4px 12px rgba(11, 26, 43, 0.16);
+  --elev-3: 0 12px 32px rgba(11, 26, 43, 0.24);
+  --z-sticky: 10; --z-rail: 20; --z-topbar: 30; --z-drawer: 40;
+  --z-dialog: 50; --z-toast: 60; --z-tooltip: 70;
+  /* motion */
+  --dur-fast: 100ms; --dur-base: 150ms; --dur-slow: 200ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1); --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  /* layout and sizes */
+  --content-max: 1440px; --form-max: 720px; --pane-w: 400px;
+  --rail-w: 240px; --rail-w-collapsed: 64px; --topbar-h: 56px;
+  --drawer-w: 560px; --dialog-sm: 480px; --dialog-md: 640px;
+  --control-sm: 32px; --control-md: 40px; --control-lg: 48px;
+  --row-table: 40px; --row-table-2: 56px; --row-list: 48px; --row-choice: 56px;
+  --target-min: 24px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0B1A2B; --surface: #11233A; --surface-2: #172D47; --border: #24405F;
+  --text: #E6EDF3; --text-muted: #9FB1C5; --text-disabled: #5E7189; --text-on-solid: #FFFFFF;
+  --accent: #2B88D8; --accent-hover: #4A9AE0; --accent-pressed: #6FB3EE;
+  --accent-strong: #5AA9F0; --accent-tint: #11283F; --on-accent: #04131F; --on-danger: #0B1A2B;
+  --accent-2: #F26B1D; --accent-2-text: #FF9A5C; --accent-2-tint: #3A1E0C;
+  --focus-ring: #5AA9F0; --overlay: rgba(0, 0, 0, 0.60); --selection: #1E4A75;
+  --tooltip-bg: #172D47; --tooltip-fg: #E6EDF3; --code-bg: #0E1F33;
+  --diff-add-bg: #10321F; --diff-add-fg: #6FDC98; --diff-del-bg: #3D1713; --diff-del-fg: #FF8D84;
+  --status-running-fg: #86BFF5;   --status-running-bg: #11283F;   --status-running-solid: #2B88D8;
+  --status-needs-you-fg: #FF9A5C; --status-needs-you-bg: #3A1E0C; --status-needs-you-solid: #F26B1D;
+  --status-waiting-fg: #F0C35C;   --status-waiting-bg: #3A2C0B;   --status-waiting-solid: #D98A00;
+  --status-stalled-fg: #F0C35C;   --status-stalled-bg: #3A2C0B;   --status-stalled-solid: #D98A00;
+  --status-delivered-fg: #6FDC98; --status-delivered-bg: #10321F; --status-delivered-solid: #17A05D;
+  --status-failed-fg: #FF8D84;    --status-failed-bg: #3D1713;    --status-failed-solid: #FF8D84;
+  --status-cancelled-fg: #C3CBD6; --status-cancelled-bg: #25303D; --status-cancelled-solid: #8A96A6;
+  --role-lead-fg: #9DB4CF;     --role-lead-bg: #1C3350;
+  --role-product-fg: #B79BFF;  --role-product-bg: #2A2050;
+  --role-design-fg: #5AA9F0;   --role-design-bg: #11283F;
+  --role-planning-fg: #7EA2FF; --role-planning-bg: #1A2752;
+  --role-build-fg: #6FDC98;    --role-build-bg: #10321F;
+  --role-review-fg: #F0C35C;   --role-review-bg: #3A2C0B;
+  --role-test-fg: #5FD0E3;     --role-test-bg: #0E3340;
+  --elev-1: 0 0 0 1px #24405F;
+  --elev-2: 0 4px 16px rgba(0, 0, 0, 0.50);
+  --elev-3: 0 12px 40px rgba(0, 0, 0, 0.60);
+}
+/* The same dark block is repeated under
+   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { … } }
+   and generated from one source by the build, so the two cannot drift. */
+
+@media (max-width: 1279px) { :root { --page-pad: var(--space-5); --card-pad: var(--space-4); } }
+@media (max-width: 767px)  { :root { --page-pad: var(--space-4); --section-gap: var(--space-5);
+                                     --grid-gap: var(--space-4); --control-md: 48px; --target-min: 44px; } }
+@media (prefers-reduced-motion: reduce) { :root { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms; } }

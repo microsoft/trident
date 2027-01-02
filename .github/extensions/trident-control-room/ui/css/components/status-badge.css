@@ -1,0 +1,16 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/status-badge.css @ 6c8ed97.
+ */
+
+.c-status-badge {
+  display: inline-flex; align-items: center; gap: var(--space-1); min-block-size: var(--space-5);
+  padding-inline: var(--space-2); border-radius: var(--radius-full); border-color: transparent;
+  color: var(--status-fg); background: var(--status-bg); font-size: var(--text-xs); font-weight: var(--weight-semibold);
+}
+.c-status-badge[data-status="running"] svg { animation: panel-status-pulse calc(var(--dur-slow) * 8) alternate infinite; }
+@keyframes panel-status-pulse { to { opacity: .6; } }
+@media (prefers-reduced-motion: reduce) {
+  .c-status-badge[data-status="running"] svg { animation: none; }
+}

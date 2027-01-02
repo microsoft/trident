@@ -1,0 +1,37 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/markdown.css @ 6c8ed97.
+ */
+
+.c-markdown { min-inline-size: 0; max-inline-size: 100%; overflow-wrap: anywhere; }
+.c-markdown > * + * { margin-block-start: var(--space-2); }
+.c-markdown > [data-part="content"] { line-height: var(--lh-md); }
+.c-markdown > [data-part="content"] > .c-markdown { display: flow-root; }
+.c-markdown > [data-part="content"][data-collapsed="true"] {
+  max-block-size: calc(var(--markdown-lines) * var(--lh-md));
+  overflow: clip;
+}
+.c-markdown > [hidden] { display: none; }
+.c-markdown h2, .c-markdown h3, .c-markdown h4, .c-markdown h5, .c-markdown h6 { font-weight: var(--weight-semibold); }
+.c-markdown h2 { font-size: var(--text-lg); }
+.c-markdown a { color: var(--accent-strong); text-decoration: underline; }
+.c-markdown :is(ol, ul) { padding-inline-start: var(--space-5); }
+.c-markdown ol { list-style: decimal; }
+.c-markdown ul { list-style: disc; }
+.c-markdown li[data-task] {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2); align-items: start;
+  list-style: none;
+}
+.c-markdown li[data-task] > input {
+  inline-size: var(--text-sm); block-size: var(--text-sm);
+  margin-block-start: calc((var(--lh-md) - var(--text-sm)) / 2);
+}
+.c-markdown blockquote { padding-inline-start: var(--space-3); border-inline-start: calc(var(--border-width) * 3) solid var(--panel-border); }
+.c-markdown hr { border-block-start: var(--border-width) solid var(--panel-border); }
+.c-markdown code { font: var(--text-sm) / var(--lh-sm) var(--font-mono); background: var(--code-bg); }
+.c-markdown pre { overflow: auto; padding: var(--space-3); background: var(--code-bg); border-radius: var(--radius-md); }
+.c-markdown pre::before { display: none; }
+.c-markdown table { display: block; overflow: auto; }
+.c-markdown td, .c-markdown th { padding: var(--space-1) var(--space-2); border: var(--border-width) solid var(--panel-border); }
+.c-markdown [data-token] { color: var(--syntax-color, var(--text)); }

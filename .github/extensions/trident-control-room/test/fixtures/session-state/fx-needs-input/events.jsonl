@@ -1,0 +1,5 @@
+{"type":"session.start","data":{"sessionId":"fx-needs-input","version":1,"producer":"copilot-agent"},"id":"fx-needs-input-e0","timestamp":"2026-12-30T11:00:00.000Z","parentId":null}
+{"type":"user.message","data":{"content":"SENTINEL-PROMPT"},"id":"fx-needs-input-e1","timestamp":"2026-12-30T11:50:00.000Z","parentId":"fx-needs-input-e0"}
+{"type":"assistant.turn_start","data":{"turnId":"0"},"id":"fx-needs-input-e2","timestamp":"2026-12-30T11:50:01.000Z","parentId":"fx-needs-input-e1"}
+{"type":"tool.execution_start","data":{"toolCallId":"call-n1","toolName":"powershell"},"id":"fx-needs-input-e3","timestamp":"2026-12-30T11:50:02.000Z","parentId":"fx-needs-input-e2"}
+{"type":"permission.requested","data":{"requestId":"perm-n1"},"id":"fx-needs-input-e4","timestamp":"2026-12-30T11:50:03.000Z","parentId":"fx-needs-input-e3"}

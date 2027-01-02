@@ -1,0 +1,8 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/page.css @ 6c8ed97.
+ */
+
+.c-page { min-inline-size: 0; max-inline-size: var(--content-max); margin-inline: auto; padding: var(--page-pad); }
+.c-page[data-template="T7"] { --page-header-justify: stretch; display: grid; justify-items: center; }

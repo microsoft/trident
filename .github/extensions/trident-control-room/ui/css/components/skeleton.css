@@ -1,0 +1,18 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/skeleton.css @ 6c8ed97.
+ */
+
+.c-skeleton { display: grid; gap: var(--space-2); min-inline-size: 0; }
+.c-skeleton [data-part="row"] {
+  min-block-size: var(--lh-md); border-radius: var(--radius-md);
+  background: var(--surface-2); animation: panel-skeleton-pulse calc(var(--dur-slow) * 7) alternate infinite;
+}
+.c-skeleton[data-shape="card"] [data-part="row"] { min-block-size: calc(var(--row-list) * 2); }
+.c-skeleton[data-shape="table"] [data-part="row"] { min-block-size: var(--row-table); }
+.c-skeleton[data-shape="shell"] [data-part="row"] { min-block-size: calc(var(--row-list) * 3); }
+@keyframes panel-skeleton-pulse { to { opacity: .48; } }
+@media (prefers-reduced-motion: reduce) {
+  .c-skeleton [data-part="row"] { animation: none; }
+}

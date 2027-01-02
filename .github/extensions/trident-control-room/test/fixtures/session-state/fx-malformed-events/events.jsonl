@@ -1,0 +1,3 @@
+{"type":"session.start","data":{"sessionId":"fx-malformed-events","version":1,"producer":"copilot-agent"},"id":"fx-malformed-events-e0","timestamp":"2026-12-30T11:00:00.000Z","parentId":null}
+{not json
+{"type":"user.message","data":{"content":"SENTINEL-PROMPT"},"id":"fx-malformed-events-e2","timestamp":"2026-12-30T11:50:00.000Z","parentId":"fx-malformed-events-e0"}

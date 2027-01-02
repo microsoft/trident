@@ -1,0 +1,7 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/cluster.css @ 6c8ed97.
+ */
+
+.c-cluster { display: flex; flex-wrap: wrap; align-items: var(--cluster-align); gap: var(--cluster-gap); min-inline-size: 0; }

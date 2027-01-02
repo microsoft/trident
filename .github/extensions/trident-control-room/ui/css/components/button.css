@@ -1,0 +1,60 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ * Derived from the Magrathea panel, crates/magrathea-panel/assets/css/components/button.css @ 6c8ed97.
+ */
+
+.c-button {
+  --action-bg: var(--surface);
+  --action-fg: var(--text);
+  --action-border: var(--panel-border);
+  --action-hover: var(--surface-2);
+  block-size: auto;
+  min-block-size: max(var(--control-md), var(--target-min));
+  padding-inline: var(--space-4);
+  gap: var(--space-2);
+  border-radius: var(--radius-md);
+  border-color: var(--action-border);
+  background: var(--action-bg);
+  color: var(--action-fg);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  white-space: normal;
+}
+.c-button[data-size="sm"] { min-block-size: max(var(--control-sm), var(--target-min)); }
+.c-button[data-size="lg"] { min-block-size: var(--control-lg); }
+.c-button[data-variant="primary"] {
+  --action-bg: var(--accent-strong);
+  --action-fg: var(--on-accent);
+  --action-border: var(--accent-strong);
+  --action-hover: var(--accent-pressed);
+}
+.c-button[data-variant="ghost"] { --action-border: transparent; --action-fg: var(--accent-strong); }
+.c-button[data-variant="danger"] {
+  --action-bg: var(--status-failed-solid);
+  --action-fg: var(--on-danger);
+  --action-border: var(--status-failed-solid);
+  --action-hover: var(--status-failed-solid);
+}
+.c-button[data-variant="danger-secondary"] {
+  --action-fg: var(--status-failed-fg);
+  --action-border: var(--status-failed-fg);
+  --action-hover: var(--status-failed-bg);
+}
+.c-button:hover, .c-button[data-preview-state="hover"] { background: var(--action-hover); }
+.c-button:active, .c-button[data-preview-state="pressed"] { box-shadow: inset 0 0 0 var(--border-width) var(--action-border); }
+.c-button:focus-visible, .c-button[data-preview-state="focus-visible"] {
+  outline: calc(var(--border-width) * 2) solid var(--focus-ring);
+  outline-offset: calc(var(--border-width) * 2);
+}
+.c-button[aria-disabled="true"] { background: var(--surface-2); color: var(--text-disabled); cursor: not-allowed; }
+.c-button [data-part="spinner"] { inline-size: var(--space-4); }
+@media (max-width: 767px) {
+  .c-button, .c-button[data-size="sm"] { min-block-size: var(--control-md); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .c-button [data-part="spinner"] {
+    animation: none; mask-image: none; background: transparent;
+    border: var(--border-width) solid currentColor; border-radius: var(--radius-full); aspect-ratio: 1;
+  }
+}
